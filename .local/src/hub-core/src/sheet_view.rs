@@ -8,6 +8,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::display::Notes;
 use crate::projects::{self, Card, Stats};
 use crate::tasks::{self, Feed, Row};
 
@@ -155,7 +156,7 @@ fn joined(
 pub fn join(mut feed: Feed, stats: Result<&[Stats], &str>, queue: &crate::queue::Queue) -> Feed {
     feed.errors.extend(queue.errors.iter().cloned());
     let stats = stats.unwrap_or_else(|e| {
-        feed.errors.push(e.to_string());
+        feed.errors.note(e);
         &[]
     });
     let today = today_of(&feed);
@@ -261,7 +262,7 @@ mod tests {
                 row: Some("db:db-2".into()),
                 ..Default::default()
             }],
-            errors: vec!["queue: stale".into()],
+            errors: vec![crate::display::Shown::note("queue: stale")],
             ..Default::default()
         };
         let feed = tasks::feed(&calls).unwrap();

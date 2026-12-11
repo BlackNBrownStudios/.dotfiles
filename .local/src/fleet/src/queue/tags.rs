@@ -240,8 +240,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not {tag}",
+            tag == "needs:cluster" || tag == "needs:workflow-scope",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation) or needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -290,6 +290,24 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
     ))
 }
 
+/// Whether the ask's `why` (asks::pending) can still release an item, Ok(true) for a routed ask
+/// waiting on its sheet row. An ask already cancelled, or answered with another option, never can.
+fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
+    match why {
+        "" | "pending" => Ok(false),
+        asks::ROUTED => Ok(true),
+        "no such ask" => Err(format!(
+            "{tag}: no agent-ask has that id; post the ask first"
+        )),
+        w if w == "asks unreadable" || w.ends_with("option unreadable") => Err(format!(
+            "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
+        )),
+        w => Err(format!(
+            "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
+        )),
+    }
+}
+
 /// The ask tag's own checks, apart so `check` reads as one arm a tag.
 fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     if !ask_tag(tag) {
@@ -297,27 +315,8 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             "an ask tag is ask:<id>[=<option>[+<option>]], not {tag}"
         ));
     }
-    // An ask already cancelled, or answered with another option, can never release the item.
     let spec = after(tag, "ask:");
-    let why = (asks.pending)(spec);
-    match why.as_str() {
-        "" | "pending" => {}
-        "no such ask" => {
-            return Err(format!(
-                "{tag}: no agent-ask has that id; post the ask first"
-            ))
-        }
-        w if w == "asks unreadable" || w.ends_with("option unreadable") => {
-            return Err(format!(
-                "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
-            ))
-        }
-        w => {
-            return Err(format!(
-                "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
-            ))
-        }
-    }
+    let routed = ask_standing(tag, &(asks.pending)(spec))?;
     // A board gate names a decision sheet's line or project on purpose: no option, but the human's.
     let last = tag.rsplit('=').next().unwrap_or(tag);
     if ctx.board_gate && (last == "line" || last == "project") {
@@ -329,11 +328,16 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         return Ok(());
     }
     // With no option named, every answer releases the item, a "stop" among them.
+    // A routed ask is released by the act its row stands for, which no option names (ar-8849).
     let Some((_, named)) = tag.split_once('=') else {
-        return Err(format!(
+        return if routed {
+            Ok(())
+        } else {
+            Err(format!(
             "{tag}: that ask offers {}; name the answers that release the item: {tag}=<option>[+<option>]",
             join_lines(&opts)
-        ));
+        ))
+        };
     };
     // A name the ask does not offer can never match an answer, so the item would wait for good.
     let mut rest = format!("+{}+", named.to_lowercase());
@@ -356,7 +360,7 @@ mod tests {
 
     fn opts_of(id: &str) -> Vec<String> {
         match id {
-            "A1" => vec!["go. now".into(), "stop".into()],
+            "A1" | "Routed" => vec!["go. now".into(), "stop".into()],
             "BLANK" => vec![String::new()],
             _ => Vec::new(),
         }
@@ -462,6 +466,7 @@ mod tests {
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
+            "Routed" => asks::ROUTED.into(),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -491,7 +496,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -581,6 +586,14 @@ mod tests {
             "ask:Dead: that ask can never release it (cancelled); post a new one with agent-ask post"
         );
         check_with("ask:Wait", &Ctx::default()).unwrap();
+    }
+
+    #[test]
+    fn a_routed_ask_gates_bare_and_a_named_option_is_still_one_it_offers() {
+        // The human's act releases it, not an option (ar-8849).
+        check_with("ask:Routed", &Ctx::default()).unwrap();
+        check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
+        assert!(refuse("ask:Routed=bogus").ends_with("those are what an answer can match"));
     }
 
     #[test]

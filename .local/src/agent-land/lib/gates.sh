@@ -39,7 +39,11 @@ hold_gate() {
   [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) &&
-    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}"
+    fail hold "land is held: ${out#held: }. Nothing merged: $(
+      case $out in
+        *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
+        *) echo "wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}" ;;
+      esac)"
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
@@ -113,8 +117,30 @@ stack_gate() {
   done
 }
 
+# own_validate <the item's validate: slug>: the validate item that reviews THIS PR. The item's one
+# validate: field names the latest filed, and a split item (public plus private, two PRs) files one per
+# PR, so the field can name the other PR's. That one is no duplicate of ours: leave it live. When the
+# named item reviews another PR, look for ours by review_pr among the item's validate items, any state
+# (a pass or fail of ours is done by then), the newest filed; none prints nothing.
+# A named item with no review_pr (filed before it was recorded) or one that cannot be read stays as named.
+own_validate() {
+  local named=$1 vit rp all
+  [ -n "$named" ] || return 0
+  vit=$(aq_retry show "$named" --json 2>/dev/null) || { printf '%s\n' "$named"; return 0; }
+  rp=$(jq -r '(.review_pr // "") | ascii_downcase' <<<"$vit")
+  if [ -z "$rp" ] || [ "$rp" = "${pr_ref,,}" ]; then printf '%s\n' "$named"; return 0; fi
+  # A list that cannot be read is no "none filed": the caller would file a second item beside a live one.
+  all=$(aq_retry list --json --state all 2>/dev/null) || return 1
+  # A bare PR number (pr_ref has no repo) matches by number.
+  jq -rs --arg p "$(validate_item_slug "$item")" --arg r "${pr_ref,,}" \
+    'map(select((.slug | startswith($p)) and (((.review_pr // "") | ascii_downcase) as $v | $v == $r or ($r | test("^[0-9]+$") and ($v | endswith("#" + $r)))))) | sort_by(.queued // "") | (last // {}).slug // empty' <<<"$all"
+}
+
 validate_gate() {
-  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0
+  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
+  # While this run is partial another open PR names the item (split_gate refuses a full landing then),
+  # so its validate session lands its PR partial too.
+  [ "$partial" -eq 0 ] || pa=1
   files=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$files")), so whether its work is critical is unknown; re-run"
   PR_FILES=$files
   out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
@@ -128,12 +154,13 @@ validate_gate() {
     [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
   fi
   # This session is the author's unless it is the validate item's: on the item now, so a later
-  # verdict from it reads as the author's (a hand start may not have claimed it yet).
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  # verdict from it reads as the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author (ar-8585).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi
-  vslug=$(jq -r '.validate // ""' <<<"$it") vhead=${vslug##*-}
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || fail validate "could not read $item's validate items, so whether #$pr has one live is unknown; re-run"
+  vhead=${vslug##*-}
   vit=''; [ -z "$vslug" ] || vit=$(aq_retry show "$vslug" --json 2>/dev/null) || vit=''
   st=''
   if [ -n "$vit" ] && covers "$vhead"; then
@@ -154,16 +181,29 @@ validate_gate() {
   fi
   if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|waiting|review)$ ]]; then
     if [ "$cov" = 1 ]; then
-      printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
-      exit "$VALIDATE_WAIT"
+      validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
-    aq_retry cancel "$vslug" --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+    aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")
-  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} 2>&1) &&
+  out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} ${pa:+--partial} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
-  printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
+  validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass' "$pr" "$why" "$vslug")"
+}
+
+# validate_wait <why>: exit VALIDATE_WAIT with the author's running item parked in review/, where it waits on the
+# validate item's verdict, as wait_handoff parks exit 6's. Left running, it read as worked while its session wound
+# down or sat stopped (ar-9051); in review, reap reads its open_pr: and own_parked_pr leaves the green PR to the
+# validate item's session (live_validate), whose landing takes it from review. A landing that is not the author's
+# (the validate item's session, or a lander or coordinator: other_session) leaves the item as it is.
+validate_wait() {
+  local out
+  # --if running: an item another writer moved during the checks (or a done item taking another PR) stays where it is.
+  if [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
+    out=$(aq_retry move "$item" review --if running 2>&1) || echo "validate: $item not parked in review: $(lastline "$out")" >&2
+  fi
+  printf 'agent-land: %s\n' "$1" >&2
   exit "$VALIDATE_WAIT"
 }
 
@@ -203,6 +243,27 @@ worked_item() {
   return 1
 }
 
+# repoint_validate: the item's validate: names another head's validate item, and this session is the live validate
+# item filed for this item (its slug is validate_item_slug's, it is tagged validate and `after:` this item): a
+# requeued item whose new head's validate item was filed while validate: kept the old name (ar-8356, ar-8632).
+# validate: is pointed at it, so the verdict posts, when it reviews the head now in the PR and its session did not work
+# the item; any other session leaves validate: as it is.
+repoint_validate() {
+  local vit vs head
+  vs=${AGENT_QUEUE_ITEM:-} head=$(git rev-parse HEAD)
+  [ -n "$vs" ] && [ "$vs" = "$(validate_item_slug "$item" "${vs##*-}")" ] || return 0
+  # Only the item for the head now in the PR: an older head's live item must not take the pointer from the newer one.
+  covers "${vs##*-}" || return 0
+  # A session that worked the item is refused by review_verdict, which must not have moved the pointer first.
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null || return 0
+  vit=$(aq_retry show "$vs" --json 2>/dev/null) || { echo "validate: could not read $vs, so $item's validate: is not checked against it" >&2; return 0; }
+  jq -e --arg i "$item" '((.tags // "") | split(" ") | index("validate")) != null and ((.after // "") | split(" ") | index($i)) != null
+    and (.state | test("^(queued|running|waiting|review)$"))' <<<"$vit" >/dev/null || return 0
+  echo "validate: $item's validate: named $(jq -r '.validate // "no item"' <<<"$it"), now $vs, the validate item filed for this head"
+  aq_retry set "$item" "validate=$vs" >/dev/null 2>&1 || die "could not point $item's validate: at $vs, the item this verdict comes from"
+  it=$(aq_retry show "$item" --json 2>/dev/null) || die "could not re-read $item"
+}
+
 # review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
 # session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
@@ -213,7 +274,12 @@ worked_item() {
 review_verdict() {
   [ -n "$verdict" ] || return 0
   local vslug vhead sha head state desc out
-  vslug=$(jq -r '.validate // ""' <<<"$it")
+  vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || die "could not read $item's validate items, so whether ${AGENT_QUEUE_ITEM:-this session} is #$pr's is unknown; re-run"
+  # Not this PR's own item by review_pr: the field may still name an older head's item of this PR.
+  if [ "${AGENT_QUEUE_ITEM:-}" != "$vslug" ]; then
+    repoint_validate
+    vslug=$(own_validate "$(jq -r '.validate // ""' <<<"$it")") || die "could not read $item's validate items, so whether ${AGENT_QUEUE_ITEM:-this session} is #$pr's is unknown; re-run"
+  fi
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
   # A verdict names its session, so validate_gate can tell it from the author's; with none it could be anyone's.
@@ -258,13 +324,13 @@ covers() {
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
 # it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).
 # gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so nothing else reads
-# this. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
+# this. In agent-land's own clone (clone_dir) the submodule a moved pin names is initialised first; a checkout of someone's own is never changed. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an unread pin never passes.
 # It runs before the checks and again on the head that merges, since a catch-up can move it. To undo submodule
 # work on purpose, revert it inside the submodule and pin that commit, a forward move.
 # gate: al-pin-gate
 pin_gate() {
   local out verdict h b path why=''
-  out=$(submodule_pins_back "$remote/$base" HEAD 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
+  out=$(submodule_pins_back "$remote/$base" HEAD "${clone_dir:+init}" 2>&1) || fail pin "$(lastline "$out"). Nothing merged: git fetch $remote, then re-run"
   [ -n "$out" ] || return 0
   while read -r verdict h b path; do
     case $verdict in
@@ -383,6 +449,36 @@ split_gate() {
   # gate: al-split-gate
   [ -z "$open" ] || split_refuse "$open" "names $item"
   plan_pr_gate "$hits"
+  pair_branch_gate
+}
+
+# pair_branch_gate: a dotfiles item is split across the two repos, and the other half may be pushed with no PR yet,
+# which no open-PR search sees. So before a full landing, a branch named for the item (<item> or <item>-*) on
+# the pair checkout's origin with no PR in any state (so_branch_prs reads the forge live) refuses it: the
+# landing would close the item and its private queue doc turns red until that half lands. Why: ar-8413 closed on
+# public #5420 while its private half sat on ar-8413-compact-bound with no PR, so queue doc stayed red on every
+# private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped; one whose
+# origin or PRs cannot be read refuses, as every split gate does, and --partial is the way out.
+pair_branch_gate() {
+  local pair out ref b prs bare=()
+  case "${pr_ref%#*}" in
+  */.dotfiles) pair=${OVERLAY_PRIVATE:-$PRIV} ;;
+  */.dotfiles-private) pair=$PUB ;;
+  *) return 0 ;;
+  esac
+  is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
+  out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
+    die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"
+  while read -r _ ref; do
+    # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
+    [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
+    b=${ref#refs/heads/}
+    prs=$(so_branch_prs "$pair" "$b") || die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"
+    [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
+  done <<<"$out"
+  [ "${#bare[@]}" -eq 0 ] && return 0
+  # gate: al-split-gate
+  die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
 }
 
 # split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way

@@ -23,7 +23,6 @@
 # Usage: notes-cli README, "Projects".
 set -euo pipefail
 
-TYPES="game app infra"
 
 die() { echo "project-map: $*" >&2; exit 2; }
 
@@ -140,8 +139,8 @@ cmd_add() {
 
   # -- validate everything before writing anything --------------------------------
   [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "name \"$name\": lowercase letters, digits, - and _ only"
-  [ -n "$type" ] || die "--type is required (one of: $TYPES)"
-  case " $TYPES " in *" $type "*) ;; *) die "type \"$type\" (one of: $TYPES)" ;; esac
+  [ -n "$type" ] || die "--type is required (one of: $PROJECT_TYPES)"
+  case " $PROJECT_TYPES " in *" $type "*) ;; *) die "type \"$type\" (one of: $PROJECT_TYPES)" ;; esac
 
   if jq -e --arg n "$name" '.trackers[$n] | type == "object"' "$map" >/dev/null 2>&1; then
     die "\"$name\" is already registered (trackers.$name); edit the registry to change it"

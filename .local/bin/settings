@@ -18,7 +18,9 @@
 #                                                 ends now; ahead: it is removed); no FROM ends the
 #                                                 standing one. KEY may be one the registry no longer has
 #                                                 while the overrides file holds a row of it
-#   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key
+#   settings history [KEY] [--json]               every set and end of KEY, oldest first; no KEY, of every key.
+#                                                 KEY may be one the registry no longer has while the
+#                                                 history records it
 #   settings stale                                the standing overrides older than stale_days (14), and
 #                                                 each override of a key the registry no longer has: exit 1
 #                                                 when there is one, 0 when none, 2 when it cannot be read
@@ -108,6 +110,12 @@ known() {
 # row of it (settings_orphans, what stale lists), which only an end may touch
 orphan() {
     ! settings_has "$1" && live_rows | awk -F'|' -v k="$1" '$1 == k {f = 1} END {exit !f}'
+}
+
+# recorded KEY -> exit 0 when the history holds a row of KEY (a set, end or refused); a line that is
+# not JSON is skipped here, so the read that prints the history is the one that reports it
+recorded() {
+    [[ -r "$SETTINGS_HISTORY" ]] && jq -enR --arg k "$1" 'any(inputs | fromjson?; .key == $k)' "$SETTINGS_HISTORY" > /dev/null 2>&1
 }
 
 # list_line KEY [WHY] -> KEY, value, source and default, US-separated, as cmd_list reads them, and with
@@ -343,7 +351,9 @@ cmd_history() {
         esac
         shift
     done
-    [[ -z "$key" ]] || known "$key"
+    # a key the history records was a setting once, so its past is read even after the registry
+    # dropped it, as end and stale read its override; a key it never recorded must be a setting now
+    [[ -z "$key" ]] || recorded "$key" || known "$key"
     if [[ ! -r "$SETTINGS_HISTORY" ]]; then
         ((json)) && echo '[]' || echo "${key:-settings}: no set or end recorded in $SETTINGS_HISTORY"
         return 0

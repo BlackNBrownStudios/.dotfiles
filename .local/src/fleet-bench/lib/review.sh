@@ -39,7 +39,7 @@ ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
 # runs). Exit 3: the ledger does not sync the repo. Exit 4: it has not synced past the merge yet.
 # Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
-# Red is failure, timed_out or startup_failure, and cancelled is superseded, not red. A Forgejo PR (repo host/owner/repo,
+# Red is failure, timed_out or startup_failure, and cancelled is superseded, not red; nor is a run the ledger stamps pending_only, red only on a step that waits for another run (run-classes.toml [pending], ci_pending on the row, ar-8879). A Forgejo PR (repo host/owner/repo,
 # session-outcomes.sh SO_PR_JQ) is read through that host's API, since gh speaks only to GitHub, and
 # keeps its outcomes name on the row; the ledger names it forgejo:owner/repo. A repo with sections
 # adds the PR's sections and its gate workflow's runs, the gate named by its file path, since a run's
@@ -194,7 +194,9 @@ prs_search() {
 # the PR store (`schedules-sync prs`, the one reader of it). The store holds no commit date and no
 # mergeable verdict: commit is the PR's last update, so on Forgejo a comment or label does reset idle,
 # and mergeable is UNKNOWN, which never trips. Only the PRs the repo owner's login authored count, as
-# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. A repo whose store cannot be read fails the whole read: nothing is left silently out.
+# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref drops the host, so
+# kblack0610/.dotfiles-private#44 here is a different PR from the GitHub mirror's #44: the url rides along and
+# the --check lines print it for a PR that is not on github.com (ar-8983). A repo whose store cannot be read fails the whole read: nothing is left silently out.
 prs_forgejo() {
   local repos r
   repos=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"') || return 1

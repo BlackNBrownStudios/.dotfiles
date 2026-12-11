@@ -25,12 +25,11 @@
 
 set -u
 
-CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar"
-HUB="${HUB:-$HOME/.local/bin/hub}"
-REGISTRY="$CONF_DIR/modules.registry"
 SELF="$(realpath "${BASH_SOURCE[0]}")"
+# shellcheck source=../../.config/waybar/paths.sh
+. "$(dirname "$SELF")/../../.config/waybar/paths.sh"   # CONF_DIR, REGISTRY
 # shellcheck source=../../.config/waybar/pango.sh
-. "$CONF_DIR/pango.sh"
+. "$CONF_DIR/pango.sh"   # HUB, the hub binary
 
 # shellcheck source=../lib/waybar-config.sh
 . "$(dirname "$SELF")/../lib/waybar-config.sh"
@@ -201,7 +200,11 @@ menu() {
     # when every chip has answered (fleet_pulse can take its 8s curl timeout). The live reload starts
     # on the first list's load, once, and is reload-sync, so that list stays on screen and selectable
     # until then: a start:reload dropped it, and an Enter meanwhile closed the menu and ran nothing
-    # (ui tier, control_menu.bats, 2026-11-25).
+    # (ui tier, control_menu.bats, 2026-11-25). Enter and alt-enter wait for the search in flight:
+    # Enter typed right behind a query acted on the unfiltered first row, so a dropdown chip ran
+    # some other chip's click and closed the menu (ui control_menu.bats, dotfiles#4030, #4112). The
+    # live reload counts as a search, so an Enter while it loads runs once it lands (esc cancels);
+    # a wait handed back by a transform does not block in fzf 0.74.1, so it cannot skip that case.
     rows | fzf --ansi --no-sort --layout=reverse --height=100% \
         --delimiter=$'\t' --with-nth=2 \
         --prompt='control> ' \
@@ -210,8 +213,8 @@ menu() {
         "${scroll[@]}" \
         --bind="load:unbind(load)+reload-sync($SELF rows --live)" \
         --bind="ctrl-r:reload-sync($SELF rows --live)+refresh-preview" \
-        --bind="enter:transform($SELF action {1} left {3})" \
-        --bind="alt-enter:transform($SELF action {1} right {3})"
+        --bind="enter:wait+transform($SELF action {1} left {3})" \
+        --bind="alt-enter:wait+transform($SELF action {1} right {3})"
 }
 
 case "${1:-menu}" in

@@ -57,6 +57,9 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
+# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
+PROJECT_TYPES="game app infra"
+
 # --- the name index: any spelling of a project -> its key ---
 #
 # A key names itself; then, per tracker sorted by key, each of its `names` and each `/`-suffix of
@@ -92,7 +95,7 @@ project_lookup() {
 }
 
 # project_canonical <name> -> the key <name> spells, else its last path segment without a leading
-# dot (`Kblack0610-lab/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
+# dot (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
 project_canonical() {
   project_lookup "$1" && return 0
   local n="$1"
@@ -479,7 +482,7 @@ project_visible() {
   local map_file; map_file="$(project_map_file)"
   [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
   # A project that names no client is visible everywhere: no profile lookup, so agent-queue add and
-  # dispatch's start (client_guard, start_item) ask notes only about a client's project.
+  # dispatch's start (fleet src/queue/additem.rs, start_item) ask notes only about a client's project.
   jq -e --arg k "$1" '(.trackers // {})[$k] | if type == "object" then has("client") | not else true end' "$map_file" >/dev/null 2>&1 &&
     return 0
   project_machine_profile >/dev/null

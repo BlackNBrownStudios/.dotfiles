@@ -70,10 +70,74 @@ pr_edit_body() {
   fj_send PATCH "pulls/$pr" "$(jq -Rsc '{body: .}')"
 }
 
-# pr_merge HEAD: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one).
+# pr_merge HEAD: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one). A GitHub
+# base with a merge queue takes the PR into the queue (--auto, pinned the same way) and this returns
+# once the queue merged it (pr_queue_wait); --admin bypasses the queue, as GitHub lets it. A fork
+# head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
+# rule and would flatten the parent that --merge keeps.
 pr_merge() {
+  if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
+    # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
+    # home pool; tests.yml's queue-guard refuses it there too.
+    [ "$cross" != true ] || { echo "#$pr's head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing" >&2; return 1; }
+    [ "$method" != --merge ] || { echo "#$pr must land as a merge commit, and $base's merge queue squashes every PR: a merge-commit landing goes by the human's --admin" >&2; return 1; }
+    # The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier entry's.
+    # A re-run on a PR already queued goes straight to the wait: gh pr merge says it is queued, exit 0.
+    local since
+    since=$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)
+    gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
+    return
+  fi
   [ -n "$fj" ] || { gh pr merge "$pr" "${R[@]}" "$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$1"; return; }
   fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
+}
+
+# pr_queue_wait HEAD SINCE: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED (status
+# 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
+# auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
+# the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
+# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
+pr_queue_wait() {
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs gone=0 reads=0
+  [ "$nwo" != "$pr_ref" ] || nwo=$repo
+  echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
+        state isInMergeQueue autoMergeRequest { enabledAt }
+        timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } } } } } }' 2>&1); then
+      st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
+      case $st in
+      MERGED) return 0 ;;
+      CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
+      QUEUED) gone=0 reads=$((reads + 1))
+        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
+      REMOVED) gone=$((gone + 1))
+        [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
+        why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
+          | if length == 0 then "" else (.[-1].reason // "no reason given") end' <<<"$out")
+        jobs='its merge_group run is not found' run=''
+        if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion,createdAt 2>&1) &&
+          run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0].databaseId // empty' <<<"$runs") && [ -n "$run" ]; then
+          jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
+          jobs="run $run, failed: ${jobs:-none listed}"
+        fi
+        # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
+        # the PR ever entered the queue (a conflict with the base, an unmet requirement).
+        [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run" >&2; return 1; }
+        why=${why:-no removal event since the enqueue}
+        echo "#$pr left $base's merge queue unmerged ($why; $jobs): fix the red on the PR (fix-ci), push, then re-run" >&2
+        return 1 ;;
+      *) net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; } ;;
+      esac
+    else
+      net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; }
+    fi
+    sleep "$QUEUE_POLL"
+  done
+  echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
+  return 1
 }
 
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
@@ -104,20 +168,8 @@ pr_files() {
   return 1
 }
 
-# gh_pr_files: pr_files on GitHub. GitHub answers 422 "diff is taking too long to generate"
-# (code not_available) for every page of a diff too big to render, so that one answer reads the
-# same list from git: the base...head diff GitHub shows, a rename's old path too. Why: a train
-# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24).
-gh_pr_files() {
-  local out oids base head
-  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
-  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  git fetch -q "$remote" "$base" "$head" || return 1
-  git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-}
+# gh_pr_files: pr_files on GitHub (so_gh_pr_files, which reads a diff too big for GitHub from this checkout).
+gh_pr_files() { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; }
 
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
@@ -136,6 +188,53 @@ pr_post_status() {
   fi
 }
 
+# mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub
+# repo (its tracker's forgejo_mirror, on forges.forgejo); rc 1 when it names none. A new key, since a
+# tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+mirror_of() {
+  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
+    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null
+}
+
+# mirror_sync: after a GitHub merge, POST mirror-sync on the repo's Forgejo pull mirror (mirror_of), so a
+# job that reads the mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the
+# private repo's queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The POST
+# only queues the pull, so the mirror is read for the merge commit, MIRROR_TRIES times MIRROR_POLL apart.
+# The landing is done, so a refusal or a slow pull is a line, never a failure, and a proxy refusal is
+# tried once (SO_FORGEJO_GATE_TRIES). Forgejo asks write on the mirror for the POST.
+mirror_sync() {
+  [ -z "$fj" ] || return 0
+  local m out err try=1 SO_FORGEJO_GATE_TRIES=1
+  m=$(mirror_of "${pr_ref%#*}") || return 0
+  if ! so_forgejo_auth "$m"; then
+    out=$SO_FORGEJO_ERR
+  else
+    err=$(mktemp) || return 0
+    if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
+      rm -f "$err"
+      until so_forgejo_get "$m" "git/commits/$merged" >/dev/null 2>&1; do
+        if [ "$try" -ge "$MIRROR_TRIES" ]; then
+          echo "mirror: asked $m to sync, and it still lacks ${merged:0:8} after $(((MIRROR_TRIES - 1) * MIRROR_POLL))s; a job that reads it may see the old $base"
+          return 0
+        fi
+        sleep "$MIRROR_POLL"
+        try=$((try + 1))
+      done
+      echo "mirror: $m has ${merged:0:8}"
+      return 0
+    fi
+    # Forgejo's reason is .message in the body; a refusal before Forgejo (no answer, the proxy) is curl's or so_forgejo_get's last stderr line.
+    out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null) || out=''
+    [ -n "$out" ] || out=$(lastline "$(<"$err")")
+    rm -f "$err"
+  fi
+  echo "mirror: $m not synced (${out:-no answer}); it pulls on its own interval"
+}
+
+# PR_UNIQUE_JQ: a PR list with each PR once, first kept (a PR found under two owners, or in either case), in order.
+PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and ((.repository.nameWithOwner // "") | ascii_downcase) == (($p.repository.nameWithOwner // "") | ascii_downcase)) then . else . + [$p] end)'
+
 # pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
@@ -144,14 +243,39 @@ pr_post_status() {
 # private #106 while public #4357 stayed open (2026-12-01, ar-7279). OWNER, when given, is searched in place of
 # the PR's own, on Forgejo only (GitHub has no such owner to search): the private repo is the Forgejo user's, not the org the public repo moved to (2026-12-08, ar-8123:
 # the org's search listed no private PR, so the overlay gate refused a head whose private PR was open).
+# With no OWNER, a landing in either dotfiles repo also searches its pair's owner on the pair's forge (pr_pair_owner):
+# the public repo's GitHub org and the private repo's Forgejo user are two names, so the PR's own owner never
+# listed the other half (2026-12-08, ar-8414: .dotfiles#5212 and #5221 closed merry-wondering-gizmo P4 and P6
+# while private #332 and #333 were open).
 pr_open_naming() {
-  local gh_hits fj_hits owner=${2:-${pr_ref%%/*}}
-  if [ -n "${2:-}" ]; then gh_hits='[]'; else
-    gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
-      { printf '%s' "$gh_hits"; return 1; }
-  fi
-  fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }
-  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))' <<<"$gh_hits$fj_hits" 2>&1
+  local gh_hits fj_hits out o fj_owners=("${2:-${pr_ref%%/*}}")
+  [ -z "${2:-}" ] && fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}" fj)")
+  gh_hits='[]'
+  for o in $(pr_gh_owners "${2:-}"); do
+    out=$(gh_open_prs "$o" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
+      { printf '%s' "$out"; return 1; }
+    gh_hits=$(jq -cs 'add // []' <<<"$gh_hits$out" 2>&1) || { printf '%s' "$gh_hits"; return 1; }
+  done
+  fj_hits='[]'
+  for o in $(printf '%s\n' "${fj_owners[@]}" | awk 'NF && !seen[tolower($0)]++'); do
+    out=$(fj_open_prs "$o") || { printf '%s' "$out"; return 1; }
+    fj_hits=$(jq -cs 'add // []' <<<"$fj_hits$out" 2>&1) || { printf '%s' "$fj_hits"; return 1; }
+  done
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_hits$fj_hits" 2>&1
+}
+
+# pr_gh_owners [OWNER]: the GitHub owners to search, one a line, each once: the PR's own, then a dotfiles landing's pair
+# (pr_pair_owner of the public checkout); none when OWNER is given, since an overlay search is Forgejo only.
+# pr_open_naming and pr_open_listed share it, so the two never search different owners.
+pr_gh_owners() {
+  [ -z "${1:-}" ] || return 0
+  printf '%s\n' "${pr_ref%%/*}" "$(pr_pair_owner "$PUB" gh)" | awk 'NF && !seen[tolower($0)]++'
+}
+
+# pr_pair_owner DIR FORGE: the owner of DIR's origin when this PR is in a dotfiles repo (.dotfiles or .dotfiles-private,
+# whichever org or user holds it today), the half the PR's own owner does not name; nothing for any other repo.
+pr_pair_owner() {
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) checkout_origin_owner "$1" "$2" ;; esac
 }
 
 # gh_open_prs OWNER SEARCH-ARGS...: GitHub's search of OWNER's open PRs. On a Forgejo landing, an owner that
@@ -170,16 +294,23 @@ gh_open_prs() {
   printf '%s' "$out"
 }
 
-# pr_open_listed HITS: every open PR of the owner, in pr_open_naming's shape: GitHub's in one search with no
-# body query, beside the Forgejo ones HITS (pr_open_naming's list) already holds whole. plan_pr_gate asks for
-# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses.
+# pr_open_listed HITS: every open PR of the owner and, on a dotfiles landing, of its pair's owner (pr_gh_owners), in
+# pr_open_naming's shape: GitHub's in one search per owner with no body query, beside the Forgejo ones HITS
+# (pr_open_naming's list, which already holds the pair's Forgejo owner) already holds whole. plan_pr_gate asks for
+# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses. Why: it listed only
+# the PR's own owner, so a private landing's plan naming an open public PR in the GitHub org never saw it (2026-12-08,
+# ar-8465, the ar-8414 review). The second search per owner is deliberate (pr_open_naming's is a body search that cannot
+# list a PR with no Item: line); a pair owner the token cannot search refuses the landing, as the first pass does.
 OPEN_PRS_MAX=1000 # the most results one GitHub search returns
 pr_open_listed() {
-  local gh_all owner=${pr_ref%%/*}
-  gh_all=$(gh_open_prs "$owner" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$gh_all"; return 1; }
-  [ "$(jq length <<<"$gh_all" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
-    { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $owner, more than one search returns"; return 1; }
-  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))' <<<"$gh_all$1" 2>&1
+  local gh_all='[]' out o
+  for o in $(pr_gh_owners); do
+    out=$(gh_open_prs "$o" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$out"; return 1; }
+    [ "$(jq length <<<"$out" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
+      { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $o, more than one search returns"; return 1; }
+    gh_all=$(jq -cs 'add // []' <<<"$gh_all$out" 2>&1) || { printf '%s' "$gh_all"; return 1; }
+  done
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_all$1" 2>&1
 }
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
@@ -292,6 +423,7 @@ pr_branch_policy() {
     return 0
   fi
   out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
+  ! jq -e 'any(.[]; .type == "merge_queue")' <<<"$out" >/dev/null 2>&1 || queue=yes
   ! jq -e 'any(.[]; .type == "required_status_checks" and (.parameters.required_status_checks // [] | length) > 0)' <<<"$out" >/dev/null 2>&1 || required=yes
   required_names=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]' <<<"$out" 2>/dev/null) || required_names='[]'
   jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0

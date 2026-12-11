@@ -33,6 +33,20 @@ upsert_split() {
   if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
 }
 
+# An exit-4 add: "inboxed earlier" means an open outbox line or a triage drop within a week already stands
+# for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
+say_outbox() {
+  local held
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no row until inbox-triage files it"
+  else say "$1: sent to the outbox, where inbox-triage files it"; fi
+}
+
+# A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
+# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+say_rowless() {
+  [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"
+}
+
 # board_upsert <rows: key TAB text TAB priority, one a line> keeps exactly one open agent-board row
 # per key, matched as a lowercase title prefix (each key's shape is in lib/board-keys.sh, so the
 # backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on
@@ -67,7 +81,7 @@ upsert_split() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
+  local board closed bare tag human p text pri why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
@@ -120,13 +134,13 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p" >/dev/null || rc=$?
+      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        4) say "$p: sent to the outbox, where inbox-triage files it" ;;
+        4) say_outbox "$p" "$out" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -190,13 +204,12 @@ upsert_report() {
 # is dropped on purpose: its owner reads it in the journal, which reset-failed keeps
 # (`journalctl --user -u <unit>`). Only the failed state systemd keeps is left, so triage clears it
 # rather than filing a row; a reset that fails is not printed, so triage_rows files it, with
-# unit_reset_why as its suffix. Each reset is said with its Result and why.
+# the reset why as its suffix. Each reset is said with its Result and why.
 triage_reset_gone() {
-  local u res load trans why
-  failed_units | while IFS=$'\t' read -r u res load trans; do
-    why=$(unit_reset_why "$u" "$load" "$trans") || continue
+  local u res why
+  failed_units | bench_store triage-unit-gone | while IFS=$'\t' read -r u res why; do
     if [ "$1" = 1 ] || $TRIAGE_SYSTEMCTL --user reset-failed "$u" >/dev/null 2>&1; then
-      say "reset: $u failed: ${res:-unknown}, $why$([ "$1" = 1 ] && echo '; dry run, not reset')"
+      say "reset: $u failed: $res, $why$([ "$1" = 1 ] && echo '; dry run, not reset')"
       printf '%s\n' "$u"
     else
       say "reset: could not reset-failed $u"
@@ -208,18 +221,7 @@ triage_reset_gone() {
 # window, and the row key of each signature any of a runner's newest BENCH_GUARD_RECUR readable runs
 # logged, lowercased as board keys are. A log row is recovered when its runner is listed and its key
 # is not: the error is gone from as many newest runs as filing needs to see it. rc 1 when unread.
-log_recent() {
-  local kind name norm
-  log_lines | awk -F'\t' -v min="$BENCH_GUARD_RECUR" '
-    NF == 2 { run[$1, ++runs[$1]] = $2; next }
-    { k = $1 FS $3; r[k] = $1; seen[k, $2] = 1 }
-    END { for (n in runs) if (runs[n] >= min) print "runner" FS n
-          for (k in r) for (j = runs[r[k]]; j > 0 && j > runs[r[k]] - min; j--)
-            if ((k, run[r[k], j]) in seen) { print "sig" FS k; break } }' |
-  while IFS=$'\t' read -r kind name norm; do
-    if [ "$kind" = runner ]; then echo "runner $name"; else echo "fix(logs): $name error $(log_sig "$name" "$norm"):"; fi
-  done | tr '[:upper:]' '[:lower:]'
-}
+log_recent() { log_lines | bench_store triage-log-recent --recur "$BENCH_GUARD_RECUR"; }
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row; triage_queues takes a tripped watch on an alert or owned route, so it has a row its item works. Any
@@ -324,7 +326,8 @@ cause_tries() {
     def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
     | if any(.[]; .state != "done"
-                or ((.merged // "") != "" and (settles >= $now or after_verdict)))
+                or (((.merged // "") != "" or (.status == "ok" and (.outcome // "") != "landed" and (.proves_at // "") != ""))
+                    and (settles >= $now or after_verdict)))
          or ($owned[0] and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }
@@ -333,7 +336,7 @@ cause_tries() {
 # row. 2026-11-20 (ar-4064): tries were counted over the whole window, so a watch that cleared and
 # tripped again found its tries spent by an earlier trip, and 12 of 22 tripped watches had no owner.
 # A watch that flaps gets TRIAGE_FIX_TRIES items and one escalation a trip by design (every trip has an owner, ar-1531);
-# only a trip that outlasts watch_after is a red, which bounds how often that can be. On an alert route the
+# only a trip that outlasts its patience (reds.sh reds_watch) is a red, which bounds how often that can be. On an alert route the
 # owner of a later trip can be the ask an earlier trip's item recorded (triage_ask_stands), not a new item.
 watch_trip() {
   local n
@@ -400,8 +403,8 @@ FAMILY_JQ='def family_items: [.[] | select(((" " + (.tags // "") + " ") | contai
 
 # cause_backs <items> <cause> <trip> [family prefix] -> the closes its red came back after: the family's items
 # that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
-# TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own)
-# by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
+# TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own, or a fix
+# with no PR such as an ansible apply) by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
 # prints them for a cause item's brief (fleet-dispatch cause_line), and triage_promote reads TRIAGE_CAUSE_BACKS
 # of them as a loop. Counted over the window, not the trip, since each trip starts its tries again (watch_trip):
 # a watch whose fixes kept merging and not holding got a fresh item every trip (fleet-liveness 12 and
@@ -442,7 +445,7 @@ trip_items() {
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
 # for one firing alert's red, tagged `alert`: both are outside the daily cap, bounded by what is red (a
-# watch, an alert), and only a watch's widens the red floor. Nothing for any other red.
+# watch, an alert), and only a watch's starts ahead of the other reds (fleet-dispatch pass_order). Nothing for any other red.
 triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
 
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
@@ -450,7 +453,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # promote hold (TRIAGE_HOLD_CMD) or an unreadable queue queues nothing, TRIAGE_FIX_CAP bounds the day's other reds, an
 # item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
-# so the watches bound it, and fleet-dispatch widens its red floor by one for each.
+# so the watches bound it, and fleet-dispatch starts each ahead of the other reds.
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
 # promote that refuses is said with its reason (ar-4654).
 # A later try is tagged `retry:<earlier slugs>` so its session starts from what did not hold. Once its
@@ -546,7 +549,7 @@ triage_promote() {
       '- [/]'*) [[ $raw =~ id:([a-z]+-[0-9]+) ]] && jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .slug == $id and .state == "done")' <<<"$items" >/dev/null &&
         ! row_in_hand "$items" "$raw" || continue
         restart=(--restart) ;;
-      *) continue ;;
+      *) say_rowless "$kind" "$raw" "$key"; continue ;;
     esac
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
@@ -637,11 +640,28 @@ triage_snap() {
 }
 
 # triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge, from
-# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
+# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not.
+# A ci- hold whose key a landed item's title starts with gets no row, and is said: its red is a run
+# at one sha that a fix cannot turn green, so it stays in hold_reds until main's next run of that
+# workflow, and each pass until then reopened or filed its row again (ar-8889: eight rows for
+# ci-b943549e-fleet-agent-image after #5194 fixed it). Left out of the pass's keys, an open twin of it
+# is closed by triage_retire. A liveness hold is a live trip, so a landed fix that left it red files again.
 triage_hold_rows() {
+  local landed line
   [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
-  jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
-    | "\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high"' <<<"$TRIAGE_HOLDS"
+  # an unreadable read files every hold, as before this skip existed, and says so
+  landed=$(jq -r "$JQ_LIB"'.[] | select(landed) | (.title // "" | tostring | ascii_downcase) | select(startswith("fix(hold): ci-"))' <<<"$TRIAGE_ITEMS") ||
+    { landed=; say "triage: cannot read the landed items, so a ci hold with a landed fix is filed again" >&2; }
+  jq -r --arg landed "$landed" "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
+    | (hold_key | ascii_downcase) as $k
+    | if ($k | startswith("fix(hold): ci-")) and ($landed | split("\n") | any(startswith($k))) then "-\t\(hold_key)"
+      else "+\t\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high" end' <<<"$TRIAGE_HOLDS" |
+    while IFS= read -r line; do
+      case $line in
+        -$'\t'*) say "triage: ${line#*$'\t'} has a landed fix: no row" >&2 ;;
+        *) printf '%s\n' "${line#*$'\t'}" ;;
+      esac
+    done
 }
 
 # alerts_readable -> 1 when the alert watch says what is firing: it is not paused and is OK (nothing
@@ -677,7 +697,7 @@ row_in_hand() {
 # Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
 # its hold rows among them) rather than building them again. Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
@@ -685,7 +705,9 @@ triage_retire() {
   [ "$TRIAGE_ITEMS_READ" = 1 ] || return 0
   [ "$logs_read" = 0 ] || recent=$(log_recent) || logs_read=0
   failed_units >/dev/null || units_read=0
-  live=$({ printf '%s\n' "$2"; watch_keys TRIP; watch_keys ERROR; } | tr '[:upper:]' '[:lower:]')
+  # a watch read that failed says nothing is live, so it would close every watch row still red
+  keys=$(watch_keys TRIP && watch_keys ERROR) || { say "retire: cannot read the watch keys"; return 0; }
+  live=$(printf '%s\n%s\n' "$2" "$keys" | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
   alerts_read=$(alerts_readable)
   while IFS=$'\t' read -r scope _ _ title raw; do

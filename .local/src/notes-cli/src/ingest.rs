@@ -163,6 +163,12 @@ impl Event {
             .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
     }
 
+    /// Whether it is a verb's write to a board row ([`Event::row`] from a project's board, stage
+    /// `backlog`), not a step on a line that waits in the outbox or an inbox.
+    pub fn is_row_write(&self) -> bool {
+        self.stage.as_deref() == Some("backlog")
+    }
+
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
     /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {
@@ -572,29 +578,49 @@ pub(crate) fn log_events(
         }
     };
     if let Some((from, to)) = span {
-        let more = crate::intake_ledger::elsewhere(p, from, to);
-        if !more.is_empty() {
-            // `import` copies a worker's record into this one word for word, and its ledger line
-            // is that same line, so a row import already delivered is held and not added again.
-            // Only the span's lines are hashed: the record keeps a week.
-            let (lo, hi) = (from.to_string(), to.to_string());
-            let text = fs::read_to_string(path(p)).unwrap_or_default();
-            let held: std::collections::HashSet<&str> = text
-                .lines()
-                .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
-                .collect();
-            let before = events.len();
-            events.extend(
-                more.into_iter()
-                    .filter(|(l, _)| !held.contains(l.as_str()))
-                    .map(|(_, e)| e),
-            );
-            if events.len() > before {
-                by_time(&mut events);
-            }
-        }
+        add_elsewhere(
+            p,
+            &mut events,
+            crate::intake_ledger::elsewhere(p, from, to),
+            from,
+            to,
+        );
     }
     (events, rejects)
+}
+
+/// Add `more`, the other hosts' ledger lines of `from..=to`, to `events`, this machine's record,
+/// skipping each line the record already holds, and sort the result oldest first.
+fn add_elsewhere(
+    p: &Profile,
+    events: &mut Vec<Event>,
+    more: Vec<(String, Event)>,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) {
+    if more.is_empty() {
+        return;
+    }
+    // `import` copies a worker's record into this one word for word, and its ledger line
+    // is that same line, so a row import already delivered is held and not added again.
+    // Only the span's lines are hashed (the record keeps a week), a day wider each side: a line's
+    // `ts` is its writer's zone and the ledger picks it by its local day (`intake_ledger::others`).
+    let one = chrono::Duration::days(1);
+    let (lo, hi) = ((from - one).to_string(), (to + one).to_string());
+    let text = fs::read_to_string(path(p)).unwrap_or_default();
+    let held: std::collections::HashSet<&str> = text
+        .lines()
+        .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
+        .collect();
+    let before = events.len();
+    events.extend(
+        more.into_iter()
+            .filter(|(l, _)| !held.contains(l.as_str()))
+            .map(|(_, e)| e),
+    );
+    if events.len() > before {
+        by_time(events);
+    }
 }
 
 /// Every intake record of `day` the fleet holds: this machine's, plus the agent rows other hosts
@@ -641,15 +667,30 @@ pub fn log(
 /// `notes log --trace`: one line's whole path, capture to merge. The seeds are the events whose
 /// words hold `words` (any case) or whose row id is `words`; the trace is every event of the
 /// rows they were filed as or joined, and of the queue items those rows became, oldest first.
+/// It reads this whole record plus every event the other hosts' ledgers keep
+/// ([`crate::intake_ledger::for_trace`]), so a line triaged on another machine shows its verdict
+/// here: a dropped `epic: new` proposal read `pending` on every machine but the triager's (ar-8474).
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
-    let events = all(p);
-    let hits = traced(&events, words);
+    let hits = trace_events(p, words);
     if hits.is_empty() {
-        eprintln!("no event in the record matches '{words}' (it keeps {KEEP_DAYS} days)");
+        eprintln!(
+            "no event matches '{words}' in this record ({KEEP_DAYS} days) or the other hosts' intake ledgers ({} days)",
+            crate::intake_ledger::KEEP_DAYS
+        );
         return Ok(1);
     }
-    print(hits, json)?;
+    print(&hits, json)?;
     Ok(0)
+}
+
+/// The events `notes log --trace <words>` prints, oldest first.
+pub(crate) fn trace_events(p: &Profile, words: &str) -> Vec<Event> {
+    let mut events = all(p);
+    let to = chrono::Local::now().date_naive();
+    let from = to - chrono::Duration::days(crate::intake_ledger::KEEP_DAYS);
+    let more = crate::intake_ledger::for_trace(p, from, to);
+    add_elsewhere(p, &mut events, more, from, to);
+    traced(&events, words).into_iter().cloned().collect()
 }
 
 /// The events as `notes log` prints them: a line each, or one JSON object each.

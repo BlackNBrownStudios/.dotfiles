@@ -1,4 +1,4 @@
-//! fleet-forge's verbs, each one bash function of origin-repo.sh or session-outcomes.sh, which now
+//! fleet-forge's verbs, each one bash function of origin-repo.sh or forge-pr.sh, which now
 //! call it (`fleet_forge`), so the rules live once, in agent-core's `forge`. The exit codes and
 //! output are the functions' own:
 //!
@@ -82,6 +82,7 @@ fn client(repo: &str) -> Result<Client<Curl>, i32> {
         net: Curl::from_env(),
         token,
         gate_wait: api::gate_wait_from_env(),
+        gate_tries: api::gate_tries_from_env(),
     })
 }
 

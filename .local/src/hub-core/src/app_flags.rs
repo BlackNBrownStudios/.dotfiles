@@ -301,7 +301,9 @@ impl Page {
 pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Option<Page>, String> {
     match rel.apps.iter().find(|a| a.project == app) {
         Some(a) => Ok(Some(p.of(a))),
-        None if rel.apps.is_empty() && !rel.errors.is_empty() => Err(rel.errors.join("; ")),
+        None if rel.apps.is_empty() && !rel.errors.is_empty() => {
+            Err(crate::display::Shown::joined(&rel.errors, "; "))
+        }
         None => Ok(None),
     }
 }
@@ -501,7 +503,7 @@ mod tests {
         assert_eq!(pmp.links[0].url, "https://x.test");
         assert!(matches!(of_app(&p, &r, "nope"), Ok(None)));
         let unread = Releases {
-            errors: vec!["release-state show: gone".into()],
+            errors: vec![crate::display::Shown::note("release-state show: gone")],
             ..Default::default()
         };
         assert_eq!(

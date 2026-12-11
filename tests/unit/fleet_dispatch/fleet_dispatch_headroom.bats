@@ -68,7 +68,7 @@ load 'main'
   mkdir -p "$(dirname "$TRAINEE_DRY")"
   printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
-  # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
+  # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
@@ -122,14 +122,14 @@ load 'main'
 
 @test "headroom counts what could start now against each limit" {
   two_items
-  export DISPATCH_PER_PASS=1 ACCT_FLEET_CAP=6 DISPATCH_STARVED_MIN=45
+  export ACCT_FLEET_CAP=6 DISPATCH_STARVED_MIN=45
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  assert_equal "$(jq -r '[.could_start, .per_pass_limited, .runnable, .slots_free, .held] | @tsv' <<<"$output")" $'2\ttrue\t2\t6\t'
+  assert_equal "$(jq -r '[.could_start, .runnable, .slots_free, .held] | @tsv' <<<"$output")" $'2\t2\t6\t'
   # The dispatch step's bound in the pipeline snapshot; the hold's start is read live from `stopped`, never here
   assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[45,false]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'could start now: 2 of 2 runnable (a pass starts up to 1, level mid)'
+  assert_output --partial 'could start now: 2 of 2 runnable (a pass starts what the gates allow, level mid)'
   assert_not_called 'wt new'
 }
 
@@ -294,41 +294,41 @@ load 'main'
 }
 
 @test "a run from a shell reads the DISPATCH_* tuning from the agentctl conf; the environment wins" {
-  dispatch_conf NAME=fleet-dispatch "DISPATCH_MAX_LOAD='1.5'" DISPATCH_PER_PASS=3
+  dispatch_conf NAME=fleet-dispatch "DISPATCH_MAX_LOAD='1.5'"
   two_items
-  run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.per_pass, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'3\t1.5'
-  DISPATCH_PER_PASS=2 run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .per_pass <<<"$output")" 2
+  run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '.load_cap / '"$(nproc)"'' <<<"$output")" 1.5
+  DISPATCH_MAX_LOAD=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '.load_cap / '"$(nproc)"'' <<<"$output")" 2
 }
 
 @test "a conf that lost a tuning key, or no conf, exits 78 naming each missing key; the fixture conf runs" {
   two_items
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  sed 's/^DISPATCH_RED_FLOOR=/DISPATCH_RED_FLOR=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
-  run env -u DISPATCH_RED_FLOOR "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  sed 's/^DISPATCH_FIX_TRIES=/DISPATCH_FIX_TRIE=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
+  run env -u DISPATCH_FIX_TRIES "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
-  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_RED_FLOOR (each a bare KEY=VALUE line, no trailing comment); that conf is the one home"
-  sed 's/^DISPATCH_CHAIN_FLOOR=/DISPATCH_CHAIN_FLOO=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
-  run env -u DISPATCH_CHAIN_FLOOR "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_FIX_TRIES (each a bare KEY=VALUE line, no trailing comment); that conf is the one home"
+  sed 's/^DISPATCH_SKIP_TTL_HOURS=/DISPATCH_SKIP_TTL_HOUR=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
+  run env -u DISPATCH_SKIP_TTL_HOURS "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
-  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_CHAIN_FLOOR (each a bare KEY=VALUE line"
-  run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_SKIP_TTL_HOURS (each a bare KEY=VALUE line"
+  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_PER_PASS DISPATCH_ORPHAN_HOURS"
+  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS"
 }
 
 @test "a worker with no conf still answers the verbs it runs for the dispatcher; restore without --here still exits 78" {
-  run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
   refute_output --regexp 'does not set|unbound'
-  run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" DISPATCH_HARNESSES="$SANDBOX/none.json" "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready nim
+  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" DISPATCH_HARNESSES="$SANDBOX/none.json" "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready nim
   assert_success
   assert_output "nim: no harness map at $SANDBOX/none.json"
-  run env -u DISPATCH_PER_PASS DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
+  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
   assert_failure 78
-  assert_output --partial "does not set DISPATCH_PER_PASS"
+  assert_output --partial "does not set DISPATCH_LOW_WATER"
 }
 
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
@@ -349,22 +349,18 @@ load 'main'
 }
 
 @test "the machine-mode level scales the start limits where they are read; mid is the conf's own" {
-  dispatch_conf NAME=fleet-dispatch "DISPATCH_MAX_LOAD='1.5'" DISPATCH_PER_PASS=3
+  dispatch_conf NAME=fleet-dispatch "DISPATCH_MAX_LOAD='1.5'"
   two_items
-  run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.level, .per_pass, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t3\t1.5'
+  run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -r '[.level, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t1.5'
   mkdir -p "$HOME/.agent"; echo MACHINE_MODE=full > "$HOME/.agent/machine-mode.env"
-  run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   # full runs mid, as open does (the human, 2026-12-08: "on high at all times")
-  assert_equal "$(jq -r '[.level, .per_pass, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t3\t1.5'
+  assert_equal "$(jq -r '[.level, .load_cap / '"$(nproc)"'] | @tsv' <<<"$output")" $'mid\t1.5'
   echo MACHINE_MODE=reserved > "$HOME/.agent/machine-mode.env"
-  run env -u DISPATCH_MAX_LOAD -u DISPATCH_PER_PASS "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  run env -u DISPATCH_MAX_LOAD "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   # Rounded: 0.9 x N cores / N can read 0.9000000000000001 in jq.
-  assert_equal "$(jq -r '[.level, .per_pass, (.load_cap / '"$(nproc)"' * 100 | round / 100)] | @tsv' <<<"$output")" $'low\t1\t0.9'
-  # The exported DISPATCH_* a child reads stay the conf's.
-  export DISPATCH_PER_PASS=3
-  source "$REPO_ROOT/.local/bin/fleet-dispatch"
-  assert_equal "$PER_PASS $DISPATCH_PER_PASS" "1 3"
+  assert_equal "$(jq -r '[.level, (.load_cap / '"$(nproc)"' * 100 | round / 100)] | @tsv' <<<"$output")" $'low\t0.9'
 }
 
 @test "unreadable findings hold nothing: the pass starts" {
@@ -470,7 +466,7 @@ load 'main'
 
   run t3_rows ''
   assert_equal "$(jq -r '"\(.project) \(.key)"' <<<"$output" | paste -sd,)" 'unity-core-playground retry probe'
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   assert_output --partial 'queued unity-core-playground:'
   run agent-queue list --json --state queued

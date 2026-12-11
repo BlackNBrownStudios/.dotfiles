@@ -36,9 +36,10 @@
 #                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
-#   board_key_rows <board>   the board's open agent rows on every version (path, line, key, text; the
-#                   version column cut), so a keyed row aimed at a later release is still its key's
-#                   row. Read without --all it was missing, board_upsert's add of the key was refused
+#   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw; the
+#                   version column cut, and the text's leading #tags, as a writer's `#from/<writer>`,
+#                   cut so the key is the text's prefix), so a keyed row aimed at a later release is
+#                   still its key's row. Read without --all it was missing, board_upsert's add of the key was refused
 #                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
 #                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
 
@@ -49,6 +50,11 @@ WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+# BOARD_TAGS_ERE: the leading #tags of a row's text (no checkbox), as a writer's `#from/fleet-bench` on a keyed row
+# filed as written (ar-8344). Every reader of a row's key cuts them first, so board_upsert, the fill and triage agree on
+# which row is a key's (ar-8618, ar-8987). Any leading tag counts, a person's `#high` as much as a writer's. POSIX
+# classes, so bash =~, awk and jq's test() and sub() all read it.
+BOARD_TAGS_ERE='^(#[^[:space:]]+[[:space:]]+)+'
 WATCH_KEY_ERE='^(check\(watch\): ([A-Za-z0-9._-]+)|'"$WATCH_ROW_ERE"': ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})'
 
 watch_row_ok() {
@@ -67,5 +73,7 @@ key_watch() {
 board_key_rows() {
   local rows
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
-  cut -f1-4 <<<"$rows"
+  # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
+  # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '{ sub(tags, "", $3); print }'
 }

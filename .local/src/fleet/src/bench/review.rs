@@ -6,6 +6,7 @@
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
+use super::vals::{each, n};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -27,38 +28,9 @@ fn claimed(v: &Value) -> bool {
     s.truthy() && s.as_str() != Some("")
 }
 
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
-fn n(x: f64) -> Value {
-    Value::Num(x)
-}
-
-/// `. + {k: v}`: the key's value replaced where it stands, else appended.
-fn put(o: &mut Value, k: &str, v: Value) {
-    if let Value::Obj(kv) = o {
-        match kv.iter_mut().find(|(x, _)| x == k) {
-            Some(e) => e.1 = v,
-            None => kv.push((k.to_owned(), v)),
-        }
-    }
-}
-
-/// `.[]`: the items of an array or the values of an object; anything else fails, as jq fails.
-fn each(v: &Value) -> Result<Vec<&Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(kv) => Ok(kv.iter().map(|(_, v)| v).collect()),
-        v => Err(format!("cannot iterate over {}", v.to_json())),
-    }
-}
-
 fn number(v: &Value) -> Result<f64, String> {
-    match v {
-        Value::Num(x) => Ok(*x),
-        v => Err(format!("{} is no number", v.to_json())),
-    }
+    v.as_f64()
+        .ok_or_else(|| format!("{} is no number", v.to_json()))
 }
 
 /// `fromdateiso8601`.
@@ -104,7 +76,7 @@ fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
 }
 
 /// One `@tsv` cell.
-fn tsv(v: &Value) -> Result<String, String> {
+pub(super) fn tsv(v: &Value) -> Result<String, String> {
     Ok(match v {
         Value::Null => String::new(),
         Value::Str(s) => s
@@ -120,7 +92,7 @@ fn tsv(v: &Value) -> Result<String, String> {
 }
 
 fn merge_row(repo: Value, number: Value, sid: Value, merged: i64) -> Value {
-    obj(vec![
+    Value::obj(vec![
         ("repo", repo),
         ("number", number),
         ("session_id", sid),
@@ -167,7 +139,8 @@ fn merged_candidates(
 /// counts, by key. `stores` holds each sections repo's merged PRs from the PR store, `cfg` the
 /// sections config by repo, `ci` the pr-ci.jsonl rows. A PR is counted once: a row from before
 /// its repo had sections, or one no session claimed that a session claims now, counts again (and
-/// keep_newest drops the old one); a recount keeps the session an older row had.
+/// keep_newest drops the old one); a recount keeps the session an older row had. So does a row
+/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879).
 pub fn merged(
     since: i64,
     cfg: &Value,
@@ -179,7 +152,9 @@ pub fn merged(
     for row in ci {
         let k = key(row)?;
         let repo = row.at("repo").as_str().ok_or("a pr-ci row with no repo")?;
-        if *cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null {
+        let no_red = row.at("ci_red").as_f64().unwrap_or(0.0) == 0.0;
+        let pending_read = no_red || *row.at("ci_pending") != Value::Null;
+        if pending_read && (*cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null) {
             have.insert(k.clone(), row);
         }
         old.insert(k, row);
@@ -195,11 +170,7 @@ pub fn merged(
         if !claimed(&r) {
             let sid = old.get(&k).map_or(&Value::Null, |o| o.at("session_id"));
             let sid = Some(sid).filter(|s| s.truthy()).cloned();
-            put(
-                &mut r,
-                "session_id",
-                sid.unwrap_or(Value::Str(String::new())),
-            );
+            r.put("session_id", sid.unwrap_or(Value::Str(String::new())));
         }
         if have.get(&k).is_some_and(|row| claimed(row) || !claimed(&r)) {
             continue;
@@ -267,11 +238,17 @@ fn run_updated(r: &Value) -> &Value {
     r.or("ended_at", run_started(r))
 }
 
-fn red(r: &Value) -> bool {
+fn failed(r: &Value) -> bool {
     matches!(
         r.at("conclusion").as_str(),
         Some("failure" | "timed_out" | "startup_failure")
     )
+}
+
+/// A red run: failed, and not one the ledger stamps `pending_only`, red only on a step that waits
+/// for another run (run-classes.toml [pending], the list ci-failures.py's pending bucket reads).
+fn red(r: &Value) -> bool {
+    failed(r) && *r.at("pending_only") != Value::Bool(true)
 }
 
 /// pr_ci's `section`: the first root whose parts (`*` any) prefix the path's, cut to that root's
@@ -353,11 +330,17 @@ pub fn row(pr: &Value, runs: &Value, id: &RowIn) -> Result<Value, String> {
         ("ci_runs", n(r.len() as f64)),
         ("ci_red", n(r.iter().filter(|x| red(x)).count() as f64)),
     ];
+    // ci_pending only once every failed run carries pending_only: a row without it is recounted (merged)
+    let f: Vec<&&Value> = r.iter().filter(|x| failed(x)).collect();
+    if f.iter().all(|x| *x.at("pending_only") != Value::Null) {
+        let p = f.iter().filter(|x| !red(x)).count();
+        kv.push(("ci_pending", n(p as f64)));
+    }
     let s = id.cfg.at(id.repo);
     if *s != Value::Null {
         kv.extend(gate_part(s, &r, id.paths)?);
     }
-    Ok(obj(kv))
+    Ok(Value::obj(kv))
 }
 
 /// JQ_LIB `ratio`: 3 places, null over none.
@@ -383,10 +366,7 @@ fn total(rows: &[&Value], k: &str) -> Result<f64, String> {
 fn mean(rows: &[&Value], k: &str) -> Value {
     let v: Vec<f64> = rows
         .iter()
-        .filter_map(|r| match r.at("share").at(k) {
-            Value::Num(x) => Some(*x),
-            _ => None,
-        })
+        .filter_map(|r| r.at("share").at(k).as_f64())
         .collect();
     ratio(v.iter().sum(), v.len() as f64)
 }
@@ -401,10 +381,8 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
     let gl = g.len() as f64;
     let first = g.iter().filter(|r| *r.at("gate_red") == n(0.0)).count();
     let gate_min = total(&g, "gate_min")?;
-    let tokens = match mean(rows, "tokens") {
-        Value::Num(x) => n(x.round()),
-        v => v,
-    };
+    let tokens = mean(rows, "tokens");
+    let tokens = tokens.as_f64().map_or(tokens, |x| n(x.round()));
     Ok(vec![
         ("prs", n(rows.len() as f64)),
         ("gated", n(gl)),
@@ -443,7 +421,7 @@ fn shares(outcomes: &[Value]) -> Result<HashMap<String, Value>, String> {
             .collect();
         let of = m.len() as f64;
         for pr in m {
-            let share = obj(vec![
+            let share = Value::obj(vec![
                 ("cost", per(s.at("cost_usd"), of)?),
                 ("tokens", per(s.at("tokens_total"), of)?),
                 ("work", per(s.at("time_use").at("work_min"), of)?),
@@ -468,8 +446,7 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
             && json::cmp(e, &hi) != Ordering::Greater
         {
             let mut r = c.clone();
-            put(
-                &mut r,
+            r.put(
                 "share",
                 claims.get(&key(c)?).cloned().unwrap_or(Value::Null),
             );
@@ -486,16 +463,16 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
         let set: Vec<&Value> = g.iter().map(|(_, r)| *r).collect();
         let mut kv = vec![("section", g[0].0.clone())];
         kv.extend(stats(&set)?);
-        secs.push(obj(kv));
+        secs.push(Value::obj(kv));
     }
     // sort_by(-.gate_h, -.prs): both are numbers, so descending json order is the same sort
     secs.sort_by(|a, b| {
         json::cmp(b.at("gate_h"), a.at("gate_h")).then_with(|| json::cmp(b.at("prs"), a.at("prs")))
     });
     let all: Vec<&Value> = rows.iter().collect();
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("days", n(days as f64)),
-        ("all", obj(stats(&all)?)),
+        ("all", Value::obj(stats(&all)?)),
         ("sections", Value::Arr(secs)),
     ]))
 }
@@ -504,8 +481,7 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
 fn cell(v: &Value, f: fn(f64) -> String) -> String {
     match v {
         Value::Null => "-".into(),
-        Value::Num(x) => f(*x),
-        v => v.text(),
+        v => v.as_f64().map_or_else(|| v.text(), f),
     }
 }
 
@@ -608,7 +584,7 @@ fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
             }),
             v => Err(format!("an item's state is no string: {}", v.to_json())),
         };
-        let who = obj(vec![
+        let who = Value::obj(vec![
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
@@ -638,17 +614,9 @@ fn class_pr(
     off: &[String],
 ) -> Result<Value, String> {
     let mut p = pr.clone();
-    put(
-        &mut p,
-        "idle_h",
-        idle_h(t, pr.or("commit", pr.at("updated")))?,
-    );
+    p.put("idle_h", idle_h(t, pr.or("commit", pr.at("updated")))?);
     let r = pr.at("ref").as_str().ok_or("a PR with no ref")?;
-    put(
-        &mut p,
-        "owner",
-        own.get(r).map_or(Value::Null, |(_, w)| w.clone()),
-    );
+    p.put("owner", own.get(r).map_or(Value::Null, |(_, w)| w.clone()));
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let orphan = *p.at("owner") == Value::Null || state == "review";
     let worked = matches!(state, "running" | "queued");
@@ -676,14 +644,14 @@ fn class_pr(
     } else {
         "none"
     };
-    put(&mut p, "class", Value::Str(class.into()));
+    p.put("class", Value::Str(class.into()));
     Ok(p)
 }
 
 /// prs_json: `{as_of, bounds, prs, branches}`, each open PR classed and each pushed branch idle
 /// past `pr_idle_h_max` (the KPI limits, else 24h, 4h and 30 days).
 pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
-    let b = obj(vec![
+    let b = Value::obj(vec![
         ("idle_h", r.lim.or("pr_idle_h_max", &n(24.0)).clone()),
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
@@ -697,12 +665,12 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let mut branches = Vec::new();
     for br in &r.branches {
         let mut x = br.clone();
-        put(&mut x, "idle_h", idle_h(t, br.at("commit"))?);
+        x.put("idle_h", idle_h(t, br.at("commit"))?);
         if json::cmp(x.at("idle_h"), b.at("idle_h")) != Ordering::Less {
             branches.push(x);
         }
     }
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("as_of", n(t as f64)),
         ("bounds", b),
         ("prs", Value::Arr(prs)),
@@ -721,6 +689,12 @@ mod tests {
 
     fn one(s: &str) -> Value {
         json::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_number_written_with_a_fraction_is_a_number_to_number_and_cell() {
+        assert_eq!(number(&one("12.0")), Ok(12.0));
+        assert_eq!(cell(&one("12.0"), json::num), "12");
     }
 
     // Each expected output below is what lib/review.sh's jq printed for the same input.
@@ -755,6 +729,29 @@ mod tests {
         let bad = one(r#"[{"number":1,"merged_at":"2026-12-01"}]"#);
         assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[]).is_err());
         assert!(merged(0, &one(CFG), &[("o/s".into(), Value::Null)], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn merged_recounts_a_red_row_counted_before_pending_only() {
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":2}
+{"repo":"o/x","number":8,"session_id":"s\t2","merged_epoch":1764892800,"ci_red":1,"ci_pending":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let x: Vec<&str> = out.lines().filter(|l| l.starts_with("o/x")).collect();
+        assert_eq!(
+            x,
+            ["o/x\t7\t1796342400\ts1"],
+            "#7 has a red and no ci_pending; #8 has both"
+        );
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        assert!(
+            !out.contains("o/x\t7"),
+            "negative control: no red, nothing to recount: {out}"
+        );
     }
 
     #[test]
@@ -821,6 +818,41 @@ mod tests {
         assert!(
             row(&one(PR), &Value::Null, &id).is_err(),
             "no ledger rows is a failed read"
+        );
+    }
+
+    #[test]
+    fn a_run_red_only_on_a_pending_step_is_not_a_red() {
+        let plain = one("{}");
+        let id = RowIn {
+            repo: "o/r",
+            number: n(3.0),
+            session: "s1",
+            cfg: &plain,
+            paths: "",
+        };
+        let runs = r#"[{"conclusion":"failure","pending_only":true,"workflow":"Checks","path":"checks.yml","sha":"a1","created_at":"2026-12-01T09:10:00Z"},
+ {"conclusion":"failure","pending_only":false,"workflow":"Tests","path":"g.yml","sha":"a1","created_at":"2026-12-01T09:20:00Z"},
+ {"conclusion":"success","pending_only":false,"workflow":"Checks","path":"checks.yml","sha":"a2","created_at":"2026-12-01T11:10:00Z"}]"#;
+        let r = row(&one(PR), &one(runs), &id).unwrap();
+        // the Merge gate line wait counts 0, the PlayMode shard red 1
+        assert_eq!(
+            (r.at("ci_runs"), r.at("ci_red"), r.at("ci_pending")),
+            (&n(3.0), &n(1.0), &n(1.0))
+        );
+        let unstamped = runs.replacen(r#""pending_only":false,"#, "", 1);
+        let r = row(&one(PR), &one(&unstamped), &id).unwrap();
+        assert_eq!(*r.at("ci_red"), n(1.0));
+        assert_eq!(
+            *r.at("ci_pending"),
+            Value::Null,
+            "a failed run the ledger has not stamped: no ci_pending, so merged recounts it"
+        );
+        let r = row(&one(PR), &one(&runs.replace("true", "false")), &id).unwrap();
+        assert_eq!(
+            (r.at("ci_red"), r.at("ci_pending")),
+            (&n(2.0), &n(0.0)),
+            "negative control: the same run unstamped by [pending] is a red"
         );
     }
 

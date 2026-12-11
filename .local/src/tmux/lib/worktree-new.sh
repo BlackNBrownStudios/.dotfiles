@@ -183,6 +183,9 @@ wt_prepare() {
     wt_heal_submodule_urls "$path"
   fi
   wt_link_vendor "$main" "$path"
+  # A tracked link into a crate's build (dotfiles' .local/bin/agent-queue) dangles until the crate is
+  # built, so the tree borrows the main checkout's build, which dotfiles-autopull keeps current (ar-8514).
+  crate_borrow "$main" "$path" || panel_warn "a crate build named above does not run in $(basename "$path"); cargo build --release in its crate builds it"
   wt_hold "$path"
 }
 

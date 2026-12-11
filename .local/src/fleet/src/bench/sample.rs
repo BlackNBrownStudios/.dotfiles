@@ -2,9 +2,11 @@
 //! every ETA reader share. `estimates` makes an estimate for each live session that has none,
 //! `scores` scores each estimate whose session has since finished, `window` sums a window of
 //! samples per session, and `live` joins the newest sample with each session's newest estimate.
-//! Each prints what the jq it replaced printed, line for line.
+//! The arithmetic of one ETA (`shown_eta`, `phase_s`, `basis_label`, `eta_cell`), the pace pick
+//! and the calibration (`accuracy`) live here once; `eta` and `forecast` (forecast.rs) both read
+//! them. Each prints what the jq it replaced printed, line for line.
 
-use super::board;
+use super::{board, flow};
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -83,7 +85,7 @@ fn plan_slug(plan: &Value) -> String {
 }
 
 /// A value as `from_entries` takes it for a key: only a string; jq fails on anything else.
-fn key(v: &Value) -> Result<&str, String> {
+pub(crate) fn key(v: &Value) -> Result<&str, String> {
     v.as_str()
         .ok_or_else(|| format!("cannot use {} as an object key", v.to_json()))
 }
@@ -95,7 +97,7 @@ fn join_key(parts: &[&Value]) -> String {
 
 /// The JQ_LIB `phase_minutes`: per-phase minutes for each phase whose start and end were both
 /// sampled, over one plan's samples.
-fn phase_minutes(rows: Vec<&Value>) -> Vec<f64> {
+pub(crate) fn phase_minutes(rows: Vec<&Value>) -> Vec<f64> {
     let rows = json::sort_by(rows, |r| r.at("epoch").clone());
     let mut starts: Vec<(f64, f64, f64)> = Vec::new();
     for w in rows.windows(2) {
@@ -110,13 +112,14 @@ fn phase_minutes(rows: Vec<&Value>) -> Vec<f64> {
         .collect()
 }
 
-/// Every phase time measured under each key: `group_by(<key>) | map({key: .[0].<id>, value:
-/// (group_by(<plan>) | map(phase_minutes) | add // [])}) | from_entries`.
-fn paces(
+/// Every phase time measured under each key, in key order: `group_by(<key>) | map({key:
+/// .[0].<id>, value: (group_by(<plan>) | map(phase_minutes) | add // [])}) | from_entries`. The
+/// caller checks the keys are strings, as from_entries does.
+pub(crate) fn paces(
     p: Vec<&Value>,
     by: impl Fn(&Value) -> Value,
     plan: impl Fn(&Value) -> Value + Copy,
-) -> HashMap<String, Vec<f64>> {
+) -> Vec<(String, Vec<f64>)> {
     json::group_by(p, |r| by(r))
         .into_iter()
         .map(|g| {
@@ -137,25 +140,31 @@ pub struct Cal {
     pub hi: f64,
 }
 
-/// One basis kind's calibration: its scores with a ratio and the factor a new estimate of that
-/// kind gets (none below `min_n` of them).
-struct Acc {
-    n_ratio: usize,
-    factor: Option<f64>,
+/// The JQ_LIB `accuracy`: scores in, one object per basis kind in kind order: how far its raw
+/// ETAs ran, and the calibration factor a new estimate of that kind gets (null below `min_n`
+/// scores with a ratio). Scores are raw, so the factor is made from raw ratios only. A score
+/// whose error_min is no number fails, as jq's fabs did.
+pub fn accuracy(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
+    accuracy_rows(scores, cal, true)
 }
 
-/// The JQ_LIB `accuracy(...) | INDEX(.basis)`, the two fields an estimate reads.
-fn accuracy(scores: &[Value], cal: &Cal) -> Result<HashMap<String, Acc>, String> {
-    let mut by: HashMap<String, Vec<&Value>> = HashMap::new();
+/// The accuracy rows with their error medians null: all an estimate's factor reads, so a score
+/// with no error_min does not stop the sampler or the forecast.
+pub(crate) fn factors(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
+    accuracy_rows(scores, cal, false)
+}
+
+fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>, String> {
+    let mut keyed = Vec::with_capacity(scores.len());
     for s in scores {
-        by.entry(kind(s.at("basis"))?).or_default().push(s);
+        keyed.push((Value::Str(kind(s.at("basis"))?), s));
     }
-    Ok(by
+    json::group_by(keyed, |(k, _)| k.clone())
         .into_iter()
-        .map(|(k, g)| {
+        .map(|g| {
             let ratios: Vec<f64> = g
                 .iter()
-                .map(|s| s.at("ratio"))
+                .map(|(_, s)| s.at("ratio"))
                 .filter(|r| r.truthy())
                 .map(Value::f)
                 .collect();
@@ -163,14 +172,58 @@ fn accuracy(scores: &[Value], cal: &Cal) -> Result<HashMap<String, Acc>, String>
             let mr = median(ratios).map(|m| (m * 100.0).round() / 100.0);
             let factor =
                 (n as f64 >= cal.min_n).then(|| mr.map_or(cal.lo, |m| m.max(cal.lo)).min(cal.hi));
-            (k, Acc { n_ratio: n, factor })
+            let errs = g
+                .iter()
+                .filter(|_| errors)
+                .map(|(_, s)| {
+                    s.at("error_min").as_f64().ok_or_else(|| {
+                        format!("error_min {} is no number", s.at("error_min").to_json())
+                    })
+                })
+                .collect::<Result<Vec<f64>, String>>()?;
+            let abs = errs.iter().map(|e| e.abs()).collect();
+            let opt = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
+            Ok(Value::obj(vec![
+                ("basis", g[0].0.clone()),
+                ("n", Value::Num(g.len() as f64)),
+                ("n_ratio", Value::Num(n as f64)),
+                ("median_ratio", opt(mr)),
+                ("median_error_min", opt(median(errs))),
+                ("median_abs_error_min", opt(median(abs))),
+                ("factor", opt(factor)),
+            ]))
         })
-        .collect())
+        .collect()
+}
+
+/// `accuracy | INDEX(.basis)`: each kind's row by its kind.
+pub(crate) fn accuracy_index(rows: &[Value]) -> HashMap<String, &Value> {
+    rows.iter().map(|r| (r.at("basis").text(), r)).collect()
+}
+
+/// The ETA accuracy lines of `fleet-bench report`, one per basis kind.
+pub fn accuracy_lines(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .map(|r| {
+            format!(
+                "  {}: {} scored, median error {} min, median |error| {} min, median ratio {}",
+                r.at("basis").text(),
+                r.at("n").text(),
+                r.at("median_error_min").text(),
+                r.at("median_abs_error_min").text(),
+                r.or("median_ratio", &Value::Str("-".into())).text()
+            )
+        })
+        .collect()
 }
 
 /// The JQ_LIB `pace_pick`: the first candidate with `min_basis` or more measured phases, else the
 /// default: (minutes a phase, basis).
-fn pace_pick(min_basis: f64, def: f64, cands: &[(&str, &[f64])]) -> Result<(f64, String), String> {
+pub(crate) fn pace_pick(
+    min_basis: f64,
+    def: f64,
+    cands: &[(&str, &[f64])],
+) -> Result<(f64, String), String> {
     match cands.iter().find(|(_, v)| v.len() as f64 >= min_basis) {
         None => Ok((def, "default".into())),
         Some((label, v)) => median(v.to_vec())
@@ -192,7 +245,7 @@ fn estimate_row(
     t: i64,
     m: f64,
     basis: String,
-    acc: &HashMap<String, Acc>,
+    acc: &HashMap<String, &Value>,
 ) -> Result<Value, String> {
     let (done, total) = (r.at("phases_done"), r.at("phases_total"));
     let eta = t + ((total.f() - done.f()) * m * 60.0).floor() as i64;
@@ -210,10 +263,10 @@ fn estimate_row(
         ("basis", Value::Str(basis.clone())),
     ]);
     let a = acc.get(&kind(&Value::Str(basis))?);
-    if let Some((f, a)) = a.and_then(|a| a.factor.map(|f| (f, a))) {
+    if let Some((f, a)) = a.and_then(|a| a.at("factor").as_f64().map(|f| (f, a))) {
         let cal_eta = t + ((eta - t) as f64 * f).floor() as i64;
         x.put("factor", Value::Num(f));
-        x.put("factor_n", Value::Num(a.n_ratio as f64));
+        x.put("factor_n", a.at("n_ratio").clone());
         x.put("cal_eta_epoch", Value::Num(cal_eta as f64));
         x.put("cal_eta", Value::Str(clock::local_iso(cal_eta)));
     }
@@ -257,7 +310,8 @@ pub fn estimates(
     e: &[Value],
     s: &[Value],
 ) -> Result<Vec<Value>, String> {
-    let acc = accuracy(s, cal)?;
+    let rows = factors(s, cal)?;
+    let acc = accuracy_index(&rows);
     for r in p {
         key(r.at("session_id"))?;
         key(r.at("project"))?;
@@ -276,16 +330,20 @@ pub fn estimates(
             .filter(|r| set.contains(&r.at(k).to_json()))
             .collect()
     };
-    let bys = paces(
+    let bys: HashMap<String, Vec<f64>> = paces(
         of(&ids, "session_id"),
         |r| r.at("session_id").clone(),
         |r| r.at("plan_file").clone(),
-    );
-    let byp = paces(
+    )
+    .into_iter()
+    .collect();
+    let byp: HashMap<String, Vec<f64>> = paces(
         of(&projects, "project"),
         |r| r.at("project").clone(),
         |r| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]),
-    );
+    )
+    .into_iter()
+    .collect();
     let none = Vec::new();
     due.into_iter()
         .map(|r| {
@@ -299,6 +357,151 @@ pub fn estimates(
             estimate_row(r, t, m, basis, &acc)
         })
         .collect()
+}
+
+/// The JQ_LIB `shown_eta`: the ETA an estimate publishes, calibrated when a factor was
+/// applied; null for no estimate.
+pub fn shown_eta(est: &Value) -> Value {
+    match est {
+        Value::Null => Value::Null,
+        v => v.or("cal_eta_epoch", v.at("eta_epoch")).clone(),
+    }
+}
+
+/// The JQ_LIB `phase_s` (`raw` false) and `phase_raw_s` (`raw` true): the seconds a phase takes
+/// as the estimate shows it and as measured, both read off its own ETA, so eta and the forecast
+/// never rebuild it from the floored per_phase_min. With no phases left it is the whole rest.
+pub fn phase_s(est: &Value, raw: bool) -> f64 {
+    let eta = match raw {
+        true => est.at("eta_epoch").clone(),
+        false => shown_eta(est),
+    };
+    let left = (est.at("phases_total").f() - est.at("phases_done").f()).max(1.0);
+    (eta.f() - est.at("made_epoch").f()) / left
+}
+
+/// The JQ_LIB `basis_label`: an estimate's basis, with its factor and that factor's count when
+/// it was calibrated; null for no estimate.
+pub fn basis_label(est: &Value) -> Value {
+    if *est == Value::Null {
+        return Value::Null;
+    }
+    let mut s = est.at("basis").as_str().unwrap_or_default().to_string();
+    if *est.at("factor") != Value::Null {
+        s += &format!(
+            " x{} (n={})",
+            est.at("factor").text(),
+            est.at("factor_n").text()
+        );
+    }
+    Value::Str(s)
+}
+
+/// The JQ_LIB `eta_cell`, the ETA column of a live row: the time, or how late it is once that
+/// time has passed.
+pub fn eta_cell(r: &Value) -> String {
+    match r.at("late_min") {
+        Value::Null => flow::hm(&shown_eta(r.at("eta"))),
+        late => format!("late {}", agent_core::fmt::tenth_hours(late.f() * 60.0)),
+    }
+}
+
+/// A live row's ETA cell as `eta` and `report` show it: finished, else eta_cell.
+fn eta_shown(r: &Value) -> String {
+    match r.at("finished").truthy() {
+        true => "finished".into(),
+        false => eta_cell(r),
+    }
+}
+
+/// One @tsv field before escaping: null is empty, anything else its text.
+fn cell(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        v => v.text(),
+    }
+}
+
+/// jq's `@tsv` on one field: a backslash, tab, newline and return escaped.
+fn tsv(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+/// `fleet-bench eta` (`bucket` false) and the live table of `report` (`bucket` true): one line a
+/// live row, the columns padded as `awk printf "%-42s %-6s [%-8s] %-10s %s"` pads them (by
+/// codepoint, gawk in a UTF-8 locale), each cell escaped as @tsv escapes it.
+pub fn eta_line(r: &Value, bucket: bool) -> String {
+    let dash = Value::Str("-".into());
+    let phase = format!(
+        "{}/{}",
+        r.or("phases_done", &dash).text(),
+        r.or("phases_total", &dash).text()
+    );
+    let basis = match basis_label(r.at("eta")) {
+        Value::Null => "-".to_string(),
+        b => b.text(),
+    };
+    let (target, phase, eta, basis) = (
+        tsv(&cell(r.at("target"))),
+        tsv(&phase),
+        tsv(&eta_shown(r)),
+        tsv(&basis),
+    );
+    match bucket {
+        true => format!(
+            "{target:<42} {phase:<6} {:<8} {eta:<10} {basis}",
+            tsv(&cell(r.at("bucket")))
+        ),
+        false => format!("{target:<42} {phase:<6} {eta:<10} {basis}"),
+    }
+}
+
+/// `fleet-bench eta --json`: one object a live row.
+pub fn eta_json(r: &Value) -> Value {
+    let est = r.at("eta");
+    let or_null = |k: &str| est.or(k, &Value::Null).clone();
+    let phase_min = match est {
+        Value::Null => Value::Null,
+        e if json::cmp(e.at("phases_total"), e.at("phases_done")).is_gt() => {
+            Value::Num((phase_s(e, false).round() / 60.0).floor())
+        }
+        e => e.at("per_phase_min").clone(),
+    };
+    let eta = match est.at("cal_eta") {
+        v if v.truthy() => v.clone(),
+        _ => or_null("eta"),
+    };
+    Value::obj(vec![
+        ("target", r.at("target").clone()),
+        ("session_id", r.at("session_id").clone()),
+        ("phases_done", r.at("phases_done").clone()),
+        ("phases_total", r.at("phases_total").clone()),
+        ("finished", r.at("finished").clone()),
+        ("eta", eta),
+        ("eta_epoch", shown_eta(est)),
+        ("raw_eta_epoch", or_null("eta_epoch")),
+        ("factor", or_null("factor")),
+        ("late_min", r.at("late_min").clone()),
+        ("phase_since_epoch", r.at("phase_since_epoch").clone()),
+        ("phase_active_base", r.at("phase_active_base").clone()),
+        ("phase_min", phase_min),
+        ("basis", basis_label(est)),
+    ])
+}
+
+/// The ETA cell of each live session with an estimate or a finish, by target (kpi's etas):
+/// `map(select(.eta != null or .finished) | {key: .target, value: ...}) | from_entries`.
+pub fn eta_cells(rows: &[Value]) -> Result<Value, String> {
+    let mut out = Value::Obj(Vec::new());
+    for r in rows {
+        if *r.at("eta") != Value::Null || r.at("finished").truthy() {
+            out.put(key(r.at("target"))?, Value::Str(eta_shown(r)));
+        }
+    }
+    Ok(out)
 }
 
 /// `(a - b) / c * 100 | floor) / 100`: a ratio to 2 places, rounded down.
@@ -419,6 +622,36 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String
     Ok(out)
 }
 
+/// How a sample stands in a stall now (`stalled_now`): `Some(true)` a plain stall, nobody else's: not held
+/// open by the human, not fed by a failed source, not paged to the human after a failed takeover;
+/// `Some(false)` a blind stall, whose bucket rests on a failed read, so it neither ends a stall nor adds to
+/// it; `None` anything else, which ends it.
+fn stall_kind(r: &Value) -> Option<bool> {
+    let on = |k: &str| *r.at(k) == Value::Bool(true);
+    if *r.at("bucket") != Value::Str("STALLED".into()) || on("held") || on("paged") {
+        None
+    } else {
+        Some(!on("blind"))
+    }
+}
+
+/// The minutes a session has sat in one unbroken plain stall up to its newest sample, each plain sample
+/// owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not a plain stall:
+/// what the fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560). Trailing
+/// blind samples are skipped, not read as clear: a one-tick source failure must not flap the watch.
+fn stalled_now(r: &[&Value], cap: f64) -> f64 {
+    let seen = r.iter().rposition(|x| stall_kind(x) != Some(false));
+    if seen.and_then(|i| stall_kind(r[i])) != Some(true) {
+        return 0.0;
+    }
+    let from = (r.iter().rposition(|x| stall_kind(x).is_none())).map_or(0, |i| i + 1);
+    (r[from..].windows(2))
+        .filter(|w| stall_kind(w[0]) == Some(true))
+        .map(|w| (w[1].at("epoch").f() - w[0].at("epoch").f()).min(cap) / 60.0)
+        .sum::<f64>()
+        .floor()
+}
+
 /// Flags turning on across a session's samples (`nudged`, `escalated`).
 fn turned_on(r: &[&Value], flag: &str) -> usize {
     let on = |v: &Value| *v.at(flag) == Value::Bool(true);
@@ -486,6 +719,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
+        ("stalled_now_min", Value::Num(stalled_now(&r, cap))),
         ("minutes", Value::Obj(minutes)),
         ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
         ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
@@ -584,10 +818,7 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
                     .get(&r.at("session_id").text())
                     .map_or(Value::Null, |v| (*v).clone()),
             };
-            let shown = match &est {
-                Value::Null => Value::Null,
-                v => v.or("cal_eta_epoch", v.at("eta_epoch")).clone(),
-            };
+            let shown = shown_eta(&est);
             x.put("eta", est);
             let late = match shown {
                 Value::Null => Value::Null,
@@ -639,13 +870,89 @@ mod tests {
     }
 
     #[test]
+    fn eta_and_forecast_read_one_pace_off_the_estimate() {
+        let e = json::parse(
+            r#"{"made_epoch":1000,"eta_epoch":4600,"cal_eta_epoch":8200,"phases_done":1,"phases_total":3,"basis":"session-median(4)","factor":2,"factor_n":5}"#,
+        )
+        .unwrap();
+        assert_eq!(phase_s(&e, false), 3600.0, "shown: the calibrated ETA");
+        assert_eq!(phase_s(&e, true), 1800.0, "raw: the measured ETA");
+        assert_eq!(
+            basis_label(&e),
+            Value::Str("session-median(4) x2 (n=5)".into())
+        );
+        assert_eq!(basis_label(&Value::Null), Value::Null);
+        let done = json::parse(r#"{"made_epoch":1000,"eta_epoch":1600,"phases_done":3,"phases_total":3,"basis":"default"}"#).unwrap();
+        assert_eq!(
+            phase_s(&done, false),
+            600.0,
+            "no phases left: the whole rest"
+        );
+        assert_eq!(basis_label(&done), Value::Str("default".into()));
+    }
+
+    #[test]
+    fn accuracy_groups_by_kind_and_clamps_the_factor() {
+        let s = vals(
+            r#"{"basis":"session-median(3)","ratio":4,"error_min":-30}
+{"basis":"session-median(5)","ratio":5,"error_min":10}
+{"basis":"default","ratio":null,"error_min":2}"#,
+        );
+        let cal = Cal {
+            min_n: 2.0,
+            lo: 0.5,
+            hi: 3.0,
+        };
+        let a = accuracy(&s, &cal).unwrap();
+        let txt: Vec<String> = a.iter().map(Value::to_json).collect();
+        assert_eq!(
+            txt,
+            [
+                r#"{"basis":"default","n":1,"n_ratio":0,"median_ratio":null,"median_error_min":2,"median_abs_error_min":2,"factor":null}"#,
+                r#"{"basis":"session-median","n":2,"n_ratio":2,"median_ratio":4.5,"median_error_min":-10,"median_abs_error_min":20,"factor":3}"#,
+            ]
+        );
+        assert_eq!(
+            accuracy_lines(&a)[0],
+            "  default: 1 scored, median error 2 min, median |error| 2 min, median ratio -"
+        );
+        let bad = vals(r#"{"basis":"default","error_min":null}"#);
+        assert!(accuracy(&bad, &cal).is_err(), "jq's fabs fails on null");
+    }
+
+    #[test]
+    fn the_eta_outputs_share_one_cell() {
+        let r = json::parse(
+            r#"{"target":"lab/s1:2","session_id":"s1","bucket":"WORKING","phases_done":1,"phases_total":3,"finished":false,"late_min":90,"eta":{"made_epoch":1000,"eta_epoch":4600,"phases_done":1,"phases_total":3,"basis":"default","per_phase_min":30}}"#,
+        )
+        .unwrap();
+        assert_eq!(eta_cell(&r), "late 1.5h");
+        assert_eq!(
+            eta_line(&r, true),
+            format!("{:<42} 1/3    WORKING  late 1.5h  default", "lab/s1:2")
+        );
+        let j = eta_json(&r);
+        assert_eq!(j.at("phase_min"), &Value::Num(30.0));
+        assert_eq!(j.at("eta_epoch"), &Value::Num(4600.0));
+        assert_eq!(
+            eta_cells(&[r]).unwrap().to_json(),
+            r#"{"lab/s1:2":"late 1.5h"}"#
+        );
+        let odd = json::parse(r#"{"target":3,"finished":true}"#).unwrap();
+        assert!(
+            eta_cells(&[odd]).is_err(),
+            "jq's from_entries fails on a number key"
+        );
+    }
+
+    #[test]
     fn an_estimate_is_made_once_per_phase_count_and_calibrated_from_its_kind() {
         let p = vals(
             r#"{"epoch":0,"session_id":"s","project":"x","plan_file":"a","phases_done":0,"phases_total":4}
 {"epoch":600,"session_id":"s","project":"x","plan_file":"a","phases_done":1,"phases_total":4}
 {"epoch":1800,"session_id":"s","project":"x","plan_file":"a","phases_done":2,"phases_total":4,"target":"t"}"#,
         );
-        let s = vals(r#"{"basis":"session-median(3)","ratio":1.5}"#);
+        let s = vals(r#"{"basis":"session-median(3)","ratio":1.5,"error_min":4}"#);
         let pace = Pace {
             default_min: 60.0,
             basis_min: 1.0,
@@ -723,10 +1030,51 @@ mod tests {
             "held wins over blind, blind marks only a stall"
         );
         assert_eq!(w[0].at("stalled_min").f(), 1.0);
+        assert_eq!(w[0].at("stalled_now_min").f(), 0.0, "the stall ended");
         let odd = vals("{\"epoch\":0,\"session_id\":\"s\"}\n{\"epoch\":9,\"session_id\":\"s\"}");
         assert!(
             window(0.0, 1200.0, &odd).is_err(),
             "a null bucket is no key"
+        );
+    }
+
+    #[test]
+    fn stalled_now_is_the_unbroken_plain_stall_up_to_the_newest_sample() {
+        let now = |rows: &str| {
+            let w = window(0.0, 1200.0, &vals(rows)).unwrap();
+            w[0].at("stalled_now_min").f()
+        };
+        // an earlier stall a WORKING sample ended is not this one; a blind sample neither ends nor adds,
+        // and a gap past the cap counts the cap
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}
+{"epoch":1200,"session_id":"s","bucket":"STALLED"}
+{"epoch":1800,"session_id":"s","bucket":"STALLED","blind":true}
+{"epoch":2400,"session_id":"s","bucket":"STALLED"}
+{"epoch":9000,"session_id":"s","bucket":"STALLED"}"#),
+            30.0
+        );
+        // a fixed stall clears: the newest sample is not a stall
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
+            0.0
+        );
+        // held or paged now is nobody's plain stall, a blind newest sample keeps the stall it cannot see,
+        // and a page in the middle starts it again
+        for (k, want) in [("held", 0.0), ("paged", 0.0), ("blind", 10.0)] {
+            let rows = format!(
+                "{{\"epoch\":0,\"session_id\":\"s\",\"bucket\":\"STALLED\"}}\n{{\"epoch\":600,\"session_id\":\"s\",\"bucket\":\"STALLED\",\"{k}\":true}}"
+            );
+            assert_eq!(now(&rows), want, "{k}");
+        }
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"STALLED","paged":true}
+{"epoch":1200,"session_id":"s","bucket":"STALLED"}
+{"epoch":1800,"session_id":"s","bucket":"STALLED"}"#),
+            10.0
         );
     }
 

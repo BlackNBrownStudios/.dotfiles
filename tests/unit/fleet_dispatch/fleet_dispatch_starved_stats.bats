@@ -236,7 +236,7 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
   run cmd_starved
   assert_failure
@@ -754,10 +754,10 @@ load 'main'
   assert_output '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats, starved, headroom and hosts off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+@test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
-  for verb in 'stats --room' starved 'headroom --json' 'hosts --live'; do
+  for verb in 'stats --room' starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
@@ -768,6 +768,8 @@ load 'main'
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
   assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
   assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
+  # row-state too: a worker lists only the projects it has a checkout of (hp-victus read 73 unowned rows to the holder's 1, ar-9000).
+  assert_line --index 4 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'row-state' '--dry-run' '--json'"
   FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
@@ -779,5 +781,35 @@ load 'main'
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 4 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 5 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+# validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
+# pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
+@test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
+  queued_item twin high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  cp "$AGENT_QUEUE_DIR/queued/20261103-100000-twin.md" "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*a queue item in two active files, which no pass can start'
+  assert_output --partial "twin is one item in 2 active files: $AGENT_QUEUE_DIR/queued/20261103-100000-twin.md $AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  refute_output --partial 'ok-one is one item'
+  jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
+  # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
+  refute_output --partial 'so nothing is starved'
+  [[ "${lines[-1]}" == 'twin is one item in 2 active files'* ]]
+  # Negative control: one copy gone, nothing trips.
+  rm "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
 }

@@ -2,8 +2,9 @@
 # hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
 #
 #   hosted-busy.sh [<run id to skip>]
-#                                   prints one number: the jobs not yet completed, in every in_progress
-#                                   or queued tests.yml run of $GITHUB_REPOSITORY but the skipped one, whose
+#                                   prints one number: the jobs not yet completed, in every tests.yml run
+#                                   of $GITHUB_REPOSITORY that is not completed (queued, in_progress, waiting,
+#                                   pending, requested) but the skipped one, whose
 #                                   labels name a GitHub-hosted image (ubuntu-*, windows-*, macos-*;
 #                                   a queued one counts: it waits for the same slots), plus the
 #                                   hosted shards a run's weights job planned whose fast jobs do not
@@ -18,12 +19,12 @@
 # The count is a lower bound: hosted jobs of other workflows (hosted-image.yml's seeder) and of
 # the org's other repos are not read; those repos run on their own home runners, so they rarely
 # hold a hosted slot, and a slot they do hold only queues a shard of ours briefly.
-# tests.yml runs GitHub lists as in_progress or as queued are read; the other workflows run on the
+# Only tests.yml runs are read; the other workflows run on the
 # pool. A run is queued whenever none of its jobs runs, which includes a run between jobs: its
 # weights job done and every next job waiting on a saturated pool. Why: run 48226349678
 # (2026-12-09 04:11Z) read 0 busy while 48226006039 sat queued with 39 hosted shards planned; both
 # sent 39 hosted, and 12 waited over two minutes. The run's token has 1,000 calls an hour for the
-# whole repo, and the count spends two list calls, one call per listed run on every PR run, and one
+# whole repo, and the count spends one list call, one call per listed run on every PR run, and one
 # more per run that has planned but not yet created its shards.
 # A planned run's shards: fast needs queue-bin, which waits on the job-pod pool, so its jobs are
 # created up to minutes after its weights job counted, and until then the jobs list shows none of
@@ -36,13 +37,16 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout
-# and table steps run first); a retry that would pass it is not started, and an attempt past it
+# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout,
+# table, rust/notes/ui pick and file pick steps run first); a retry that would pass it is not started, and an attempt past it
 # gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
-# Limits: it reads 100 runs and 100 jobs per run (a tests.yml run has about 45), and two weights
-# jobs counting at the same moment (each about 10 s) still read the same count, so a burst can
-# overfill hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
+# Limits: it reads the 100 newest runs (a run still waiting behind 100 newer ones is unseen; about
+# 8 start an hour) and 100 jobs per run (a tests.yml run has about 45), and a run is
+# unseen from its count until its weights job ends (tests.yml counts after the pick, in the job's
+# last step, so that is this count's own time, about 10 s and DEADLINE_S at worst, plus a few
+# seconds), so two runs counting in that window read the same count and a burst can overfill
+# hosted by one run's share; those jobs queue on hosted until a slot frees. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
 # whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
@@ -94,17 +98,26 @@ gh_get() {
   done
 }
 
-gh_get "actions/workflows/tests.yml/runs?status=in_progress&per_page=100" -D "$tmp/headers" >"$tmp/runs"
+# One unfiltered list, never one list per status: a run flips between queued and in_progress as its
+# jobs end and start, so two status lists are two snapshots and a run that moves between the calls
+# is in neither. Why: run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37
+# planned shards, whose queue-bin job started 8 s before (queued -> in_progress between the calls).
+# A run that is not completed (queued, in_progress, waiting, pending, requested) holds its planned
+# slots. A not-yet-running one that has not been updated within WAITING_FRESH_S is stuck or
+# abandoned, not waiting: its notice would hold planned slots no shard will take, so it is not
+# read. The bound is GitHub's own: a job no runner takes in 24 hours fails. Why not 1 hour: run
+# 48501234179 waited on job-pod 77 minutes (08:10-09:27Z) with 39 hosted shards planned, and
+# 48514599040 read 0 busy for it.
+WAITING_FRESH_S=86400
+gh_get "actions/workflows/tests.yml/runs?per_page=100" -D "$tmp/headers" >"$tmp/runs"
 left=$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" { print $2 + 0 }' "$tmp/headers" 2>/dev/null || true)
 echo "hosted-busy.sh: ${left:-unknown} calls left this hour on the run's token" >&2
-# A queued run not updated within QUEUED_FRESH_S is stuck or abandoned, not between jobs: its notice
-# would hold planned slots no shard will take, so it is not read. Two list calls are not one
-# snapshot: a run that moves between them is missed, the same one-call window a burst already has.
-QUEUED_FRESH_S=3600
-gh_get "actions/workflows/tests.yml/runs?status=queued&per_page=100" >"$tmp/queued"
-runs=$( { jq -r '.workflow_runs[].id' "$tmp/runs"
-  jq -r --argjson fresh "$QUEUED_FRESH_S" '.workflow_runs[] | select(.updated_at == null or (now - (.updated_at | fromdate)) < $fresh) | .id' "$tmp/queued" # bounded: a constant number of seconds
-} | awk -v skip="$skip" '$0 != skip && !seen[$0]++')
+# The list is cut at 100 runs: when it is cut and its oldest run is still live, older live runs may be unseen.
+jq -e '.total_count > (.workflow_runs | length) and (.workflow_runs | length > 0) and (.workflow_runs[-1].status != "completed")' "$tmp/runs" >/dev/null &&
+  echo "hosted-busy.sh: the 100 newest runs are not all done, so an older waiting run may be unseen" >&2
+runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a constant number of seconds
+  | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | .id' "$tmp/runs" |
+  awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
 # count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
 # it has not created yet, its weights job's notice. A job's id is its check run's, whose
@@ -113,8 +126,8 @@ count_run() {
   local r=$1 n ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  # Planned, not created: weights done or still finishing (its notice can be out before the job
-  # ends; none yet reads 0) and no fast job listed, not even fast's skipped one. A list cut at 100
+  # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
+  # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. The job names are tests.yml's
   # (tests/unit/hosted_busy.bats pins both names).
   ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier (")) then empty

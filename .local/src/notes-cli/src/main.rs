@@ -41,7 +41,6 @@ mod knowledge_repo;
 mod knowledge_retired;
 mod lab_refresh;
 mod live_plans;
-mod logging;
 mod md;
 mod meeting;
 mod one_sheet;
@@ -197,7 +196,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`
+        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
+        /// words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
@@ -1140,7 +1140,7 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
 /// `notes ingest <sub>`: the record, import and page commands.
 fn ingest_sub(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     sub: IngestCmd,
 ) -> anyhow::Result<i32> {
     Ok(match sub {
@@ -1352,18 +1352,6 @@ enum MeetingCmd {
     },
 }
 
-/// Restore default SIGPIPE handling so piping into `head`/`less` exits quietly
-/// (like `cat`) instead of panicking with "Broken pipe". Rust ignores SIGPIPE
-/// by default, which turns a closed pipe into a panic.
-#[cfg(unix)]
-fn reset_sigpipe() {
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-}
-#[cfg(not(unix))]
-fn reset_sigpipe() {}
-
 fn read_stdin() -> Result<String> {
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
@@ -1374,7 +1362,7 @@ fn read_stdin() -> Result<String> {
 /// Both run, so a day with no note to summarize still archives.
 fn summarize_nightly(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     date: Option<&str>,
     force: bool,
 ) -> Result<()> {
@@ -1385,13 +1373,13 @@ fn summarize_nightly(
 }
 
 fn main() -> Result<()> {
-    reset_sigpipe();
+    agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }
     let prof = config::resolve(cli.profile.as_deref())?;
-    let log = logging::Logger::new(prof.log_file.clone(), cli.verbose);
+    let log = agent_core::cli::Logger::new(prof.log_file.clone(), cli.verbose);
 
     let code = dispatch::cmd_dispatch(&prof, &log, cli.cmd)?;
 

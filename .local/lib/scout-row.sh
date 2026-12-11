@@ -5,9 +5,10 @@
 # The caller sets SCOUT_NAME (its name, in an improvement's --why), SCOUT_NOTES (the notes command),
 # SCOUT_FILED (its filed.tsv: key TAB epoch filed), SCOUT_NOW (epoch), SCOUT_REFILE_DAYS, SCOUT_MAX_ROWS and
 # SCOUT_DRY (non-empty: say what would be filed, file nothing). scout_row counts into scout_rows (rows tried
-# this run), scout_sent (filed or already open), scout_kept (kept as an improvement) and scout_held (held by
-# the board's intake), and appends each refusal to scout_bad.
-scout_rows=0 scout_sent=0 scout_kept=0 scout_held=0 scout_bad=
+# this run), scout_sent (filed or already open), scout_inboxed (sent to the outbox, where inbox-triage files it
+# or keeps it as an improvement), scout_kept (kept as an improvement) and scout_held (held by the board's
+# intake), and appends each refusal to scout_bad. scout_tally words them for the pass's report.
+scout_rows=0 scout_sent=0 scout_inboxed=0 scout_kept=0 scout_held=0 scout_bad=
 
 # scout_row <key> <title> <detail...>: one board row for the key, once per SCOUT_REFILE_DAYS.
 scout_row() {
@@ -38,9 +39,17 @@ scout_row() {
         scout_held=$((scout_held + 1)); echo "  held by the board's intake, filed again next run: $title"; return 0
     fi
     case $rc in
-        0|3|4) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_sent=$((scout_sent + 1)); echo "  row: $title (exit $rc)" ;;   # 3 a twin is open, 4 the outbox has it
+        0|3) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_sent=$((scout_sent + 1)); echo "  row: $title (exit $rc)" ;;   # 3 a twin is open
+        # 4: the outbox has it, no row yet. inbox-triage's evidence gate keeps a row with no urgent or high #why/
+        # as an improvement, as it kept every lint-scout row from 2026-12-08 (ar-8948), so it is not counted filed.
+        4) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_inboxed=$((scout_inboxed + 1)); echo "  sent to intake: $title" ;;
         *) echo "  could not file the row for $key (notes exit $rc${err:+: ${err:0:200}})" >&2; scout_bad="${scout_bad:+$scout_bad, }row for $key refused (notes exit $rc)" ;;
     esac
+}
+
+# scout_tally <noun>: this pass's counts in words, as "2 lint row(s) filed or already open, 3 sent to intake ...".
+scout_tally() {
+    echo "$scout_sent $1 row(s) filed or already open, $scout_inboxed sent to intake (inbox-triage files each or keeps it as an improvement), $scout_kept kept as improvements, $scout_held held by the board's intake"
 }
 
 # scout_report VERDICT WORDS: this pass's outcome under agentctl (the nightly-measure step), which reads a

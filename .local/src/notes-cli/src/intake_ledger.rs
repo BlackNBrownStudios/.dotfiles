@@ -3,7 +3,9 @@
 //! which store-sync carries to every host). The chain event log is per machine, so `notes log` and
 //! the daily note's Intake add the rows other hosts filed from here ([`elsewhere`]); without it the
 //! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
-//! verdicts that turned a proposal away, which the keyed outbox dedupe reads on every host.
+//! improvements `notes improve` wrote (no host's record held another's: 90 lines reached
+//! `improvements.md` from 2026-12-08 on and `notes log` showed none, ar-8792) and the verdicts that
+//! turned a proposal away, which the keyed outbox dedupe reads on every host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -16,6 +18,13 @@ fn board_of(e: &Event) -> &str {
         "filed" | "dup" => &e.to,
         _ => "",
     }
+}
+
+/// Whether `e` is an `improvement` event, which `notes improve` writes with no lane: the project
+/// whose `improvements.md` took the line is in `to`. The daily Intake's `tally_intake` must keep
+/// ignoring this action, or every host's improvements would read as inbox rows handled.
+fn is_improvement(e: &Event) -> bool {
+    e.action == "improvement" && !e.to.is_empty()
 }
 
 /// The local days of ledger files a host keeps: `notes log --days 7` plus a day of zone skew.
@@ -34,13 +43,14 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 }
 
 /// Append `e` to this host's ledger, `<host>/<local day>.jsonl`, when it is an agent row added or
-/// filed on a board, or a verdict that turned away a proposal an automated writer made
+/// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned
+/// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
 /// off the synced store). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
 /// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
-    let row = e.lane == "agent" && !board_of(e).is_empty();
+    let row = (e.lane == "agent" && !board_of(e).is_empty()) || is_improvement(e);
     if !row && !(crate::outbox::turns_away(e) && e.text.contains("#from/")) {
         return;
     }
@@ -119,10 +129,11 @@ fn others(
     out
 }
 
-/// The agent rows other hosts added or filed whose local day is in `from..=to`, which this
-/// machine's chain event log never holds (it is per machine). `notes log` adds them, so the intake
-/// record (Flow's intake hours, Log's Intake) counts the fleet's rows; this host's own are in its
-/// log already. The verdicts the ledger keeps for the dedupe are not rows and stay out.
+/// The agent rows other hosts added or filed, and the improvements they kept, whose local day is in
+/// `from..=to`, which this machine's chain event log never holds (it is per machine). `notes log`
+/// adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's rows and
+/// every line of `improvements.md`; this host's own are in its log already. The verdicts the ledger
+/// keeps for the dedupe are not rows and stay out.
 ///
 /// Each comes with its ledger line, so the caller can drop one this record already holds: a
 /// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
@@ -132,9 +143,20 @@ pub(crate) fn elsewhere(
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Vec<(String, Event)> {
-    let mut rows = others(p, from, to, |_| true);
-    rows.retain(|(_, e)| !board_of(e).is_empty());
+    let mut rows = for_trace(p, from, to);
+    rows.retain(|(_, e)| !board_of(e).is_empty() || is_improvement(e));
     rows
+}
+
+/// Every event the other hosts' ledgers keep whose local day is in `from..=to`, rows and verdicts
+/// alike, for `notes log --trace`: a plan's `epic: new` proposal waits on triage's verdict, which
+/// only the triager's record holds, so the trace reads it here on every machine (ar-8474).
+pub(crate) fn for_trace(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(String, Event)> {
+    others(p, from, to, |_| true)
 }
 
 /// The verdicts that turned a proposal away ([`crate::outbox::turns_away`]) other hosts made whose
@@ -222,6 +244,61 @@ mod tests {
     }
 
     #[test]
+    fn an_improvement_kept_on_another_host_reaches_this_hosts_log_once() {
+        // ar-8792: 90 lines reached a project's improvements.md from another host and `notes log
+        // --action improvement` here showed none, since only that host's record held the event.
+        let base = std::env::temp_dir().join(format!("ledger-improve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let here = crate::config::test_profile(base.join("here").to_str().unwrap());
+        let writer = crate::config::test_profile(base.join("writer").to_str().unwrap());
+        let mut kept = Event::new("improvement", "", "demo", "chore(x): a nicety");
+        kept.why = Some("intake gate".into());
+        ingest::record(&writer, &kept);
+        // An improvement with no project names no file, so it is no line of any improvements.md.
+        ingest::record(
+            &writer,
+            &Event::new("improvement", "", "", "chore(x): no project"),
+        );
+        let today = chrono::Local::now().date_naive();
+        let ledger =
+            std::fs::read_to_string(super::dir(&writer).unwrap().join(format!("{today}.jsonl")));
+        assert_eq!(ledger.unwrap().lines().count(), 1);
+        // The agent store's sync: the writer's ledger dir lands beside this host's.
+        std::fs::create_dir_all(&here.intake_ledger).unwrap();
+        std::fs::rename(
+            super::dir(&writer).unwrap(),
+            here.intake_ledger.join("writer-host"),
+        )
+        .unwrap();
+        // NEGATIVE CONTROL: this machine's record alone holds none (the bug).
+        assert!(ingest::all(&here).is_empty());
+        let (logged, _) = ingest::log_events(&here, None, Some(1));
+        let got: Vec<_> = logged
+            .iter()
+            .filter(|e| e.action == "improvement")
+            .collect();
+        assert_eq!(got.len(), 1, "{logged:?}");
+        assert_eq!(
+            (got[0].to.as_str(), got[0].why.as_deref()),
+            ("demo", Some("intake gate"))
+        );
+        // Once `import` has copied the line into this record, it is held once, not twice.
+        let theirs: String = std::fs::read_to_string(ingest::path(&writer))
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("a nicety"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        ingest::import(&here, &theirs).unwrap();
+        let (logged, _) = ingest::log_events(&here, None, Some(1));
+        assert_eq!(
+            logged.iter().filter(|e| e.action == "improvement").count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_verdict_that_turned_a_proposal_away_is_ledgered_and_other_events_are_not() {
         let dir = std::env::temp_dir().join(format!("gate-ledger-turned-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -266,6 +343,52 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(verdicts_elsewhere(&p, day, day).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_epic_proposal_dropped_on_one_host_reads_dropped_in_anothers_trace_not_pending() {
+        // ar-8474: a plan approved here proposed its epic (the outbox line, in this record); the
+        // triage host dropped it, and only its own record held the drop, so here it read pending.
+        let base = std::env::temp_dir().join(format!("ledger-trace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let here = crate::config::test_profile(base.join("here").to_str().unwrap());
+        let triager = crate::config::test_profile(base.join("triager").to_str().unwrap());
+        let tag = "#plan/my-plan";
+        let proposal = format!("#p:ui #from/ab12 epic(ui): a lobby {tag}");
+        ingest::record(&here, &Event::new("added", "outbox", "", &proposal));
+        let mut dropped = Event::new("dropped", "outbox", "", &proposal);
+        dropped.why = Some("not one outcome".into());
+        ingest::record(&triager, &dropped);
+        // This host's own dropped epic is in its record and its own ledger: read once, not twice.
+        let mine = "#p:ui #from/cd34 epic(ui): a shop #plan/mine";
+        ingest::record(&here, &Event::new("dropped", "outbox", "", mine));
+        assert_eq!(ingest::trace_events(&here, "#plan/mine").len(), 1);
+        // The agent store's sync: the triager's ledger dir lands beside this host's.
+        std::fs::create_dir_all(&here.intake_ledger).unwrap();
+        let theirs = here.intake_ledger.join("triage-host");
+        std::fs::rename(super::dir(&triager).unwrap(), &theirs).unwrap();
+        // NEGATIVE CONTROL: this machine's record alone holds only the proposal (the bug: pending).
+        let local: Vec<_> = ingest::all(&here)
+            .into_iter()
+            .filter(|e| e.text.contains(tag))
+            .map(|e| e.action)
+            .collect();
+        assert_eq!(local, ["added"]);
+        let traced = ingest::trace_events(&here, tag);
+        let seen: Vec<(&str, &str)> = traced
+            .iter()
+            .map(|e| (e.action.as_str(), e.text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("added", proposal.as_str()), ("dropped", proposal.as_str())],
+            "{traced:?}"
+        );
+        assert_eq!(traced[1].why.as_deref(), Some("not one outcome"));
+        // The log's reader still takes only rows: the drop is no row another host admitted.
+        let today = chrono::Local::now().date_naive();
+        assert!(elsewhere(&here, today, today).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

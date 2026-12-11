@@ -15,7 +15,8 @@ use serde_json::Value;
 use super::remote::Hosts;
 use super::{repo_host, repo_path, PAGE};
 
-/// Tries of a call the proxy refuses (a plain-text 403), waits doubling between them.
+/// Tries of a call the proxy refuses (a plain-text 403) when `SO_FORGEJO_GATE_TRIES` does not name
+/// a count, waits doubling between them.
 pub const GATE_TRIES: u32 = 4; // mechanism: the retry count, which the refusal message reports
 /// The first wait after a refusal when `SO_FORGEJO_GATE_WAIT` does not name one, in seconds.
 pub const GATE_WAIT_SECS: f64 = 5.0; // mechanism: retry backoff, a test sets it to 0
@@ -186,6 +187,18 @@ pub struct Client<N: Net> {
     pub token: String,
     /// The first wait after a refusal; each next one doubles.
     pub gate_wait: Duration,
+    /// Tries of a refused call in all, at least 1.
+    pub gate_tries: u32,
+}
+
+/// `SO_FORGEJO_GATE_TRIES`, else [`GATE_TRIES`] (also for a value that is not a count of 1 or more).
+/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's bot_grants.
+pub fn gate_tries_from_env() -> u32 {
+    std::env::var("SO_FORGEJO_GATE_TRIES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or(GATE_TRIES)
 }
 
 /// `SO_FORGEJO_GATE_WAIT` in seconds, else [`GATE_WAIT_SECS`] (also for a value no `Duration` holds:
@@ -204,7 +217,7 @@ impl<N: Net> Client<N> {
     /// (`.message`). A call the proxy in front refuses (a plain-text `Forbidden`: on the home
     /// cluster the CrowdSec bouncer, home-config apps/crowdsec, a Traefik forwardAuth, which refuses
     /// a banned IP and every request while its decision sync is stale) is sent again, even a write,
-    /// [`GATE_TRIES`] in all; a refused try's stderr is dropped. Still refused, the reply has no
+    /// `gate_tries` in all; a refused try's stderr is dropped. Still refused, the reply has no
     /// body, rc 1, and stderr names the proxy.
     pub fn get(&mut self, repo: &str, path: &str, extra: &[String]) -> Reply {
         let mut args: Vec<String> = ["-sS", "--fail-with-body", "-K", "-", "--max-time", "30"]
@@ -224,7 +237,7 @@ impl<N: Net> Client<N> {
             if !refused(&r) {
                 return r;
             }
-            if tries >= GATE_TRIES {
+            if tries >= self.gate_tries {
                 break;
             }
             self.net.sleep(wait);
@@ -542,6 +555,7 @@ mod tests {
             },
             token: "tok".into(),
             gate_wait: Duration::from_secs(5),
+            gate_tries: GATE_TRIES,
         }
     }
 
@@ -584,6 +598,18 @@ mod tests {
             !err.contains("curl: (22)"),
             "a refused try's curl line is dropped"
         );
+    }
+
+    #[test]
+    fn one_gate_try_names_the_proxy_without_a_wait() {
+        let mut c = client(vec![reply(22, "Forbidden", ""), reply(0, "[]", "")]);
+        c.gate_tries = 1;
+        let r = c.get(REPO, "mirror-sync", &[]);
+        assert_eq!((r.rc, c.net.calls.len()), (1, 1));
+        assert!(c.net.waits.is_empty());
+        assert!(String::from_utf8(r.err)
+            .unwrap()
+            .contains("refused mirror-sync 1 times"));
     }
 
     #[test]

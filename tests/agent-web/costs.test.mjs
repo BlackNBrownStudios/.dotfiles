@@ -58,7 +58,7 @@ const acct = (name, o) => {
   const NOTES = { unreadable: ["usage unreadable", "bad"], stale: ["stale, claude-acct's textfile is not fresh (timer claude-acct-usage)", "bad"], idle: ["no usage read yet", "neutral"] };
   const [note, note_level] = NOTES[a.state] || ["", "ok"];
   const back = (at) => (a.unpaced ? { word: null, at: null } : at == null ? { word: "after reset", at: null } : { word: null, at });
-  return { used_text: a.used == null ? "-" : `${Math.floor(a.used)}%`, note, note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a };
+  return { used_text: a.used == null ? "-" : `${Math.floor(a.used)}%`, note: sh(note), note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a };
 };
 const burn = (o = {}) => ({
   no_data: "no data from claude-acct", at: 1794000000, level: "bad", head: "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11", drip_line: "15 started in 1h, 349 in 24h",
@@ -74,7 +74,7 @@ const pace = (o = {}) => ({
   error: null,
   allowance: {
     key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
-    note: "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.",
+    note: sh("Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own."),
   },
   ...o,
 });
@@ -762,7 +762,7 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
       p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%")],
-    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)],
+    older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
     table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
   const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: "2026-11-09: 2 sessions, $95 of the day's $100", outside: "", groups: [], in_group: "" }),
@@ -913,7 +913,7 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
   const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
-    needs: ["github unread: gh: no answer"],
+    needs: [{ role: "next", text: "github unread: gh: no answer" }],
     groups: [
       { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
         { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },

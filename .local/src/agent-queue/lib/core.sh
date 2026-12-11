@@ -180,9 +180,15 @@ hand_host() {
 }
 
 # --- the file format ---
-# `key: value` lines, a `---` line, then the task as typed.
+# `key: value` lines, a `---` line, then the task as typed, and last any `## Comments` block (COMMENTS_AWK).
 # fm_get and fm_set are frontmatter.sh's. fm_body reads the file by redirect for the same reason (ar-3455).
-fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
+# fm_body <file> -> the task, the comment block cut; fm_comments <file> -> the block's comment lines, none without one.
+fm_part() {
+  awk -v part="$2" "$COMMENTS_AWK"'f { b = b (n++ ? "\n" : "") $0 } $0 == "---" { f = 1 }
+    END { c = cm_split(b); if (part == "comments") { if (c) print CM } else if (c) print CM_TASK; else if (n) print b }' 2>/dev/null <"$1"
+}
+fm_body() { fm_part "$1" task; }
+fm_comments() { fm_part "$1" comments; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
@@ -282,11 +288,9 @@ project_resolve() {
   [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
 }
 
-project_of_cwd() {
-  local top
-  top="$(main_checkout .)" || return 0
-  [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
-}
+# project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
+# (src/queue/additem.rs cwd_project).
+project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 
 # aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`

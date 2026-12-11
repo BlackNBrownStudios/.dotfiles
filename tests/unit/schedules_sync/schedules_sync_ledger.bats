@@ -337,7 +337,7 @@ lrow() {
   run jq -sc 'map([.forge, .repo, .id, .attempt, .event, .status, .conclusion, .ended_at])' "$LEDGER"
   assert_output '[["github","o/game",31,1,"pull_request","in_progress",null,null],["github","o/game",30,1,"schedule","completed","failure","2025-11-06T10:01:00Z"]]'
   run jq -sc '.[1] | keys_unsorted' "$LEDGER"
-  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class","cost_min","cost_usd","setup_only"]'
+  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class","cost_min","cost_usd","setup_only","pending_only"]'
   run jq -sc '.[1] | [.workflow, .path, .title, .branch, .sha, .created_at, .started_at, .queue_wait_s, .url]' "$LEDGER"
   assert_output '["T",".github/workflows/test.yml","t30","main","abc","2025-11-06T10:01:00Z","2025-11-06T10:01:00Z",0,"https://gh/r/30"]'
   run jq -c '.repos | map_values(.error)' "$XDG_STATE_HOME/ci/sync.json"
@@ -755,13 +755,18 @@ lrow() {
     "$(j a ubuntu-24.04 20:00Z '"2025-11-06T10:20:05Z"' 20:35Z)" >> "$JOBS"
   printf '{"forge":"github","repo":"o/game","run_id":4,"attempt":1,"complete":false,"jobs":[%s]}\n' \
     "$(j a ubuntu-24.04 30:00Z '"2025-11-06T10:30:10Z"' 30:40Z)" >> "$JOBS"
+  # A later copy of run 2's attempt 2 that only a parse sees (its run_id key escaped): the run-id pick
+  # skips it, so work parses only the lines naming its runs (ar-8488); parsed, run 2 would work 999 s.
+  printf '{"forge":"github","repo":"o/game","run_\\u0069d":2,"attempt":2,"complete":true,"jobs":[%s]}\n' \
+    "$(j a ubuntu-24.04 40:00Z '"2025-11-06T10:40:05Z"' 56:44Z)" >> "$JOBS"
   run "$SUBJECT" work o/game
   assert_success
   run jq -c 'map([.id, .attempt, .work_s, .pool_queue_s])' <<<"$output"
   assert_output '[[1,1,100,[60,5]],[2,2,30,[]],[4,1,null,null]]'
+  # A window still finds each of its runs' newest attempt.
   run "$SUBJECT" work o/game --since 2025-11-06T10:05:00Z
-  run jq -c 'map(.id)' <<<"$output"
-  assert_output '[2,4]'
+  run jq -c 'map([.id, .work_s, .pool_queue_s])' <<<"$output"
+  assert_output '[[2,30,[]],[4,null,null]]'
   run "$SUBJECT" work o/other
   assert_failure 3
   run "$SUBJECT" work o/game --bogus 1

@@ -79,6 +79,36 @@ watch_close_check() {
   exit "$AQ_EX_WATCH_OPEN"
 }
 
+# pr_close_check <item file> <slug> -> returns when done ok may close the item's PR record, else refuses.
+# Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
+# reads that item again and its after: items start on work that never landed (#1145, #1146).
+# An open PR waiting on its validate item's verdict lands through that verdict: agent-land records
+# pr:, clears open_pr: and closes the item. Closed ok first, it is stamped no-pr and the verdict has
+# no item to land (ci-cleanup-dotfiles-p1, #5194 sat 18 h, ar-8576). Read from the queue, no gh call.
+pr_close_check() {
+  local f="$1" slug="$2" pr op vi rp vf=""
+  pr="$(fm_get "$f" pr)"; op="$(fm_get "$f" open_pr)"; vi="$(fm_get "$f" validate)"
+  if [ -n "$pr" ] && [ -z "$(fm_get "$f" merged)" ]; then
+    die "$slug has pr:$pr and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
+  fi
+  [ -z "$pr" ] && [ -n "$op" ] && [ -n "$vi" ] || return 0
+  vf="$(find_item "$vi")" || return 0
+  [ -n "$vf" ] || return 0
+  # A validate item that reviews another PR (a split item's other repo, an older PR) is not this PR's verdict.
+  rp="$(fm_get "$vf" review_pr)"; rp="${rp,,}"
+  [ -z "$rp" ] || case " ${op,,} " in *" $rp "* | *"#$rp "*) ;; *) return 0 ;; esac
+  echo "agent-queue: $slug has open_pr:$op waiting on its validate item $vi ($(state_of "$vf")): done ok would stamp it no-pr and strand the PR. It lands through $vi's verdict (agent-land records the merge and closes $slug), so move it to review meanwhile (agent-queue move $slug review)" >&2
+  # gate: aq-validate-close
+  exit "$AQ_EX_VALIDATE_OPEN"
+}
+
+# close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
+# of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
+# close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
+close_end() {
+  if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
+}
+
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
 # move happens only while the item is still in the state the caller read, so a pass that read it a
@@ -95,7 +125,7 @@ cmd_move() {
       --cause) cause="${2:?--cause needs a cause}"; shift 2
         case " $MOVE_CAUSES " in *" $cause "*) ;; *) die "--cause is one of $MOVE_CAUSES (lib/end-reasons.sh), not $cause" ;; esac ;;
       --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
-      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate] [--ask id] [--if state]" ;;
+      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]" ;;
     esac
   done
   case "$to" in queued | running | waiting | review | done) ;; *) die "state is queued, running, waiting, review or done, not $to" ;; esac
@@ -125,15 +155,11 @@ cmd_move() {
   if [ "$to" = running ] && [ "$from" = queued ] && [ -z "$(fm_get "$f" session)" ]; then
     start_gate "$slug" "$(fm_get "$f" after)" "$(fm_get "$f" tags)" start "dispatch starts it once that clears, or clear it first (agent-queue set $slug after= or tags= without it)" "$f"
   fi
-  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; why="$(cancel_why "$why" "$ask")"; fi
+  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; cancel_row_check "$f" "$as" "$ask"; why="$(cancel_why "$why" "$ask")"; fi
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  # Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
-  # reads that item again and its after: items start on work that never landed (#1145, #1146).
-  if [ "$to" = done ] && [ "$status" = ok ] && [ -n "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" merged)" ]; then
-    die "$slug has pr:$(fm_get "$f" pr) and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
-  fi
+  [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
@@ -167,7 +193,7 @@ cmd_move() {
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
-    done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
+    done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
@@ -239,6 +265,15 @@ close_plan_rows_on_item() {
   done <<<"$ids"
 }
 
+# row_live_lane <board> <id> [<profile>] -> the lane ("agent" or "human") of the open or started row <id> on <board> in the
+# board feed now; nothing when the feed holds no such row (the caller then acts as before), "unread" when notes failed.
+row_live_lane() {
+  local feed hit
+  feed="$(notes ${3:+--profile "$3"} board --json --id "$2" 2>/dev/null)" || { echo unread; return 0; }
+  hit="$(takes_feed "$1" "$2" "$feed")"
+  printf '%s\n' "${hit#*$'\x1f'}"
+}
+
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
 # session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
 # when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
@@ -264,6 +299,15 @@ close_row_on_item() {
   if [ -n "$other" ]; then
     echo "$slug: board row $key left open, $other still works it"
     return 0
+  fi
+  # A row handed back to the human lane since the item started (ptask lane human) is the human's now: `done` by id
+  # finds it on either sheet, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
+  # that does not read leaves the row open too: the lane is unknown, and the hint below closes it by hand.
+  if [ "${flag[*]-}" = --agent ]; then
+    case "$(row_live_lane "${row%%:*}" "$key" "$prof")" in
+      human) echo "$slug: board row $key left open, it moved to the human lane"; return 0 ;;
+      unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --agent done $key --proof item:$slug" >&2; return 0 ;;
+    esac
   fi
   if out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" done "$key" --proof "item:$slug" 2>&1)"; then
     echo "$slug: board row $key closed"

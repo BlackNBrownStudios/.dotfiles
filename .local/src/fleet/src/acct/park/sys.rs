@@ -155,6 +155,18 @@ fn bridge_cmd(lib: &Path, func: &str, args: &[&str]) -> Command {
 
 /// `func args...` of the bash lib, its stdout read: `None` when the lib or the function fails.
 pub fn bridge_out(lib: &Path, func: &str, args: &[&str], envs: &[(&str, &str)]) -> Option<String> {
+    bridge_rc_out(lib, func, args, envs).and_then(|(rc, text)| (rc == 0).then_some(text))
+}
+
+/// `func args...` of the bash lib: its exit code (128 + the signal that killed it) and its stdout
+/// less trailing newlines; `None` when bash could not be started.
+pub fn bridge_rc_out(
+    lib: &Path,
+    func: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Option<(i32, String)> {
+    use std::os::unix::process::ExitStatusExt;
     let out: Output = bridge_cmd(lib, func, args)
         .envs(envs.iter().copied())
         .stderr(Stdio::inherit())
@@ -163,7 +175,11 @@ pub fn bridge_out(lib: &Path, func: &str, args: &[&str], envs: &[(&str, &str)]) 
     let text = String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_string();
-    out.status.success().then_some(text)
+    let rc = out
+        .status
+        .code()
+        .unwrap_or_else(|| 128 + out.status.signal().unwrap_or(0));
+    Some((rc, text))
 }
 
 /// `func args...` of the bash lib, its output the caller's; whether it succeeded.
@@ -647,10 +663,7 @@ pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) 
 // --- the usage ranking ------------------------------------------------------------------
 
 fn row_dest(r: &Value) -> Dest {
-    let n = |k: &str| match r.get(k) {
-        Some(Value::Num(n)) => *n,
-        _ => 0.0,
-    };
+    let n = |k: &str| r.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let text = |k: &str| match r.get(k) {
         None | Some(Value::Null) => String::new(),
         Some(v) => v.text(),

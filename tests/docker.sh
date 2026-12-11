@@ -78,6 +78,31 @@ if [ "${1:-}" = "--image" ]; then
   exit 0
 fi
 
+# On CI every cargo run here takes the CPUs the run may use (tests/cpus.sh), not nproc: a runner
+# pod books 370m and sees the host's 24-32 cores, so cargo's own default ran 24-32 rustc in it
+# (ar-5586 for bats, ar-8475 for cargo). CARGO_BUILD_JOBS is the rustc jobs of one cargo and
+# RUST_JOBS the crates tests/rust.sh gates at once, so the crate gate (test-rust) splits the CPUs
+# between the two and a --run is one cargo with all of them (and no RUST_JOBS: tests.yml's
+# fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
+# Set before the in-place branch below, which passes nothing through. A caller's own value stays,
+# if it is a positive integer without a leading zero (the shell reads 08 as octal).
+# RUST_JOBS_MIN: the crate gate runs at least this many crates at once, so a pool pod that books
+# 1000m (cpus.sh gives 1) does not gate its crates one after another past the rust job's guard
+# (ar-8963). That is 4 cores on a pod that books 1, until the job books what it uses (the row tagged
+# #from/ar-8963 removes this floor).
+RUST_JOBS_MIN=4
+if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
+  cpus="$("$HERE/cpus.sh")"
+  if [ "$1" = "test-rust" ]; then
+    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((cpus > RUST_JOBS_MIN ? cpus : RUST_JOBS_MIN))
+    [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
+    export RUST_JOBS
+  else
+    [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS="$cpus"
+  fi
+  export CARGO_BUILD_JOBS
+fi
+
 # Already inside the image (its ENV sets COCKPIT_TEST_DISPOSABLE): a tests.yml job whose job
 # container is the image runs here, in the job pod the node's containerd started from it, so the
 # node keeps one copy where every dind pod loaded its own (ar-6016). The run is what `docker run`
@@ -187,14 +212,14 @@ fi
 # variable as a definition -- silently dropping --print-output-on-failure.
 # CI turns a missing prerequisite (the agent-panel build session_send.bats drives) from a skip
 # into a failure, so a red cannot hide as a skip there. JUNIT=1 writes the JUnit reports CI
-# uploads (tests/Makefile). RUST_JOBS and CARGO_INCREMENTAL are the rust job's (tests/rust.sh),
+# uploads (tests/Makefile). RUST_JOBS, CARGO_BUILD_JOBS and CARGO_INCREMENTAL are cargo's (tests/rust.sh; the first two set above on CI),
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files).
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI JUNIT RUST_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN; do
+for v in BATS_FLAGS CI CI_CPU_MILLI JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

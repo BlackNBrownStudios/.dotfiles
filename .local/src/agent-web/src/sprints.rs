@@ -66,7 +66,7 @@ fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime, q: &
 fn past_json(past: &[project_sprints::Past], profile: &str, project: &str, q: &Q, out: &mut Value) {
     let mut past = past.to_vec();
     for w in &mut past {
-        w.link = Some(sprint_page::link(profile, project, &w.version));
+        w.link = Some(sprint_page::link(profile, project, &w.window.version));
     }
     let (kept, table) = Keys::of(q, "sh").cut(&past, page_rows("sprints/past"));
     out["past"] = json!(kept);
@@ -163,7 +163,8 @@ pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Js
         };
         let areas = hub_core::areas::Areas::load();
         let mut a = sprint_page::read_across(&System, areas, &profile, &project, &open);
-        a.errors.extend(note);
+        a.errors
+            .extend(note.map(|e| hub_core::display::Shown::note(&e)));
         a
     };
     let a = ACROSS
@@ -223,7 +224,8 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json
         };
         let areas = hub_core::areas::Areas::load();
         let mut page = sprint_page::read(&System, areas, &profile, &project, &v, &windows)?;
-        page.errors.extend(note);
+        page.errors
+            .extend(note.map(|e| hub_core::display::Shown::note(&e)));
         Ok::<_, String>(page)
     };
     let page = PAGE
@@ -376,12 +378,18 @@ mod tests {
     fn the_past_and_across_tables_read_their_own_prefixes() {
         let past = vec![
             project_sprints::Past {
-                version: "v0.5.4".into(),
-                ..Default::default()
+                window: agent_core::board_feed::Past {
+                    version: "v0.5.4".into(),
+                    ..Default::default()
+                },
+                link: None,
             },
             project_sprints::Past {
-                version: "v0.5.3".into(),
-                ..Default::default()
+                window: agent_core::board_feed::Past {
+                    version: "v0.5.3".into(),
+                    ..Default::default()
+                },
+                link: None,
             },
         ];
         let mut out = json!({});

@@ -160,7 +160,7 @@ pub async fn get(s: Shared, q: FleetQuery) -> String {
     let f = off(move || fleet::files_with(&Paths::from_env(), judge_eval))
         .await
         .unwrap_or_else(|e| Fleet {
-            errors: vec![e],
+            errors: vec![hub_core::display::Shown::note(&e)],
             ..Default::default()
         });
     render(f, &q)
@@ -189,9 +189,9 @@ fn render(mut f: Fleet, q: &FleetQuery) -> String {
 
 /// How many rows a page of each list on a runner's page holds: a glance at the runner's record,
 /// not a long list. The runs, the activity, the calls, the per-rule eval and the answer judge's
-/// cells are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest in place on its
-/// "+N more". The judges' verdicts and the intake steps list in Log, so those glances end in a
-/// link there instead; the answer judge's verdicts are its first page, cut here. Holds a runner
+/// cells and the intake steps are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest
+/// in place on its "+N more". The judges' verdicts list in Log, so that glance ends in a link
+/// there instead; the answer judge's verdicts are its first page, cut here. Holds a runner
 /// page under three screens at 1400x900 (tests/agent-web/phone/fixtures.mjs reads this line).
 /// Live data, 2026-11-15, every list drawn: inbox-triage 4,955 px, shepherd 3,310; at 3 the
 /// fixtures read ask-judge 2,380 (the tallest), at 4 it was 2,606, too close to 2,700. Revisit
@@ -202,12 +202,13 @@ pub const RUNNER_ROWS: usize = 3;
 /// A runner page's lists (`#sessions/runners/<name>`) and the prefix of each one's view keys in
 /// the URL, beside the Sessions table's plain ones, Runners' `r` and the verdicts' `v`; fleet.js
 /// `RUNNER_TABLES` is written from it.
-pub const RUNNER_TABLES: [(&str, &str); 5] = [
+pub const RUNNER_TABLES: [(&str, &str); 6] = [
     ("runs", "ur"),
     ("activity", "ua"),
     ("recent_calls", "uc"),
     ("rules", "ue"),
     ("cells", "uj"),
+    ("steps", "us"),
 ];
 
 /// One runner's page, read only when `#sessions/runners/<name>` opens, its lists under their own
@@ -246,7 +247,11 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
         fleet::runner::Extras::AskJudge { judge } => &judge.cells[..],
         _ => &[],
     };
-    let [runs, activity, calls, rules_t, cells_t] = RUNNER_TABLES;
+    let steps = match &r.extras {
+        fleet::runner::Extras::Ingest { steps, .. } => &steps[..],
+        _ => &[],
+    };
+    let [runs, activity, calls, rules_t, cells_t, steps_t] = RUNNER_TABLES;
     let p = Page {
         runner: r,
         shown: RUNNER_ROWS,
@@ -259,6 +264,7 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
             (calls.0, paged(&r.calls.recent, q, calls.1, RUNNER_ROWS)),
             (rules_t.0, paged(rules, q, rules_t.1, RUNNER_ROWS)),
             (cells_t.0, paged(cells, q, cells_t.1, RUNNER_ROWS)),
+            (steps_t.0, paged(steps, q, steps_t.1, RUNNER_ROWS)),
         ],
         |o| {
             // The lists inside a field of the page, which `with_tables` removes only at the top.
@@ -266,6 +272,7 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
                 ["calls", "", "recent"],
                 ["registry", "eval", "rules"],
                 ["extras", "judge", "cells"],
+                ["extras", "", "steps"],
             ] {
                 let mut v = o.get_mut(field);
                 if !part.is_empty() {

@@ -242,6 +242,34 @@ load 'common'
   pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
 }
 
+@test "a session's own background ansible-playbook apply reads as a build wait, not a plain job (ar-8686)" {
+  # 2026-12-09 agent-8 (ucp-4535): an arc-pool apply on 4 hosts ran in the background while the session waited on its
+  # completion notice; no conf line named it, so the shell read "background shell is not a gate or test" and drew a
+  # LANDED nudge. Reads the shipped conf, so dropping the `build ansible-playbook` line fails here.
+  mkdir -p "$SANDBOX/wt" "$SANDBOX/bin"
+  printf 'import time\ntime.sleep(60)\n' > "$SANDBOX/bin/ansible-playbook"
+  export FLEET_TIME_USE_CONF="$BATS_TEST_DIRNAME/../../../.config/agent-panel/time-use.conf"
+  # root stands in for the session's claude; the apply sits below it, as `python3 <script>` the way a shebang runs it
+  (cd "$SANDBOX/bin" && exec setsid bash -c 'python3 ansible-playbook playbooks/arc-pool.yml --limit arc-1,arc-2; :') >/dev/null 2>&1 3>&- &
+  local root=$!; LIVE_PIDS="-$root"
+  # the process is the event: wait until /proc shows the interpreter's own exec (the anchor skips the wrapper's `bash -c`)
+  until pgrep -s "$root" -f '^python3 ansible-playbook' >/dev/null; do
+    kill -0 "$root" 2>/dev/null || fail "the apply stand-in exited before it started"
+  done
+  run live_wait "$SANDBOX/wt" "$root"
+  assert_output 'build'
+  # the row waits on that build: no blocker, no LANDED nudge, until the stale threshold
+  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - build
+  assert_output 'WORKING shell'
+  # negative controls: a conf without the line reads nothing, and the same minutes on a plain job still read the blocker
+  printf 'gate agent-land\ntest bats\n' > "$SANDBOX/other.conf"
+  FLEET_TIME_USE_CONF="$SANDBOX/other.conf" run live_wait "$SANDBOX/wt" "$root"
+  assert_output ''
+  run b shell 0 0 0 37 1 0 0 875 MERGED PASS 1 - 2/3 x - jobs
+  assert_output --partial 'background shell is not a gate or test'
+  pkill -KILL -s "$root" || true; wait "$root" 2>/dev/null || true
+}
+
 @test "live_wait reads the platform's background preview-gate.sh as a gate, by the repo's own time-use.conf (ar-5160)" {
   # 2026-11-24 platform-agent-4 (pmp-169, PR #1666) read "background shell is not a gate or test" while its shell ran the
   # release gate (deploy wait, smoke, ~520 Playwright tests). Reads the shipped conf, so dropping the line fails here.
@@ -773,6 +801,43 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "WORKING" ]
+}
+
+@test "a shell with a growing output file reads WORKING shell, not STALLED (ar-9004)" {
+  # 2026-12-11 hp-victus dotfiles-agent-30: a paced artifact purge (799/1860 deletes) printed as it went, and the
+  # row read STALLED by the transcript's idle minutes. The job class was jobs: no gate or test.
+  landed_fixture
+  local out="$SANDBOX/tasks/b1.output"
+  mkdir -p "$SANDBOX/tasks"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  printf 'gate gate-and-land.sh\n' > "$FLEET_TIME_USE_CONF"
+  printf 'deleted 799/1860\n' > "$out"
+  {
+    printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p1","name":"Bash","input":{"command":"scripts/purge-artifacts.sh --paced"}}]}}\n'
+    printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"p1","content":"Command running in background with ID: b1. Output is being written to: %s. You will be notified"}]}}\n' "$out"
+  } > "$SANDBOX/t.jsonl"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" PANEL_STATUS=shell PANEL_JOB=jobs PANEL_IDLE_S=$((200 * 60)) panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  # the bucket counts the output write; idle_min stays the transcript's own silence
+  [ "$(jq -r '"\(.bucket) \(.idle_min)"' <<<"$output")" = "WORKING 200" ]
+  # negative control: the same shell whose output has not moved in 3h reads idle
+  touch -d '3 hours ago' "$out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
+  jq -r .reason <<<"$output" | grep -q 'not a gate or test'
+  # a fresh gate log of the worktree is not this shell's activity
+  mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
+  rm "$SANDBOX/wt/Logs/gate-and-land.out"
+  # a shell with no open output file in the transcript is unchanged
+  : > "$SANDBOX/t.jsonl"; touch "$out"
+  FLEET_IDLE_MIN=20 FLEET_SHELL_STALE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
 }
 
 @test "a pgrep loop on a live gate-and-land.sh reads as a queue gate, not 'not a gate or test' (ar-2121)" {

@@ -31,7 +31,7 @@ cmd_due() {
       | ((.own_asks // 0) > 0) as $ask
       | if close_nudge then empty
         elif (finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not) then
-          if ($ask | not) and (.bucket == "STALLED" or held) and (.session_id as $sid | $off | index($sid) | not)
+          if ($ask | not) and ((.bucket == "STALLED" and sighted) or held) and (.session_id as $sid | $off | index($sid) | not)
           then "nudge \(.bucket): \(.target)\(ptag) \(.fact // "")\(say_tail)" else empty end
         elif .bucket == "NEEDS" and (.escalated | not) and (ask_wait | not) then
           "escalate \(.bucket): \(.target)\(ptag) \(.reason // ""); then: fleet-sessions escalate \(.session_id) \"\(.fact)\""
@@ -211,7 +211,8 @@ landing_due() {
 # FLEET_SHEPHERD_CRITICAL_MIN: its queue gate's wait (wait_min, "waited"), else how long the session has been idle
 # ("idle"): a PR with no gate driving it has no measured wait, and the store keeps no label time. Its bucket reads WORKING (a queue gate, or
 # "waiting on the landing queue"), so without this the rows behind it are named by no line (ar-3761: on 2026-11-19
-# P1 #2935 read WORKING while ucp-2712 waited 5h). A PR the slot refused (`behind the slot holder #H`, ar-3596) points
+# P1 #2935 read WORKING while ucp-2712 waited 5h). The bump names the PR body's `Item:` slug (`critical.item`, the one gate-line.py
+# seats the PR by), else the session's item. A PR the slot refused (`behind the slot holder #H`, ar-3596) points
 # at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
@@ -222,7 +223,9 @@ critical_due() {
     | .critical.place as $p
     | "critical: \(.target)\(ptag) PR #\(.pr) \($p), \(if .wait_min != null then "waited" else "idle" end) \($w)m; \(.critical.rows | join(", ")) wait on it; then: "
       + (if ($p | test("^(about|waiting)")) then
-           "agent-queue bump \(.item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
+           "agent-queue bump \(.critical.item // .item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
+           + (if (.critical.item // null) != null and (.item.slug // null) != null and .critical.item != .item.slug
+              then " (the PR body'"'"'s Item: line names \(.critical.item), not this session'"'"'s item \(.item.slug), so the bump targets the PR'"'"'s)" else "" end)
          elif ($p | test("^behind the slot holder #")) then
            "read #\($p | capture("#(?<h>[0-9]+)$").h), the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go"
          else "read what holds the slot; if it is not moving, take its landing over from its worktree" end)' \
@@ -239,7 +242,7 @@ critical_due() {
 # escalated row is left out of the pane line, since that is where a pass puts one no account has
 # room for, and only the human can add room; so is a row waiting on its own ask (ask_wait), which the human answers.
 limit_due() {
-  local rows capped room_name target pane server account re
+  local rows capped room_name target pane host server move account re
   # One ask: room --json exits 1 or 2 when no account has room, and still prints every verdict.
   rows="$(claude-acct room --json 2>/dev/null)"
   # A session on the gateway is on no account (agent-panel names it `gateway`), and every key it can
@@ -248,35 +251,37 @@ limit_due() {
     + (if any((.sources // [])[]; .kind == "litellm-team" and .room.capped) then ["gateway"] else [] end)' <<<"${rows:-null}" 2>/dev/null)" || capped='[]'
   room_name="$(jq -r '.pick // empty' <<<"${rows:-null}" 2>/dev/null)"
   if [ "${capped:-[]}" != '[]' ]; then
-    jq -r --slurpfile capped <(printf '%s\n' "$capped") --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ"'
+    jq -r --slurpfile capped <(printf '%s\n' "$capped") --arg room "$room_name" "$KEPT_JQ$PANE_TAG_JQ$MOVE_JQ"'
       (.sessions // []) | map((.account // "") as $a
         | select((kept | not) and ($capped[0] | index($a)) != null))
       | (.[] | select(.activity == "idle" and $room != "")
-             | "limit: \(.target)\(ptag) idle on \(.account), out of usage; then: claude-acct move \(.target) --to \($room)"),
+             | "limit: \(.target)\(ptag) idle on \(.account), out of usage; then: \(move_cmd) --to \($room)"),
         (.[] | select(.activity == "waiting")
              | "limit: \(.target)\(ptag) on \(.account), out of usage, is in a dialog; then: list it for the human, and fleet-shepherd skip it"),
         (if $room == "" then group_by(.account)[] | select(any(.activity == "idle"))
            | "limit: \(.[0].account) is out of usage and no account has room; then: tell the human once (\(length) live on it), and fleet-shepherd skip it"
          else empty end)' "$STATE_FILE" 2>/dev/null
   fi
-  while IFS=$'\t' read -r target pane account; do
-    server=''
+  while IFS=$'\t' read -r target pane move account; do
     re="$LIMIT_RE"
     [ "$account" = gateway ] && re="$re|$GATEWAY_LIMIT_RE"
-    case "$target" in */*) server="${target%%/*}" ;; esac
-    tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
+    # A worker's pane is read on the worker (pane_run, the ssh path say uses): its target's
+    # <host>@<server> names no tmux server here, so the read failed and the row got no line (ar-8762).
+    host="$(pane_host "$target")"; server="$(pane_server "$target")"
+    [ "$host" = - ] || pane_lib || continue
+    pane_run "$host" tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
       | grep -v '^[[:space:]]*$' | tail -n 6 | grep -qiE "$re" || continue
     if [ "$account" = gateway ] && [ -n "$room_name" ]; then
-      echo "limit: $target [$pane] stopped on its gateway budget; then: claude-acct move $target --to $room_name"
+      echo "limit: $target [$pane] stopped on its gateway budget; then: $move --to $room_name"
     else
       echo "limit: $target [$pane] stopped on the usage limit"
     fi
   # bounded: a numeric setting
-  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --slurpfile capped <(printf '%s\n' "${capped:-[]}") "$KEPT_JQ$ASK_WAIT_JQ"'(.sessions // [])[]
+  done < <(jq -r --argjson idle "$FLEET_SHEPHERD_LIMIT_IDLE" --slurpfile capped <(printf '%s\n' "${capped:-[]}") "$KEPT_JQ$ASK_WAIT_JQ$MOVE_JQ"'(.sessions // [])[]
     | select(kept | not)
     | select((.account // "") as $a | ($capped[0] | index($a)) == null)
     | select(((.idle_min // 0) | tonumber? // 0) >= $idle and (.escalated | not) and (ask_wait | not) and (.pane // "") != "")
-    | [.target, .pane, (.account // "")] | @tsv' "$STATE_FILE" 2>/dev/null)
+    | [.target, .pane, move_cmd, (.account // "")] | @tsv' "$STATE_FILE" 2>/dev/null)
 }
 
 # blocked_sample: rotate the blocked rows, so each pass compares itself with the one before.
@@ -497,7 +502,7 @@ cmd_infra() {
 # shepherd heard urgent only, so queue-starved (high) never reached it. Every other trip is owned by
 # its fleet-triage triage red item, or by the human sheet on a human route, so it raises no line here.
 # A watch whose `red` item is running or queued unheld has an owner, so it raises no line either; a
-# held one does not, as fleet-dispatch watch_reds gives it no slot. A watch with an unexpired
+# held one does not, as no dispatch pass starts a held item. A watch with an unexpired
 # quarantine (`watch-companion-loop quarantined`, in force only) is owned by the ask or row it names,
 # so it raises none either until the quarantine ends (an `alert:` silence row names no watch, so it
 # owns none; the call is bounded, as it asks Alertmanager too); then it is a due line like any red (ar-4585).

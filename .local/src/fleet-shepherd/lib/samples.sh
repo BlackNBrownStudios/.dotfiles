@@ -213,9 +213,10 @@ takeover_sample() {
 # (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
 # item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
 # (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
-# item once the watch reads OK (ar-7901).
+# item once the watch reads OK (ar-7901). An item whose open PR waits on its validate item's verdict is refused
+# with exit 7 (AQ_EX_VALIDATE_OPEN) and parked in review the same way; the verdict's agent-land closes it (ar-8576).
 close_items_sample() {
-  local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
+  local sid target slug out rc why acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
   while IFS=$'\t' read -r sid target slug; do
     case "$sid.$slug" in */*|*..*|.*|*.) continue ;; esac
@@ -226,11 +227,13 @@ close_items_sample() {
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
-      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+      6 | 7) why="its watch still trips; reap closes it once the watch reads OK"
+         [ "$rc" = 6 ] || why="its PR waits on its validate item's verdict, whose landing closes it"
+         rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
          case "$rc" in
-           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, $why" >/dev/null ;;
            3) ;;   # the item left running meanwhile: nothing to park
-           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug could not be parked in review ($why); the nudge carries it" >/dev/null ;;
          esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
@@ -501,7 +504,9 @@ working_footer() {
 
 # idle_prompt <screen> -> exit 0 only on Claude's input box (the lines between the screen's last two
 # rules, the top one may carry the session's name) holding nothing but the prompt glyph, with no turn
-# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail.
+# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail. The one text Claude Code itself puts in
+# the box after an API Error, "Resend your message to try again", is a hint, not a draft: the box holding only it is idle, so the
+# nudge types over it (ar-8599). A draft that merely contains the words is still a draft.
 idle_prompt() {
   working_footer "$1" && return 1
   awk -v nb=$'\xc2\xa0' '
@@ -510,6 +515,8 @@ idle_prompt() {
     END {
       if (!r2 || r1 - r2 < 2) exit 1
       for (i = r2 + 1; i < r1; i++) { s = l[i]; gsub(/❯/, "", s); gsub(nb, " ", s); out = out s }
+      sub(/^[ \t]+/, "", out); sub(/[ \t]+$/, "", out)
+      if (out == "Resend your message to try again") out = ""
       exit (out ~ /[^ \t]/)
     }' <<<"$1"
 }

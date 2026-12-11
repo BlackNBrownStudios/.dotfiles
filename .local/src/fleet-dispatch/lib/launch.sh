@@ -161,7 +161,7 @@ claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // 
 # worker <host>, that worker builds both (`fleet-dispatch lane-sandbox` there), from its own HOME,
 # repo and token file, since the session runs there.
 lane_sandbox() {
-  local json out
+  local json out b
   sbx_env='' sbx_flags=''
   [ -n "$DISPATCH_SANDBOX_PROFILE" ] || return 0
   if [ -n "${2:-}" ]; then
@@ -175,12 +175,18 @@ lane_sandbox() {
   json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
     { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
+  for b in $SANDBOX_HOLD_NEEDS; do
+    command -v "$b" >/dev/null || { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' needs $b on PATH (sandbox-hold); nothing started"; return 1; }
+  done
   sbx_flags=" --settings $(printf '%q' "$json")"
   if [ -n "$DISPATCH_SANDBOX_GH_TOKEN_FILE" ]; then
     sbx_env="GH_TOKEN=\"\$(tr -d '[:space:]' < $(printf '%q' "$DISPATCH_SANDBOX_GH_TOKEN_FILE"))\" env -u GITHUB_TOKEN "
   else
     sbx_env='env -u GH_TOKEN -u GITHUB_TOKEN '
   fi
+  # claude runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in the
+  # settings) in place only while the session runs (agent-run lib/sandbox.sh).
+  sbx_env+="$(printf '%q' "$SANDBOX_HOLD") "
 }
 
 # cmd_lane_sandbox <cwd> -- lane_sandbox here for a dispatcher's start --host: its sbx_env, then its
@@ -575,6 +581,12 @@ resume_thread() {
   item_rollout "$1"
 }
 
+# claude_only_cands <candidates json> -- rc 0 when claude is the one harness among them, so no source but a Claude
+# account can take the item (claude_only_skip). Never on the trainee floor, whose candidates are the floor's harness alone.
+claude_only_cands() {
+  [ "${TRAINEE_PASS:-0}" = 0 ] && jq -e 'all(.harness == "claude")' <<<"$1" >/dev/null 2>&1   # mechanism: the trainee floor's own mark
+}
+
 # route <item json> <verdict json, or empty> -- the candidate a run start takes: ROUTE_HARNESS and
 # ROUTE_MODEL (empty for claude, which runs the verdict's model), or rc 1 with every refusal in
 # ROUTE_WHY. A pinned item's harness is its one candidate; an item with no verdict candidates runs on
@@ -594,6 +606,7 @@ resume_thread() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
+# Refused, it returns 2 rather than 1 when claude was its one candidate (claude_only_cands).
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
   ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
@@ -661,5 +674,5 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  return 1
+  claude_only_cands "$cands" && return 2; return 1
 }

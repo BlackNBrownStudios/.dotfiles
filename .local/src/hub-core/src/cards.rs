@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
@@ -14,10 +15,12 @@ use crate::reading::NO_DATA;
 mod cap;
 mod ci_unread;
 mod flow_card;
+mod groups;
 mod health;
 mod need_card;
 mod trader_card;
 pub use flow_card::flow;
+pub use groups::{groups, Group, GROUPS};
 pub use health::health;
 pub use need_card::needs;
 pub use trader_card::trader;
@@ -514,12 +517,12 @@ pub fn queue(
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
-        Some(Err(e)) => Some(format!("pipeline: {e}")),
+        Some(Err(e)) => Some(Shown::note(&format!("pipeline: {e}"))),
         _ => None,
     };
     let errors: Vec<_> = q.errors.iter().cloned().chain(pipe_err).collect();
     if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
+        c.error = Some(Shown::joined(&errors, "; "));
     }
     c
 }
@@ -610,7 +613,7 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
 /// A count, or `reading::NOT_READ` when the join's errors say its source (by the error's prefix)
 /// was not read.
 fn read_or(a: &crate::alerts::Alerts, source: &str, n: usize) -> String {
-    if a.errors.iter().any(|e| e.starts_with(source)) {
+    if a.unread(source).is_some() {
         crate::reading::NOT_READ.to_string()
     } else {
         n.to_string()
@@ -666,7 +669,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
         }];
     }
     if !a.errors.is_empty() {
-        c.error = Some(a.errors.join("; "));
+        c.error = Some(Shown::joined(&a.errors, "; "));
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
@@ -907,7 +910,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .budget
         .needs
         .iter()
-        .map(|n| row(n.clone(), "budget", Level::Warn, None));
+        .map(|n| row(n.full(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty()).then(|| {
         row(
             k.burn.head.clone(),
@@ -939,8 +942,8 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
     let errors: Vec<_> = k
         .card_errors
         .iter()
-        .chain(&fc.why)
-        .map(String::as_str)
+        .map(Shown::full)
+        .chain(fc.why.as_deref())
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -955,11 +958,12 @@ fn top_session(k: &crate::costs::Costs) -> Option<First> {
         .iter()
         .filter(|s| s.usd > 0.0)
         .max_by(|a, b| a.usd.total_cmp(&b.usd))?;
-    let name = [&s.title, &s.item, &s.project]
+    let title = s.title.as_ref().map(|t| t.full());
+    let name = [title, s.item.as_deref(), s.project.as_deref()]
         .into_iter()
         .flatten()
         .find(|t| !t.is_empty())
-        .map_or(s.sid.as_str(), |t| t.as_str());
+        .unwrap_or(s.sid.as_str());
     Some(row(
         format!("${:.2} {}", s.usd, crate::text::cap(name, 40)),
         "top session of the last 24h",
@@ -1011,7 +1015,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     c.unit = "apps tracked".into();
     c.counted = format!("release-state show: {}", r.summary.full());
     if !r.errors.is_empty() {
-        c.error = Some(r.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&r.errors, "; "));
     }
     let hue = |l: R| match l {
         R::Bad => Level::Red,
@@ -1047,10 +1051,10 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     c.counted = s.summary.full().to_string();
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
-    let (reds, own): (Vec<&String>, Vec<&String>) = s
+    let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
         .errors
         .iter()
-        .partition(|e| e.starts_with(crate::reds::SOURCE));
+        .partition(|e| e.full().starts_with(crate::reds::SOURCE));
     if !reds.is_empty() {
         c = c.part_to(
             "Reds not read",
@@ -1060,12 +1064,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         );
     }
     if !own.is_empty() {
-        c.error = Some(
-            own.iter()
-                .map(|e| e.as_str())
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+        c.error = Some(own.iter().map(|e| e.full()).collect::<Vec<_>>().join("; "));
     }
     // The rows come ranked failing, stale, never, then no purpose (schedules::rank); the last are
     // not listed.
@@ -1120,7 +1119,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     c.big = cards.len().to_string();
     c.unit = "lab projects".into();
     if !p.errors.is_empty() {
-        c.error = Some(p.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&p.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }
@@ -1291,7 +1290,7 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     c.level = lvl(red.len(), Level::Red);
     // Home's nightly reds come from reads that can fail: a zero then is unknown, never green.
     if !home.errors.is_empty() {
-        c.error = Some(home.errors.join("; "));
+        c.error = Some(Shown::joined(&home.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }
@@ -1371,12 +1370,14 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
-/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+/// One Overview section: its site id from `layout::SITES`, its title, its cards, and its root
+/// page's category headings over them (`groups`, empty for a root drawn as one run).
 #[derive(Clone, Debug, Serialize)]
 pub struct Section {
     pub site: &'static str,
     pub title: &'static str,
     pub cards: Vec<Card>,
+    pub groups: Vec<Group>,
 }
 
 /// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
@@ -1384,10 +1385,14 @@ pub struct Section {
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
     OVERVIEW
         .iter()
-        .map(|id| Section {
-            site: id,
-            title: crate::layout::site(id).map_or(id, |s| s.title),
-            cards: site(&all, id),
+        .map(|id| {
+            let cards = site(&all, id);
+            Section {
+                site: id,
+                title: crate::layout::site(id).map_or(id, |s| s.title),
+                groups: groups(&cards, id),
+                cards,
+            }
         })
         .collect()
 }
@@ -1395,8 +1400,9 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
 /// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
-/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
-/// left out, never drawn empty.
+/// Overview draws each as that site's section, so the two hold the same cards in the same order;
+/// a root may add category headings over them (`groups`). A card `all` lacks is left out, never
+/// drawn empty.
 pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,

@@ -112,6 +112,22 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
+  verdict game agent k dispatch S 1 wilds
+  started_item queued-work '' '' wilds '' queued
+  started_item requeued-pr '' '' combat '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  run busy_areas
+  assert_equal "$output" '["game/combat"]'
+  run picks "$(c_area k 1)" 1
+  assert_equal "$(jq -r .key <<<"$output")" k
+  agent-queue move queued-work running >/dev/null
+  run busy_areas
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
+  run picks "$(c_area k 1)" 1
+  assert_output ''
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -549,6 +565,39 @@ game low: fleet, #low, beta, 4d old"
   # Negative control: no ask tag, no such line.
   run item_brief "$(it '')"
   refute_output --partial 'already decided'
+}
+
+@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
+  agent-ask() { :; }
+  local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
+  it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
+  # Never run: every comment.
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T01:00:00Z human: old'
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Requeued after a run that started at 02:00: only the comment after it, in the cloud brief and the resume brief too.
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
+  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Negative control: no comment after the start, or none at all, prints no heading.
+  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  refute_output --partial 'Comments left'
+  run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
+  refute_output --partial 'Comments left'
+  # Cap: the last five of seven.
+  c=$(jq -cn '[range(1; 8) | {at: "2026-12-10T0\(.):00:00Z", by: "human", text: "n\(.)"}]')
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T07:00:00Z human: n7'
+  assert_line '  2026-12-10T03:00:00Z human: n3'
+  refute_output --partial 'human: n2'
 }
 
 @test "item_brief: a session starts on its kind's entry, by the item's type or its title's prefix; /one-shot otherwise" {

@@ -381,6 +381,23 @@ MD
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   rm "$SANDBOX/bin/jq"
   jq -e --arg p "plan phases of $SANDBOX/plan.md" '.unreadable | index($p)' "$SANDBOX/state.json" >/dev/null
+  # so does the pass's one read of the items that can hold any plan (plan_holders_fill, ar-8333)
+  printf '#!/usr/bin/env bash\ncase "$*" in *"select(holds_any_plan)"*) exit 5 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$SANDBOX/bin/jq"
+  chmod +x "$SANDBOX/bin/jq"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  rm "$SANDBOX/bin/jq"
+  jq -e --arg p "plan phases of $SANDBOX/plan.md" '.unreadable | index($p)' "$SANDBOX/state.json" >/dev/null
+}
+
+@test "holds_any_plan keeps every item holds_plan holds for some plan and drops one that only cites a plan (ar-8333)" {
+  . "$REPO_ROOT/.local/lib/plan-phases.sh"
+  local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
+    {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_plan("/b/p.md"))')" '[true,true,true,false,false,false,false,false]'
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_any_plan)')" '[true,true,true,false,false,false,false,true]'
+  # names_plan, and the split epics_json's join reads it by (plan_names once per item, names_base per plan; ar-8853)
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(plan_names | names_base("p.md"))')" '[true,true,true,false,true,true,false,false]'
 }
 
 @test "end to end: phase_runner names the session running the item that holds the open phase, and nothing else (ar-1497)" {
@@ -539,7 +556,7 @@ MD
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
   [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item fix-wave-save is still open with every phase done or queued' ]
   [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = 'its item fix-wave-save is still open with every phase done or queued' ]
-  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'after: close its item fix-wave-save (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued' ]
+  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'after: close its item fix-wave-save (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued' ]
   # negative control: a phase left that no item holds is this session's work, not a close step
   phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
   FLEET_IDLE_CLOSE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json

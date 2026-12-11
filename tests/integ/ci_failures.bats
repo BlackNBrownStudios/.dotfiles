@@ -111,6 +111,16 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'Docs gate line' bucket)" "check"
 }
 
+@test "the pending steps are run-classes.toml's [pending] steps, the list the pr-ci rows read: naming the other step there makes it pending (109, ar-8879)" {
+  sed -i 's/Merge gate line/Docs gate line/' "$CACHE/jobs.jsonl"
+  sed 's/^steps = \["merge gate line"\]$/steps = ["docs gate line"]/' "$REPO_ROOT/.config/ci/run-classes.toml" > "$BATS_TEST_TMPDIR/run-classes.toml"
+  run grep -c '^steps = \["docs gate line"\]$' "$BATS_TEST_TMPDIR/run-classes.toml"
+  assert_output 1
+  export SCHEDULES_RUN_CLASSES="$BATS_TEST_TMPDIR/run-classes.toml"
+  assert_equal "$(field "d['red_runs'], d['pending_runs']")" "5 1"
+  assert_equal "$(sig 'Docs gate line' bucket)" "pending"
+}
+
 @test "negative control: a ledger last synced before the window ends is PARTIAL, exit 3, never a quiet low count" {
   sed -i 's/2026-11-04T00:05:00Z/2026-11-03T23:59:00Z/' "$CACHE/sync.json"
   run count

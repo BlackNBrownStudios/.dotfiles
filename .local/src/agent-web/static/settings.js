@@ -8,7 +8,7 @@
 // write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
-// is every key's history, read when asked.
+// is every key's history on the shared table, read when asked.
 // Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
@@ -34,7 +34,7 @@ const sset = {
   draft: {}, msg: {},
   // Per key: its row opened to its detail.
   row: {},
-  // Every key's newest changes, read on demand: null, "loading", { err } or { rows }.
+  // Every key's newest changes, read on demand: null, "loading" or "read" (its rows and error are recentT's).
   recent: null,
   // Per key, what its Promote printed (the PR).
   said: {},
@@ -77,16 +77,31 @@ async function settingsPromote(key) {
 // What every setting row on a surface draws from (setrow.js `setRow`).
 const settingsRowOpts = () => ({ open: sset.row, draft: settingsDraft, msg: sset.msg, said: sset.said, maxDays: sset.data?.tally.window_max_days });
 
-// Every key's newest changes, read when asked; a write that lands reads them again once they were read.
+// Recent changes: every key's newest changes on the shared table (hub_core::settings_rows, the
+// view keys under RECENT_PRE as /api/settings/history takes them), read when asked; a write that
+// lands reads them again once they were read. Its read is the history's own, not the registry's.
+const RECENT_PRE = "ch";
+const CHANGE_COLS = { when: ["when", "n"], setting: ["setting"], by: ["by"], what: ["what"] };
+const recentCell = {
+  when: (e) => td("n", esc(e.at)),
+  setting: (e) => td("", esc(e.key)),
+  by: (e) => td("muted", esc(e.by)),
+  what: (e) => td("wrap", esc(shownFull(e.what))),
+};
+const recentT = tblTab({
+  tab: "settings", id: "set-recent", el: "settings", pre: RECENT_PRE, hint: "search, or by:agent-web",
+  api: () => "/api/settings/history", open: () => sset.open, wrap: (h) => `<div data-tbl="${RECENT_PRE}">${h}</div>`,
+  body: (t) => tableRows(t.data, CHANGE_COLS, recentCell, "No change has been made with settings.", (e) => (e.op === "refused" ? ' class="warn"' : "")),
+  render: () => settingsRender(),
+});
+
 function settingsRecent() {
-  const r = sset.recent;
+  const r = sset.recent, t = recentT;
   const body = !r ? `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
     : r === "loading" ? `<div class="muted">Reading the changes...</div>`
-    : r.err ? errPanel(r.err)
-    : !r.rows.length ? `<div class="muted">No change has been made with settings.</div>`
-    : tblPanel(`<tr><th class="n" data-role="glance">when</th><th data-role="lead">setting</th><th>by</th><th>what</th></tr>`,
-      r.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td>${esc(e.key)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`));
-  return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
+    : !t.data ? errPanel(t.err || "The changes were not read.") + `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
+    : t.html();
+  return cfold("settings-recent", secHead("", "Recent changes", t.data ? t.data.table.total : null, "", "span"), body, sset.open, true);
 }
 
 // Fleet draws the sections whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
@@ -148,7 +163,7 @@ const settingsFocus = () => {
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
+  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint() || recentT.repaint()) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
@@ -186,9 +201,11 @@ async function settingsRefresh() {
 }
 
 async function settingsRecentLoad() {
-  sset.recent = "loading";
+  // A re-read keeps the rows on screen; only the first read says it is reading.
+  sset.recent = recentT.data ? "read" : "loading";
   settingsRender();
-  try { sset.recent = { rows: await query("/api/settings/history", { stale: 0 }) }; } catch (e) { sset.recent = { err: e.message }; }
+  await recentT.refresh();
+  sset.recent = "read";
   settingsRender();
 }
 

@@ -9,7 +9,7 @@ bats_require_minimum_version 1.5.0
 # --- review: CI reds before merge on merged PRs ---
 
 # A gh stand-in: pr view served from $GHD, every call logged, and a schedules-sync stand-in: `runs`
-# serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows, exit 3 while
+# serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows (stamped pending_only, from pendingOnly else false, as the ledger stamps every row), exit 3 while
 # $GHD/unsynced exists, 4 while $GHD/later does; `prs` serves $GHD/repo-prs.json as the PR store,
 # each row's merged_at its own or its pr-<n>.json's mergedAt, exit 1 while $GHD/prs-stale exists;
 # `sync-prs` clears prs-stale, or fails while $GHD/sync-fails exists. agentctl-run is stubbed too, so a test can prove
@@ -54,7 +54,7 @@ fi
 [ -e "$D/down" ] && { echo "ledger down: GitHub API rate limit hit" >&2; exit 5; }
 [ "$1 $3 $5" = "runs --branch --until" ] || exit 2
 jq -c 'map({workflow: .workflowName, path, sha: .headSha, status: "completed", conclusion,
-  created_at: .createdAt, started_at: .startedAt, ended_at: .updatedAt})' "$D/runs-$4.json"
+  created_at: .createdAt, started_at: .startedAt, ended_at: .updatedAt, pending_only: (.pendingOnly // false)})' "$D/runs-$4.json"
 SS
   chmod +x "$SANDBOX/bin/agentctl-run"
   mkdir -p "$HOME/.agent/outcomes/game"
@@ -651,6 +651,23 @@ prs_fixture() {
   run "$SUBJECT" prs --check stranded
   assert_failure 2
   assert_output --partial 'unreadable:'
+}
+
+@test "prs --check: a Forgejo PR's line names its url, so a GitHub repo of the same name and number is not read for it (ar-8983)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  pr() { jq -cn --arg r "$1" --arg u "$2" --arg c "$(iso 100)" --arg k "$(iso 30)" \
+    '{ref: $r, title: "t", draft: false, created: $c, updated: $k, commit: $k, mergeable: "UNKNOWN", checks: "NONE", url: $u}'; }
+  { pr o/r#44 https://forge.example.test/o/r/pulls/44; pr o/r#45 https://github.com/o/r/pull/45
+    pr o/r#46 https://github.com.evil.test/o/r/pulls/46; pr o/r#47 ''; } > "$SANDBOX/prs.jsonl"
+  run "$SUBJECT" prs --check stranded
+  assert_failure 1
+  assert_line 'o/r#44 <https://forge.example.test/o/r/pulls/44> idle 30h, no item: t'
+  # NEGATIVE CONTROL: a GitHub PR's line stays as it was
+  assert_line 'o/r#45 idle 30h, no item: t'
+  # a host that only starts with github.com is another forge; a row with no url prints as it always did
+  assert_line 'o/r#46 <https://github.com.evil.test/o/r/pulls/46> idle 30h, no item: t'
+  assert_line 'o/r#47 idle 30h, no item: t'
 }
 
 @test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {

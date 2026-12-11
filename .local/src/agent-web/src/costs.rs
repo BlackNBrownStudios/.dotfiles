@@ -53,11 +53,6 @@ pub struct CostsQuery {
     pub gv: String,
 }
 
-/// A new token snapshot: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// A write the page shows (a budget raise, a settings override): the next read waits for the
 /// fresh one.
 pub fn written() {
@@ -143,7 +138,7 @@ mod tests {
     #[test]
     fn a_read_that_found_no_spend_is_not_kept() {
         let failed = Costs {
-            errors: vec!["fleet-cost.json: missing".into()],
+            errors: vec![hub_core::display::Shown::note("fleet-cost.json: missing")],
             ..Costs::default()
         };
         assert!(!kept(&failed));

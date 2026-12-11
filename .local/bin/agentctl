@@ -380,7 +380,7 @@ status_get() {
 # Atomic because a reader polling this file must never catch it half-written; the tmp
 # file is created in the same directory so the mv is a rename, not a copy.
 status_write() {
-    local dir="$STATE_DIR/$1"; shift
+    local name="$1" dir="$STATE_DIR/$1"; shift
     local f="$dir/status" tmp kv k v
     mkdir -p "$dir" || die "cannot create $dir"
 
@@ -413,21 +413,20 @@ status_write() {
     done
     mv -f "$tmp" "$f"
 
-    # Mirror the change into Home Assistant. `report --lifecycle start` publishes in the
-    # background (STATUS_PUBLISH_ASYNC=1): ExecStartPost sits inside the user manager's 15s
-    # start timeout, and the publisher spent 5s of it on every start (14s unbounded at load 25).
-    # Under load the rest of the start phase went over: orphan-gc timed out at load 90 on
-    # 2026-11-21, and fleet-dispatch at load 83 on 2026-11-04 (ExecStartPost's `-` does not
-    # cover a timeout). The stop publish and the 5-min timer catch up on a run cut short. Every
-    # other call stays synchronous, since from ExecStopPost a backgrounded child is killed with
-    # the unit's cgroup. So the WHOLE run is bounded, not just its broker calls. A cut run loses
-    # nothing: the publisher caches each topic as it sends. A skipped start (STATUS_PUBLISH_ARGS) changes
-    # its runner's status alone, so it publishes only that entity: the whole snapshot cost about 9s of
-    # CPU on each lease-skipped tick of every singleton (ar-7541).
+    # Mirror the change into Home Assistant: this write changes one runner's status, so the
+    # publish sends that runner's entity alone (--runner, about 0.2s and 8M). The whole snapshot
+    # cost 15s, 23 CPU-s and up to 1G in the runner's cgroup, and was built before its first send,
+    # so the 5s cut below sent nothing; it was the 5s floor of a fleet-dispatch kick that starts
+    # nothing (ar-5068, ar-8477). The summaries ride the 5-min --full and 1-min --bar timers and
+    # sentinel. `report --lifecycle start` publishes in the background (STATUS_PUBLISH_ASYNC=1):
+    # ExecStartPost sits inside the user manager's 15s start timeout, and a timeout there is not
+    # covered by its `-` (orphan-gc at load 90 on 2026-11-21). Every other call stays synchronous,
+    # since from ExecStopPost a backgrounded child is killed with the unit's cgroup, so the WHOLE
+    # run is bounded, not just its broker calls; the --full timer catches up on a run cut short.
     if command -v agent-mqtt-publish >/dev/null 2>&1; then
         publish() {
             AGENT_MQTT_TIMEOUT=2 AGENT_MQTT_RETRIES=0 timeout -k 1 "${AGENTCTL_MQTT_BUDGET:-5}" \
-                agent-mqtt-publish --quiet ${STATUS_PUBLISH_ARGS[@]+"${STATUS_PUBLISH_ARGS[@]}"} </dev/null >/dev/null 2>&1
+                agent-mqtt-publish --quiet --runner "$name" </dev/null >/dev/null 2>&1
         }
         if [ "$STATUS_PUBLISH_ASYNC" = 1 ]; then
             publish </dev/null >/dev/null 2>&1 &
@@ -503,7 +502,7 @@ _ledger_stop() {
 cmd_report() {
     local name="${AGENTCTL_NAME:-}" lifecycle=""
     # Set by the lifecycles only, never read from the environment (see status_write).
-    STATUS_PUBLISH_ASYNC=0 STATUS_PUBLISH_ARGS=()
+    STATUS_PUBLISH_ASYNC=0
     local -a kvs=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -539,7 +538,7 @@ cmd_report() {
             # exec-condition is a skip: a runners hold, or a singleton on a machine that does
             # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
+                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
@@ -830,7 +829,7 @@ cmd_status() {
 }
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
-# out the run (agent-ask start_held); without it, start returns when the run ends. Arguments are this run's
+# out the run (agent-ask deliver start_held, fleet ask/deliver.rs); without it, start returns when the run ends. Arguments are this run's
 # own (a queued job item's, fleet-dispatch start_job): they go in $STATE_DIR/<name>/args, one a line, which the
 # runner reads with proof_start_args and `report --lifecycle stop` removes. A runner holds one run at a time, so a
 # start with arguments is refused while the unit runs or while a start's arguments are less than ARGS_PENDING_S
@@ -980,16 +979,18 @@ timer_seed() {
     printf '%s\n' "$born"
 }
 
-# _leases_held: fill the caller's held[] with 1 or 0 per lease (0 where another machine holds it), say
-# each lease nobody holds, and fail then. A lease no conf names has no lane waiting on it.
+# _leases_held NOW: fill the caller's held[] with 1 or 0 per lease (0 where another machine holds it), say
+# each lease nobody holds once that stands LIVENESS_FAULT_STREAK passes (_fault, key .liveness/lease-<lease>),
+# and fail then. A lease no conf names has no lane waiting on it.
 _leases_held() {
     local l lease lrc rc=0
     for l in "${!held[@]}"; do
+        _fault_load ".liveness/lease-$l"
         [ "$l" = fleet ] || grep -qsE "^LEASE=[\"']?$l" "$CONFIG_DIR"/*.conf || continue
         lease=$(fleet-lease held --lease "$l" 2>&1) && lrc=0 || lrc=$?
         case $lrc in
             1) held[$l]=0 ;;
-            2) held[$l]=0; printf '%s: %s\n' "$l" "${lease#fleet-lease: }"; rc=1 ;;
+            2) held[$l]=0; _fault ".liveness/lease-$l" no-holder "$1" '%s: %s' "$l" "${lease#fleet-lease: }" && rc=1 ;;
         esac
     done
     return $rc
@@ -1014,36 +1015,59 @@ _leases_held() {
 #   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
-# Each line but an invalid conf, STALLED or FAILED and the skip streak waits for LIVENESS_FAULT_STREAK
-# passes in a row on the same runner and fault (_fault, skips.sh); a pass without it clears the count.
+# Every line waits for LIVENESS_FAULT_STREAK passes in a row on the same runner (or fleet-level key) and fault
+# (_fault, skips.sh); a pass without it clears the count. --peek prints every fault standing now, with
+# no streak, and counts nothing: the hub and agent-web read it, so only the watch's passes count.
 # A start a runners hold or its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while
 # it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
 # A hold left on is the hold-age watch's page (agent-hold aged), not liveness's.
 # A singleton whose newest fire was skipped here while another machine held its lease is out of
 # scope (_lease_skipped): that fire ran on the holder of the time, though this machine holds it now.
-# Fails closed: an empty roster, or nobody reporting, is exit 1, because "no runner reports"
-# looks exactly like "the reporting broke".
-cmd_liveness() {
-    local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped stopped=0 seed lease
-    now=$(date +%s)
-    local hrc=0 FAULT_KEY FAULT_N FAULT_T
+# Fails closed: an empty roster, or nobody reporting, is a fault (key .liveness/fleet), because "no
+# runner reports" looks exactly like "the reporting broke".
+# _liveness_hold NOW - 0 when a runners hold is on (its starts are stopped), 1 when none is, 2 when the hold
+# check failed on the second pass in a row (its fault line printed).
+_liveness_hold() {
+    local hrc=0
     runners_held >/dev/null 2>&1 || hrc=$?
+    _fault_load .liveness/runners-hold
     case $hrc in
-        0) stopped=1 ;;
-        2) printf 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s\n' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN"; rc=1 ;;
+        0) return 0 ;;
+        2) _fault .liveness/runners-hold check-failed "$1" 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN" && return 2 ;;
     esac
+    return 1
+}
+
+# _liveness_fleet ROSTER REPORTED NOW - fail closed: an empty roster, or no runner reporting, is a fault
+# (key .liveness/fleet) once it stands two passes; returns 1 with its line printed.
+_liveness_fleet() {
+    _fault_load .liveness/fleet
+    if [ "$1" = 0 ]; then
+        _fault .liveness/fleet no-roster "$3" 'fleet: no enabled runner on the roster: the config is broken' && return 1
+    elif [ "$2" = 0 ]; then
+        _fault .liveness/fleet none-reported "$3" 'fleet: no runner has reported an outcome' && return 1
+    fi
+    return 0
+}
+
+cmd_liveness() {
+    case "$*" in --peek) LIVENESS_PEEK=1 ;; "") ;; *) die "usage: agentctl liveness [--peek]" ;; esac
+    local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
+    local running skipped stopped=0 seed lease outcome skip
+    now=$(date +%s)
+    local FAULT_KEY FAULT_N FAULT_T
+    _liveness_hold "$now" && stopped=1 || { [ $? = 2 ] && rc=1; } || :
     # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
     local -A held=([fleet]=1 [tools]=1)
-    _leases_held || rc=1
+    _leases_held "$now" || rc=1
     for n in $(list_agent_names); do
         _fault_load "$n"
         # Read raw first: a switched-off conf is out of scope even when it would not load.
         [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
         if ! conf=$(load_agent "$n" 2>&1); then
-            printf '%s: invalid conf (%s)\n' "$n" "${conf//$'\n'/; }"; rc=1; continue
+            _fault "$n" invalid-conf "$now" '%s: invalid conf (%s)' "$n" "${conf//$'\n'/; }" && rc=1; continue
         fi
         kind=$(kv_get KIND <<<"$conf"); sched=$(kv_get SCHEDULE <<<"$conf")
         auto=$(kv_get AUTOSTART <<<"$conf")
@@ -1065,7 +1089,9 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
-        [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
+        if [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && skip=$(_skip_standing "$n"); then
+            _fault "$n" skip-streak "$now" '%s' "$skip" && rc=1; continue
+        fi
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
@@ -1084,9 +1110,11 @@ cmd_liveness() {
             _fault "$n" never-reported "$now" '%s: never reported an outcome' "$n" && rc=1; continue
         fi
         reported=$((reported + 1))
-        case "$(cat "$f")" in
-            # FAILED is a pass that ran and failed (game-build, playground-night, trader-research-sync).
-            STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
+        outcome=$(cat "$f")
+        case "$outcome" in
+            # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
+            # runner firing every few minutes stands inside one pass: the pass count still applies (ar-8865).
+            STALLED|FAILED) if _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
@@ -1102,8 +1130,7 @@ cmd_liveness() {
             fi
         fi
     done
-    [ "$roster" -gt 0 ] || { printf 'fleet: no enabled runner on the roster: the config is broken\n'; return 1; }
-    [ "$reported" -gt 0 ] || { printf 'fleet: no runner has reported an outcome\n'; return 1; }
+    _liveness_fleet "$roster" "$reported" "$now" || return 1
     return "$rc"
 }
 
@@ -1353,7 +1380,7 @@ Usage:
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
   agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
-  agentctl liveness              Exit 1 naming each runner not running at its times (the fleet-liveness probe)
+  agentctl liveness [--peek]     Exit 1 naming each runner not running at its times (the fleet-liveness probe); --peek shows each fault at once and counts no pass
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
   agentctl <action> [k=v ...]    Any other word is a row of the action table the hub and agent-web run (agent-action; rows below; a row named like a subcommand above, stop, runs as agent-action stop)
@@ -1431,7 +1458,7 @@ case "${1:-}" in
     disable)           shift; cmd_disable "$@" ;;
     enabled)           shift; cmd_enabled "$@" ;;
     stage-free)        shift; cmd_stage_free "$@" ;;
-    liveness)          cmd_liveness ;;
+    liveness)          shift; cmd_liveness "$@" ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;
     help|--help|-h|"") cmd_help ;;

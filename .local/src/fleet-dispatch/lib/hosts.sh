@@ -105,20 +105,46 @@ cmd_kit() {
   command -v claude >/dev/null 2>&1 && "$HERE/fleet-node" ready claude >/dev/null 2>&1 && kit+=(claude)
   for t in codex opencode agy; do command -v "$t" >/dev/null 2>&1 && kit+=("$t"); done
   [ -n "$(sandbox_srt_refusal)" ] || kit+=(srt)
+  ! workflow_scope_held || kit+=(ghwf)
   echo "${kit[*]}"
 }
 
+# workflow_scope_held -- whether this machine's gh token holds the `workflow` scope (X-OAuth-Scopes of
+# `gh api -i user`), which a push of a branch that changes .github/workflows needs. A token that sends no
+# scope list (fine-grained, app) reads as none. One gh call is spent a DISPATCH_WORKFLOW_SCOPE_TTL_S, on the
+# human's REST budget (api-clients.md): the answer is kept in WORKFLOW_SCOPE_FILE as "<epoch> yes|no", and a
+# gh call that fails or outlasts DISPATCH_WORKFLOW_SCOPE_GH_S (no network, a spent budget) keeps the last one, or
+# none, and is tried again after DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
+workflow_scope_held() {
+  local f=${WORKFLOW_SCOPE_FILE:-${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/gh-workflow-scope} at='' held='' out scopes
+  { read -r at held <"$f"; } 2>/dev/null || :
+  if [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $EPOCHSECONDS - at )) -lt "$DISPATCH_WORKFLOW_SCOPE_TTL_S" ]; then [ "$held" = yes ]; return; fi
+  if out=$(timeout "$DISPATCH_WORKFLOW_SCOPE_GH_S" gh api -i user 2>/dev/null); then
+    scopes=$(tr -d '\r' <<<"$out" | grep -i -m1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || scopes=''
+    [[ ",$scopes," == *,workflow,* ]] && held=yes || held=no
+    at=$EPOCHSECONDS
+  else at=$(( $EPOCHSECONDS - DISPATCH_WORKFLOW_SCOPE_TTL_S + DISPATCH_WORKFLOW_SCOPE_RETRY_S ))   # a failed call is tried again in RETRY_S, not every call
+  fi
+  { mkdir -p "$(dirname "$f")" && echo "$at ${held:-no}" >"$f"; } 2>/dev/null || :
+  [ "$held" = yes ]
+}
+
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
-# the part MemAvailable does not count as free. Fails when the cgroup has no memory controller.
+# the part MemAvailable does not count as free. With a second argument "ws" the active file LRU stays charged (the
+# working set: the node and claude binaries a full slice re-reads, so evicting it is the thrash, not room), and only the
+# inactive file LRU and reclaimable slab come off. Fails when the cgroup has no memory controller.
 cg_kb() {
-  local c
+  local c re='^(active_file|inactive_file|slab_reclaimable)$'
   { read -r c <"$1/memory.current"; } 2>/dev/null && [[ "$c" =~ ^[0-9]+$ ]] || return 1
-  awk -v c="$c" '$1 ~ /^(active_file|inactive_file|slab_reclaimable)$/ { f += $2 } END { r = c - f; print int((r < 0 ? 0 : r) / 1024) }' "$1/memory.stat"
+  [ "${2:-}" = ws ] && re='^(inactive_file|slab_reclaimable)$'
+  awk -v c="$c" -v re="$re" '$1 ~ re { f += $2 } END { r = c - f; print int((r < 0 ? 0 : r) / 1024) }' "$1/memory.stat"
 }
 
 # cmd_mem -- this machine's memory as a start reads it (mem_room): one line "mem <MemTotal kB> <MemAvailable kB>
 # <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB>", then "s <kB> <age s>" for each dispatched session. Every
-# kB is a cgroup's non-reclaimable memory (cg_kb). pods is the k3s pods' (kubepods.slice, or kubepods under the
+# kB is a cgroup's non-reclaimable memory (cg_kb). The slice alone keeps its active file working set while a session is
+# live (mem_room subtracts it from the limit, so what it leaves is the room; the per-session figures stay marginal,
+# the memory a session adds, which is what the room is divided by). pods is the k3s pods' (kubepods.slice, or kubepods under the
 # cgroupfs driver), - on a machine that is no node; slice is the login user's slice, whose MemoryMax (home-config
 # agent-host-budget, agent_mem) holds every pane and session, - when it has none; in a fleet-agent container, which has
 # no user slice, it is the container's own cgroup (its memory.max), not the host's MemAvailable. A session is an agent-*.scope
@@ -132,7 +158,11 @@ cmd_mem() {
   for path in "$cg/kubepods.slice" "$cg/kubepods"; do pods=$(cg_kb "$path") && break; pods=-; done
   # A fleet-agent container has no user.slice: its cgroup namespace root is its own cgroup, so its memory.max is the
   # limit (the host's root cgroup has no memory.max or memory.current, so this reads - there).
-  sused=$(cg_kb "$slice") || { slice=$cg; sused=$(cg_kb "$slice"); }
+  # With a session live the slice is read with its working set charged (cg_kb ws): hp-victus's 9G slice read 6 free
+  # sessions with the active file pages netted off, then thrashed to load 175 (ar-8758). With none live no session can
+  # be what thrashes it, and idle active cache (a finished build) must not stall dispatch, so it nets off as before.
+  local ws=; compgen -G "$app/agent-*.scope" >/dev/null && ws=ws
+  sused=$(cg_kb "$slice" $ws) || { slice=$cg; sused=$(cg_kb "$slice" $ws); }
   if [ -n "$sused" ]; then
     smax=$(cat "$slice/memory.max" 2>/dev/null); [[ "$smax" =~ ^[0-9]+$ ]] && smax=$(( smax / 1024 )) || smax=-
   else sused=-; fi
@@ -283,8 +313,8 @@ mem_room() {
 
 # cpu_slots <load> <agent cores> <booked cpu> <young> -> the sessions the pace (MAX_LOAD) holds on a worker now, each start
 # charged DISPATCH_START_LOAD and each young session (mem_room) counted as one not yet in its load, as pending_load does
-# here; nothing when DISPATCH_START_LOAD is 0, so memory alone bounds it. DISPATCH_PER_PASS is 0, so nothing else
-# bounds a burst onto one worker.
+# here; nothing when DISPATCH_START_LOAD is 0, so memory alone bounds it, and nothing else bounds a burst
+# onto one worker.
 cpu_slots() {
   awk -v l="$1" -v c="$2" -v b="$3" -v y="$4" -v m="$MAX_LOAD" -v s="$DISPATCH_START_LOAD" 'BEGIN {
     if (s + 0 <= 0) exit; k = (m * c - l - b - y * s) / s; printf "%d\n", (k > 0 ? k : 0) }'
@@ -307,7 +337,7 @@ cpuset_count() {
 # not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
 # worker's in a row (13 s with two workers, 2026-12-07, ar-8066).
 probe_hosts() {
-  local name place listed bad repos out h ready why answers mode d fig i=0
+  local name place listed bad repos out h ready why answers mode d fig gpid='' i=0
   local -a p_name=() p_mode=() p_listed=() p_bad=() p_pid=()
   local -A mem=()
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
@@ -318,7 +348,7 @@ probe_hosts() {
   fleet_hosts >/dev/null
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") || d=''
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
     [ "$place" = true ] || [ -n "${1:-}" ] || continue
@@ -333,6 +363,10 @@ probe_hosts() {
     i=$((i + 1))
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
+  # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
+  # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
+  [ -n "${1:-}" ] || trainee_load
   for i in "${!p_name[@]}"; do
     name=${p_name[i]} mode=${p_mode[i]} listed=${p_listed[i]} bad=${p_bad[i]}
     if [ -n "${p_pid[i]:-}" ] && wait "${p_pid[i]}" && out=$(cat "$d/$i"); then
@@ -354,7 +388,7 @@ probe_hosts() {
       HOST_PROBE[$name]=unreachable
     fi
   done
-  [ -z "$d" ] || rm -rf "$d"
+  [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
   fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | mem_figure)
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
@@ -413,6 +447,11 @@ host_why() {
     echo "$1 did not answer over ssh"
     return
   fi
+  # A call to it ran past the ssh deadline after the probe: _fh_ssh marked it for the run and skips it, so a start placed there fails.
+  if fleet_host_wedged "$1"; then
+    echo "$1 did not answer over ssh earlier in this run"
+    return
+  fi
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
   read -r load cores ready _ conflict notes tctl _ <<<"$p"
@@ -421,7 +460,8 @@ host_why() {
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
   [ "${notes:-1}" = 1 ] || { echo "$1 has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"; return; }
-  [ -n "${HOST_KIT[$1]// /}" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
+  # srt and ghwf are no harness: a kit of only those runs nothing.
+  [ -n "$(sed -E 's/\<(srt|ghwf)\>//g; s/ //g' <<<"${HOST_KIT[$1]:-}")" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
   read -r _ young _ n _ <<<"${HOST_ROOM[$1]:-0 0 0 -}"
   [ "$n" != - ] || { echo "$1 did not report its memory (fleet-dispatch mem there; an older fleet-dispatch has no mem verb: pull its ~/.dotfiles)"; return; }
   # tctl is empty from a probe older than this field and - with no sensor: neither holds. At the critical mark a
@@ -478,9 +518,9 @@ remote_open() {
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
   local agent login=''
-  if cluster_login_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  if lease_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
-  # fix the red here, and nowhere else may start it (cluster_login_why). Red ar-7312, needs:cluster after its
+  # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
   # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
@@ -508,13 +548,13 @@ host_lacks_clone() {
 }
 
 # here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
-# login (here_harness_why), and for a needs:cluster item it holds the tools lease (cluster_login_why). An item
+# login (here_harness_why), and for a needs:cluster or bot-read item it holds the tools lease (lease_why). An item
 # it cannot run goes to the workstation before it is tried here (pick_item): with razer-laptop holding the lease,
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
   local dir
   dir=$(project_repo_path "$(jq -r .project <<<"$1")")
-  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(lease_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
 # here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
@@ -553,7 +593,8 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A needs:cluster item has one taker at most: the worker that holds the tools lease (fleet_tools_host).
+# A needs:cluster item, or one whose repo grants the forge bot less than write (bot_read_item: a worker pushes and
+# merges as that bot, ar-8450), has one taker at most: the worker that holds the tools lease (fleet_tools_host).
 host_takers() {
   local dir classes=null agent name only=
   if [ "${2:-}" = first ]; then
@@ -561,11 +602,12 @@ host_takers() {
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
-  ! cluster_login_item "$1" || only=$(fleet_tools_host)
+  ! lease_item "$1" || only=$(fleet_tools_host)
   dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
+    ! workflow_scope_item "$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
     echo "$name"
   # bounded: classes is at most ["canary","trainee"]
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --arg o "$only" 'map(select(.repos | index($d)) | select($o == "" or .name == $o)
@@ -774,10 +816,11 @@ holder_row() {
 
 # hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
-# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
-# hold: a worker neither probed has a null free. A kick that probed writes it too (cmd_kick), so a worker's reason
-# is as old as the newest probe, each row's `probed`, not the last full pass (ar-7915). With --kick each row's
-# fails is the last snapshot's, which only a pass re-reads: a fresh one is a week of done items on every kick.
+# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. A pass writes it right after its probe (cmd_run)
+# and again at its end, from the probe and headroom: a worker neither probed has a null free. A kick that probed
+# writes it too, beside a pass as well (cmd_kick), so a worker's reason is as old as the newest probe, each row's
+# `probed`, never the last pass that reached its end (ar-7915, ar-8793). With --kick each row's fails is the last
+# snapshot's, which only a pass's first write re-reads: a fresh one is a week of done items on every kick.
 # Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
 # that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {
@@ -792,8 +835,27 @@ hosts_write() {
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
+# hosts_probe_write -- the pass's write of the hosts snapshot right after its probe (cmd_run). Written only at the
+# pass's end, a pass the unit killed at its RuntimeMaxSec or still in its judge wrote none, and the bar dropped every
+# worker's slot for an hour (2026-12-10, ar-8793). Its holder row is the last pass's headroom until the end write. The
+# snapshot's mtime goes to $HOSTS_SNAP.pass, which tells the end write whether a kick wrote since.
+hosts_probe_write() {
+  rm -f "$HOSTS_SNAP.pass"
+  hosts_write && stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass" 2>/dev/null
+}
+
+# hosts_end_write -- the pass's end write of the hosts snapshot (main): this pass's headroom in the holder row and the
+# starts' slots taken, on the failure rates its probe write read (hosts_probe_write). Left when a kick beside the pass
+# wrote since: its probe is newer, and this one would put the pass's older reasons back (ar-8793). A pass whose probe
+# write did not land writes it whole.
+hosts_end_write() {
+  local at; at=$(cat "$HOSTS_SNAP.pass" 2>/dev/null) || at=; rm -f "$HOSTS_SNAP.pass"
+  [ -z "$at" ] || [ "$(stat -c %.9Y "$HOSTS_SNAP" 2>/dev/null)" = "$at" ] || return 0
+  hosts_write ${at:+--kick}
+}
+
 # cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the
-# roster, as a pass would read it now. The workers' rows are the last pass's (HOSTS_SNAP) while it is younger than
+# roster, as a pass would read it now. The workers' rows are the newest probe's (HOSTS_SNAP) while it is younger than
 # DISPATCH_KEPT_MIN: a read now probes every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That
 # kept read has no lease status, holder room, stuck count (the pass runs no ssh for it) or unplaceable items; --live
 # reads now.
@@ -802,7 +864,7 @@ cmd_hosts() {
   for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
   if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
     if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last pass's snapshot"
+    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last snapshot"
     kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
     return 0
   fi
@@ -863,4 +925,47 @@ unplaced() {
     sort | uniq -c | while read -r n rest; do
       printf 'unplaceable: %s, %s queued item%s: %s\n' "${rest%%$'\t'*}" "$n" "$([ "$n" = 1 ] || echo s)" "${rest#*$'\t'}"
     done
+}
+
+# host_btime <host> -> the boot time (btime in /proc/stat, an epoch) that fleet worker gave host_lost's probe this
+# reap; nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no /proc). Ask host_lost first.
+host_btime() { [[ -n ${1:-} && ${REAP_HOST[$1]:-} =~ ^0\ ([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}"; }
+
+# host_live_mark <slug> <host> -- a reap read the item's run live on its worker (booted_since reads the mark's
+# mtime); only a worker that gave its boot time is marked, as only its boot is compared.
+host_live_mark() { [ -z "$(host_btime "$2")" ] || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
+
+# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker that gave its
+# boot time marks the run (host_live_mark). The worker is asked first (host_lost): session_live reads one that does
+# not answer as live, and a mark stamped as a rebooted worker comes up would postdate the boot and hide it.
+host_session_live() {
+  local rc=0
+  [ -z "${4:-}" ] || host_lost "$4" || :
+  session_live "$2" "$3" "${4:-}" || rc=$?
+  [ "$rc" != 0 ] || host_live_mark "$1" "${4:-}"
+  return "$rc"
+}
+
+# booted_since <host> <slug> <started> -- exit 0 when that fleet worker booted after the item's run started and no
+# reap has read the run live since (host_live_mark): the run died with the machine, and a worker that answers again
+# after a reboot reads its sessions as gone, as runs that ended would. A worker that gave no boot time, or a start
+# that is empty or does not parse, is no witness. The mark keeps a run a restore reopened after the boot (its started: is the
+# old one) from reading as lost when it ends. hp-victus froze and was power-cycled on 2026-12-10, and reap closed
+# about 11 of its items failed stopped (ar-8935).
+booted_since() {
+  local b s
+  [ -n "$3" ] && b=$(host_btime "$1") && s=$(date -d "$3" +%s 2>/dev/null) && [ "$s" -lt "$b" ] || return 1
+  [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
+}
+
+# host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost) or
+# rebooted since the run started (booted_since). An item with no host has no worker to lose.
+host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3"; }; }
+
+# lost_why <host> -> how settle_item's lost note says that worker went: nothing for one host_lost gave up on (the
+# note's default names DISPATCH_HOST_DEAD), the boot for one that rebooted.
+lost_why() {
+  local b
+  b=$(host_btime "$1") || return 0
+  echo "which booted at $(date -ud "@$b" +%FT%TZ) after the run started"
 }

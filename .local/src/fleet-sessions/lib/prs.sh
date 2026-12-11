@@ -83,9 +83,15 @@ prs_prefetch() {
 prs_for() {
   local key
   key="$(prs_key "$1")" || return 0
-  pass_fill "$key" prs_for_fill "$1" "$key"
-  [ ! -f "$key.failed" ] || blind_row
+  prs_fill "$1" "$key"
   cat "$key"
+}
+
+# prs_fill <dir> <key>: fill prs_for's pass cache <key> (prs_key) and its files beside it, and print nothing, for
+# a caller that reads <key> or a file beside it itself: a `prs_for > /dev/null` read the whole PR table to drop it.
+prs_fill() {
+  pass_fill "$2" prs_for_fill "$1" "$2"
+  [ ! -f "$2.failed" ] || blind_row
 }
 
 # prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot and failed files beside <key>.
@@ -108,6 +114,9 @@ prs_for_fill() {
         <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
     [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
         <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
+    # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
+    jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
+        <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
@@ -118,7 +127,7 @@ prs_for_fill() {
 train_of() {
   local key n head members
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.trains" ] || return 0
   while IFS=$'\t' read -r n head members; do
     [[ " $members " == *" $2 "* ]] && git -C "$1" merge-base --is-ancestor "$3" "$head" 2>/dev/null \
@@ -156,7 +165,7 @@ train_lapse() {
 queued_in() {
   local key
   key="$(prs_key "$1")" || return 1
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
 }
 
@@ -165,7 +174,7 @@ queued_in() {
 pr_queue_depth() {
   local key
   key="$(prs_key "$1")" || return 0
-  prs_for "$1" > /dev/null
+  prs_fill "$1" "$key"
   [ ! -f "$key.queued" ] || grep -c . "$key.queued"
 }
 
@@ -174,7 +183,7 @@ pr_queue_depth() {
 # says neither.
 queue_place() {
   local key k=""
-  key="$(prs_key "$1")" && prs_for "$1" > /dev/null
+  key="$(prs_key "$1")" && prs_fill "$1" "$key"
   if [ -n "$key" ] && [ -f "$key.slot" ] && grep -qxF "$2" "$key.slot"; then echo "holds the landing slot"; return; fi
   [ -z "$key" ] || [ ! -f "$key.queued" ] || k="$(grep -nxF "$2" "$key.queued" | cut -d: -f1)"
   if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
@@ -220,6 +229,18 @@ critical_rows() {
   awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
 }
 
+# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it (open PRs only), or "-": the item
+# gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
+# can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
+pr_item() {
+  local key s=""
+  if [ "$2" != - ] && key="$(prs_key "$1")"; then
+    prs_fill "$1" "$key"
+    [ ! -f "$key.items" ] || s="$(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$key.items")"
+  fi
+  printf '%s\n' "${s:--}"
+}
+
 # critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot
 # (collect's wait_on) whose item came from a board row is the critical path of the #high and #urgent rows gated
 # #after/ on that row (critical_rows), and where it stands (queue_place, the train it rides, or the slot holder that
@@ -254,14 +275,28 @@ ledger_repo() {
 # one outage (ar-230). Read off origin, a Forgejo-canonical clone's mirror had no runs, so its main
 # read green and its gates read none (ar-2727, follow-up of ar-2587).
 branch_runs() {
-  local d="$1" b="$2" all one slug
-  slug="$(repo_slug "$d")" || return 1
-  all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
+  local d="$1" b="$2" all one
+  all="$(runs_all "$d")" || return 1
   one="${all}_${b//\//%2F}" # %2F: feat/x and feat_x are two branches
-  pass_fill "$all" branch_runs_all "$d" "$all"
   pass_fill "$one" branch_runs_one "$d" "$b" "$all"
   [ -s "$one" ] || { blind_row; [ -e "$all.down" ] && return 4; return 1; }
   cat "$one"
+}
+
+# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass (branch_runs, gate_line_only).
+runs_all() {
+  local d="$1" all slug
+  slug="$(repo_slug "$d")" || return 1
+  all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
+  pass_fill "$all" branch_runs_all "$d" "$all"
+  printf '%s\n' "$all"
+}
+
+# run_setup_only <runs_all file> <run id> <attempt> -> true when the run ledger stamped that attempt of the run setup_only (it
+# failed only in setup: ar-8046). A re-run is its own attempt, so an earlier attempt's setup red never covers a later real one.
+# A ledger the file does not hold is not: a red is never read as setup for want of it.
+run_setup_only() {
+  [ -s "$1" ] && jq -e --arg id "$2" --arg at "${3:-1}" 'any(.[]; (.id | tostring) == $id and ((.attempt // 1) | tostring) == $at and .setupOnly)' "$1" >/dev/null 2>&1
 }
 
 # branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill, with its .down mark beside <file>.
@@ -299,7 +334,8 @@ branch_runs_one() {
 # FLEET_GATE_WORKFLOWS workflow's newest dispatched run on a commit the PR head holds (a reused
 # slot branch's old runs are on commits it does not) counts as a check, by CI_JQ's order: running
 # is PENDING, else a red is FAIL. A run decides by MAIN_STREAKS' conclusions, so a cancelled,
-# skipped or stale one decides nothing, as gate-line.py passes over a cancelled one. Whether an
+# skipped or stale one decides nothing, as gate-line.py passes over a cancelled one, and so does a red the
+# ledger stamped setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an
 # older gate still covers the head is Checks' call (gate-line.py), so an older green adds nothing.
 # A workflow is its file (workflowPath), as in MAIN_STREAKS: its title follows run-name, so a newer
 # green `Tests (all)` supersedes an older red `Tests (affected)` (ar-1094).
@@ -327,7 +363,7 @@ gate_ci() {
     elif [ "$c" = success ]; then pass=1
     else fail=1; [ "$sha" = "$oid" ] && failhead=1; fi
   done < <(jq -r --arg gates "$FLEET_GATE_WORKFLOWS" \
-             'map(select(.event == "workflow_dispatch" and (.workflowName | test($gates))
+             'map(select(.event == "workflow_dispatch" and (.workflowName | test($gates)) and ((.setupOnly // false) | not)
                      and (.status != "completed"
                           or ((.conclusion // "") | test("^(success|failure|timed_out|startup_failure)$")))))
                   | sort_by(.createdAt) | reverse | .[]
@@ -341,14 +377,14 @@ gate_ci() {
   else echo "$ci"; fi
 }
 
-# job_facts <dir> <job id> -> one line of JSON, {conclusion, steps: [{name, conclusion}]}, for an Actions job.
+# job_facts <dir> <job id> -> one line of JSON, {conclusion, run_id, run_attempt, steps: [{name, conclusion}]}, for an Actions job.
 # A finished job never changes, so it is one gh call kept in MAIN_CACHE; one read serves gate_line_only and
 # jobs_unstarted. Returns 1 (and marks the row blind) when gh cannot read it.
 job_facts() {
   local d="$1" id="$2" file="$MAIN_CACHE/job_facts_$2" out
-  if [ ! -s "$file" ]; then
+  if ! jq -e 'has("run_attempt")' "$file" >/dev/null 2>&1; then  # a record kept before run_id and run_attempt joined it is read again
     out="$(cd "$d" && gh api "repos/{owner}/{repo}/actions/jobs/$id" \
-      -q '{conclusion, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
+      -q '{conclusion, run_id, run_attempt, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
       || { unreadable "gh api actions/jobs/$id ($(basename "$d"))"; blind_row; return 1; }
     mkdir -p "$MAIN_CACHE"
     printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
@@ -365,18 +401,24 @@ jobs_unstarted() {
   [ "${2:--}" != - ] || return 1
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    job_facts "$1" "$id" | jq -e '.conclusion == "failure" and (.steps | length) == 0' >/dev/null || return 1
+    job_facts "$1" "$id" | jq -e "$CI_JQ"' job_unstarted' >/dev/null || return 1
   done
 }
 
-# gate_line_only <dir> <red job ids> -> true when each job failed only in FLEET_GATE_LINE_STEPS steps.
+# gate_line_only <dir> <red job ids> -> true when each job failed only in FLEET_GATE_LINE_STEPS steps, or in a run the
+# ledger stamped setup_only (every failed step a [setup] one, ar-8046), which is no code's red.
 # A cancelled job, a check that is not a job (-) or one gh cannot read is a real red.
 gate_line_only() {
-  local id steps n
+  local id facts run all steps n
+  all="$(runs_all "$1")" || all=
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    steps="$(job_facts "$1" "$id" | jq -r '[.steps[] | select((.conclusion // "skipped") | test("^(success|skipped)$") | not) | .name]
-            | if length == 0 then "-" else .[] end')" && [ -n "$steps" ] || return 1
+    facts="$(job_facts "$1" "$id")" || return 1
+    run="$(jq -r 'select((.conclusion // "") | test("^(failure|timed_out|startup_failure)$")) | select(.run_id != null) | "\(.run_id) \(.run_attempt // 1)"' <<<"$facts")"  # a cancelled job is no setup red
+    # shellcheck disable=SC2086  # run is "<id> <attempt>", or empty
+    [ -z "${run// /}" ] || ! run_setup_only "$all" $run || continue
+    steps="$(jq -r '[.steps[] | select((.conclusion // "skipped") | test("^(success|skipped)$") | not) | .name]
+            | if length == 0 then "-" else .[] end' <<<"$facts")" && [ -n "$steps" ] || return 1
     while IFS= read -r n; do [[ "$n" =~ $FLEET_GATE_LINE_STEPS ]] || return 1; done <<<"$steps"
   done
 }
@@ -543,7 +585,7 @@ merged_prs() {
 session_prs() {
   local f="$1" prs repo
   [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_session_metrics "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
     || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
   [ -n "$prs" ] || { echo '[]'; return; }
   # a repo's whole PR list goes through a pipe, never argv: it outgrows an argument's 128 KB
@@ -568,8 +610,13 @@ prs_cell() {
 # (<chain>, chain_hold) waits the same way: its gate is not dispatched until that item lands (ar-4314), and so does one
 # the slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING (no gate on its head
 # runs), the holder goes in <prs_key>.refused for pr_wait. A red whose jobs ran no steps is NOSTART.
+# A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
+# check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
+# a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
+# close --self wait on "could not read" forever (home-config#2308, ar-8760).
 open_pr_ci() {
   local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
+  [ "${red:--}" = - ] || [ "$(forge_of "$d")" = origin ] || red=-
   [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
   [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
   ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"

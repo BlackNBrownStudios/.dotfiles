@@ -84,7 +84,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
-# The board counts a session's PRs the way the nightly outcomes do (so_session_metrics).
+# The board counts a session's PRs the way the nightly outcomes do (so_session_prs, so_session_metrics' .prs).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
@@ -145,14 +145,12 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
 # chat closes while the human still means to come back to it, or chats pile up overnight).
 : "${FLEET_CHAT_CLOSE_H:=24}"
-# session.KEEP_HAND_OPEN (who: human, default true): false releases a stay or chat label once the row is DONE
+# session.KEEP_HAND_OPEN (who: human, default false): false releases a stay or chat label once the row is DONE
 # (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet timer closes it.
-# A registry that has no such row yet (its private-repo PR lands after the code's) reads as the row's default, true;
-# any other failure of the read stops the tool, as for the thresholds. Drop the "is not a setting" arm once the row is live.
+# Any failed read stops the tool, as for the thresholds.
 : "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>&1)}"
 case "$FLEET_KEEP_HAND_OPEN" in
   true|false) ;;
-  *"is not a setting"*) FLEET_KEEP_HAND_OPEN=true ;;
   *) echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): $FLEET_KEEP_HAND_OPEN" >&2; exit 1 ;;
 esac
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
@@ -243,7 +241,6 @@ POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unit
 # pass lists it from here.
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
 ASK_ROOT="$(ask_root)" || exit 2
@@ -370,7 +367,7 @@ CLOSE_JQ='
     | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
-    | (($ARGS.named.keep_hand_open // "true") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
+    | (($ARGS.named.keep_hand_open // "false") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
         and ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")) | not)) as $hand_released
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
       elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
@@ -384,7 +381,7 @@ CLOSE_JQ='
       elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
         and ($me | not) then {verdict: "keep", why: "working"}
       elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
-      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end), # step:only-item
+      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet)" else empty end), # step:only-item
           ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled

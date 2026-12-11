@@ -150,16 +150,27 @@ queue_gate() {
 # suite.sh gate prints into Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background
 # shell idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a minute
 # (2026-11-10 agent-92's gate-and-land.sh, 2h behind #2103, read STALLED CI red, ar-1334). The mtime is the event; a
-# gate that ended leaves a log whose age only grows. idle_min and the wake and close reads keep the transcript's own idle.
+# gate that ended leaves a log whose age only grows. A local shell that is no gate or test (job jobs or none) counts the
+# write to any open task's output file the same way (open_tasks, ar-9004); a worker's row has no output file to read.
+# idle_min and the wake and close reads keep the transcript's own idle.
 gate_log_idle() {
-  local idle="$5" age root
+  local idle="$5" age root logs="$FLEET_GATE_LOGS"
   local -a outs=()
-  { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; }; then
+    # No gate or test: only an open task's own output file counts (not the worktree's gate logs), and only a row already idle
+    # past FLEET_IDLE_MIN is worth the transcript scan. The file's mtime is trusted, as a gate's is (ar-9004, 2026-12-11
+    # hp-victus dotfiles-agent-30: a paced purge printing as it went read STALLED).
+    [ -n "${6:-}" ] && [ "$idle" -ge "$FLEET_IDLE_MIN" ] || { echo "$idle"; return; }
+    mapfile -t outs < <(open_tasks "$6" | cut -f2)
+    logs=""
+  else
+    { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+    [ "$1" != - ] || [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
+  fi
   if [ "$1" = - ]; then
     # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
     root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
-    [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
-    age="$(gate_log_min "$root" "${outs[@]}")"
+    age="$(FLEET_GATE_LOGS="$logs" gate_log_min "$root" "${outs[@]}")"
   else
     age="$(jq -r '.log_min // empty' <<<"$7" 2>/dev/null)"
   fi
@@ -469,16 +480,18 @@ self_wait() {
     }'
 }
 
-# api_error_stop <transcript>: "<code>\t<timestamp to the minute>" when the transcript's last message
+# api_error_stop <transcript> [<end line>]: "<code>\t<timestamp to the minute>" when the transcript's last message
 # is Claude Code's own `API Error: <code>` line (claude_end: a provider end; a limit notice
 # with no code is the limit watch's), else nothing. The
 # CLI retries first, so that line means the turn is over and only a message restarts it. 2026-11-13
 # 01:46-01:51 PST a transient Cloudflare 403 stopped 10 sessions at an idle prompt; each read WORKING
 # until it tripped overdue, and three never moved without a nudge. Only the tail is read (a first
-# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last.
+# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last. A worker's row
+# gives claude_end's line as <end line>, read where its transcript is; that line is then the only source.
 api_error_stop() {
   local why code at
-  IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true
+  if [ -n "${2:-}" ]; then IFS=$'\t' read -r why code at <<<"$2" || true
+  else IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true; fi
   [ "${why:-}" != provider ] || printf '%s\t%s\n' "$code" "$at"
 }
 
@@ -509,23 +522,26 @@ resume_killed_gate() {
       | [$n, (.timestamp // "-")[:16], ([$c | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0]] | join(" "))] | @tsv' 2>/dev/null | tac)
 }
 
-# stopped_bucket <transcript> <bucket> <main red|-> -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
+# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
 # its own stop line, else nothing: nothing in such a session wakes without a message. An API Error (api_error_stop) replaces
-# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run). A resume that killed a background gate or test
+# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run) and a STALLED, LANDED or UNCLEAR one that reads "clean, nothing
+# on the branch": a stop with no work to show is the stop's own fact (ar-8599). A resume that killed a background gate or test
 # (resume_killed_gate) replaces a WORKING or STALLED one, since rerunning it is the next step whatever the tree reads, but
 # not a nightly-red suspect, a PR conflict or a red CI run, whose own nudge comes first (ar-1902 review).
 stopped_bucket() {
   local s k at
-  if [[ "$2" == WORKING* ]]; then
-    s="$(api_error_stop "$1")"
-    [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; }
-  fi
+  case "$2" in
+    WORKING* | STALLED*"clean, nothing on the branch"* | LANDED*"clean, nothing on the branch"* | UNCLEAR*"clean, nothing on the branch"*)
+      s="$(api_error_stop "$1" "${4:-}")"
+      [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; } ;;
+  esac
   case "$2" in
     WORKING*) ;;
     "STALLED PR #"*" conflicts with the default branch" | "STALLED PR #"*" CI red") return 0 ;;
     STALLED*) [ "$3" = - ] || return 0 ;;
     *) return 0 ;;
   esac
+  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
   IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
   [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
 }

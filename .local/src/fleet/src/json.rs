@@ -186,10 +186,7 @@ impl Value {
     /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
     /// which are always numbers when present).
     pub fn f(&self) -> f64 {
-        match self {
-            Value::Num(n) => *n,
-            _ => 0.0,
-        }
+        self.as_f64().unwrap_or(0.0)
     }
 }
 
@@ -261,6 +258,11 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+/// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
+pub fn head(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
 /// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
 /// double, NaN as null.
 pub fn num(n: f64) -> String {
@@ -282,7 +284,7 @@ pub fn num(n: f64) -> String {
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
 /// rewrites in decNumber's form (`1e2` as `1E+2`), which `num` does not copy; it reads as its value.
-fn plain_decimal(t: &str) -> bool {
+pub(crate) fn plain_decimal(t: &str) -> bool {
     let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, "1"));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());

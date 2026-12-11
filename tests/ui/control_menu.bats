@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # Tier 3: the control menu (leader Space) through real fzf on a real tmux server. The first
 # chip's hover is in the preview on open, moving the cursor moves the preview to the next chip,
-# Enter runs that chip's click and closes (also before the bar texts load), Esc closes; a dropdown
-# chip's Enter runs it in this window and comes back to the list; typing finds a window row, whose
-# Enter dispatches its bind.
+# Enter runs that chip's click and closes (pressed while the bar texts load, once they land), Esc
+# closes; a dropdown chip's Enter runs it in this window and comes back to the list; typing finds
+# a window row, whose Enter dispatches its bind.
 # Container only.
 
 setup() {
@@ -71,7 +71,7 @@ gone() { ! _tm has-session 2>/dev/null; }
   assert_equal "$(cat "$FX/clicked")" left
 }
 
-@test "Enter while the bar texts still load runs the first list's chip" {
+@test "Enter while the bar texts still load runs the chip once they land" {
   # A chip whose exec waits on a fifo holds the live reload open until the test releases it.
   mkfifo "$FX/gate"
   printf '#!/usr/bin/env bash\nread -r _ < "%s"\necho {}\n' "$FX/gate" > "$FX/slow.sh"
@@ -99,16 +99,11 @@ gone() { ! _tm has-session 2>/dev/null; }
   open_menu
   wait_until 'screen_has "Good hover"'
   tmux_type dropdown
+  # The row shows before the query filters the list, so this Enter lands while the search for
+  # "dropdown" may still run: the menu's Enter waits for it rather than act on the first row.
   wait_until 'screen_matches "A dropdown chip"'
   tmux_keys Enter
-  # The chip running and the list coming back are quarantined through 2026-12-13 and run again by
-  # themselves on 12-14 (ci.md rule 2; owner: the agent-runtime row "fix(control-menu): a dropdown
-  # chip's Enter can leave the menu blank, never redrawn"): on dotfiles#4030 run 46360262338 the
-  # screen stayed blank 10 s after the chip ran, it failed the same way on 2026-11-25, and on
-  # dotfiles#4112 run 46435523852 the chip's $FX/inline stayed empty 10 s after the Enter.
-  if [[ "$(date -u +%F)" > 2026-12-13 ]]; then wait_until '[ -s "$FX/inline" ]'
-  else wait_until '[ -s "$FX/inline" ]' || skip "a dropdown chip's run quarantined through 2026-12-13: its Enter can do nothing"; fi
-  [[ "$(date -u +%F)" > 2026-12-13 ]] || skip "list redraw after a dropdown chip quarantined through 2026-12-13: the menu can stay blank"
+  wait_until '[ -s "$FX/inline" ]'
   wait_until 'screen_has "control>"'
   ! gone
   tmux_keys Escape

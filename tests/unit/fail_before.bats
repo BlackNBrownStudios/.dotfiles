@@ -235,6 +235,22 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output --partial '"notes says new": fails on base for the bug'
 }
 
+@test "a NOTES_BIN case that passes on the base says a notes-cli fix needs a Rust test" {
+  unset NOTES_BIN
+  # The stub holds the fix (prints new), as a notes built from HEAD does.
+  printf '#!/bin/sh\necho new\n' >"$FIX/bin/notes"
+  chmod +x "$FIX/bin/notes"
+  printf '@test "notes says new" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n  run "$NOTES_BIN"\n  [ "$output" = new ]\n}\n' >"$FIX/tests/unit/notes_case.bats"
+  commit fix
+  NOTES_BIN="$FIX/bin/notes" run fail_before
+  assert_failure 1
+  assert_output --partial '"notes says new": passed on base'
+  assert_output --partial 'prove that fix with a Rust test and change no bats case'
+  unset NOTES_BIN
+  run fail_before
+  refute_output --partial 'prove that fix with a Rust test and change no bats case'
+}
+
 @test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$w/tests/integ/h"

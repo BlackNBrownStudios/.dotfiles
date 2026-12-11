@@ -1,0 +1,231 @@
+# shellcheck shell=bash
+# Sourced, never executed (SC2148).
+#
+# forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
+# API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
+# Split out of session-outcomes.sh, which still sources it, so agent-queue's pr: hold reads a PR without
+# loading the transcript scan (its jq tables and two jq forks, about 40 ms of every call; ar-8600).
+# Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
+
+_FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
+# shellcheck source=origin-repo.sh
+declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || return 1
+
+# The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
+# so_forgejo_* functions here are one-line calls of it. SO_FORGEJO_ERR says why so_forgejo_auth failed:
+# rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
+# Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
+# agent-land's forge.sh still pages pulls/N/files and the issue search itself, so it keeps the page size
+# here, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50) until P16 moves those reads.
+SO_FORGEJO_PAGE=50
+SO_FORGEJO_TOKEN=""
+# so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
+# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape (headRefName
+# is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
+# while the repo's pull list still reads). The rules and their history: agent-core forge/api.rs Client::pr.
+so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
+
+# so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
+# context, detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a warning is a pass, and of each context
+# and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
+# fails the read, which callers retry as a lost one.
+so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
+# so_forgejo_statuses <repo> <sha> -> every commit status on <sha> as one JSON array, all pages; a failed
+# page fails the read.
+so_forgejo_statuses() { fleet_forge statuses "$1" "$2"; }
+
+# so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
+# prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
+# The one forge rule for reading a recorded PR
+# (fleet-dispatch item_pr_state, agent-queue pr_state). A checkout that lands on Forgejo (so_forgejo_repo,
+# home-config) is read from that forge's API in gh's shape (so_forgejo_pr,
+# so_forgejo_checks): gh sees only its GitHub mirror, which has no PRs, so fix-traefik's reap logged
+# "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
+# holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
+# so_forgejo_pr gives, plus statusCheckRollup when <fields> names it (else the status read is skipped).
+# The forge is so_ref_forgejo's: the one the ref names, else the one the checkout lands on. On Forgejo the
+# PR is the number on that Forgejo remote; else gh reads the repo the ref names, or a bare number from the checkout.
+so_pr_view() {
+  local n=${1##*#} repo pr ci rc=0
+  repo=$(so_ref_forgejo "$1" "$2") || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
+  elif [ "$rc" -eq 0 ]; then
+    # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
+    so_forgejo_auth "$repo" && pr=$(so_forgejo_pr "$repo" "$n" 2>/dev/null) || return 1
+    [[ ",$3," == *,statusCheckRollup,* ]] || { jq -r "$4" <<<"$pr"; return; }
+    ci=$(so_forgejo_checks "$repo" "$(jq -r .headRefOid <<<"$pr")" 2>/dev/null) || return 1
+    # bounded: one PR check summary
+    jq -r --argjson ci "$ci" ".statusCheckRollup = \$ci | $4" <<<"$pr"
+  elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
+  else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
+  fi
+}
+
+# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh); any
+# code past 2 (3, 127: an unbuilt fleet-forge) is a forge it could not read, never gh.
+# A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
+# that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
+# Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
+# logged "could not read PR" and the item sat in running from 2026-12-01 (ar-7566); forge-failover is the
+# same in reverse. Only a remote on a so_forgejo_hosts host or a GitHub host (host_is_github) names a
+# forge, so no token goes to a host not listed. Case is the forge's mark (Kblack0610 on GitHub, kblack0610
+# on Forgejo), so the match is exact: a case-blind one names both remotes. A ref no such remote names
+# exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
+# A GitHub-named ref on a Forgejo-canonical clone with no Forgejo remote stays rc 2, unread: a mirror-only
+# clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
+# With no checkout there is no remote, so the project map names the forge (so_map_forgejo): audio is not
+# cloned on razer-laptop, and its kblack0610/audio#20 went to gh, "Could not resolve to a Repository" (au-33).
+so_ref_forgejo() {
+  local url host hosts fj='' gh=''
+  if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
+    hosts=" $(so_forgejo_hosts) " || return 3
+    while read -r _ url; do
+      [ "$(url_repo "$url")" = "${1%#*}" ] || continue
+      host=$(url_host "$url")
+      if [ -n "$host" ] && [[ "$hosts" == *" $host "* ]]; then fj="$host/${1%#*}"
+      elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
+    done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+    if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
+    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || { local rc=$?; [ "$rc" = 1 ] || return "$(( rc == 2 ? 2 : 3 ))"; }; return 1; fi
+  fi
+  if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
+  so_forgejo_repo "$2"
+}
+
+# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
+# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
+# so_ref_forgejo matches remotes: case is the forge's mark.
+so_map_forgejo() {
+  local map out hosts
+  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
+  hosts=$(so_forgejo_hosts) || return 3
+  [[ " $hosts " == *" ${out%%/*} "* ]] || return 1
+  printf '%s\n' "$out"
+}
+
+# so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
+# state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo
+# (so_forgejo_repo) from its forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
+# a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
+# pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
+# PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
+# It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
+# fleet-dispatch branch_pr reads its item's PR through it.
+SO_BRANCH_PR_PAGES=10
+so_branch_prs() {
+  local repo prs all rc=0
+  repo=$(so_forgejo_repo "$1") || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then return 1
+  elif [ "$rc" -eq 0 ]; then
+    all=$(fleet_forge pages "$repo" "pulls?state=all" "$SO_BRANCH_PR_PAGES" 2>/dev/null) || return 1
+    jq -ce --arg b "$2" --arg sha "${3:-}" '[.[]
+      | select(.head.ref == $b or ($sha != "" and (.head.ref | startswith("refs/pull/")) and .head.sha == $sha))
+      | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
+         headRefOid: .head.sha, repo: .base.repo.full_name}] | sort_by(.number)' <<<"$all"
+  else
+    prs=$(cd "$1" && gh pr list --head "$2" --state all --json number,url,state,headRefOid 2>/dev/null) || return 1
+    jq -ce '[.[] | {number, state, headRefOid, repo: (.url | capture("github.com/(?<r>[^/]+/[^/]+)/pull/").r)}] | sort_by(.number)' <<<"$prs"
+  fi
+}
+
+# so_gh_pr_view <known> <N> <fields> <jq> [gh args] -- so_pr_view's gh read. Fails 3 when gh answers that
+# the PR does not exist, so a caller does not wait on it as on a forge that did not answer: ar-77's pr:
+# named kblack0610/dotfiles#802, and land_orphan waited on it silently on every pass (ar-4702). A repo gh
+# cannot resolve is missing only when <known> is empty (so_repo_here): for a repo the fleet works in,
+# GitHub says the same to a token that cannot see it. Else 1.
+so_gh_pr_view() {
+  local known=$1 err
+  shift
+  { err=$(gh pr view "$1" "${@:4}" --json "$2" -q "$3" 2>&1 >&3); } 3>&1 && return 0
+  [[ "$err" != *"Could not resolve to a PullRequest"* ]] || return 3
+  [ -n "$known" ] || [[ "$err" != *"Could not resolve to a Repository"* ]] || return 3
+  return 1
+}
+
+# so_repo_remote <checkout> <owner/repo> -> the name of the remote of <checkout> that is that repo, on any host, in any case; rc 1 for none.
+so_repo_remote() {
+  local name
+  [ -n "$1" ] || return 1
+  for name in $(git -C "$1" remote 2>/dev/null); do
+    [ "$(url_repo "$(git -C "$1" remote get-url "$name" 2>/dev/null)" | tr '[:upper:]' '[:lower:]')" != "${2,,}" ] || { echo "$name"; return 0; }
+  done
+  return 1
+}
+
+# so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
+so_repo_here() { so_repo_remote "$@" >/dev/null; }
+
+# so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
+# one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
+# diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
+# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, the API's error body on
+# stdout; a too-big diff with no checkout fails too. Why: a train carrying two rebuilt 1M-line scenes never
+# landed (unity-core-playground #3231, 2026-11-24), and a large workflows PR went unstamped (ar-8572).
+# Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
+so_gh_pr_files() {
+  local out oids base head
+  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
+  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  [ -n "${3:-}" ] || return 1
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  read -r base head <<<"$oids"
+  (cd "$3" && git fetch -q "${4:-origin}" "$base" "$head" && git diff --name-status -M "$base...$head") | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
+  return "${PIPESTATUS[0]}"
+}
+
+# so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
+# an <owner>/<repo>#<N> ref names, through the project map (one project spans repos: agent-runtime
+# lands in .dotfiles, .dotfiles-private and home-config), else, for a bare number, the project's own.
+# A mapped checkout none of whose remotes has the ref's repo name prints nothing, so the ref is read
+# with gh -R: the map gives a project one checkout, and a sibling repo's ref read there got a
+# same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
+# may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
+so_pr_dir() {
+  local dir repo r
+  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
+  repo=${BASH_REMATCH[1],,}
+  dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
+  [ -n "$dir" ] || return 0
+  for r in $(git -C "$dir" remote 2>/dev/null); do
+    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
+    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
+  done
+}
+
+# so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO
+# (`schedules-sync runs` keys a Forgejo repo without its host); rc 1 for any other shape. fleet-sessions
+# ledger_repo and fleet-bench pr_ci read the ledger through it.
+so_ledger_repo() { [[ "$1" == */*/* ]] || return 1; printf 'forgejo:%s\n' "${1#*/}"; }
+
+# so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote,
+# the rule agent-land opens and lands PRs by: the mirror marker, or an origin on a listed host (home-config's
+# remote is `forgejo`, its origin the GitHub mirror). The PR readers use it, so a PR is read on the forge it
+# landed on. rc 1: it lands on GitHub, or no checkout was named. rc 2: Forgejo-canonical, but no remote is on
+# a listed host.
+so_forgejo_repo() {
+  local r
+  [ -n "$1" ] || return 1
+  r="$(so_forge_remote "$1")" || return
+  printf '%s\n' "${r#* }"
+}
+
+# so_forgejo_auth HOST/OWNER/REPO - may the token go to this repo's host, and is it read? Sets
+# SO_FORGEJO_TOKEN (once per process, from forgejo-token; fleet_forge hands it to every later call) and,
+# on a failure, SO_FORGEJO_ERR (rc 1 = no token or the read failed, rc 2 = the host is not listed).
+so_forgejo_auth() {
+  local out rc=0
+  out=$(fleet_forge auth "$1" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then SO_FORGEJO_TOKEN=$out; else SO_FORGEJO_ERR=$out; fi
+  return "$rc"
+}
+
+# so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call; on an HTTP error it fails and
+# still prints the body, which carries Forgejo's reason (.message). A plain-text 403 "Forbidden" is the
+# proxy in front (the CrowdSec bouncer), so the call is sent again with doubling waits, and still
+# refused, stderr names the proxy (agent-core forge/api.rs Client::get; agent-land's net_error matches
+# its "the proxy in front of Forgejo refused").
+so_forgejo_get() { fleet_forge get "$@"; }

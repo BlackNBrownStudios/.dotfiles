@@ -219,17 +219,18 @@ EOF2
   assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
   assert_line --index 6 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 7 --partial 'fetch: git fetch origin'
-  assert_line --index 8 --partial 'overlay: on a kblack0610-lab/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 8 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
   assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
   assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
   assert_line --index 12 --partial 'proof: gh pr view 42 --json mergeCommit'
   assert_line --index 13 --partial 'live: dotfiles-autopull --now .'
   assert_line --index 14 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 15 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 16 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 17 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
-  assert_line --index 18 --partial 'plan: tick'
+  assert_line --index 15 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 16 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 17 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 18 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
+  assert_line --index 19 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -682,11 +683,33 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   assert_output --partial "which does not contain origin/main's ${C2:0:8}"
 }
 
-@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init" {
+@test "pin: a moved pin with no submodule checkout to compare it in is refused, naming the init, and the checkout is left as it was" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
   run pins_back
+  assert_failure 1
+  assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
+  [ ! -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  clone_dir=$SANDBOX/clone run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
+@test "pin: in agent-land's own clone a submodule that cannot be initialised is refused, naming the init" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  rm -rf .git/modules/sub
+  sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
+  clone_dir=$SANDBOX/clone run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }

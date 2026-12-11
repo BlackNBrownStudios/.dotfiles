@@ -13,7 +13,7 @@ setup() {
   # no runs when there is none, and fails like a stale sync while $LEDGER_DIR/FAIL exists, or like a
   # ledger down for every repo (exit 5, the file's line on stderr: a rate limit) while $LEDGER_DIR/DOWN does.
   # The PR store stand-in: `prs <repo>` answers $LEDGER_DIR/prs_<owner_repo>.tsv, else prs.tsv
-  # (rows "branch \t number \t state \t ci \t head \t red \t merged_at \t title \t labels, comma-joined"), no PRs when there is neither,
+  # (rows "branch \t number \t state \t ci \t head \t red \t merged_at \t title \t labels, comma-joined \t items, comma-joined"), no PRs when there is neither,
   # `sync-prs [--wait] <repo>` (the poll catching up) copies $LEDGER_DIR/after_sync_<owner_repo>.tsv over that repo's rows, and fails while $LEDGER_DIR/SYNC_FAIL exists;
   # fails like a stale store while $LEDGER_DIR/PRS_FAIL exists, or PRS_FAIL_<x> for a repo whose
   # owner_repo name ends in <x>, answers `prs all` (the pass's prefetch) with $LEDGER_DIR/prs_by_repo.json, else {}, and lists no
@@ -43,7 +43,8 @@ case "$1" in
     [ -f "$f" ] || { echo '[]'; exit 0; }
     jq -Rn '[inputs | split("\t") | {branch: .[0], number: (.[1] | tonumber), state: .[2], ci: .[3],
       head_sha: .[4], red: (.[5] // "-"), merged_at: (.[6] // "" | if . == "" then null else . end), title: .[7],
-      labels: (.[8] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
+      labels: (.[8] // "" | split(",") | map(select(. != ""))),
+      items: (.[9] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
   sync-prs)
     [ "$2" != --wait ] || set -- "$1" "${@:3}"
     [ ! -e "$LEDGER_DIR/SYNC_FAIL" ] || { echo "$2: forge unreachable" >&2; exit 1; }
@@ -85,7 +86,7 @@ r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","con
 # ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (a row's setupOnly
 # is the ledger's setup_only)
 ledger() {
-  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
+  jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: ($r.id // (.key + 1)), attempt: ($r.attempt // 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
     status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt}
     + (if $r.setupOnly then {setup_only: true} else {} end))' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
@@ -388,7 +389,8 @@ main_change() {
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
 # fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self).
+# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
+# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
 verdict() {
   jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
     '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,

@@ -320,7 +320,7 @@ plan_claimless_holder() {
   [[ "$2" != *" "* ]] || return 1
   f="$(find_item "$1")" && [ -n "$f" ] && [ -z "$(fm_get "$f" phases)" ] || return 1
   b="$(basename "$planf" | sed 's/[][\\.*^$/]/\\&/g')"
-  body="$(sed '1,/^---$/d' "$f")"
+  body="$(fm_body "$f")"
   # each phase number the task names of this plan: "Phase 4 of the plan <file>", "P4 of <file>", "<file> phase p4"
   [ -z "$({ grep -oiE "(phases? [0-9]+( and [0-9]+)*|(^|[^[:alnum:]])p[0-9]+) of (the plan )?[^:]*$b" <<<"$body" | sed -E 's/ of .*//'
     grep -oiE "[^[:space:]]*$b phase p?[0-9]+" <<<"$body" | sed -E 's/.*phase //I'; } | grep -oE '[0-9]+' | grep -vxFm1 "$2")" ]

@@ -29,8 +29,8 @@
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::{md, project_tasks, projects, sheet};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 
@@ -241,20 +241,22 @@ pub(crate) const PUT_WHY: &str = "edited out of the outbox";
 pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
 
 /// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
-/// `dropped` (not a page edit's, [`PUT_WHY`]), or the `moved` of a line left waiting in its
-/// project's Inbox ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads
-/// these, and the intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another
-/// host's too (ar-8529).
+/// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
+/// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
+/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
+/// (ar-8529).
 pub(crate) fn turns_away(e: &ingest::Event) -> bool {
     match e.action.as_str() {
-        "dropped" => e.why.as_deref() != Some(PUT_WHY),
+        "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
         "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
         _ => false,
     }
 }
 
 /// [`turns_away`] for a proposal for project `name`: a `dropped` counts only from the outbox or
-/// `name`'s own board.
+/// `name`'s own Inbox (`from == name`; the close of one of its board rows is no [`turns_away`]).
 pub(crate) fn turned_away(e: &ingest::Event, name: &str) -> bool {
     turns_away(e) && (e.action != "dropped" || e.from == name || e.from == "outbox")
 }

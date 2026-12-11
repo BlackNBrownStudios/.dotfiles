@@ -18,6 +18,7 @@ is the mechanism. Why: the table alone covered only facts that had already drift
 It measures the facts that have a row, never the project: where an agent store lives and who
 writes it is the store registry's (.config/agent-stores/stores.json, checked by agent-store-check).
 """
+import functools
 import json
 import os
 import re
@@ -445,14 +446,22 @@ def line_vocab(ln, words):
     return found if 2 * hits >= quoted else set()
 
 
+@functools.lru_cache(maxsize=None)
 def code_text(f, tests=False):
-    """A file's lines, a Rust file cut at its test module: a test spells the words it checks."""
+    """A file's lines, a Rust file cut at its test module: a test spells the words it checks.
+    Cached: every vocab and raw rule walks the same files, and the reads were most of `count`'s 25 s."""
     lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
     if f.endswith(".rs") and not tests:
         for i in range(len(lines)):
             if heads_test_module(lines, i):
-                return lines[:i]
-    return lines
+                return tuple(lines[:i])
+    return tuple(lines)
+
+
+@functools.lru_cache(maxsize=None)
+def word_set(f, tests):
+    """The distinct words (\\w+) of a file's code text: a word's `\\b...\\b` match is exactly one of them."""
+    return frozenset(re.findall(r"\w+", "\n".join(code_text(f, tests))))
 
 
 def vocab_hits(rule, files):
@@ -464,16 +473,21 @@ def vocab_hits(rule, files):
         need = min(len(x) for x in sets)
     wre = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")\b")
     home |= {os.path.realpath(os.path.join(ROOT, h)) for h in rule.get("readers", [])}
+    plain = bool(words) and all(re.fullmatch(r"\w+", w) for w in words)
     out = []
     for f in files:
         if os.path.realpath(f) in home or not os.path.isfile(f):
             continue
         lines = code_text(f, rule.get("tests", False))
-        if len(set(wre.findall("\n".join(lines)))) < need:
+        seen = words & word_set(f, rule.get("tests", False)) if plain else set(wre.findall("\n".join(lines)))
+        if len(seen) < need:
             continue
         per = [line_vocab(ln, words) if ('"' in ln or "'" in ln) and not COMMENT.match(ln) else set() for ln in lines]
         i = 0
         while i < len(lines):
+            if not per[i]:
+                i += 1
+                continue
             win = set()
             for j in range(i, min(i + 4, len(lines))):
                 win |= per[j]
@@ -499,8 +513,11 @@ def raw_hits(rule, files):
     for f in files:
         if os.path.realpath(f) in w or not os.path.isfile(f):
             continue
-        lines = code_text(f)
+        lines = code_text(f, False)
         pats = [raw_patterns("(?:" + x + ")", f) for x in rule["fields"]]
+        text = "\n".join(lines)
+        if not all(re.search(p.pattern, text, re.M) for p in pats):
+            continue
         at = [[i for i, ln in enumerate(lines) if p.search(ln) and not re.match(r"^\s*(#|//)", ln)] for p in pats]
         if not all(at):
             continue
@@ -590,11 +607,11 @@ def count_line(doc, files, flags):
     """What `count` prints: rows=N leads, since unowned counts copies of the rowed facts only."""
     rows = rows_of(doc)
     d = sum(len(debt_entries(r)) for r in rows)
+    if "debt" in flags:  # first, so the debt count never pays for the scan (`--debt` beats `--unowned`)
+        return str(d)
     u = unowned(doc, files)
     if "unowned" in flags:
         return str(u)
-    if "debt" in flags:
-        return str(d)
     if "json" in flags:
         return json.dumps({"owner_debt": d, "unowned": u})
     return f"rows={len(rows)} owner_debt={d} unowned={u}"
