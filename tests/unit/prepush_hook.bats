@@ -215,9 +215,8 @@ realrepo() {
   grep -q 'lint req=1 --only a.sh' "$CALLS"
   # the real lint.sh, shellcheck pointed at a path that does not exist
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
-  # shellcheck is one entry of the skip list: a checkout with no base (a merge queue run) skips argjson before it
   LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
-  [[ "$output" =~ "SKIPPED (not installed): "([a-z-]+,)*shellcheck([,[:space:]]|$) ]]
+  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* ]]
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
