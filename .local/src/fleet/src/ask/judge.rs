@@ -550,6 +550,47 @@ fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The answer a call would give: the recommendation it takes, or its own answer.
+fn given_of(ask: &Ask, call: &str) -> String {
+    match call {
+        "take-recommend" => ask.get("recommend").to_string(),
+        c => c.strip_prefix("answer:").unwrap_or("").to_string(),
+    }
+}
+
+/// `judge_human_said`: how many lines of what the human already said the judge read, kept empty on
+/// a pass without them once an ask has been judged with them.
+fn said_kv(ask: &Ask, said_in: &str) -> Option<(&'static str, String)> {
+    if said_in.is_empty() && ask.get("judge_human_said").is_empty() {
+        return None;
+    }
+    let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
+    let said = if said_in.is_empty() {
+        String::new()
+    } else {
+        format!("{n} lines")
+    };
+    Some(("judge_human_said", said))
+}
+
+/// An answer that is a person's act is no judge answer: the pick would record "answered" while
+/// nobody acts (ar-7895: IQ1JIc and hsMjVe, "you merge it by hand", took the recommendation).
+/// Decided in code, whatever type the model gave the ask: the met list with `knowledge`, the
+/// option's meaning as the evidence, and the reason, when `given` needs a person.
+fn person_hold(
+    ask: &Ask,
+    given: &str,
+    met: &str,
+    reason: &str,
+) -> Option<(String, String, String)> {
+    let note = person_option_note(ask, given)?;
+    Some((
+        format!("{met} knowledge").trim_start().to_string(),
+        note,
+        format!("the option picked needs a person to act, which the judge cannot do for them (the model said: {reason})"),
+    ))
+}
+
 fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) -> Decided {
     let v = |k: &str| field(verdict, k);
     let approval = ask.get("kind") == "approval";
@@ -557,10 +598,7 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     let mut reason = v("reason");
     // The answer the call would give, held for the human when it takes their work off the queue.
     // judge_held_answer names it, so an agent may still give an answer that drops nothing.
-    let given = match call.as_str() {
-        "take-recommend" => ask.get("recommend").to_string(),
-        c => c.strip_prefix("answer:").unwrap_or("").to_string(),
-    };
+    let given = given_of(ask, &call);
     let mut kv: Vec<(&'static str, String)> = Vec::new();
     if call != "human" {
         if let Some(floor) = cancels(f, &given) {
@@ -572,18 +610,13 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
             );
         }
     }
-    // An answer that is a person's act is no judge answer: the pick would record "answered" while
-    // nobody acts (ar-7895: IQ1JIc and hsMjVe, "you merge it by hand", took the recommendation).
-    // Decided here in code, whatever type the model gave the ask.
     let (mut met, mut evidence) = (v("met"), v("evidence"));
-    if call != "human" {
-        if let Some(note) = person_option_note(ask, &given) {
-            call = "human".into();
-            rule = "knowledge".into();
-            met = format!("{met} knowledge").trim_start().to_string();
-            evidence = note;
-            reason = format!("the option picked needs a person to act, which the judge cannot do for them (the model said: {reason})");
-        }
+    if let Some(h) = (call != "human")
+        .then(|| person_hold(ask, &given, &met, &reason))
+        .flatten()
+    {
+        (call, rule) = ("human".into(), "knowledge".into());
+        (met, evidence, reason) = h;
     }
     kv.extend([
         ("judge_type", oneline(&v("type"))),
@@ -603,15 +636,7 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     if !settled.is_empty() {
         kv.push(("judge_settled_by", oneline(&settled)));
     }
-    if !said_in.is_empty() || !ask.get("judge_human_said").is_empty() {
-        let n = said_in.lines().filter(|l| l.starts_with("- ")).count();
-        let said = if said_in.is_empty() {
-            String::new()
-        } else {
-            format!("{n} lines")
-        };
-        kv.push(("judge_human_said", said));
-    }
+    kv.extend(said_kv(ask, said_in));
     if approval {
         reason = format!("an approval is the human's by rule; scored for its level only: {reason}");
     }
@@ -645,28 +670,28 @@ fn person_act(text: &str) -> bool {
 
 /// The meaning of what `choice` picks, when it says a person must act. `choice` is an option
 /// label, a sentence that names one, or an option's meaning; each option it names is read by its
-/// `option_notes` meaning (its label with none), and free text that names none is read as it stands.
+/// `option_notes` meaning (its label with none), and any choice that is not exactly a label or a
+/// meaning is read as it stands too, so a sentence that names a short label ("a") is still read.
 fn person_option_note(ask: &Ask, choice: &str) -> Option<String> {
     if choice.is_empty() {
         return None;
     }
     let notes = ask.notes();
     let lc = choice.to_lowercase();
-    let mut named = false;
+    let mut exact = false;
     for (i, opt) in ask.options().into_iter().enumerate() {
         let note = notes
             .get(i)
             .copied()
             .filter(|n| !n.is_empty())
             .unwrap_or(opt);
-        if opt.to_lowercase() == lc || note.to_lowercase() == lc || has_word(choice, opt) {
-            named = true;
-            if person_act(note) {
-                return Some(note.to_string());
-            }
+        let is = opt.to_lowercase() == lc || note.to_lowercase() == lc;
+        exact |= is;
+        if (is || has_word(choice, opt)) && person_act(note) {
+            return Some(note.to_string());
         }
     }
-    (!named && person_act(choice)).then(|| choice.to_string())
+    (!exact && person_act(choice)).then(|| choice.to_string())
 }
 
 /// A human fact the human may already have told: judged once more with what mem0 and the
@@ -777,6 +802,10 @@ mod tests {
             Some("wait, then you decide")
         );
         assert_eq!(person_option_note(&a, "wait a day"), None);
+        // A sentence that names a label whose meaning needs no person is still read itself.
+        let b = Ask::parse("options: a|b\noption_notes: agent-land merges|agent-land closes\n");
+        assert!(person_option_note(&b, "wait a day, then you decide").is_some());
+        assert_eq!(person_option_note(&b, "a"), None);
     }
 
     #[test]
