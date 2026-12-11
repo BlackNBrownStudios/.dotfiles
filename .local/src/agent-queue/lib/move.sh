@@ -116,17 +116,34 @@ landed_pr() {
   [ "$st" = MERGED ] || die "$1: --why names $ref, which is ${st:-not readable} here, not MERGED: close it landed_by_other once that PR merged"
 }
 
-# landed_check <file> <slug> <why> -- a close ok as landed_by_other has its proof: pr: (settle_landed records the
-# phases' PR first) or a --why landed_pr read as merged.
-landed_check() {
-  [ -n "$(fm_get "$1" pr)$3" ] ||
+# close_flags <slug> <to:status:end> <why> <ask> <as> -- --why, --as and --ask record a cancel (cancel_check); --why
+# alone also names the merged PR of a close ok as landed_by_other, which landed_pr asks the forge about outside the lock.
+close_flags() {
+  case "$2" in
+    done:cancelled:*) cancel_check "$3" "$5" ;;
+    done:ok:landed_by_other) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac
+      [ -z "$3" ] || [ -z "${AQ_LOCKED-}" ] || die "$1: a landed_by_other --why asks the forge, so run that move outside the queue lock"; return 0; } ;&
+    *) [ -z "$3$4$5" ] || die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also names the PR of a move <slug> done --status ok --end landed_by_other)" ;;
+  esac
+}
+
+# ok_close_check <file> <slug> <end> <why> -- a close ok passes pr_close_check, and one as landed_by_other has its
+# proof: pr: (settle_landed records the phases' PR first) or a --why landed_pr read as merged.
+ok_close_check() {
+  pr_close_check "$1" "$2"
+  [ "$3" != landed_by_other ] || [ -n "$(fm_get "$1" pr)$4" ] ||
     die "$2 closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
 }
 
-# landed_note <file> <why> -- the landed_by_other close's why on the item's note, ahead of any note it had.
-landed_note() {
-  local old; old="$(fm_get "$1" note)"
-  fm_set "$1" note "$2${old:+; was: $old}"
+# close_stamp <file> <status> <why> <as> -- what a close records past its status: a cancel's why (cancel_stamp); for
+# a close ok, its kind (phase_kind) and a landed_by_other --why on its note, ahead of any note it had.
+close_stamp() {
+  local old
+  [ "$2" != cancelled ] || cancel_stamp "$1" "$3" "$4"
+  [ "$2" = ok ] || return 0
+  phase_kind "$1"
+  [ -n "$3" ] || return 0
+  old="$(fm_get "$1" note)"; fm_set "$1" note "$3${old:+; was: $old}"
 }
 
 # phase_kind <file> -- an untyped plan item closed ok with no PR takes kind check when its plan ticks every phase
@@ -177,10 +194,7 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ "$to:$status:$end" = done:ok:landed_by_other ] && [ -z "$ask$as" ]; then case "$why" in *$'\n'*) die "--why is one line" ;; esac
-  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also names the PR of a move <slug> done --status ok --end landed_by_other)"; fi
-  [ -z "$why" ] || [ "$status" = cancelled ] || [ -z "${AQ_LOCKED-}" ] || die "$slug: a landed_by_other --why asks the forge, so run that move outside the queue lock"
+  close_flags "$slug" "$to:$status:$end" "$why" "$ask" "$as"
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
@@ -206,8 +220,7 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
-  [ "$to:$status:$end" != done:ok:landed_by_other ] || landed_check "$f" "$slug" "$why"
+  [ "$to:$status" != done:ok ] || ok_close_check "$f" "$slug" "$end" "$why"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
@@ -240,10 +253,9 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (landed_check).
+    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
     done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
-      [ "$status" != ok ] || { phase_kind "$f"; [ -z "$why" ] || landed_note "$f" "$why"; }
+      close_stamp "$f" "$status" "$why" "$as"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
