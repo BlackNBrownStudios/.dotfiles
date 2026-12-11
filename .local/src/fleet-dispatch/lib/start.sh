@@ -567,6 +567,19 @@ ask_decisions() {
   return 0
 }
 
+# item_comments <item json> -> the comments left on the item since its last run started, oldest first and the
+# last five at most, or nothing. The cutoff is `started` (a re-attach of the live run) else `first_started`
+# (a requeued item: the queue drops `started` then), so a run is not read its own earlier words again;
+# an item that never ran gets them all. agent-queue comment writes them, `show --json` and `list --json`
+# return them as `comments` (agent-queue docs/contract.md "Comments").
+item_comments() {
+  jq -r '((.started // .first_started // "") | .[0:19]) as $since
+    | [(.comments // [])[] | select(.at[0:19] > $since)] | .[-5:]
+    | if length == 0 then empty else
+        ("Comments left on this item since your last run, oldest first; a human comment is a direction to follow:",
+         (.[] | "  \(.at) \(.by): \(.text)")) end' <<<"$1"
+}
+
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
 # back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
@@ -637,6 +650,7 @@ item_brief() {
     jq -r .task <<<"$it"
     echo
     ask_decisions "$tags"
+    item_comments "$it"
     echo "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling."
     echo "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it."
     echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}: fleet-dispatch finds the PR by that line, and the human's merge closes the item."
@@ -645,8 +659,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; awaiting_line "$it"; return ;;
-  land) land_brief "$it" "$harness"; awaiting_line "$it"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -671,6 +685,7 @@ item_brief() {
   jq -r .task <<<"$it"
   echo
   ask_decisions "$tags"
+  item_comments "$it"
   handoff_line "$it"
   salvage_line "$it"
   lost_line "$it"
@@ -817,6 +832,7 @@ resume_brief() {
     echo "This is agent-queue item $slug. Your last run on it stopped before the item closed, and this run takes it up."
   fi
   ask_decisions " $tags "
+  item_comments "$1"
   [ "$mode" != plan ] || echo "If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way."
   if [ -n "$sv" ]; then
     echo "The current directory holds the work your last run left, checked out at ${sv##*@} (on ${sv%@*} on origin): build on it here. If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
