@@ -903,6 +903,10 @@ set_ask() {
   run "$AGENT_ASK" settle-session sid-9 answered "ok thanks, can you wind down"
   assert_output --partial "ask $a (\"stop release rows from chat?\") stays pending: some of its options set a setting only the human applies"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
+  # A mention of an option keeps the line that says how to relay a pick made in chat.
+  run "$AGENT_ASK" settle-session sid-9 answered "what does keep do?"
+  assert_output --partial "names its option 'keep' but does not pick it"
+  run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
   run "$AGENT_ASK" settle-session sid-9 answered "off"
   assert_output --partial "ask $a stays pending: its option off sets kinds.release.enabled to false, which only the human applies"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
