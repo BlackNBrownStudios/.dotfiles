@@ -565,7 +565,7 @@ harness_end_classifier() {
 # (opencode-session.jq), an agy run's log (agy-result.jq) or a Claude transcript (claude-end.sh), the one
 # classifier for each.
 # Nothing for an item whose harness names none, or one whose record cannot be found: no evidence is not a
-# reason, and such an end rates as before. The item's `sessions:` hold the ids its run claimed; the
+# reason, and such an end rates as before (reap's failed closes then record `stopped`: failed_end). The item's `sessions:` hold the ids its run claimed; the
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
 # not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
