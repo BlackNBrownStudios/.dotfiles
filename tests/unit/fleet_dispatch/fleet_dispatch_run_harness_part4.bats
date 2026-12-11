@@ -125,8 +125,10 @@ load 'fleet_dispatch_run_harness'
   rm -f "$WORKFLOW_SCOPE_FILE"   # setup seeded a fresh "no"
   stub claude 'exit 1'
   stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo, workflow\r\n\r\n{}\n"'
+  stub mv "echo \"mv \$*\" >> \"\$NOTES_FIXTURE/calls.log\"; exec $(PATH=/usr/bin:/bin command -v mv) \"\$@\""   # the cache is written to a temp file and moved over, never written in place
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_output --partial ghwf
+  assert_called "mv -f $WORKFLOW_SCOPE_FILE."
   # Kept: a second read spends no gh call.
   stub gh 'exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
