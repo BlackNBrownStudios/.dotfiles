@@ -969,11 +969,21 @@ cmd_kpi() {
 
 # inflow_events <project> -> the chain event log's row events of one project's agent lane that say where a row
 # came from or how it ended (added, filed, done, settled, dropped, dup, reopened), one JSON object a line.
-# rc 1 when the record cannot be read.
+# A row filed through the outbox arrives as an `added` from outbox with no id and no lane: its project is the
+# #p: tag and its lane the #agent word, read before the marker comment as notes-cli md.rs project_tag and
+# agent_tag read them, and its id is "line:" plus its line key, since triage assigns the row id later and logs
+# none, so the same line added twice counts once. rc 1 when the record cannot be read.
 inflow_events() {
   [ -r "$BENCH_INGEST" ] || return 1
   { grep -hE '"action":"(added|filed|done|settled|dropped|dup|reopened)"' "$BENCH_INGEST" || :; } \
-    | jq -Rc --arg p "$1" 'fromjson? | select(.from == $p and (.id // "") != "" and (.lane == "agent" or .action == "settled"))
+    | jq -Rc --arg p "$1" '
+        def words: (.text // "") | split("<!--")[0] | [splits("\\s+") | select(. != "")];
+        def tag_project: [words[] | select(test("^#p:"; "i")) | .[3:] | sub("[.,;:-]+$"; "") | ascii_downcase | select(. != "")] | first;
+        def tag_agent: any(words[]; ascii_downcase == "#agent");
+        fromjson?
+        | if .action == "added" and .from == "outbox" then
+            select(tag_project == $p and tag_agent) | .id = "line:" + (.key // .text)
+          else select(.from == $p and (.id // "") != "" and (.lane == "agent" or .action == "settled")) end
         | {action, id, ts, by, origin, why, pr, text}'
 }
 

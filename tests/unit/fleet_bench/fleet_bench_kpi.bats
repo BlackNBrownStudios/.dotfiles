@@ -780,6 +780,32 @@ churn_fixture() {
   assert_failure 2
 }
 
+@test "churn: a row filed through the outbox (from outbox, no id, no lane) counts as filed by its #p: tag and #agent word (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  # the shape notes-cli outbox::add records: the project in the #p: tag, the row id assigned later and never logged
+  out() { jq -cn --arg day "$1" --arg text "$2" --arg key "$3" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, key: $key, by: "ar-1", stage: "intake"}'; }
+  {
+    for n in 1 2 3; do
+      out "$(day $n)" "#agent #p:agent-runtime #from/ar-1 fix(x): line $n" "fix x line $n"
+      out "$(day $n)" "#P:Agent-Runtime. #AGENT fix(x): other $n <!-- id:ar-9 -->" "fix x other $n"
+    done
+    out "$(day 1)" "#agent #p:agent-runtime #from/ar-1 fix(x): line 1" "fix x line 1"   # the same line added again counts once
+    out "$(day 1)" "#agent #p:home-config fix(x): another project" "fix x another project"
+    out "$(day 1)" "#p:agent-runtime run(x): a human-lane ask" "run x a human lane ask"
+    out "$(day 1)" "#agent fix(x): tags after the marker <!-- #p:agent-runtime -->" "fix x tags after the marker"
+    ev done r1 "$(day 2)" s1 '{}'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed])' <<<"$output"
+  assert_output '[[2,0],[2,1],[2,0]]'
+  run "$SUBJECT" churn --check
+  assert_failure 1
+  assert_line 'churn: filed exceeded closed 3 days running'
+}
+
 @test "kpi: pool_busy_share is the busy share of the idle_pool pools over 7d and 28d from VictoriaMetrics; no knob reads none" {
   kpi_setup
   export BENCH_CLASSES="$SANDBOX/classes.json"
