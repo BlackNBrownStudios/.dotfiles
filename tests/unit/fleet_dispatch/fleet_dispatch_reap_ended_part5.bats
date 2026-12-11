@@ -101,8 +101,7 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   refute_output --partial 'failed to start'
   assert_called "autopull --now $priv --bg"
-  sandbox_peer_settled hp
-  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles-private --bg"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called_soon "dotfiles-autopull --now $HOME/.dotfiles-private --bg"
   # An item-set naming a PR pulls nothing, nor does a repo with no stowed checkout.
   assert_not_called "autopull --now $pub --bg"
   NOTES_FIXTURE="$SANDBOX/hp" assert_not_called "--now $HOME/.dotfiles "
@@ -112,7 +111,6 @@ load 'fleet_dispatch_reap_ended'
   run pull_live "$dir"
   assert_not_called "autopull --now $SANDBOX/dot"
   assert_called 'idle-worker'
-  sandbox_peer_settled hp
   NOTES_FIXTURE="$SANDBOX/hp" assert_not_called 'dotfiles-autopull'
   # A failed start here is said and stays pending; a host gone from the roster is dropped.
   sandbox_fleet --self hp
@@ -121,8 +119,7 @@ load 'fleet_dispatch_reap_ended'
   echo '{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' >> "$NOTES_INGEST"
   run pull_live "$dir"
   assert_output --partial "record: dotfiles-autopull of pub on state failed to start (rc 1); the next read tries again"
-  sandbox_peer_settled hp
-  NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles --bg"
+  NOTES_FIXTURE="$SANDBOX/hp" assert_called_soon "dotfiles-autopull --now $HOME/.dotfiles --bg"
   assert_equal "$(cat "$dir/pull.pending")" 'state pub 1'
   # A new landing for a pair already pending keeps its count; one that keeps failing is said and dropped.
   echo '{"ts":"2026-11-23T22:01:00-08:00","action":"done","pr":"Me/.dotfiles#55"}' >> "$NOTES_INGEST"

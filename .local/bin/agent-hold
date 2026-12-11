@@ -16,7 +16,7 @@
 #                                   oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
 #                                   roster and reason afresh, drops the grants and keeps since;
 #                                   a hold by: human is re-set only --by human. A resource hold set from
-#                                   an agent session (not --by human or agent-ask) needs --until, so
+#                                   an agent session (not --by human) needs --until, so
 #                                   it cannot outlive its setter by more than a day; a live setter
 #                                   sets it again to extend (ar-8461). --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
@@ -262,12 +262,12 @@ set_lines() { while [ $# -ge 2 ]; do [ -z "$2" ] || printf '%s: %s\n' "$1" "$2";
 
 # need_until_in_session <in_agent> <kind> <until epoch> <by>: a resource hold an agent session sets ends on
 # its own: nothing lifts it by load, and a setter that dies leaves it standing with only `aged` to page the
-# human (ar-8003-landings, 2026-12-08, ar-8461). agent-ask's holds (route_physical) stay exempt until ar-8575
-# removes them; a load hold is the shepherd's to lift, a claim is released by its holder, and the human's own
-# hold has its rule in cmd_set.
+# human (ar-8003-landings, 2026-12-08, ar-8461). A load hold is the shepherd's to lift, a claim is released by
+# its holder, and the human's own hold has its rule in cmd_set; --by agent-ask is no exemption, since agent-ask
+# sets no hold (ar-8575) and a hold set in its name aged into hold-age (ar-4665).
 need_until_in_session() {
   [ -n "$1" ] && [ "$2" = resource ] && [ -z "$3" ] || return 0
-  case "$(oneline "$4")" in human | agent-ask) return 0 ;; esac
+  [ "$(oneline "$4")" = human ] && return 0
   echo "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster" >&2
   exit 2
 }

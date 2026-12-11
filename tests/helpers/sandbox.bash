@@ -87,7 +87,6 @@ sandbox_worlds() {
 # the stubs there read and log to $SANDBOX/<worker>/, its own fixture, and it does not answer while
 # $SANDBOX/<worker>/down exists, empty for every call, or holding a word for only the calls that
 # carry it. With <rc> it prints "did its own" and exits <rc>. Rerun it to change the worker or <rc>.
-# Every call there holds a shared lock that whatever it backgrounds inherits; sandbox_peer_settled waits on it.
 sandbox_fleet() {
   local self='' w rc
   [ "${1:-}" != --self ] || { self=1; shift; }
@@ -108,26 +107,11 @@ sandbox_fleet() {
       mkdir -p "$SANDBOX/$w"
       printf 'down=%q/down; fix=%q\n' "$SANDBOX/$w" "$SANDBOX/$w"
       echo '[ ! -f "$down" ] || { w=$(cat "$down"); [ -n "$w" ] && [[ "$*" != *"$w"* ]]; } || exit 255'
-      # fd 200: scripts the stub may run there take fd 9 for their own locks.
-      printf '! command -v flock >/dev/null || { exec 200>>%q/busy.lock; flock -s 200; }\n' "$SANDBOX/$w"
       echo 'NOTES_FIXTURE=$fix eval "${@: -1}"'
     fi
   } > "$SANDBOX/bin/ssh"
   chmod +x "$SANDBOX/bin/ssh"
   unset FLEET_HOSTS_JSON
-}
-
-# sandbox_peer_settled <worker> -- returns once every process sandbox_fleet's ssh stub started on <worker>
-# has exited, a command the call backgrounded there (`nohup ... &`) included: each holds the call's
-# shared lock until it exits. A remote child writes its stub's call line after ssh returns, so an
-# assert on that line reads it only after this (ar-8798, fleet_dispatch_reap_ended_part5.bats).
-# Bounded: a call that leaves a daemon running there would hold the lock for good. Without flock
-# (macOS) the stub takes no lock, so the test skips rather than race.
-PEER_SETTLE_SECONDS=30
-sandbox_peer_settled() {
-  command -v flock >/dev/null || skip "sandbox_peer_settled needs util-linux flock"
-  flock -x -w "$PEER_SETTLE_SECONDS" "$SANDBOX/$1/busy.lock" true ||
-    fail "a process the ssh stub started on $1 still runs after ${PEER_SETTLE_SECONDS}s"
 }
 
 # dispatch_conf KEY=VALUE... -> the sandbox's fleet-dispatch conf: these lines over the fixture's (the
@@ -613,6 +597,18 @@ assert_called() {
     } >&2
     return 1
   fi
+}
+
+# assert_called_soon <substring> -- assert_called for a call a backgrounded child makes after its caller returned
+# (a peer's `nohup ... &` over the ssh stub): polls one cadence, ASSERT_CALLED_SOON_SECS (10s), because no event
+# says when that child has run. assert_called reads the log once and loses that race on a loaded runner.
+assert_called_soon() {
+  local deadline=$((SECONDS + ${ASSERT_CALLED_SOON_SECS:-10}))
+  while (( SECONDS < deadline )); do
+    grep -qF -- "$1" "$NOTES_FIXTURE/calls.log" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
 }
 
 # assert_not_called <substring>

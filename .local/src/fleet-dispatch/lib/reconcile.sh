@@ -80,11 +80,12 @@ promote_cut() {
       and all(.stage | IN("queue", "promote", "land") | not)' >/dev/null 2>&1
 }
 
-# orphan_settle <profile> <project> <id> -- settle an agent orphan seen past DISPATCH_REAP_GRACE before the timer; exit 1
+# orphan_settle <profile> <project> <id> <done items> -- settle an agent orphan seen past DISPATCH_REAP_GRACE before the timer; exit 1
 # leaves it to the timer. A row whose newest item closed ok with no PR lost the close its move wrote (agent-queue
 # reclose): closed with the item as proof, not un-started at the timer to be filled and refused again. A row whose
 # promote was cut before its add (promote_cut) owns no item and never will: un-started with no failed verdict, since
-# the pass that died failed, not the row; the next fill promotes it again.
+# the pass that died failed, not the row; the next fill promotes it again. A row whose newest item ended failed or
+# cancelled and was never settled (orphan_item_ended) is handed back as settle_row would have.
 orphan_settle() {
   local out
   if out=$(agent-queue reclose "$2:$3" 2>/dev/null); then
@@ -96,9 +97,27 @@ orphan_settle() {
     logline "un-started orphan $2 agent row $3: its promote stopped before it filed an item"
     settle_event "$2" "orphan row un-started: its promote stopped before it filed an item" --id "$3"
     echo "un-started $2: $3 (its promote stopped before it filed an item)"
+  elif orphan_item_ended "$1" "$2" "$3" "$4"; then
+    :
   else
     return 1
   fi
+}
+
+# orphan_item_ended <profile> <project> <id> <done items> -- exit 0 when the row's newest failed or cancelled agent item was
+# settled by settle_row now (un-started with a failed verdict, or dropped on the human's cancel). That item left the
+# row started with nothing to own it: reap_done_rows reads only today's and yesterday's finished items, so an item
+# that ended before then (a reap that did not run, a hold, a dead worker) was never settled, and the row waited the
+# full DISPATCH_ORPHAN_ROW_HOURS unowned (ar-8775). Exit 1, leaving the row to the timer, when no such item exists,
+# when its failure is already on record (the row was started again with no item, so charging it twice would hold the
+# row early), or when the row is still started.
+orphan_item_ended() {
+  local slug
+  slug=$(jq -rs --arg r "$2:$3" 'map(select(.row == $r and (.lane // "agent") == "agent" and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty' <<<"$4") || return 1
+  [ -n "$slug" ] || return 1
+  ! grep -qsF "\"reason\":\"queue item $slug ended" "$VERDICTS" || return 1
+  settle_row "$slug"
+  [[ "$(row_line "$1" "$2" agent "$3")" != '- [/]'* ]]
 }
 
 # unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
@@ -107,7 +126,7 @@ orphan_settle() {
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
 # with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
 # did not sync (ar-6517); a parent with open children is un-started, to close with them. An agent row whose promote was
-# cut before its add (promote_cut) is un-started past the same grace, with no verdict. A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
+# cut before its add (promote_cut) is un-started past the same grace, with no verdict. An agent row whose newest item ended failed or cancelled, too old for reap_done_rows, is settled as settle_row would past the same grace (orphan_item_ended). A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
 # settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
 # failures, ask_failed_rows); the grace keeps a
 # session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv
@@ -116,15 +135,15 @@ orphan_settle() {
 # item runs (unstart and done take it off): the human flips their own `[/]` in nvim with none, and that
 # row is never touched, even when an item once named it; nor is any human row of a profile with automation off. A queue or board it cannot read changes nothing. The board feed covers every profile, as the KPI does.
 unstart_orphans() {
-  local items landed board feed owners prof name key lane first now slug marker tag flag=() seen=''
+  local items done_list landed board feed owners prof name key lane first now slug marker tag flag=() seen=''
   ! settle_held || return 0
   feed=$(notes board --json 2>/dev/null) && board=$(jq -ce '.rows | arrays' <<<"$feed") || return 0
   items=$(agent-queue list --json 2>/dev/null) || return 0
   # A row an active item or a gated board row owns (row_owned: its row, its takes, or its plan's live chain) is no orphan.
   owners=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || return 0
-  landed=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
+  done_list=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
-    | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$landed")
+    | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$done_list")
   mkdir -p "$DIR"
   now=$(date +%s)
   # \x1f, not a tab: tab is IFS whitespace, so an empty field would take the next one's place.
@@ -143,7 +162,7 @@ unstart_orphans() {
       '$1"\t"$2"\t"$3 == ENVIRON["K"] && ($5 == "" ? "agent" : $5) == ENVIRON["L"] { print $4; exit }' "$DIR/orphans.tsv" 2>/dev/null)
     first=${first:-$now}
     # Seen orphaned for DISPATCH_REAP_GRACE first, so a row a session started a moment ago keeps it while its item is filed.
-    [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && orphan_settle "$prof" "$name" "$key" && continue
+    [ "$lane" = agent ] && [ $(( now - first )) -ge "$DISPATCH_REAP_GRACE" ] && orphan_settle "$prof" "$name" "$key" "$done_list" && continue
     if [ $(( now - first )) -lt $(( DISPATCH_ORPHAN_ROW_HOURS * 3600 )) ]; then
       seen+="${prof:--}"$'\t'"$name"$'\t'"$key"$'\t'"$first$tag"$'\n'
       continue
