@@ -119,15 +119,16 @@ load 'run'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"
-  assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s"))] | @tsv' "$log")" $'false\ttrue'
   # A stub the pass calls TERMs the pass's main shell, as systemd does at RuntimeMaxSec; the trap runs once the stub returns.
-  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ]; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch run" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "$top"; echo game-agent-2'
+  # The main shell is the topmost ancestor running fleet-dispatch below bats, which the walk never passes.
+  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch run" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no pass found}"; echo game-agent-2'
   agent-queue add --project game --slug second "fix the second crash" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 143
+  # Before the fix a stopped pass died naming no step, and its steps were lost with it.
   assert_output --partial 'pass stopped after '
   refute_output --partial 'pass steps: '
-  # Stopped inside its starts: the steps end before the rest of the pass, whose own mark is never reached.
-  assert_equal "$(jq -sr 'length, (.[-1] | .stopped, (.steps | test("reap wait [0-9]+s") and (test("rest \\(") | not)), (.open >= 0 and .open <= .secs))' "$log" | paste -sd ' ')" '2 true true true'
+  log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"
+  # The finished pass, then the stopped one, stopped inside its starts: its steps end before the rest of the pass.
+  assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s")), (.steps | test("rest \\(")), (.open >= 0 and .open <= .secs)] | @tsv' "$log")" $'false\ttrue\ttrue\ttrue\ntrue\ttrue\tfalse\ttrue'
 }
