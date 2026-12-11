@@ -265,6 +265,31 @@ shape_row_sig() {
   printf '%s' "$out" | sha1sum | cut -c1-12
 }
 
+# clear_shaping_row <row> <profile> <lane> -- a row shaped in place goes back without what shaping left on it: the
+# `shaping` tag and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on, the
+# row's next worker reads "Change no code" as its task and dispatch shapes it again (bk-343, ar-8899). Reads the row as it
+# is now, so a row with neither is no write. Fails when notes does, saying what stayed on the row.
+clear_shaping_row() {
+  local row=$1 prof=$2 flag=() feed kept had_tag had_para rc=0 p=${1%%:*} k=${1#*:}
+  case "$3" in '' | agent) flag=(--agent) ;; esac
+  feed="$(notes ${prof:+--profile "$prof"} board --json --id "$k" 2>/dev/null)" ||
+    { echo "agent-queue: row $k on $p was not read, so its shaping paragraph stays on it" >&2; return 1; }
+  IFS=$'\x1f' read -r had_tag had_para < <(jq -r --arg p "$p" --arg k "$k" '
+    first(.rows[]? | select(.project == $p and .id == $k)) // {}
+    | [((.tags // []) | index("shaping") != null), ([(.details // [])[] | select(startswith("Shape agent row "))] | length > 0)]
+    | map(tostring) | join("\u001f")' <<<"$feed")
+  if [ "$had_para" = true ]; then
+    kept="$(jq -r --arg p "$p" --arg k "$k" 'first(.rows[]? | select(.project == $p and .id == $k)) | [(.details // [])[] | select(startswith("Shape agent row ") | not)] | join("\n")' <<<"$feed")"
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" edit "$k" "--brief=$kept" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its \"Shape agent row\" paragraph: notes ${prof:+--profile $prof }ptask $p ${flag[*]} edit $k --brief <its details without it>" >&2; rc=1; }
+  fi
+  if [ "$had_tag" = true ]; then
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" tag --remove shaping "$k" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its #shaping tag: notes ${prof:+--profile $prof }ptask $p ${flag[*]} tag --remove shaping $k" >&2; rc=1; }
+  fi
+  return "$rc"
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
@@ -289,7 +314,7 @@ cmd_return() {
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
-  local AQ_RETURN_GATES="" own=""
+  local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
     # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
@@ -323,6 +348,7 @@ cmd_return() {
     [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"
     [ "$was" != "$now_sig" ] ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done --status ok), or name what it waits on with --gate"
+    AQ_SHAPED_ROW=1
   elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
     die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
@@ -393,6 +419,8 @@ return_chain() {
       echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
       rc=1; continue
     fi
+    # A row shaped in place goes back without the shaping tag and paragraph, while it is still started (ar-8899).
+    [ "$i" -ne 0 ] || [ -z "${AQ_SHAPED_ROW:-}" ] || [ -n "$failed" ] || clear_shaping_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" || rc=1
     unstart_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
       { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $UNSTART_HINT" >&2; rc=1; }
   done

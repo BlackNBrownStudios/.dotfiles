@@ -647,10 +647,19 @@ lab_states() {
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_failure
   assert_output --partial "reads as it did when shaping began"
-  jq -c 'if .id == "gr-4" then .text = "feat(game): the store front page #size/m" | .details = ["goal: the store front page lists the items", "check: it renders"] else . end' \
+  # ar-8899: the rewritten row still carries the item's "Shape agent row" paragraph and a shaping tag; the return clears both.
+  jq -c 'if .id == "gr-4" then .text = "feat(game): the store front page #size/m" | .tags = ["shaping"]
+    | .details = ["goal: the store front page lists the items", "check: it renders", "Shape agent row gr-4 of game, which no worker can take as it reads (needs shaping (size L)). Change no code."] else . end' \
     "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_success
+  grep -qF -- 'ptask game --agent edit gr-4 --brief=goal: the store front page lists the items' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -c 'Shape agent row.*--brief\|--brief=.*Shape agent row' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  grep -qF -- 'ptask game --agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  # the row is un-started after it was cleaned, so no pass picks it with the paragraph on it
+  [ "$(grep -nF -- 'edit gr-4 --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null
