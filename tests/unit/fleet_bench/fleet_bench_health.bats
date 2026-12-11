@@ -272,14 +272,17 @@ watch() {
 }
 
 @test "health: a watch lib call that fails reads UNKNOWN and counts as ERROR, never OK or TRIP/Q (ar-8863)" {
-  local lib; lib="$(watch_store_fails "$SANDBOX/badlib")"
-  run env BENCH_LIB_DIR="$(dirname "$lib")" "$SUBJECT" health
+  local d="$SANDBOX/badlib" f   # every lib, but the watch lib is the real one with its fleet-bench store call failing (status 3, so the reader sees 2)
+  mkdir -p "$d"
+  for f in "$REPO_ROOT"/.local/lib/*; do [ "${f##*/}" = sentinel-watch.sh ] || ln -sf "$f" "$d/${f##*/}"; done
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$d/sentinel-watch.sh"
+  run env BENCH_LIB_DIR="$d" "$SUBJECT" health
   assert_failure
   assert_line --regexp '^Runners +ERROR +runner-watch=UNKNOWN$'
   # a TRIP whose quarantine could not be read is not downgraded to TRIP/Q, nor shown a plain TRIP
   printf TRIP > "$TRIAGE_WATCH_STATE/runner-watch.state"
   printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/runner-watch.quarantine"
-  run env BENCH_LIB_DIR="$(dirname "$lib")" "$SUBJECT" health
+  run env BENCH_LIB_DIR="$d" "$SUBJECT" health
   assert_line --regexp '^Runners +ERROR +runner-watch=UNKNOWN$'
 }
 

@@ -240,7 +240,8 @@ EOF
 
 @test "a watch whose staleness could not be read (store call failed) is UNKNOWN, not fresh (ar-8863)" {
   seed_watch fresh OK '' "$(date +%s)"
-  local lib; lib="$(watch_store_fails "$SANDBOX/badlib")"
+  local lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
   d="$(SENTINEL_WATCH_LIB="$lib" "$FLEET" --watches 2>/dev/null | awk -F'\t' '$2=="fresh" { print $5 }')"
   [[ "$d" == *UNKNOWN* ]]
   [[ "$d" != *STALE* ]]

@@ -603,7 +603,8 @@ sessions_figures() {
 
 @test "a watch whose lib calls fail publishes stale, quarantined and severity as null, never false (ar-8863)" {
   local now lib; now="$(date +%s)"
-  lib="$(watch_store_fails "$SANDBOX/badlib")"
+  lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
   printf '%s' "$now" > "$WATCH_STATE_DIR/skill-drift.lastrun"
   SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
   assert_success
