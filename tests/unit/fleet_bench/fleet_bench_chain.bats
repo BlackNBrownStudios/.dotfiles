@@ -427,19 +427,22 @@ LIB
     ("d-2", "d-3" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-30", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   # This machine's own record lacks every worker's lines: no filing event and no pass, so both rows count. The
   # holder's took them in: both were added after the last priority pass started, so neither is one it missed.
+  # the record sits under the home, as notes keeps it, so its path crosses relative to the holder's home
+  export BENCH_INGEST="$HOME/.local/state/notes/ingest.jsonl"
+  mkdir -p "${BENCH_INGEST%/*}"
   : > "$BENCH_INGEST"
   {
     jq -cn '{ts: "2026-11-30T04:30:00Z", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '("d-2", "d-3") as $id | {ts: "2026-11-30T05:00:00Z", action: "added", id: $id, by: "s1", origin: "agent-queue"}'
-  } > "$SANDBOX/holder-ingest.jsonl"
-  # ssh runs the command here, on the holder's record
+  } > "$HOME/.local/state/notes/holder-ingest.jsonl"
+  # ssh runs the command here, on the holder's record: the path it names, whether under the home or not, is the holder's
   cat > "$SANDBOX/bin/ssh" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$SANDBOX/ssh.log"
 while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
 shift
 c="\$*"
-exec bash -c "\${c//\/ingest.jsonl//holder-ingest.jsonl}"
+exec bash -c "\${c//ingest.jsonl/holder-ingest.jsonl}"
 SH
   chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/ssh"
   # NEGATIVE CONTROL: this machine holds the lease, so it reads its own record, both rows in it
@@ -455,6 +458,8 @@ SH
   assert_output 'prio_default 0'
   run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
   assert_output 1
+  run grep -cF "$HOME/" "$SANDBOX/ssh.log"
+  assert_output 0
   TZ=UTC run "$SUBJECT" chain --check --kpi prio_default
   assert_success
   assert_output ''

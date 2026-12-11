@@ -21,9 +21,12 @@
 # unrecorded and its table read prio_default 39 beside the holder's 0 (ar-8982). rc 1 when the record cannot be read,
 # there or from here.
 prio_origins() {
-  # the grep runs where the record is, so only its matching lines cross; grep's 1 is no match, not a failed read
+  # the grep runs where the record is, so only its matching lines cross; grep's 1 is no match, not a failed read. A
+  # record under this machine's home goes as a path under the holder's, which may differ (the mac-mini's /Users). A
+  # holder that does not answer fails the pipe only under fleet-bench's pipefail: jq alone reads no input as no pass.
   # shellcheck disable=SC2016 # the holder's shell expands these
-  holder_run sh -c '[ -r "$1" ] || exit 2; grep -hE "$2" "$1"; [ $? -le 1 ]' prio-origins "$BENCH_INGEST" \
+  holder_run sh -c 'case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; grep -hE "$2" "$f"; [ $? -le 1 ]' \
+    prio-origins "${BENCH_INGEST#"$HOME"/}" \
     '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' |
     # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
     jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
@@ -58,7 +61,7 @@ prio_defaults() {
   local origins
   origins=$(bench_read prio_origins) || return 1
   # bounded: a numeric setting
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
+  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "$origins") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
     $o[0] as $o | ($o.pass // null) as $pass
     | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
         | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
