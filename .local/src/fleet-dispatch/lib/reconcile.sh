@@ -84,7 +84,8 @@ promote_cut() {
 # leaves it to the timer. A row whose newest item closed ok with no PR lost the close its move wrote (agent-queue
 # reclose): closed with the item as proof, not un-started at the timer to be filled and refused again. A row whose
 # promote was cut before its add (promote_cut) owns no item and never will: un-started with no failed verdict, since
-# the pass that died failed, not the row; the next fill promotes it again.
+# the pass that died failed, not the row; the next fill promotes it again. A row whose newest item ended failed or
+# cancelled and was never settled (orphan_item_ended) is handed back as settle_row would have.
 orphan_settle() {
   local out
   if out=$(agent-queue reclose "$2:$3" 2>/dev/null); then
@@ -96,9 +97,25 @@ orphan_settle() {
     logline "un-started orphan $2 agent row $3: its promote stopped before it filed an item"
     settle_event "$2" "orphan row un-started: its promote stopped before it filed an item" --id "$3"
     echo "un-started $2: $3 (its promote stopped before it filed an item)"
+  elif orphan_item_ended "$1" "$2" "$3"; then
+    :
   else
     return 1
   fi
+}
+
+# orphan_item_ended <profile> <project> <id> -- exit 0 when the row's newest done item ended failed or cancelled and
+# settle_row handed the row back (un-started with a failed verdict, or dropped on the human's cancel). That item left
+# the row started with nothing to own it: reap_done_rows reads only today's and yesterday's finished items, so an item
+# that ended before then (a reap that did not run, a hold, a dead worker) was never settled, and the row waited the
+# full DISPATCH_ORPHAN_ROW_HOURS unowned (ar-8775). Exit 1 when no such item exists or the row is still started.
+orphan_item_ended() {
+  local slug
+  slug=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null |
+    jq -rs --arg r "$2:$3" 'map(select(.row == $r and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty') || return 1
+  [ -n "$slug" ] || return 1
+  settle_row "$slug"
+  [[ "$(row_line "$1" "$2" agent "$3")" != '- [/]'* ]]
 }
 
 # unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
@@ -107,7 +124,7 @@ orphan_settle() {
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
 # with that item as proof (agent-queue reclose): the close its move wrote was lost, on a worker whose notes
 # did not sync (ar-6517); a parent with open children is un-started, to close with them. An agent row whose promote was
-# cut before its add (promote_cut) is un-started past the same grace, with no verdict. A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
+# cut before its add (promote_cut) is un-started past the same grace, with no verdict. An agent row whose newest item ended failed or cancelled, too old for reap_done_rows, is settled as settle_row would past the same grace (orphan_item_ended). A row seen orphaned on every pass for DISPATCH_ORPHAN_ROW_HOURS is un-started and given a failed verdict, as
 # settle_row does, so it is judged again (an agent row is also held and asked about at DISPATCH_FIX_TRIES
 # failures, ask_failed_rows); the grace keeps a
 # session that started a row a minute ago from losing it. First sightings live in $DIR/orphans.tsv

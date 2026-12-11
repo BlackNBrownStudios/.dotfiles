@@ -127,6 +127,30 @@ load 'common'
   ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
 }
 
+@test "reap: an orphan whose newest item ended failed long ago is handed back past the reap grace, not at the 24h timer (ar-8775)" {
+  # 2026-12-10: ar-8601 and ucp-4561 sat started with no live item; reap_done_rows reads only today's and yesterday's
+  # finished items, so an item that ended earlier never settled its row.
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-9 '- [/] fix w <!-- id:gm-9 -->'
+  local d; d=$(date -d '-3 days' +%F)
+  started_item fix-w lab:game-agent-1 run '' 'board:game:gm-9' "done/$d"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-w.md"
+  agent-queue set fix-w row=game:gm-9 >/dev/null
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # first sight and inside the grace: the row keeps its start
+  run unstart_orphans
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  # past the grace, well short of 24h
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-9 1
+  run unstart_orphans
+  assert_success
+  assert_output --partial 'un-started game: gm-9 (queue item fix-w ended failed)'
+  grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
+  [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
+}
+
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
