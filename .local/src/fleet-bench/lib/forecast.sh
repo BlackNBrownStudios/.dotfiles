@@ -68,6 +68,54 @@ cmd_throughput() {
        | "wait \($p): finished jobs waited p50 \($wait[$p]["0.5"] | dur), p90 \($wait[$p]["0.9"] | dur) (24h)")'
 }
 
+# How long a burst's jobs waited for a runner, per run and runner kind: the measure a shard, picker or
+# capacity change is judged by (ci.md "Queue waits"). A job's wait is created_at to started_at, counted
+# only for a job a runner took (runner_name set); one cancelled before any runner took it is `unrun`. The
+# jobs come from the job archive and the branch from the run ledger, each through its one reader. Why:
+# three checks (ar-8305, ar-8455, ar-8890) rebuilt this by hand over jobs.jsonl.
+cmd_waits() {
+  local repo="$BENCH_WAITS_REPO" job="$BENCH_WAITS_JOB" from='' to='' json=0 since jobs runs
+  local usage='usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo|--job|--from|--to) [ -n "${2:-}" ] || { say "$usage"; return 2; } ;;&
+      --repo) repo=$2; shift 2 ;;
+      --job) job=$2; shift 2 ;;
+      --from) from=$(throughput_epoch "$2") || return 2; shift 2 ;;
+      --to) to=$(throughput_epoch "$2") || return 2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) say "$usage"; return 2 ;;
+    esac
+  done
+  [ -n "$to" ] || to=$(now)
+  [ -n "$from" ] || from=$((to - 7200))
+  [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
+  since=$(date -u -d "@$from" +%Y-%m-%dT%H:%M:%SZ)
+  jobs=$($BENCH_JOBS_CMD "$repo" --since "$since") || { say "waits: the job archive is unreadable for $repo"; return 1; }
+  runs=$($BENCH_CI_RUNS_CMD "$repo" --since "$since") || runs='[]'   # the branch is a label; without it the waits still read
+  # bounded: an epoch and a 0/1 flag; the records go by file
+  jq -rn --argjson to "$to" --arg job "$job" --argjson json "$json" --arg repo "$repo" \
+      --slurpfile j <(printf '%s\n' "$jobs") --slurpfile r <(printf '%s\n' "$runs") "$JQ_LIB"'
+    ($r[0] | map({key: "\(.id)", value: .branch}) | from_entries) as $br
+    | [$j[0][] | select((.created_at | epoch) <= $to) | . as $run
+       | [.jobs[] | select(.name | startswith($job))] as $js | select($js | length > 0)
+       | {run: .run_id, attempt, created: .created_at, branch: ($br["\(.run_id)"] // "-"),
+          kinds: ($js | group_by(.kind) | map({key: .[0].kind, value: {
+            n: map(select(.runner_name != null)) | length,
+            unrun: map(select(.runner_name == null and .conclusion == "cancelled")) | length,
+            max: (map(select(.runner_name != null and .started_at != null) | (.started_at | epoch) - (.created_at | epoch))
+                  | map(select(. >= 0)) | max)}}) | from_entries)}] as $rows
+    | ([$rows[].kinds | keys[]] | unique | map(. as $k | {key: $k, value: ([$rows[].kinds[$k] | select(. != null)] as $ks
+        | {runs: ($ks | length), median: ($ks | map(.max // empty) | median), max: ($ks | map(.max // empty) | max),
+           unrun: ($ks | map(.unrun) | add)})}) | from_entries) as $sum
+    | if $json == 1 then {repo: $repo, job: $job, runs: $rows, kinds: $sum} | tojson
+      else "\($repo), jobs \"\($job)*\", \($rows | length) runs",
+        ($rows[] | "\(.run) \(.created | epoch | hm) \(.branch): " + (.kinds | to_entries | map(
+          "\(.key) \(.value.n) max \(.value.max // "-") s" + (if .value.unrun > 0 then ", \(.value.unrun) unrun" else "" end)) | join("; "))),
+        ($sum | to_entries[] | "\(.key): \(.value.runs) runs, longest wait per run median \(.value.median // "-") s, max \(.value.max // "-") s, \(.value.unrun) unrun")
+      end'
+}
+
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
 # last pass published (stats room_max_live, the `target` of `headroom --json`: what the Claude accounts
 # carry: the live count plus their spare). Unreadable or stale (stats drops it after 45 min)
