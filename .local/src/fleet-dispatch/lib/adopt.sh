@@ -317,16 +317,24 @@ own_parked_pr() {
 # PR already green (ar-9032, ar-9102). Exit 0 landed it (agent-land closed the item and recorded the merge); exit 5
 # parked it on its validate item, whose session lands it. Fails (1) so the lander requeue runs as before for a Forgejo
 # PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is settle_partial's),
-# and on any other exit (a tier-3 PR with no Review: line, a base that moved, a wait past DISPATCH_HEADLESS_LAND_S),
-# said in the log. It runs from / so agent-land works in its own clone, and without the caller's session variables,
-# so a pass run by hand from a session claims nothing for it.
+# on any other exit (a tier-3 PR with no Review: line, a base that moved, checks still running at the deadline), said
+# in the log, and once the reap's DISPATCH_HEADLESS_LAND_S is spent: the reap holds its lock while agent-land runs, so
+# every headless landing in one reap shares that one deadline (HEADLESS_LAND_UNTIL, set by the first). It runs from /
+# so agent-land works in its own clone, and without the caller's session variables, so a pass run by hand from a
+# session claims nothing for it.
 headless_land() {
-  local slug=$1 it=$2 pr=$3 head=$4 rc=0 out plan=()
+  local slug=$1 it=$2 pr=$3 head=$4 rc=0 out plan=() left
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
+  : "${HEADLESS_LAND_UNTIL:=$((SECONDS + DISPATCH_HEADLESS_LAND_S))}"
+  left=$((HEADLESS_LAND_UNTIL - SECONDS))
+  [ "$left" -gt 0 ] || {
+    logline "queue item $slug: PR $pr green at ${head:0:12}, but this reap spent its DISPATCH_HEADLESS_LAND_S (${DISPATCH_HEADLESS_LAND_S}s) on headless landings, so a lander session takes it"
+    return 1
+  }
   eval "plan=($(plan_land_args "$it"))"
-  out=$(cd / && env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID -u TMUX -u GIT_DIR -u GIT_WORK_TREE \
-    AGENT_LAND_CHECKS_WAIT_TIMEOUT="$DISPATCH_HEADLESS_LAND_S" timeout -k 30 "$((DISPATCH_HEADLESS_LAND_S + 60))" \
-    dispatch_land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
+  out=$(cd / && unset AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID TMUX GIT_DIR GIT_WORK_TREE
+    AGENT_LAND_CHECKS_WAIT_TIMEOUT=$left DISPATCH_LAND_S=$((left + 60)) \
+      dispatch_land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
   case $rc in
   0)
     logline "queue item $slug: PR $pr green at ${head:0:12}, landed headless by agent-land from the pass, no lander session"

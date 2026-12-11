@@ -489,7 +489,8 @@ ladder_back() {
 # closes the PR and sends the row back (direct_back); a PR that merged before agent-land failed stays.
 # dispatch_land <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two actors
 # (.config/shape-grow/coupling.conf): a direct run's PR (cmd_direct_land) and a green parked PR (headless_land) land here.
-dispatch_land() { agent-land "$@"; }
+# DISPATCH_LAND_S set bounds the run (headless_land's share of the reap deadline); a function cannot run under timeout.
+dispatch_land() { ${DISPATCH_LAND_S:+timeout -k 30 "$DISPATCH_LAND_S"} agent-land "$@"; }
 
 cmd_direct_land() {
   local slug="${1:?direct-land: needs a slug}" rc=0 it drc base branch guard hp bad title key url pr

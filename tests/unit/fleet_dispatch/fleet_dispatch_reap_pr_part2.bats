@@ -301,3 +301,15 @@ EOF
   assert_not_called 'agent-land'
   assert_output --partial 'fix-crash'
 }
+
+@test "reap: a green parked PR past the reap's headless budget goes to its lander without agent-land (ar-9102)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" PASS
+  DISPATCH_HEADLESS_LAND_S=0 LAND_RC=0 run cmd_reap
+  assert_success
+  assert_not_called 'agent-land'
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  grep -qF 'spent its DISPATCH_HEADLESS_LAND_S (0s) on headless landings' "$FLEET_DISPATCH_JOURNAL"
+}
