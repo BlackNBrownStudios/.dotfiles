@@ -76,8 +76,8 @@ One decision list. Walk it top to bottom for every red.
 
 ## Queue waits
 
-- A shard, picker or runner-capacity change is judged by how long a burst's jobs waited for a runner, per run and runner kind: `fleet-bench waits --from T --to T` (default the dotfiles `fast tier` jobs; `--repo`, `--job`, `--json`). It reads the job archive through `schedules-sync jobs`; a job's wait is created_at to started_at, counted only for a job a runner took, and one cancelled before any runner took it is `unrun`. The per-kind line (median and max of each run's longest wait) is the number an After deploy check quotes, beside the same window before the change. Why: three checks (ar-8305, ar-8455, ar-8890) rebuilt this query by hand.
-- Measured 2026-12-11 (ar-8890, after #5490 and #5492): hosted-linux longest wait per run median 3 s, max 8 s at 03:40-06:00Z and 113 s at 06:00-08:15Z (367 s in the 2026-12-09 04:50-05:10Z burst). The pool (`home`) read median 157 s, max 249 s at 03:40-06:00Z, but median 531 s, max 1920 s at 06:00-08:15Z (613 s and 2446 s in the 2026-12-09 burst): pool waits follow the load on the whole pool from every repo. In 21 of 33 agent-queue or fleet-dispatch runs the unit tier sat at its FAST_SHARDS cap of 48, so a narrower pick there does not change the shard count.
+- A shard, picker or runner-capacity change is judged by how long a burst's jobs waited for a runner, per run and runner kind, read by `fleet-bench waits --from T --to T` (the `fleet-bench` skill), beside the same window before the change. Why: three checks (ar-8305, ar-8455, ar-8890) rebuilt this query by hand.
+- Pool (`home`) waits follow the load on the whole pool from every repo, and a run whose unit tier is at its FAST_SHARDS cap gets the same shard count from a narrower pick, so only pool size or the cap moves its waits. Why: after #5492 most agent-queue and fleet-dispatch runs still sat at the cap of 48, and the pool waits rose with the burst (ar-8890).
 
 ## Client bars
 

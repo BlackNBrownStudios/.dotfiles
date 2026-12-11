@@ -8,7 +8,8 @@ bats_require_minimum_version 1.5.0
 
 # waits_fixture: the job archive and run ledger readers serve two runs inside the window and one after it.
 # Run 1: two home shards (waits 30 s and 90 s), one hosted (5 s), one home cancelled unrun, and a job of
-# another name (waited 999 s) that is not a shard. Run 2: one hosted shard (40 s). Run 3 is after --to.
+# another name (waited 999 s) that is not a shard. Run 2: one hosted shard (40 s), and its attempt 2 a home
+# shard no runner has taken (600 s to --to). A Forgejo run is skipped, run 4 has no job detail, run 3 is after --to.
 waits_fixture() {
   cat > "$SANDBOX/jobs.json" <<'EOF'
 [{"run_id":1,"attempt":1,"created_at":"2026-12-09T05:00:00Z","jobs":[
@@ -19,6 +20,11 @@ waits_fixture() {
   {"name":"gate","kind":"home","runner_name":"pod-c","conclusion":"success","created_at":"2026-12-09T05:00:00Z","started_at":"2026-12-09T05:16:39Z"}]},
  {"run_id":2,"attempt":1,"created_at":"2026-12-09T05:05:00Z","jobs":[
   {"name":"fast tier (unit 1/1)","kind":"hosted-linux","runner_name":"GitHub Actions 2","conclusion":"success","created_at":"2026-12-09T05:05:00Z","started_at":"2026-12-09T05:05:40Z"}]},
+ {"run_id":2,"attempt":2,"created_at":"2026-12-09T05:50:00Z","jobs":[
+  {"name":"fast tier (unit 1/1)","kind":"home","runner_name":null,"conclusion":null,"created_at":"2026-12-09T05:50:00Z","started_at":null}]},
+ {"run_id":9,"attempt":1,"forge":"forgejo","created_at":"2026-12-09T05:00:00Z","jobs":[
+  {"name":"fast tier (unit 1/1)","kind":"home","runner_name":null,"conclusion":"success","created_at":"2026-12-09T05:00:00Z","started_at":"2026-12-09T05:00:10Z"}]},
+ {"run_id":4,"attempt":1,"created_at":"2026-12-09T05:20:00Z","jobs":null},
  {"run_id":3,"attempt":1,"created_at":"2026-12-09T06:30:00Z","jobs":[
   {"name":"fast tier (unit 1/1)","kind":"home","runner_name":"pod-d","conclusion":"success","created_at":"2026-12-09T06:30:00Z","started_at":"2026-12-09T06:50:00Z"}]}]
 EOF
@@ -29,15 +35,16 @@ EOF
   export BENCH_JOBS_CMD=jobs-stub BENCH_CI_RUNS_CMD=runs-stub
 }
 
-@test "waits: per run and kind, the jobs a runner took, the longest wait and the unrun; then each kind's median and max" {
+@test "waits: per run and kind, the jobs a runner took, the longest wait, the unrun and the queued; then each kind's median and max" {
   waits_fixture
   run "$SUBJECT" waits --repo o/r --from 2026-12-09T04:50:00Z --to 2026-12-09T06:00:00Z
   assert_success
-  assert_output --partial 'o/r, jobs "fast tier*", 2 runs'
-  assert_line --regexp '^1 .* agent-1-x: home 2 max 90 s, 1 unrun; hosted-linux 1 max 5 s$'
-  assert_line --regexp '^2 .* agent-2-y: hosted-linux 1 max 40 s$'
-  assert_line 'home: 1 runs, longest wait per run median 90 s, max 90 s, 1 unrun'
-  assert_line 'hosted-linux: 2 runs, longest wait per run median 22.5 s, max 40 s, 0 unrun'
+  assert_line 'o/r, jobs "fast tier*", 3 runs, 1 Forgejo runs skipped (their jobs carry no runner)'
+  assert_line '1 2026-12-09T05:00:00Z agent-1-x: home 2 max 90 s, 1 unrun; hosted-linux 1 max 5 s'
+  assert_line '2 2026-12-09T05:05:00Z agent-2-y: hosted-linux 1 max 40 s'
+  assert_line '2/2 2026-12-09T05:50:00Z agent-2-y: home 0 max 600 s, 1 still queued'
+  assert_line 'home: 2 runs, longest wait per run median 345 s, max 600 s, 1 unrun, 1 still queued'
+  assert_line 'hosted-linux: 2 runs, longest wait per run median 22.5 s, max 40 s'
   refute_output --partial '999'
   refute_output --partial '1200'
   run cat "$SANDBOX/jobs.args"
@@ -49,19 +56,20 @@ EOF
   run "$SUBJECT" waits --json --repo o/r --from 2026-12-09T04:50:00Z --to 2026-12-09T06:00:00Z
   assert_success
   run jq -c '[.runs[0].kinds.home, .kinds["hosted-linux"].max]' <<<"$output"
-  assert_output '[{"n":2,"unrun":1,"max":90},40]'
+  assert_output '[{"n":2,"queued":0,"unrun":1,"max":90},40]'
   run "$SUBJECT" waits --repo o/r --job gate --from 2026-12-09T04:50:00Z --to 2026-12-09T06:00:00Z
-  assert_line 'home: 1 runs, longest wait per run median 999 s, max 999 s, 0 unrun'
+  assert_line 'home: 1 runs, longest wait per run median 999 s, max 999 s'
 }
 
-@test "waits: an unreadable job archive exits 1; a run ledger it cannot read leaves the branch as -" {
+@test "waits: an unreadable job archive exits 1; a run ledger it cannot read says so and leaves the branch as -" {
   waits_fixture
   BENCH_JOBS_CMD=false run "$SUBJECT" waits --from 2026-12-09T04:50:00Z --to 2026-12-09T06:00:00Z
   assert_failure 1
   assert_output --partial 'the job archive is unreadable'
   BENCH_CI_RUNS_CMD=false run "$SUBJECT" waits --repo o/r --from 2026-12-09T04:50:00Z --to 2026-12-09T06:00:00Z
   assert_success
-  assert_line --regexp '^2 .* -: hosted-linux 1 max 40 s$'
+  assert_line 'fleet-bench: waits: the run ledger is unreadable for o/r, so every branch reads -'
+  assert_line '2 2026-12-09T05:05:00Z -: hosted-linux 1 max 40 s'
 }
 
 @test "waits: a flag with no value or an unknown flag is a usage error" {

@@ -187,8 +187,8 @@
 #   fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]
 #                                per run created in the window (default 2h), the jobs whose name starts with
 #                                PREFIX: per runner kind how many a runner took, the longest created->started
-#                                wait and how many were cancelled unrun; then each kind's median and max of
-#                                those longest waits (ci.md "Queue waits")
+#                                wait and how many were cancelled unrun or are still queued; then each kind's
+#                                median and max of those longest waits (ci.md "Queue waits"); GitHub runs only
 #   fleet-bench flow [--from T] [--to T] [--json] [--hourly]
 #                                phases in (plans started, phases added) against phases ticked,
 #                                open at each end, and whether the fleet is draining
