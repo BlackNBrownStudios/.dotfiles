@@ -299,7 +299,7 @@ pub fn assume_due(env: &Env) -> Out {
     let mut out = String::new();
     let now = env.now();
     for (f, a) in open_files(env) {
-        if a.all("check").iter().any(|v| !v.is_empty()) {
+        if delay::has_check(&a) {
             check_settle(env, &f, &a, true);
         }
     }
@@ -314,6 +314,12 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
+        if delay::has_check(&ask) {
+            drop_arm(&f, &[]);
+            env.changed();
+            eprintln!("agent-ask: {id} not assumed: it has a check now, so its check passing answers it, or the human does");
+            continue;
+        }
         let ans = delay::live_answer(&delay::live(env), &ask);
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
