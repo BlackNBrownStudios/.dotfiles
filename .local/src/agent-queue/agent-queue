@@ -644,6 +644,9 @@ LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
 # loop here, a watch not known here) are said on stderr. A busy loop lock exits LOCK_BUSY, and a
 # watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code.
 AQ_EX_WATCH_OPEN=6
+# cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
+# AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).
+AQ_EX_VALIDATE_OPEN=7
 
 # lane_outcome <lane_run> <from> <to> <status> [end] [cause] [note] [item from] -- the model-lane run a dispatch start
 # logged gets what became of it and why (CAUSES, lib/end-reasons.sh): done ok is ok and done failed is

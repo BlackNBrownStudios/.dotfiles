@@ -79,6 +79,29 @@ watch_close_check() {
   exit "$AQ_EX_WATCH_OPEN"
 }
 
+# pr_close_check <item file> <slug> -> returns when done ok may close the item's PR record, else refuses.
+# Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
+# reads that item again and its after: items start on work that never landed (#1145, #1146).
+# An open PR waiting on its validate item's verdict lands through that verdict: agent-land records
+# pr:, clears open_pr: and closes the item. Closed ok first, it is stamped no-pr and the verdict has
+# no item to land (ci-cleanup-dotfiles-p1, #5194 sat 18 h, ar-8576). Read from the queue, no gh call.
+pr_close_check() {
+  local f="$1" slug="$2" pr op vi rp vf=""
+  pr="$(fm_get "$f" pr)"; op="$(fm_get "$f" open_pr)"; vi="$(fm_get "$f" validate)"
+  if [ -n "$pr" ] && [ -z "$(fm_get "$f" merged)" ]; then
+    die "$slug has pr:$pr and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
+  fi
+  [ -z "$pr" ] && [ -n "$op" ] && [ -n "$vi" ] || return 0
+  vf="$(find_item "$vi")" || return 0
+  [ -n "$vf" ] || return 0
+  # A validate item that reviews another PR (a split item's other repo, an older PR) is not this PR's verdict.
+  rp="$(fm_get "$vf" review_pr)"; rp="${rp,,}"
+  [ -z "$rp" ] || case " ${op,,} " in *" $rp "* | *"#$rp "*) ;; *) return 0 ;; esac
+  echo "agent-queue: $slug has open_pr:$op waiting on its validate item $vi ($(state_of "$vf")): done ok would stamp it no-pr and strand the PR. It lands through $vi's verdict (agent-land records the merge and closes $slug), so move it to review meanwhile (agent-queue move $slug review)" >&2
+  # gate: aq-validate-close
+  exit "$AQ_EX_VALIDATE_OPEN"
+}
+
 # close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
 # of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
 # close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
@@ -136,11 +159,7 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  # Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
-  # reads that item again and its after: items start on work that never landed (#1145, #1146).
-  if [ "$to" = done ] && [ "$status" = ok ] && [ -n "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" merged)" ]; then
-    die "$slug has pr:$(fm_get "$f" pr) and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
-  fi
+  [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
