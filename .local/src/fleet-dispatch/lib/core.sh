@@ -560,7 +560,7 @@ reads_here() {
 # the holder, so a worker's verify read a bare "Permission denied (publickey)" (2026-12-11, ar-9136). The
 # verb's own stderr is passed on after it ends (fleet-node home_logins reads the same ssh lines for its own fix).
 holder_hop() {
-  local holder err='' rc=0 why
+  local holder err='' rc=0 why last
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
@@ -569,10 +569,14 @@ holder_hop() {
   # worker there reads as that worker, never as the holder. Its stdout streams; its stderr is held for the rc.
   { err=$(FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1   # mechanism: derived from the verb's own bound
   if [ "$rc" = 255 ]; then
-    case "$err" in
+    # The last line only: a hop ssh could not make ends on ssh's own line, while a verb that ran and passed up a
+    # 255 may print its own worker's denial earlier, which is no fault of this machine's login on the holder.
+    last=${err##*$'\n'}
+    case "$last" in
       *"Permission denied ("*) why="$holder refused this machine's ssh key (it holds no login there)" ;;
       *"Host key verification failed"*) why="$holder's ssh host key is not the one this machine knows" ;;
-      *) why="$holder did not answer over ssh" ;;
+      *"Connection timed out"* | *"No route to host"* | *"Connection refused"* | *"Could not resolve hostname"*) why="$holder did not answer over ssh" ;;
+      *) why="the hop exited 255 (${last:-no stderr})" ;;
     esac
     echo "unreadable: $1 is read on the fleet lease holder, and $why; run it on $holder"
     return 2

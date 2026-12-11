@@ -972,8 +972,9 @@ cmd_kpi() {
     # A scope that names no KPI is a typo, not a pass: a watch on it would never trip.
     t=$(jq -c --arg re "$re" 'with_entries(select(.key | test($re)))' <<<"$t") || { say "kpi: --check takes an ERE"; return 2; }
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
-    kpi_past "$t" || return 1
-    # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable)
+    # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
+    # a breach of another KPI it matched still reads 1, and names the unknown one as well.
+    kpi_past "$t" || { close_unreadable "$t"; return 1; }
     close_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"

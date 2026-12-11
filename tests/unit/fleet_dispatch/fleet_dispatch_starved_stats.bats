@@ -800,6 +800,12 @@ load 'main'
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_failure 2
   assert_output "unreadable: headroom is read on the fleet lease holder, and razer-laptop's ssh host key is not the one this machine knows; run it on razer-laptop"
+  # A 255 the hop ran into is classed by stderr's last line only: the holder's own worker denial before it is not
+  # this machine's login, and a last line no case knows is quoted, never guessed.
+  printf '#!/usr/bin/env bash\necho "kblack0610@192.0.2.41: Permission denied (publickey)." >&2\necho "fleet-hosts: hp-victus did not finish in 20s" >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_failure 2
+  assert_output "unreadable: hosts is read on the fleet lease holder, and the hop exited 255 (fleet-hosts: hp-victus did not finish in 20s); run it on razer-laptop"
   # NEGATIVE CONTROL: the verb's own rc and stderr pass through a hop that ran.
   printf '#!/usr/bin/env bash\necho "did its own"; echo "its own warning" >&2; exit 1\n' > "$SANDBOX/bin/ssh"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
