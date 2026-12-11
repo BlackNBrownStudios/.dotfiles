@@ -36,7 +36,7 @@ Use this skill when you need hardware-level CPU performance insights on Meta VR 
 
 This skill complements `hz-perfetto-debug`. Perfetto shows *what* your app is doing over time. Simpleperf shows *where* the CPU is spending hardware cycles - cache misses, branch mispredictions, and instruction throughput that Perfetto can't see.
 
-Only the PC the Quest is plugged into has `metavr`, installed per user; where it comes from: `metavr-cli`, section `On this fleet`.
+Which host has `metavr`, and how it is installed: `metavr-cli`, section `On this fleet`.
 
 ## VR Performance Context
 

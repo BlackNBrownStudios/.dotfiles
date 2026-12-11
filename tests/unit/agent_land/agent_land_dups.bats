@@ -1,0 +1,113 @@
+#!/usr/bin/env bats
+# dups_gate (lib/gates.sh, ar-9115): a dotfiles PR adds no line that restates another home's instruction.
+# Real git over a sandbox repo; skill-drift is a stub that logs its arguments and prints the pairs a test
+# serves, so these cases pin the gate: which repos it reads, the files it scores, and that only a pair
+# whose line on the PR's side is one the PR added stops the landing.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
+  T=$BATS_TEST_TMPDIR
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  git init -q --bare -b main "$T/pub.git"
+  git clone -q "$T/pub.git" "$T/pub" 2>/dev/null
+  mkdir -p "$T/pub/skills/a" "$T/pub/skills/b"
+  printf '# a\nold line one\nold line two\n' >"$T/pub/skills/a/SKILL.md"
+  printf '# b\n' >"$T/pub/skills/b/SKILL.md"
+  echo 'x=1' >"$T/pub/tool.sh"
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm base && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -qb pr-42
+  TOP=$(git -C "$T/pub" rev-parse --show-toplevel)
+  echo '{"items":[]}' >"$T/drift.json"
+  echo 0 >"$T/drift.rc"
+  cat >"$T/skill-drift" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$T/drift.calls"
+cat "$T/drift.json"
+exit "$(cat "$T/drift.rc")"
+EOF
+  chmod +x "$T/skill-drift"
+}
+
+# land [pr_ref]: dups_gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
+land() {
+  cd "$T/pub"
+  T=$T SKILL_DRIFT=$T/skill-drift bash -c 'set -eo pipefail
+    . "$0/core.sh"
+    . "$0/gates.sh"
+    dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
+    dups_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
+}
+
+# pair <file a> <line a> <file b> <line b>: the scorer reports one pair, exit 1
+pair() {
+  jq -nc --arg a "$1" --argjson la "$2" --arg b "$3" --argjson lb "$4" \
+    '{pairs: 1, items: [{a: {file: $a, line: $la, home: "skill"}, b: {file: $b, line: $lb, home: "skill"}, winner: "pick"}]}' >"$T/drift.json"
+  echo 1 >"$T/drift.rc"
+}
+
+@test "a repo that is not a dotfiles one is not scored" {
+  printf 'a restated line\n' >>"$T/pub/skills/b/SKILL.md" && git -C "$T/pub" commit -qam add
+  run land o/r#42
+  assert_success
+  assert_output ''
+  [ ! -e "$T/drift.calls" ]
+}
+
+@test "a PR that adds no doc line is not scored" {
+  echo 'x=2' >>"$T/pub/tool.sh" && git -C "$T/pub" commit -qam code
+  run land
+  assert_success
+  assert_output 'dups: no doc line added'
+  [ ! -e "$T/drift.calls" ]
+}
+
+@test "every doc the PR adds a line to is scored, each by --file" {
+  printf 'new in b\n' >>"$T/pub/skills/b/SKILL.md"
+  printf '# c\n' >"$T/pub/skills/c.md"
+  echo 'x=2' >>"$T/pub/tool.sh"
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm docs
+  run land o/.dotfiles-private#42
+  assert_success
+  assert_output 'dups: no added line restates another home'
+  run cat "$T/drift.calls"
+  assert_output "--dups --json --file $TOP/skills/b/SKILL.md --file $TOP/skills/c.md"
+}
+
+@test "two lines the PR adds that restate each other stop the landing, naming both" {
+  printf 'the same line\n' >>"$T/pub/skills/a/SKILL.md"
+  printf 'the same line\n' >>"$T/pub/skills/b/SKILL.md"
+  git -C "$T/pub" commit -qam twice
+  pair "$TOP/skills/a/SKILL.md" 4 "$TOP/skills/b/SKILL.md" 2
+  run land
+  assert_failure 1
+  assert_output --partial "agent-land: dups failed: $TOP/skills/a/SKILL.md:4 restates $TOP/skills/b/SKILL.md:2. Nothing merged: keep the fact in its one home"
+}
+
+@test "an added line restating one main already has stops it; the side the PR added is named first" {
+  printf 'restates old line two\n' >>"$T/pub/skills/b/SKILL.md" && git -C "$T/pub" commit -qam restate
+  pair "$TOP/skills/a/SKILL.md" 3 "$TOP/skills/b/SKILL.md" 2
+  run land
+  assert_failure 1
+  assert_output --partial "dups failed: $TOP/skills/b/SKILL.md:2 restates $TOP/skills/a/SKILL.md:3."
+}
+
+@test "negative control: a pair main already had, on lines the PR did not add, does not block it" {
+  printf 'an unrelated line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam other
+  pair "$TOP/skills/a/SKILL.md" 3 "$TOP/skills/b/SKILL.md" 1
+  run land
+  assert_success
+  assert_output 'dups: no added line restates another home'
+}
+
+@test "a scorer that cannot run refuses, never passes unchecked" {
+  printf 'a line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam line
+  echo 'skill-drift --dups: no homes file' >"$T/drift.json"
+  echo 2 >"$T/drift.rc"
+  run land
+  assert_failure 1
+  assert_output --partial 'dups failed: skill-drift --dups could not score the change (exit 2)'
+}

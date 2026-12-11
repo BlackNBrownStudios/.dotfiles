@@ -374,6 +374,36 @@ shape_gate() {
   esac
 }
 
+# dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
+# the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since
+# ar-6519 was a restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into
+# release-coordinator), and the edit-time warning (context-budget-guard) is advisory and saw one file at a time
+# (ar-9115). skill-drift --dups reads each changed doc of this checkout in place of its stowed twin; a pair
+# stops the landing only when its line on this PR's side is one the PR added, so a pair main already has never
+# blocks an unrelated PR. A scorer that cannot run (no corpus, no homes file) refuses, never passes unchecked.
+DUPS_REPOS="${AGENT_LAND_DUPS_REPOS:-.dotfiles .dotfiles-private}"
+dups_gate() {
+  local me=${pr_ref%#*} mb top added out f rc=0 hits files=()
+  [[ " $DUPS_REPOS " == *" ${me##*/} "* ]] || return 0
+  mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail dups "git merge-base HEAD $remote/$base: $(lastline "$mb")"
+  top=$(git rev-parse --show-toplevel 2>&1) || fail dups "git rev-parse --show-toplevel: $(lastline "$top")"
+  # <abs path>:<line> for each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads).
+  added=$(git diff -U0 --no-renames --diff-filter=AM "$mb" HEAD -- '*.md' '*.role' | awk -v top="$top" '
+    /^\+\+\+ b\// { f = top "/" substr($0, 7); next }
+    /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
+  [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
+  while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
+  out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>&1) || rc=$?
+  [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): $(lastline "$out"). Nothing merged: land it from a machine with both dotfiles checkouts stowed"
+  hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
+    | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
+    | (if ($new | any(. == $s[0].at)) then $s elif ($new | any(. == $s[1].at)) then [$s[1], $s[0]] else empty end)
+    | "\(.[0].file):\(.[0].line) restates \(.[1].file):\(.[1].line)"' <<<"$out" | sort -u | paste -sd';' | sed 's/;/; /g')
+  # gate: al-dups-gate
+  [ -z "$hits" ] || fail dups "$hits. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run"
+  echo "dups: no added line restates another home"
+}
+
 # watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe
 # still trips. The PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR,
 # which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
