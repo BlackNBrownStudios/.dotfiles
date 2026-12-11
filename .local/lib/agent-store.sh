@@ -8,6 +8,7 @@
 # every file still spelling a store path by hand. How to add a store: ARCHITECTURE.md, "Stores".
 #
 #   store_root                    the store: $AGENT_STORE_DIR, else ~/.agent
+#   notes_root                    the notes vault, store-sync's second store: $NOTES_DIR, else ~/.notes
 #   store_dir <name> [--write]    <root>/<name>; exit 2 for a name the registry lacks, 3 for --write
 #                                 from a file the store does not name as its writer
 #
@@ -62,6 +63,8 @@ store_prime() {
 }
 
 store_root() { printf '%s\n' "${AGENT_STORE_DIR:-$HOME/.agent}"; }
+
+notes_root() { printf '%s\n' "${NOTES_DIR:-$HOME/.notes}"; }
 
 store_dir() {
   local name="${1-}" mode="${2-}" reg writers caller w

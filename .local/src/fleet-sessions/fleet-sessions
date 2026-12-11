@@ -235,7 +235,7 @@ done
 TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
 POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/pool-failures.tsv}"
 # shellcheck source=../lib/agent-store.sh
-. "$SESSIONS_BIN/../lib/agent-store.sh"   # store_dir, store_root: each store below
+. "$SESSIONS_BIN/../lib/agent-store.sh"   # store_dir, store_root, notes_root: each store below
 # LEDGER, the shepherd's, and PARKED_DIR: claude-acct park writes one file per tmux session whose
 # claude it exited to save usage. Such a session has no claude, so agent-panel cannot list it; the
 # pass lists it from here.
@@ -250,7 +250,7 @@ ASK_ROOT="$(ask_root)" || exit 2
 AGENT_STORE="$(store_root)"
 PLANS_STORE="$(store_dir plans)" || exit 2   # canonical_plan: the home of every plan a session copy points at
 # The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
-NOTES_STORE="${NOTES_DIR:-$HOME/.notes}"
+NOTES_STORE="$(notes_root)"
 # The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an
 # ask, not a PR (handoff_of).
 KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
