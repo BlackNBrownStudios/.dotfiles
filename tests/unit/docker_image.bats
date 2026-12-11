@@ -161,7 +161,7 @@ FAKE
 }
 
 # A runner pod books 370m and sees the host's cores, so cargo's own default ran nproc rustc in it (ar-8475).
-@test "on CI the crate gate's job counts are the CPUs tests/cpus.sh gives, passed into the container" {
+@test "on CI the crate gate's job counts come from tests/cpus.sh and pass into the container" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
@@ -169,7 +169,23 @@ FAKE
   assert_success
   run grep -cE '^run .*--env RUST_JOBS .*--env CARGO_BUILD_JOBS|^run .*--env CARGO_BUILD_JOBS .*--env RUST_JOBS' "$LOG"
   assert_output 1
-  run grep -vxF '1/1' "$LOG.jobs"
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+}
+
+# A 1-CPU pod gated its crates one after another and the rust job was cut at its 20 min guard (ar-8963).
+@test "on CI the crate gate runs at least four crates at once, and more on a pod with more CPUs" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=1000 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/4' "$LOG.jobs"
+  assert_failure
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true run "$T/tests/docker.sh" test-rust
+  assert_success
+  run grep -vxF '1/8' "$LOG.jobs"
   assert_failure
 }
 
