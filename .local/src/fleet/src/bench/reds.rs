@@ -24,6 +24,8 @@ pub struct Facts {
     pub alerted: Value,
     /// Each quarantined watch, with when its quarantine was taken.
     pub quarantined: Value,
+    /// Each open agent-board row: its id and its text lowercased, which opens with its key.
+    pub rowed: Vec<(String, String)>,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
@@ -309,18 +311,69 @@ fn came_back(reds: &mut [Value]) -> R<()> {
     Ok(())
 }
 
+/// Who owns each miss (a still red or came back row), so reds_unfixed leaves it out (ar-9159):
+/// the slug of a later item queued for the same red after it finished, else, while its red is
+/// live, `row:<id>` of the open board row keyed on it (triage re-queues fix items from that row);
+/// null when nothing does, or for a row that is no miss.
+fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
+    let mut who = Vec::with_capacity(reds.len());
+    for (i, t) in reds.iter().zip(titles) {
+        let o = i.at("outcome");
+        let miss = *o == s("still red") || *o == s("came back");
+        who.push(if miss { owner(i, t, reds, f)? } else { Value::Null });
+    }
+    for (r, w) in reds.iter_mut().zip(who) {
+        if let Value::Obj(kv) = r {
+            kv.push(("owner".into(), w));
+        }
+    }
+    Ok(())
+}
+
+/// One miss's owner (see owners).
+fn owner(i: &Value, t: &str, reds: &[Value], f: &Facts) -> R<Value> {
+    let fin = ep0(i, "finished")?;
+    if fin > 0.0 {
+        for j in reds {
+            if j.at("red") == i.at("red") && ep0(j, "queued")? > fin {
+                return Ok(j.at("slug").clone());
+            }
+        }
+    }
+    let Some(k) = f.live.iter().find(|k| !k.is_empty() && t.starts_with(k.as_str())) else {
+        return Ok(Value::Null);
+    };
+    let k = k.to_lowercase();
+    Ok(f.rowed
+        .iter()
+        .find(|(_, text)| text.starts_with(&k))
+        .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
+}
+
+/// `id TAB text` lines (reds.sh's board read) as Facts' rowed, the text lowercased, as a key is
+/// matched; a line with no tab is skipped.
+pub fn rowed(lines: &[String]) -> Vec<(String, String)> {
+    lines
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, text)| (id.to_string(), text.to_lowercase()))
+        .collect()
+}
+
 /// reds_json's rows: each red fix's (with its due time: a fix in hand is due once it has taken
 /// as long as 9 in 10 of the window's merged fixes did, counted from when it was queued), then
 /// each merged cleanup's.
 pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     let items = each(items)?;
     let (mut reds, mut cleanups, mut held) = (Vec::new(), Vec::new(), Vec::new());
+    let mut titles = Vec::new();
     for it in items {
         if tagged(it, "red")? {
             let t = title(it)?;
             if t.starts_with("fix(hold): ") {
                 held.push(t);
             }
+            titles.push(t);
             reds.push(it);
         } else if tagged(it, "cleanup")? && it.or("merged", &s("")) != &s("") {
             cleanups.push(it);
@@ -342,6 +395,7 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .collect::<R<Vec<_>>>()?;
     came_back(&mut reds)?;
     let p90 = p90(&reds, f.samples);
+    owners(&mut reds, &titles, f)?;
     let mut out = Vec::with_capacity(reds.len() + cleanups.len());
     for mut r in reds {
         let in_hand = [s("queued"), s("fixing")].contains(r.at("outcome"));
@@ -358,8 +412,9 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went, finished
-/// since `fix` (`?` when `partial`, a hold unread), and the median minutes from queued to merged.
+/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went and that
+/// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
+/// and the median minutes from queued to merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     let unfixed = if partial {
         "?".to_string()
@@ -368,6 +423,7 @@ pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
         for r in rows {
             let o = key(r, "outcome")?;
             if (*o == s("still red") || *o == s("came back"))
+                && !r.at("owner").truthy()
                 && ep(r.at("finished"))?.unwrap_or(fix) >= fix
             {
                 n += 1;
@@ -635,6 +691,7 @@ mod tests {
             parsed: v(parsed),
             alerted: v(r#"{"routed red":"alert route"}"#),
             quarantined: v("{}"),
+            rowed: vec![],
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -697,7 +754,7 @@ mod tests {
         );
         assert_eq!(
             got[0],
-            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","due":null}"#
+            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
         );
         assert_eq!(v(&got[3]).at("red"), &s("watch w1"));
         // fix minutes 10, 30, 60, 120: the 90th percentile by nearest rank is 120
@@ -745,6 +802,51 @@ mod tests {
         let got = rows(&items, &facts(&[], "{}")).unwrap();
         let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
         assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
+    // other 4 live with an open board row keyed on their red; nothing is left for a fix-red item.
+    #[test]
+    fn ar_9156s_46_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
+        let fx = v(include_str!("testdata/ar9156_reds.json"));
+        let mut f = facts(
+            &[
+                "check(alert): CiSmallJobQueuedTooLong - firing",
+                "check(watch): chain-dup_pairs tripped since",
+                "check(watch): release-links tripped since",
+                "check(watch): store-sync-fresh tripped since",
+            ],
+            "{}",
+        );
+        f.parsed = fx.at("parsed").clone();
+        f.alerted = v("{}");
+        f.watches = v(r#"{"chain-dup_pairs":1796947200,"store-sync-fresh":1796817600}"#);
+        f.rowed = rowed(&[
+            "ar-8293\tcheck(alert): CiSmallJobQueuedTooLong - firing #size/s".into(),
+            "ar-6519\tcheck(watch): chain-dup_pairs tripped since 2026-12-11".into(),
+            "ar-3439\tcheck(watch): store-sync-fresh tripped since 2026-12-09".into(),
+            "ar-5591\tcheck(watch): release-links tripped since 2026-12-06".into(),
+            "ar-9156\tcheck(watch): chain-reds_unfixed tripped since 2026-12-11".into(),
+            "no tab here".into(),
+        ]);
+        let got = rows(fx.at("items"), &f).unwrap();
+        let miss = |r: &&Value| [s("still red"), s("came back")].contains(r.at("outcome"));
+        let misses: Vec<&Value> = got.iter().filter(miss).collect();
+        assert_eq!(misses.len(), 46);
+        assert!(misses.iter().all(|r| r.at("owner").truthy()), "{misses:?}");
+        let mut by_row: Vec<String> = misses
+            .iter()
+            .map(|r| r.at("owner").text())
+            .filter(|o| o.starts_with("row:"))
+            .collect();
+        by_row.sort();
+        assert_eq!(by_row, ["row:ar-3439", "row:ar-5591", "row:ar-6519", "row:ar-8293"]);
+        assert!(got.iter().filter(|r| !miss(r)).all(|r| *r.at("owner") == Value::Null));
+        assert!(counts(&got, 0.0, false).unwrap().starts_with("reds_unfixed=0\n"));
+        // NEGATIVE CONTROL: with no board row keyed on them, the 4 live misses have no owner
+        f.rowed = vec![];
+        let got = rows(fx.at("items"), &f).unwrap();
+        assert!(counts(&got, 0.0, false).unwrap().starts_with("reds_unfixed=4\n"));
     }
 
     #[test]

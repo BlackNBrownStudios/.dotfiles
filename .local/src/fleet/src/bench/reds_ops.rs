@@ -9,11 +9,12 @@
 //!   unique and sorted, one a line: what red_titles hands `notes row parse` and routed_titles
 //!   hands `triage-routed`.
 //! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
-//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
-//!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
-//!   `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each title, in
-//!   reds-titles' order; `--routed` `<route> TAB <title>` lines and `--quarantined` `<epoch> TAB
-//!   <watch>` lines; each watch's last trip is read from its `.since` in DIR.
+//!   --quarantined FILE --rowed FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows,
+//!   one compact row a line, from the queue items' array on stdin. `--live` is a file of keys, one
+//!   a line; `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each
+//!   title, in reds-titles' order; `--routed` `<route> TAB <title>` lines, `--quarantined` `<epoch>
+//!   TAB <watch>` lines and `--rowed` `<id> TAB <lowercased text>` lines of the open agent-board
+//!   rows; each watch's last trip is read from its `.since` in DIR.
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
 //!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
 //!   (naming each red queued again after B or more closes).
@@ -241,6 +242,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
             "--parsed",
             "--routed",
             "--quarantined",
+            "--rowed",
             "--now",
             "--hold-s",
             "--samples",
@@ -258,6 +260,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     let live = lines_flag(c, "--live")?;
     let holds = board::values(Path::new(need(c, "--holds")?)).map_err(Fail::Read)?;
     let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
+    let rowed = reds::rowed(&lines_flag(c, "--rowed")?);
     let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
     let items = stdin_value()?;
     let titles = reds::titles(&items).map_err(Fail::Read)?;
@@ -268,6 +271,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&routed),
         quarantined: reds::quarantined(&quarantined),
+        rowed,
         now: now as f64,
         hold_s,
         samples,
