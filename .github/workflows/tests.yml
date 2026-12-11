@@ -1006,7 +1006,9 @@ jobs:
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
           if-no-files-found: error
-          retention-days: 1
+          # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
+          # must outlive a PR parked over a day (ar-8803). 14 days matches the other test artifacts.
+          retention-days: 14
 
   # The bats cases that need a built notes: the fast tier has none, so they would only skip there.
   # Its own job, because they need only the restored notes-cli build and not the Rust gate's output:
