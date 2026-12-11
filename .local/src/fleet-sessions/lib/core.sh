@@ -155,7 +155,7 @@ main() {
     tick)
       lease_held ||
         { echo "fleet-sessions: tick skipped: this machine does not hold the fleet lease (fleet-lease status)" >&2; return 0; }
-      tick; return ;;
+      forge_ready || return; tick; return ;;
     explain) shift; explain "$@"; return ;;
     stages) shift; python3 "$SESSIONS_BIN/../lib/fleet-stages.py" --log "$LEDGER/watch.log" --state "$STATE_FILE" "$@"; return ;;
     close)
@@ -170,7 +170,7 @@ main() {
   local rows t0
   [ "${1:-}" != --fresh ] || shift
   t0="$(date +%s)"
-  pass; rows="$PASS_ROWS"
+  forge_ready || return; pass; rows="$PASS_ROWS"   # an unbuilt fleet-forge stops a pass, never reads Forgejo as origin
   case "${1:-}" in
     --json) [ -n "$rows" ] && json_rows <<<"$rows"; return 0 ;;
     --write) write_state "$t0" "$rows"; return ;;

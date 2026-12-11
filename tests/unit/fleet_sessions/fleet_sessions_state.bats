@@ -1280,3 +1280,17 @@ fake_browser() {
   [ "$(grep -c 'closed agent browser' "$SANDBOX/tick.err")" = 4 ]
   run ! grep -q "human-profile" "$SANDBOX/tick.err"
 }
+
+@test "an unbuilt fleet-forge stops tick and a pass with its message, never a pass that reads Forgejo as origin (#5139 review)" {
+  landed_fixture
+  local doc="$XDG_STATE_HOME/fleet/state.json"
+  # NEGATIVE CONTROL: built, a --json pass reads the row
+  run main --json
+  assert_success; assert_output --partial '"bucket"'
+  fleet_forge() { echo "fleet-forge is not built at /x/bin/fleet-forge" >&2; return 127; }
+  run -127 main tick
+  assert_output --partial 'fleet-forge is not built at'
+  [ ! -e "$doc" ] || fail "tick wrote the state document past an unbuilt fleet-forge"
+  run -127 main --json
+  assert_output 'fleet-forge is not built at /x/bin/fleet-forge'
+}
