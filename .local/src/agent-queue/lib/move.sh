@@ -125,6 +125,14 @@ fail_stamp() {
   fm_set "$1" note "$note"
 }
 
+# move_why_check <state> <status> <why> <ask> <as> -> die when --why, --ask or --as is on a move that does not take it: a cancel takes
+# all three (cancel_check), a failed close takes --why alone, one line (fail_stamp).
+move_why_check() {
+  if [ "$1:$2" = done:cancelled ]; then cancel_check "$3" "$5"
+  elif [ "$1:$2:$4$5" = done:failed: ]; then case "$3" in *$'\n'*) die "--why is one line" ;; esac
+  elif [ -n "$3$4$5" ]; then die "--as and --ask record a cancel, and --why a cancel or a failed close: use them with move <slug> done --status cancelled (--why also --status failed)"; fi
+}
+
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
 # move happens only while the item is still in the state the caller read, so a pass that read it a
@@ -149,9 +157,7 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ "$to:$status:$ask$as" = done:failed: ]; then case "$why" in *$'\n'*) die "--why is one line" ;; esac
-  elif [ -n "$why$ask$as" ]; then die "--as and --ask record a cancel, and --why a cancel or a failed close: use them with move <slug> done --status cancelled (--why also --status failed)"; fi
+  move_why_check "$to" "$status" "$why" "$ask" "$as"
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
