@@ -36,11 +36,12 @@ upsert_split() {
 # An exit-4 add: "inboxed earlier" means an open outbox line or a triage drop within a week already stands
 # for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
 say_outbox() {
-  if [[ $2 == 'inboxed earlier'* ]]; then say "$1: held, notes says '$(head -n 1 <<<"$2" | cut -c1-100)': it has no row until inbox-triage files it"
+  local held
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no row until inbox-triage files it"
   else say "$1: sent to the outbox, where inbox-triage files it"; fi
 }
 
-# A tripped watch or firing alert with no open row (its row waits in the outbox, or was refused) gets no item;
+# A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
 say_rowless() {
   [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"

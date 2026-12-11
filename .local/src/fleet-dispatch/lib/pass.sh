@@ -158,9 +158,9 @@ settle_board() {
 triage_pass() {
   local out line
   out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
-  # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less red) go to this log, so a
+  # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less watch or alert) go to this log, so a
   # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log).
-  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
+  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: |add failed for )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
