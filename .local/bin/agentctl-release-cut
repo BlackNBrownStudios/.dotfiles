@@ -165,7 +165,10 @@ tag_on_origin() {
     printf '%s\n' "$n" > "$FORGE_ERR"
     return 2
   fi
-  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length" 2>"$FORGE_ERR")" || { [ "$?" != 75 ] || return 75; return 2; }
+  n="$(gh api "repos/$1/git/matching-refs/tags/$2" --jq "[.[] | select(.ref == \"refs/tags/$2\")] | length" 2>"$FORGE_ERR")"
+  local rc=$?
+  cat "$FORGE_ERR" >&2 # the whole message still reaches the journal; the FAILED line keeps its first line
+  [ "$rc" = 0 ] || { [ "$rc" != 75 ] || return 75; return 2; }
   [ "$n" -gt 0 ]
 }
 
@@ -411,7 +414,10 @@ patch_ready() {
 # none when it made none; gh's exit when GitHub could not say (75: deferred), its stderr in FORGE_ERR.
 cut_tags() {
   local refs
-  refs="$(gh api "repos/$1/git/matching-refs/tags/$2" 2>"$FORGE_ERR")" || return
+  refs="$(gh api "repos/$1/git/matching-refs/tags/$2" 2>"$FORGE_ERR")"
+  local rc=$?
+  cat "$FORGE_ERR" >&2 # as in tag_on_origin
+  [ "$rc" = 0 ] || return "$rc"
   jq -r --arg v "$2" '.[]?.ref | ltrimstr("refs/tags/") | select(. == $v or startswith($v + "-"))' <<<"$refs"
 }
 
