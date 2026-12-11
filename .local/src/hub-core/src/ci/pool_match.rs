@@ -14,13 +14,47 @@ pub struct PoolMatch {
     pub runners: u32,
     /// `<pool>/<label set> | <label set>`, each set sorted, as fleet-bench's finding names it.
     pub labels: String,
-    /// The ephemeral pools (ARC scale sets) holding those labels, each once. Their runners are
-    /// pods, not registered runners, so `slots` and `runners` read 0 for them while pods run.
+    pub scale: ScalePods,
+}
+
+/// The ephemeral pools (ARC scale sets) holding a pool's labels, each once. Their runners are
+/// pods, not registered runners, so `slots` and `runners` read 0 for them while pods run.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct ScalePods {
     pub sets: Vec<String>,
     /// Those sets' job pods running a job; None while the cluster's pods are unread.
     pub pods: Option<u32>,
     /// Those sets' job pods the scheduler has found no room: node cpu, memory or a Unity tree.
     pub pending: Option<u32>,
+}
+
+fn scale_pods(infra: &Infra, pools: &[Pool], sets: &BTreeSet<Vec<String>>) -> ScalePods {
+    let sets: Vec<String> = pools
+        .iter()
+        .filter(|p| sets.iter().any(|set| holds(&p.labels, set)))
+        .map(|p| p.name.to_string())
+        .collect();
+    let read = infra.pods_unread().is_none() && infra.instant.contains_key("job_pods");
+    let count = |f: fn(&crate::jobpods::JobPod) -> bool| {
+        read.then(|| {
+            let mine = infra
+                .pods
+                .iter()
+                .filter(|p| !p.reserved && sets.contains(&p.kind));
+            mine.filter(|p| f(p)).count() as u32
+        })
+    };
+    ScalePods {
+        pods: count(|p| p.running),
+        pending: count(|p| p.node.is_empty()),
+        sets,
+    }
+}
+
+/// `<pool>/<label set> | <label set>`, each set sorted, as fleet-bench's finding names it.
+fn labels_of(pool: &str, sets: &BTreeSet<Vec<String>>) -> String {
+    let sets: Vec<String> = sets.iter().map(|s| s.join(",")).collect();
+    format!("{pool}/{}", sets.join(" | "))
 }
 
 /// Per pool, the runners that can take the jobs waiting `min_wait` seconds or longer: a pool's
@@ -63,22 +97,6 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
                 .iter()
                 .filter(|r| sets.iter().any(|set| holds(&r.labels, set)))
                 .collect();
-            let names: Vec<String> = pools
-                .iter()
-                .filter(|p| sets.iter().any(|set| holds(&p.labels, set)))
-                .map(|p| p.name.to_string())
-                .collect();
-            let read = infra.pods_unread().is_none() && infra.instant.contains_key("job_pods");
-            let of = |f: &dyn Fn(&crate::jobpods::JobPod) -> bool| {
-                read.then(|| {
-                    infra
-                        .pods
-                        .iter()
-                        .filter(|p| !p.reserved && names.contains(&p.kind) && f(p))
-                        .count() as u32
-                })
-            };
-            let (pods, pending) = (of(&|p| p.running), of(&|p| p.node.is_empty()));
             let slot = |r: &&&Runner| matches!(r.s.label("state"), "running" | "idle");
             PoolMatch {
                 slots: fit.iter().filter(slot).count() as u32,
@@ -87,17 +105,9 @@ pub fn pool_match(infra: &Infra, min_wait: i64) -> Vec<PoolMatch> {
                     .filter(|r| r.s.label("state") == "running")
                     .count() as u32,
                 runners: fit.len() as u32,
-                labels: format!(
-                    "{pool}/{}",
-                    sets.iter()
-                        .map(|s| s.join(","))
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                ),
+                labels: labels_of(&pool, &sets),
+                scale: scale_pods(infra, &pools, &sets),
                 pool,
-                sets: names,
-                pods,
-                pending,
             }
         })
         .collect()
@@ -116,11 +126,12 @@ pub fn pool_match_rows(infra: &Infra, min_wait: i64) -> String {
                 format!("cc:pool_match_runners\t{}\t{}", m.pool, m.runners),
                 format!("cc:pool_match_labels\t{}\t1", m.labels),
             ];
-            if let (false, Some(pods), Some(pending)) = (m.sets.is_empty(), m.pods, m.pending) {
+            let sc = &m.scale;
+            if let (false, Some(pods), Some(pending)) = (sc.sets.is_empty(), sc.pods, sc.pending) {
                 rows.extend([
                     format!("cc:pool_match_pods\t{}\t{pods}", m.pool),
                     format!("cc:pool_match_pending\t{}\t{pending}", m.pool),
-                    format!("cc:pool_match_sets\t{}/{}\t1", m.pool, m.sets.join(" | ")),
+                    format!("cc:pool_match_sets\t{}/{}\t1", m.pool, sc.sets.join(" | ")),
                 ]);
             }
             rows

@@ -861,10 +861,15 @@ fn pool_match_counts_the_pods_of_the_scale_set_that_holds_the_labels() {
     let m = pool_match(&i, 3600);
     assert_eq!(m.len(), 1, "{m:?}");
     assert_eq!(
-        (m[0].slots, m[0].runners, m[0].pods, m[0].pending),
+        (
+            m[0].slots,
+            m[0].runners,
+            m[0].scale.pods,
+            m[0].scale.pending
+        ),
         (0, 0, Some(5), Some(1))
     );
-    assert_eq!(m[0].sets, ["arc-unity-test"]);
+    assert_eq!(m[0].scale.sets, ["arc-unity-test"]);
     let rows = pool_match_rows(&i, 3600);
     for want in [
         "cc:pool_match_runners\tunity\t0\n",

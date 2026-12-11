@@ -287,16 +287,48 @@ struct Pool<'a> {
     /// The scale sets holding the labels and their job pods running and Pending (hub ci
     /// --pool-match): an ARC set registers no runner, so its matching slots read 0/0 while its
     /// pods run and wait (ar-8796: 5 running, 5 Pending). Unread pods leave `pods` None.
+    scale: Scale,
+}
+
+/// What `hub ci --pool-match` says of the scale sets holding a pool's labels.
+struct Scale {
     sets: Option<String>,
     pods: Option<f64>,
     pending: Option<f64>,
+}
+
+impl Scale {
+    fn read(a: &Value, name: &str) -> Scale {
+        let at = |k: &str| num_of(a.at(k).at(name));
+        Scale {
+            sets: pool_keys(a.at("cc:pool_match_sets"), name)
+                .into_iter()
+                .next(),
+            pods: at("cc:pool_match_pods"),
+            pending: at("cc:pool_match_pending"),
+        }
+    }
 }
 
 impl Pool<'_> {
     /// A scale set holds the labels and has pods running or Pending: its runners are those pods,
     /// so the matching slots and runners (0) say nothing, and a wait is capacity on the nodes.
     fn pod_backed(&self) -> bool {
-        self.sets.is_some() && self.pods.unwrap_or(0.0) + self.pending.unwrap_or(0.0) > 0.0
+        let sc = &self.scale;
+        sc.sets.is_some() && sc.pods.unwrap_or(0.0) + sc.pending.unwrap_or(0.0) > 0.0
+    }
+}
+
+/// The repos whose jobs wait in a pool, null when unread.
+fn repos_of(a: &Value, name: &str) -> Value {
+    let repos: Vec<Value> = pool_keys(a.at("cc:pool_waiting_repo"), name)
+        .into_iter()
+        .map(Value::Str)
+        .collect();
+    if repos.is_empty() {
+        Value::Null
+    } else {
+        Value::Arr(repos)
     }
 }
 
@@ -350,10 +382,6 @@ fn pool_of<'a>(
     if waiting <= 0.0 {
         return None;
     }
-    let repos: Vec<Value> = pool_keys(a.at("cc:pool_waiting_repo"), name)
-        .into_iter()
-        .map(Value::Str)
-        .collect();
     let at = |k: &str| num_of(a.at(k).at(name));
     let (ms, mu, mr) = (
         at("cc:pool_match_slots"),
@@ -378,11 +406,7 @@ fn pool_of<'a>(
         name,
         wait,
         waiting,
-        repos: if repos.is_empty() {
-            Value::Null
-        } else {
-            Value::Arr(repos)
-        },
+        repos: repos_of(a, name),
         ms,
         mu,
         mr,
@@ -394,11 +418,7 @@ fn pool_of<'a>(
         own,
         off,
         k,
-        sets: pool_keys(a.at("cc:pool_match_sets"), name)
-            .into_iter()
-            .next(),
-        pods: at("cc:pool_match_pods"),
-        pending: at("cc:pool_match_pending"),
+        scale: Scale::read(a, name),
     })
 }
 
@@ -462,9 +482,9 @@ fn pool_numbers(p: &Pool) -> Value {
         n.put("labels", p.want.clone().map_or(Value::Null, Value::Str));
         n.put("runners", opt(p.mr));
         if p.pod_backed() {
-            n.put("sets", p.sets.clone().map_or(Value::Null, Value::Str));
-            n.put("pods", opt(p.pods));
-            n.put("pending", opt(p.pending));
+            n.put("sets", p.scale.sets.clone().map_or(Value::Null, Value::Str));
+            n.put("pods", opt(p.scale.pods));
+            n.put("pending", opt(p.scale.pending));
         }
     } else if p.unread {
         n.put("match_unread", Value::Num(1.0));
@@ -472,21 +492,47 @@ fn pool_numbers(p: &Pool) -> Value {
     n
 }
 
+/// What the slots matching a starved pool's jobs say binds it.
+fn bind_why(p: &Pool, bind: &str, l: &Limits) -> String {
+    if pinned(p) {
+        "the jobs are pinned to a host, so the slots of the pin bind, not the pool".to_string()
+    } else if bind == "labels" {
+        "admission or labels bind, not capacity".to_string()
+    } else if bind == "admission" {
+        let (ms, mr) = (opt(p.ms).text(), opt(p.mr).text());
+        format!("only {ms} of the {mr} runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand")
+    } else if p.ms.is_none() && p.s.is_some_and(|s| s > 0.0) && p.k.under(l.pool_idle_share) {
+        format!("its own jobs hold {} of its {} slots; jobs of other kinds may hold the rest, or labels bind, unread", units(p.k.u), units(p.k.s))
+    } else {
+        let whose = if p.ms.is_some() {
+            "matching slots'"
+        } else {
+            "pool's"
+        };
+        format!("demand is over the {whose} capacity")
+    }
+}
+
+/// A scale set holds the labels and runs pods: the pods are its runners.
+fn pod_conclusion(p: &Pool) -> String {
+    let (sets, want) = (
+        p.scale.sets.as_deref().unwrap_or("?"),
+        p.want.as_deref().unwrap_or("?"),
+    );
+    format!(
+        "oldest job waited {} for {want}, held by {sets}: {} runner pods running, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels",
+        agent_core::fmt::dur_secs(p.wait),
+        units(p.scale.pods),
+        units(p.scale.pending)
+    )
+}
+
 fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
     if p.off {
         return format!("pool off, {} jobs queued: its scale set max is 0, so none can start; switched off, not short of capacity", json::num(p.waiting));
     }
     if p.pod_backed() {
-        let (sets, want) = (
-            p.sets.as_deref().unwrap_or("?"),
-            p.want.as_deref().unwrap_or("?"),
-        );
-        return format!(
-            "oldest job waited {} for {want}, held by {sets}: {} runner pods running, {} Pending for node room (cpu, memory or a tree): the nodes' capacity binds, not admission or labels",
-            agent_core::fmt::dur_secs(p.wait),
-            units(p.pods),
-            units(p.pending)
-        );
+        return pod_conclusion(p);
     }
     let mut c = format!(
         "oldest job waited {} with {}/{} slots busy",
@@ -514,23 +560,7 @@ fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
         );
     }
     c += ": ";
-    c += &if pinned(p) {
-        "the jobs are pinned to a host, so the slots of the pin bind, not the pool".to_string()
-    } else if bind == "labels" {
-        "admission or labels bind, not capacity".to_string()
-    } else if bind == "admission" {
-        let (ms, mr) = (opt(p.ms).text(), opt(p.mr).text());
-        format!("only {ms} of the {mr} runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand")
-    } else if p.ms.is_none() && p.s.is_some_and(|s| s > 0.0) && p.k.under(l.pool_idle_share) {
-        format!("its own jobs hold {} of its {} slots; jobs of other kinds may hold the rest, or labels bind, unread", units(p.k.u), units(p.k.s))
-    } else {
-        let whose = if p.ms.is_some() {
-            "matching slots'"
-        } else {
-            "pool's"
-        };
-        format!("demand is over the {whose} capacity")
-    };
+    c += &bind_why(p, bind, l);
     c
 }
 
