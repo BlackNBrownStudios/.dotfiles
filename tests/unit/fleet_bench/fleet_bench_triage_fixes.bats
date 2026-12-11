@@ -338,7 +338,8 @@ final_item() {
   run cat "$ASKLOG"
   assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
-  assert_line --regexp '^What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
+  assert_line 'What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root'
+  assert_line --regexp '^What the watch says now: \(no watch output\) --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
   run grep -c 'fix(logs): alpha error' "$BOARD"   # the agent row stands
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
@@ -1135,4 +1136,23 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c . "$PLOG")" = 2 ]
+}
+
+# ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
+@test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
+  log_triage_setup
+  source "$SUBJECT_TRIAGE"
+  mkdir -p "$TRIAGE_WATCH_STATE"
+  printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
+  : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: Tests (all) failed run 48724962381 3 red' "$ASKLOG"
+  assert_output 1
+  # negative control: a watch with no output file says so
+  rm "$TRIAGE_WATCH_STATE/alpha.out"; : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
+  assert_output 1
 }

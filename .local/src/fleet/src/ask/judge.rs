@@ -622,11 +622,11 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         }
     }
     let (mut met, mut evidence) = (v("met"), v("evidence"));
-    if let Some(h) = (call != "human")
-        .then(|| person_hold(ask, &given, &met, &reason))
+    if let Some((r, h)) = (call != "human")
+        .then(|| guard_hold(ask, &given, &met, &reason))
         .flatten()
     {
-        (call, rule) = ("human".into(), "knowledge".into());
+        (call, rule) = ("human".into(), r.into());
         (met, evidence, reason) = h;
     }
     kv.extend([
@@ -658,6 +658,58 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         kind: v("type"),
         kv,
     }
+}
+
+/// The deterministic holds after the model's call: the rule each records and its (met, evidence, reason).
+fn guard_hold(
+    ask: &Ask,
+    given: &str,
+    met: &str,
+    reason: &str,
+) -> Option<(&'static str, (String, String, String))> {
+    person_hold(ask, given, met, reason)
+        .map(|h| ("knowledge", h))
+        .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
+}
+
+/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+const WATCH_NOW: &str = "What the watch says now:";
+/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+const NO_OUTPUT: &str = "(no watch output)";
+
+/// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
+/// cause (ar-9015: Kl5TLG answered wait from a paused schedule of 11-29 while the watch's run was a
+/// real failure, and triage was silent for 7 days). An ask that carries no output from the watch
+/// (none printed, or an ask posted before the line existed) gives the judge nothing current to
+/// ground a wait on, so it is the human's. The code covers that missing case only; whether the output shows a
+/// failure is the model's read, under policy.md.
+fn stale_wait(ask: &Ask, given: &str, met: &str, reason: &str) -> Option<(String, String, String)> {
+    if !ask.get("blocker").starts_with("fleet-bench/triage:") {
+        return None;
+    }
+    let waits = ask
+        .options()
+        .into_iter()
+        .any(|o| o.eq_ignore_ascii_case("wait") && has_word(given, o));
+    if !waits {
+        return None;
+    }
+    let now = ask
+        .get("context")
+        .split_once(WATCH_NOW)
+        .map(|(_, t)| t.trim())
+        .unwrap_or("");
+    if !now.is_empty() && !now.starts_with(NO_OUTPUT) {
+        return None;
+    }
+    Some((
+        met.split_whitespace()
+            .filter(|m| *m != "grounded")
+            .collect::<Vec<_>>()
+            .join(" "),
+        format!("{WATCH_NOW} {}", if now.is_empty() { "(absent)" } else { now }),
+        format!("a wait on a triage red needs the watch's output now to rest on, and the ask has none (the model said: {reason})"),
+    ))
 }
 
 /// Words that say a person must act, matched as whole words: an option that needs one is the
@@ -837,6 +889,29 @@ mod tests {
         let b =
             Ask::parse("options: merge\noption_notes: agent-land merges it through the handler\n");
         assert!(person_hold(&b, "merge", "", "x").is_none());
+    }
+
+    #[test]
+    fn a_wait_on_a_triage_red_needs_the_watchs_output_now() {
+        let ask = |ctx: &str| {
+            Ask::parse(&format!(
+                "blocker: fleet-bench/triage:nightly\noptions: fix|wait|drop\ncontext: {ctx}\n"
+            ))
+        };
+        let held = |a: &Ask, given: &str| stale_wait(a, given, "reversible grounded", "stale");
+        // The owner's note alone, or an output line that says none, grounds nothing.
+        assert!(held(&ask("What ar-1 found: a paused schedule"), "wait").is_some());
+        assert!(held(&ask("What the watch says now: (no watch output)"), "wait").is_some());
+        let (met, evidence, _) = held(&ask("What ar-1 found: x"), "wait").unwrap();
+        assert_eq!(met, "reversible");
+        assert!(evidence.ends_with("(absent)"));
+        // NEGATIVE CONTROLS: the watch's output, another answer, another blocker.
+        let now =
+            ask("What ar-1 found: x What the watch says now: Tests (all) run 48724962381 failed");
+        assert!(held(&now, "wait").is_none());
+        assert!(held(&ask("What ar-1 found: x"), "fix").is_none());
+        let other = Ask::parse("blocker: other\noptions: fix|wait\ncontext: x\n");
+        assert!(held(&other, "wait").is_none());
     }
 
     #[test]
