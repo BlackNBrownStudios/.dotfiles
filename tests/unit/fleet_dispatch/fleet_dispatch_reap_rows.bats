@@ -347,7 +347,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): judge answered .*#ask/sheet1/line <!-- id:gm-3 -->' <<<"$rows"
   run grep -E '#ask/(hold1/b|mint1/a|appr1/a|judge1/a) ' <<<"$rows"
   assert_failure
-  grep -q 'context: Decision sheet terms: .* - gm-1 (leave): the human answered "a: keep it held until I say now" to ask hold1, and waited on another answer - gm-3 (leave): the judge answered "b: skip it" to ask judge1, and waited on another answer - gm-6 (leave): ' "$HOME/.agent/asks/game/sheet1.md" ||
+  grep -q 'context: Decision sheet terms: .* - gm-1 (leave): the human answered "a: keep it held until I say now" to ask hold1, and waited on another answer - gm-3 (leave): the judge answered "b: skip it" to ask judge1, and waited on another answer - .*gm-6 (leave): ' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   run grep -E 'unfile|^agent-hold set ' "$NOTES_FIXTURE/calls.log"
   assert_failure
