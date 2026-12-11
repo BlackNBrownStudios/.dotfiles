@@ -3,7 +3,7 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all six use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 180 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus about 20 s for the ar-9100 test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 190 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus 28 s for the ar-9100 test, measured on the workstation; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_trainee'
 
@@ -15,8 +15,9 @@ load 'fleet_dispatch_run_trainee'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
-  for s in w-1 w-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+  for s in w-1 w-2 w-3; do
+    t="Fix the $s label on the menu"; [ "$s" != w-3 ] || t="Fix typo"
+    agent-queue add --project game --slug "$s" --tags tier1 "$t #pts/1" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
     printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
@@ -80,18 +81,21 @@ load 'fleet_dispatch_run_trainee'
   acct "main:ok"
   export ACCT_FLEET_CAP=6 GIT_ALLOW_PROTOCOL=file
   fleet_state 8
-  local g="$SANDBOX/repos/game" d="$HOME/.local/state/agentctl/dispatch/trainee" base
+  local g="$SANDBOX/repos/game" d="$HOME/.local/state/agentctl/dispatch/trainee" base it b s t
   git init -q --bare "$SANDBOX/o/game.git"
   git -C "$g" remote add origin "$SANDBOX/o/game.git"
   # w-2's title landed before the trainee's base, so it is no fix since it: only commits after the base count.
-  git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix(game): fix the w-2 label (#40)"
+  git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix(game): fix the w-2 label on the menu (#40)"
   base=$(git -C "$g" rev-parse HEAD)
-  git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix(game): Fix the w-1 label (ar-77) (#41)"
+  git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix(game): Fix the w-1 label on the menu (ar-77) (#41)"
   git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix(game): an unrelated menu fix (#42)"
+  # w-3's title, under TRAINEE_LANDED_WORDS, is shared by unrelated PRs, so its namesake after the base is no proof.
+  git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "docs: fix typo (#43)"
   git -C "$g" push -q origin HEAD:main
   mkdir -p "$d"
-  for s in w-1 w-2; do
-    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+  for s in w-1 w-2 w-3; do
+    t="Fix the $s label on the menu"; [ "$s" != w-3 ] || t="Fix typo"
+    agent-queue add --project game --slug "$s" --tags tier1 "$t #pts/1" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm "lane_run=run-$s" >/dev/null
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
     printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo "$base" > "$d/$s.base"
@@ -107,10 +111,11 @@ load 'fleet_dispatch_run_trainee'
   [ ! -e "$d/w-1.patch" ] && [ ! -e "$d/w-1.base" ] || fail "the dropped row's patch or base is still there"
   grep -qF 'model-lane outcome run-w-1 unrated --why its fix landed on main by o/game#41' "$NOTES_FIXTURE/calls.log" || fail "the dropped run was not filed unrated: $(cat "$NOTES_FIXTURE/calls.log")"
   grep -qF -- '--cause already-fixed' "$NOTES_FIXTURE/calls.log" || fail "the dropped run's cause is not already-fixed"
-  # Negative control: w-2, whose only matching commit predates its base, still waits, and the batch reviews it alone.
-  assert_equal "$(jq -r .state <<<"$(agent-queue show w-2 --json)")" review
-  assert_output --regexp 'trainee floor: trainee-batch-[0-9-]+ reviews 1 diff\(s\)'
+  # Negative controls: w-2, whose only matching commit predates its base, and w-3, whose title is too short to
+  # prove anything, still wait, and the batch reviews them alone.
+  assert_equal "$(jq -r .state <<<"$(agent-queue show w-2 --json)") $(jq -r .state <<<"$(agent-queue show w-3 --json)")" 'review review'
+  assert_output --regexp 'trainee floor: trainee-batch-[0-9-]+ reviews 2 diff\(s\)'
   b=$(agent-queue list --json | jq -r 'select(.slug | startswith("trainee-batch-")) | .task')
-  grep -q '## Queue item w-2' <<<"$b" || fail "the batch does not review w-2"
+  grep -q '## Queue item w-2' <<<"$b" && grep -q '## Queue item w-3' <<<"$b" || fail "the batch does not review w-2 and w-3"
   ! grep -q '## Queue item w-1' <<<"$b" || fail "the batch still reviews the dropped w-1"
 }

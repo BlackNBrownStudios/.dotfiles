@@ -293,29 +293,29 @@ trainee_waiting() {
 # trainee_title <text> -> a title as trainee_landed compares it: lower case, with no <!-- --> comment, #tags,
 # leading type(scope): or trailing (ar-N) and (#N) asides.
 trainee_title() {
-  sed -E 's/<!--.*-->//g; s/(^|[[:space:]])#[^[:space:]]+//g; s/^[[:space:]]*[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//;
-    :a; s/[[:space:]]*\((#[0-9]+|[A-Za-z]+-[0-9]+)\)[[:space:]]*$//; ta; s/[[:space:]]+/ /g; s/^ //; s/[ .]*$//' <<<"$1" | tr '[:upper:]' '[:lower:]'
+  sed -E -e 's/<!--.*-->//g; s/(^|[[:space:]])#[^[:space:]]+//g; s/^[[:space:]]*[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//' \
+    -e ':a' -e 's/[[:space:]]*\((#[0-9]+|[A-Za-z]+-[0-9]+)\)[[:space:]]*$//' -e 'ta' -e 's/[[:space:]]+/ /g; s/^ //; s/[ .]*$//' <<<"$1" | tr '[:upper:]' '[:lower:]'
 }
 
 # trainee_landed <item json> -> owner/repo#N, the squash-merged PR on its project's origin/main since the
-# trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title) or names its
-# slug as (<slug>); rc 1 for none, or a base, repo or origin it cannot read. The fix of a row filed twice, or
+# trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title); rc 1 for none, a
+# title of under TRAINEE_LANDED_WORDS words, or a base or repo it cannot read. A short title ("bump deps") is
+# shared by unrelated PRs, and a PR naming the slug may be one phase of several, so neither is the proof. The fix of a row filed twice, or
 # landed under another item, records no PR on it, so the row sat in review until a batch review found it
 # by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). It reads origin/main as fetched
 # (trainee_drop_landed fetches it).
+TRAINEE_LANDED_WORDS=5   # mechanism: the real twins (ar-8238, ar-8240) run 10 words and more
 trainee_landed() {
-  local slug dir base repo title subj n
+  local slug dir base repo title subj
   slug=$(jq -r .slug <<<"$1")
   dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
   base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
-  title=$(trainee_title "$(item_headline "$1")"); [ -n "$title" ] || return 1
+  title=$(trainee_title "$(item_headline "$1")"); [ "$(wc -w <<<"$title")" -ge "$TRAINEE_LANDED_WORDS" ] || return 1
   repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
   git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || return 1
   while IFS= read -r subj; do
-    [[ "$subj" =~ \(#([0-9]+)\)$ ]] || continue
-    n=${BASH_REMATCH[1]}
-    [ "$(trainee_title "$subj")" = "$title" ] || [[ "$subj" == *"($slug)"* ]] || continue
-    echo "$repo#$n"; return 0
+    [[ "$subj" =~ \(#([0-9]+)\)$ ]] && [ "$(trainee_title "$subj")" = "$title" ] || continue
+    echo "$repo#${BASH_REMATCH[1]}"; return 0
   done < <(git -C "$dir" log --format=%s "$base..origin/main" 2>/dev/null)
   return 1
 }
@@ -323,19 +323,23 @@ trainee_landed() {
 # trainee_drop_landed <item json lines> -- drop each waiting row whose fix is already on main (trainee_landed)
 # with agent-queue drop --done-by, so its row closes as done; its trainee run is filed unrated (already-fixed:
 # a diff that duplicates main is no reject) and its patch goes. A drop that fails leaves the row waiting, logged.
-# Rc 0 when it dropped one, so the caller reads the waiting rows again. Each project's origin is fetched once.
+# Rc 0 when it dropped one, so the caller reads the waiting rows again. Each project's origin is fetched once,
+# bounded by FLEET_FETCH_SECS, and not on a dry run.
 trainee_drop_landed() {
   local it slug pr run why err dir dropped=1
   while IFS= read -r dir; do
-    [ -z "$dir" ] || git -C "$dir" fetch -q origin main 2>/dev/null || logline "trainee floor: could not fetch origin main in $dir"
+    [ -n "$dir" ] && [ "$DRY" != 1 ] || continue
+    GIT_TERMINAL_PROMPT=0 timeout "${FLEET_FETCH_SECS:-20}" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
+      logline "trainee floor: could not fetch origin main in $dir; its rows are read against origin/main as last fetched"
   done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
-  while IFS= read -r it; do
+  # The rows on fd 3, so a command in the loop that reads stdin cannot eat the next one.
+  while IFS= read -r -u 3 it; do
     [ -n "$it" ] || continue
     pr=$(trainee_landed "$it") || continue
     slug=$(jq -r .slug <<<"$it")
     why="its fix landed on main by $pr after trainee $(jq -r .trainee <<<"$it")'s base, so its diff duplicates main"
     if [ "$DRY" = 1 ]; then say "trainee floor: would drop $slug: $why"; continue; fi
-    if ! err=$(agent-queue drop "$slug" --done-by "$pr" --why "$why" 2>&1 >/dev/null); then
+    if ! err=$(agent-queue drop "$slug" --done-by "$pr" --why "$why" 2>&1); then
       err="$pr looks like its fix, but agent-queue drop refused it: ${err//$'\n'/; }"
       say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
     fi
@@ -345,7 +349,7 @@ trainee_drop_landed() {
     rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
     say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
     dropped=0
-  done <<<"$1"
+  done 3<<<"$1"
   return "$dropped"
 }
 
