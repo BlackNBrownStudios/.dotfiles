@@ -174,6 +174,17 @@ lane_event() {
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/harness"
 }
 
+@test "start --item of a phase stacked on a PR of an unmapped repo that its own checkout holds is cut there (ar-9123)" {
+  stacked_pair
+  # Org/gamecore is no project's repo, so so_pr_dir finds no checkout; the item's own checkout names it.
+  git -C "$SANDBOX/repos/game" remote add mirror git@github.com:Org/gamecore.git
+  agent-queue set base open_pr=Org/gamecore#7
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+}
+
 @test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
