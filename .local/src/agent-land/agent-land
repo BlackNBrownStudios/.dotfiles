@@ -22,6 +22,7 @@
 # merge: --squash, or --merge-commit for a train or a head that merges foreign history (foreign_merge); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
 # proof: the merge commit is on origin/<base> (agent-merge-proof.sh).
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
+# mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (mirror_sync), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
 # item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh). A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row with open children is un-started instead. A row another open item names stays open (row_worker).
 # plan: an item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
@@ -149,6 +150,9 @@ CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
 dead_seen=''
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail: it reads again, up to CHECKS_NET_TRIES times in one wait. Only the last line is classified, and on GitHub only when no check reads as failed, since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits it out under agent-land (a GH_RESERVE_CALLERS program). A status read the Forgejo proxy still refuses after so_forgejo_get's own tries has seen no check fail either.
 CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}" # mechanism: retries of a lost connection
+# A mirror-sync POST only queues the mirror's pull, and Forgejo sends no event when it ends, so mirror_sync reads the mirror for the merge commit up to MIRROR_TRIES times, MIRROR_POLL seconds apart (a pull takes seconds).
+MIRROR_TRIES=7 # mechanism: bounds the wait for a queued pull to 30 s
+MIRROR_POLL=5  # mechanism: the one cadence of that wait
 # net_retry <output>: count one lost connection, or stop at checks once CHECKS_NET_TRIES are spent.
 net=0
 # required_unlisted <checks json>: whether a green watch waits, on a check <base> requires that the head lists none of yet (a push opens its workflows' runs one by one, and a run not yet created is no open run for rerun_pending to see). Read after rerun_pending, so an open run is waited on without limit; with none, it waits CHECKS_QUEUED_POLL apart, up to CHECKS_FIRST_RUN_TRIES times per pr_wait_checks call and per open run seen, then stops at checks naming it. Status 1 when each is listed, or the policy names none (unread, Forgejo).
@@ -412,6 +416,12 @@ if [ "$dry" -eq 1 ]; then
   echo "proof: gh pr view $pr${repo:+ -R $repo} --json mergeCommit, then merge_proof: an ancestor of origin/<base>"
   echo "live: dotfiles-autopull --now . --bg  (in the background, its result logged to ~/.cache/dotfiles-autopull/autopull.log: fast-forwards ~/.dotfiles or ~/.dotfiles-private when this is that repo, rebuilds the Rust tools (notes through notes-bootstrap), restarts agent-web on a new binary and a persistent agentctl runner on a new script; never fails the landing)"
   echo "prs: schedules-sync sync-prs <owner>/<repo>  (the PR store reads the merge now, not at its next poll; exit 3, a repo in no list, is said and filed on the agent-runtime outbox; never fails the landing)"
+  # The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says when the step runs.
+  dry_mirror="<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
+  dry_slug=${repo:-${dry_repo:-}}
+  [ -z "$dry_slug" ] || dry_mirror=$(mirror_of "$dry_slug") || dry_mirror=''
+  [ -n "$fj" ] || [ -z "$dry_mirror" ] ||
+    echo "mirror: POST $dry_mirror/mirror-sync on Forgejo, then read it for the merge commit, up to $MIRROR_TRIES times ${MIRROR_POLL}s apart  (a job that reads the mirror sees the merge now, not at its next pull; a refusal or a slow pull is said, never fails the landing)"
   if [ "$partial" -eq 1 ]; then
     echo "item: agent-queue set $item partial=yes once #$pr is merged; record pr=$pr merged=<sha> beside earlier PRs, leave the item open"
     echo "board: left open until the final landing"
@@ -535,6 +545,7 @@ if [[ "$pr_ref" == */*#* ]]; then
     *) echo "prs: $store not refreshed ($(lastline "$out")); its next poll reads the merge" >&2 ;;
   esac
 fi
+mirror_sync
 chain_event land merged "$(jq -r .project <<<"$it")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$it")" \
   --item "$item" --id "$(jq -r '(.row // "") | sub("^[^:]*:"; "")' <<<"$it")" --pr "$pr_ref" --sha "$merged"
 deploy_steps

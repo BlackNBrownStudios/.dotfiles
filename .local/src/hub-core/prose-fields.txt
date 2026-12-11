@@ -4,7 +4,8 @@
 # When or Block. A line is a whole-line comment or ends in ` # comment`.
 #
 # key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
-#   allowed in every file. A name in display::FIELD_ROLES is never a key.
+#   allowed in every file. A name in display::FIELD_ROLES is never a key
+#   and never open.
 # open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
 #   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
 #   more than the file holds, and on a name listed twice.
@@ -26,6 +27,7 @@ key budget_reset_at
 key by
 key channel
 key channels
+key check_kind
 key ci
 key ci_url
 key class
@@ -40,6 +42,7 @@ key currency
 key cut_workflow
 key date
 key day
+key deps
 key dept
 key dir
 key drift_day
@@ -78,6 +81,7 @@ key job
 key key
 key keys
 key kind
+key labels
 key lane
 key last_day
 key level
@@ -280,7 +284,6 @@ open burn.rs head 2
 open burn.rs held 1
 open burn.rs name 1
 open burn.rs no_data 1
-open burn.rs note 1
 open burn.rs reasons 1
 open burn.rs stale 1
 open burn.rs text 1
@@ -320,15 +323,12 @@ open ci.rs head 1
 open ci.rs line 1
 open ci.rs missing 1
 open ci.rs name 2
-open ci.rs labels 1
 open ci.rs pending_line 1
 open ci.rs red 1
 open ci.rs set 2
 open ci.rs slot 1
 open ci.rs unread 1
 open ci.rs why 1
-open ci/pool_match.rs labels 1
-open ci/pools.rs labels 2
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
@@ -720,7 +720,6 @@ open releases.rs build 2
 open releases.rs channels_text 1
 open releases.rs coverage 1
 open releases.rs coverage_text 1
-open releases.rs deps 1
 open releases.rs deps_text 1
 open releases.rs ended_text 1
 open releases.rs error 2
@@ -761,7 +760,6 @@ open run_detail.rs cost_text 2
 open run_detail.rs coverage 1
 open run_detail.rs coverage_text 1
 open run_detail.rs header 1
-open run_detail.rs labels 1
 open run_detail.rs name 4
 open run_detail.rs steps_text 1
 open run_detail.rs took_text 1
@@ -771,7 +769,6 @@ open run_page.rs failing 1
 open run_page.rs label 1
 open run_page.rs message 1
 open run_page.rs name 4
-open run_page.rs deps 1
 open run_page.rs notes 1
 open run_page.rs place 1
 open run_page.rs reached 1
@@ -791,7 +788,6 @@ open schedules.rs failed 1
 open schedules.rs failed_jobs 1
 open schedules.rs inside 1
 open schedules.rs name 4
-open schedules.rs deps 1
 open schedules.rs open 1
 open schedules.rs page 1
 open schedules.rs purpose 2
@@ -811,7 +807,6 @@ open session_actions.rs target 1
 open session_actions.rs words 1
 open session_page.rs fact 1
 open session_page.rs idle 1
-open session_page.rs labels 1
 open session_page.rs name 1
 open session_page.rs outcome 1
 open session_page.rs target 1
@@ -835,7 +830,6 @@ open settings.rs error 1
 open settings.rs group 1
 open settings.rs in_force 1
 open settings.rs label 1
-open settings.rs note 1
 open settings.rs reader 1
 open settings.rs reason 1
 open settings.rs rule 1
@@ -901,7 +895,6 @@ open spend_history.rs in_group 1
 open spend_history.rs item 1
 open spend_history.rs label 1
 open spend_history.rs name 1
-open spend_history.rs note 1
 open spend_history.rs origin 1
 open spend_history.rs outside 1
 open spend_history.rs per_day 1
@@ -961,7 +954,6 @@ open stages.rs projects_says 1
 open stages.rs question 1
 open stages.rs requirement 1
 open stages.rs requirements_says 1
-open stages.rs says 1
 open stages.rs skills 1
 open table.rs clear 1
 open table.rs legend 1
@@ -996,9 +988,9 @@ open tasks/sprints.rs cut 1
 open tasks/sprints.rs done 1
 open tasks/sprints.rs finish 1
 open tasks/sprints.rs left 1
-open text.rs summary 1
+open text.rs head 1
+open text.rs rest 1
 open text.rs text 1
-open text.rs title 1
 open timeline.rs line 1
 open timeline.rs notes 2
 open timeline.rs subject 1
