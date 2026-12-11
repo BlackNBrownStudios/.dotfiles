@@ -226,7 +226,8 @@ held_return() {
 # its 420m bound while each outage had its own watch; on 2026-12-11 four unity-core-playground items core-only held
 # made it 790m with ten items ready.
 outside_mark() {
-  local it slug why was now cwords='' cread=0 row feed CORE_ROW=${CORE_ROW:-}
+  local it slug why was now cwords='' cread=0 row feed
+  local CORE_ROW=$CORE_ROW
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -238,8 +239,8 @@ outside_mark() {
     row=$(jq -r '.row // ""' <<<"$it")
     if [ -z "$why" ] && [ -n "$row" ]; then
       # The board's core verdicts, read once for the whole loop (core_gate runs in a subshell and keeps none).
-      [ -n "$CORE_ROW" ] || ! dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "${row%%:*}" || ! feed=$(promote_feed) || CORE_ROW=$(core_row_ids "$feed")
-      why=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")") || continue
+      [ -n "$CORE_ROW" ] || ! dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "${row%%:*}" || ! feed=$(promote_feed </dev/null) || CORE_ROW=$(core_row_ids "$feed")
+      why=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")" </dev/null) || continue
     fi
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
