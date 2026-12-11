@@ -222,12 +222,14 @@ load 'main'
   assert_output --partial 'A real fix that ends with no PR keeps its type.'
   run item_brief "$(mk chore)"
   assert_output --partial "$line"
-  # negative controls: a check, doc+ask and proof item, a red and a canary carry none
+  # negative controls: a check, doc+ask and proof item, a red, a plan item and a canary carry none
   for t in check research release; do
     run item_brief "$(mk "$t")"
     refute_output --partial 'type=check before closing'
   done
   run item_brief "$(mk fix red)"
+  refute_output --partial 'type=check before closing'
+  run item_brief "$(mk fix | jq -c '.mode = "plan"')"
   refute_output --partial 'type=check before closing'
   run item_brief "$(mk fix canary | jq -c '.from = "canary"')"
   refute_output --partial 'type=check before closing'
