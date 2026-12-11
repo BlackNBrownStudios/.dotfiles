@@ -467,7 +467,7 @@ wp_rows() {
   done <<<"$2"
 }
 
-# wp_row <row> <agent-panel lines> <snapshot prefix> -> the row with its `git` (wp_git), `wait` (wp_wait) and `end` (claude_end's line).
+# wp_row <row> <agent-panel lines> <snapshot prefix> -> the row with its `git` (wp_git), `wait` (wp_wait) and `end` (claude_end's line, only when the transcript ended on one).
 wp_row() {
   local row="$1" f g w e=""
   # One jq: the cwd, the claude pid, the target, the transcript, then each edited file on its own line. A row it cannot read reads as
@@ -478,5 +478,5 @@ wp_row() {
   # `end`: how the transcript ended (claude_end, sent with this file), for the one fact only the worker can read: the transcript is there.
   if declare -F claude_end >/dev/null; then e="$(claude_end "${f[3]:-}")" || e=""; fi
   jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") --arg e "$e" \
-    '. + {git: $g[0], wait: $w[0], end: $e}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+    '. + {git: $g[0], wait: $w[0]} + (if $e != "" then {end: $e} else {} end)' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
