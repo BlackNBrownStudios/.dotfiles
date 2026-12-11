@@ -1178,7 +1178,9 @@ EOF
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
-case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+  # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
+  # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.
   # The worker's fleet-dispatch is this checkout's, never the one deployed on this machine's PATH.
   stub fleet-dispatch "exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'

@@ -100,3 +100,44 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a settled item left its stuck marker"
 }
+
+
+# ar-8935: hp-victus froze about 07:43Z on 2026-12-10 and was power-cycled at 08:47Z; once it answered again,
+# its sessions read as gone and reap closed about 11 of its items failed stopped.
+@test "reap re-queues the item of a worker that rebooted after its run started, as a lost host's, from its pushed branch" {
+  gone_remote_item
+  sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  agent-queue set fix-crash branch=feat/fix@abc123 'note=patched the parser, tests next' >/dev/null
+  date -ud 2026-11-03T11:00:00Z +%s > "$NOTES_FIXTURE/ssh.btime"   # an hour after started_item's start
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
+  refute_output --partial 'failed queue item fix-crash'
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
+  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, which booted at 2026-11-03T11:00:00Z after the run started; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
+}
+
+
+@test "negative control: a worker that booted before the run started, or a run a reap read live after the boot, ends as any gone run does" {
+  gone_remote_item
+  date -ud 2026-11-03T09:00:00Z +%s > "$NOTES_FIXTURE/ssh.btime"   # an hour before fix-crash started
+  # fix-two started before that boot, and a restore reopened it after: its started: is the old one, so the
+  # reap that reads it live is the witness that it outlived the boot.
+  started_item fix-two lab:game-agent-2 run
+  sed -i 's/^started: .*/started: 2026-11-03T08:00:00Z/; s/^session: .*/&\nhost: razer-laptop/' "$(qitem running fix-two)"
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a boot before the run started re-queued it"
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
+  [ -n "$(qitem running fix-two)" ] || fail "settled a live run"
+  [ -e "$FLEET_DISPATCH_DIR/host-live/fix-two" ] || fail "no live mark for a run read live on its worker"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-two'
+  [ -z "$(qitem queued fix-two)" ] || fail "a run read live after the boot was re-queued as lost"
+  [ -z "$(qitem running fix-two)" ] || fail "the gone run did not settle: $output"
+}

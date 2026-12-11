@@ -554,6 +554,8 @@ declare -gA SCOPE_REPO=()
 # An answer of any kind, even a failed command, is a live host, and a miss counts only while this
 # machine reaches the store's origin (store-sync-age): a dispatcher cut off reads every worker as down.
 declare -gA REAP_HOST=()
+# REAP_BOOT[<host>]: that worker's btime, read once a reap (booted_since); empty when it did not say.
+declare -gA REAP_BOOT=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
