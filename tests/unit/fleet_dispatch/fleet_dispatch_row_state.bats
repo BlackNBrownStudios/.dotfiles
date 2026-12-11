@@ -785,6 +785,37 @@ lab_states() {
   assert_failure
 }
 
+@test "route: a #pr/ gate on a PR closed unmerged comes off and the row is judged again; an open PR keeps its gate (ar-8776)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  # PR 7 closed unmerged, PR 8 is open; no repo list answers, so each is read by its own view.
+  gh_script '[ "$2" != list ] || exit 1; case "$3" in 7) echo CLOSED ;; *) echo OPEN ;; esac'
+  row game agent gm-1 "- [ ] fix(game): plain and open $T <!-- id:gm-1 -->"
+  row game agent gp-1 "- [ ] fix(game): after a PR closed unmerged $T #pr/o/game/7 <!-- id:gp-1 -->"
+  row game agent gp-2 "- [ ] fix(game): after an open PR $T #pr/o/game/8 <!-- id:gp-2 -->"
+  row game agent gp-3 "- [ ] fix(game): after a closed PR and an open row $T #pr/o/game/7 #after/gm-1 <!-- id:gp-3 -->"
+  run moves_of gp-1 gp-2 gp-3
+  assert_output $'gp-1 waits false ungate\ngp-2 waits true -\ngp-3 waits false ungate'
+  run cmd_row_state --dry-run --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "gp-1") | .why' <<<"$output")" \
+    '#pr/o/game/7 waits on a PR closed unmerged: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
+  run cmd_row_state --dry-run
+  refute_output --partial 'never clears'
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 2 unowned row(s) to their owner'
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-3' "$NOTES_FIXTURE/calls.log"
+  run moves_of gp-1 gp-3
+  assert_output $'gp-1 ready true -\ngp-3 waits true -'
+  # NEGATIVE CONTROL: the open PR's gate and the open #after/ beside the dead gate stay.
+  grep -q '#pr/o/game/8 <!-- id:gp-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q '#after/gm-1 <!-- id:gp-3 -->' "$NOTES_FIXTURE/rows.game.agent"
+  run grep -E 'ptask .* gp-2$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {
   route_board
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
