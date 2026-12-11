@@ -1,6 +1,6 @@
 //! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
-use super::{counted, max_of, min_since, num, obj, pct_index, st};
+use super::{counted, max_of, min_since, num, pct_index, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -99,7 +99,7 @@ fn gate_rows(mut spans: Vec<(String, i64, Option<i64>)>, t: i64) -> Value {
             .then_with(|| a.0.as_bytes().cmp(b.0.as_bytes()))
     });
     let row = |(g, open, w): (String, Vec<f64>, Vec<f64>)| {
-        obj(vec![
+        Value::obj(vec![
             ("gate", Value::Str(g)),
             ("held", num(open.len() as f64)),
             ("oldest_min", max_of(&open)),
@@ -135,7 +135,7 @@ fn by_board(p: &[&Event]) -> Value {
         counted(froms.collect())
             .into_iter()
             .take(4)
-            .map(|(b, n)| obj(vec![("project", b), ("n", num(n as f64))]))
+            .map(|(b, n)| Value::obj(vec![("project", b), ("n", num(n as f64))]))
             .collect(),
     )
 }
@@ -177,7 +177,7 @@ fn why_top(ev: &[Event]) -> Value {
     Value::Arr(
         top.into_iter()
             .take(3)
-            .map(|(a, w, n)| obj(vec![("action", a), ("why", w), ("n", num(n as f64))]))
+            .map(|(a, w, n)| Value::obj(vec![("action", a), ("why", w), ("n", num(n as f64))]))
             .collect(),
     )
 }
@@ -195,7 +195,7 @@ pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> 
         .filter(|(_, x)| x.at("action").as_str() == Some("promoted"))
         .collect();
     let last = p.iter().map(|(e, _)| *e).max();
-    obj(vec![
+    Value::obj(vec![
         ("promoted", num(p.len() as f64)),
         ("held", num(distinct(&with("held")) as f64)),
         ("refused", num(distinct(&with("refused")) as f64)),
@@ -226,7 +226,7 @@ mod tests {
         let ev = |e: i64, a: &str, why: &str| {
             (
                 e,
-                obj(vec![
+                Value::obj(vec![
                     ("id", st("ar-1")),
                     ("action", st(a)),
                     ("why", st(why)),

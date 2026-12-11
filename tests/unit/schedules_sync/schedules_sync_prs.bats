@@ -59,12 +59,12 @@ label = "ubuntu-*"'
 
 @test "PR store: a pass writes one row per PR with its merge, links, items and revert; an unchanged first page is a 304 that writes nothing; an older row shape reads it all again" {
   prs_page o/game "$(gh_pr 8 closed 2025-11-06T11:00:00Z revert-x 'Revert "feat: x"' $'Reverts #7\n\nThis reverts commit abcdef1.')" \
-    "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x 'feat: x' $'https://claude.ai/code/session_abc\nItem: ar-1\nTask: ar-1' | jq -c '.labels = [{name: "landing-queue"}]')" \
+    "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x 'feat: x' $'https://claude.ai/code/session_abc\nItem: ar-1\nItem: ar-0\nItem: ar-1\nTask: ar-1' | jq -c '.labels = [{name: "landing-queue"}]')" \
     "$(gh_pr 5 closed null dead-end)"
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.forge, .repo, .number, .branch, .base, .state, .merged_at, .merge_sha, .author, .links, .items, .revert, .labels])' "$PRS/o__game.jsonl"
-  assert_output '[["github","o/game",8,"revert-x","main","MERGED","2025-11-06T11:00:00Z","m8","alice",[],[],{"title":"feat: x","prs":[7],"shas":["abcdef1"]},[]],["github","o/game",7,"feat-x","main","MERGED","2025-11-06T10:00:00Z","m7","alice",["session_abc"],["ar-1"],null,["landing-queue"]],["github","o/game",5,"dead-end","main","CLOSED",null,null,"alice",[],[],null,[]]]'
+  assert_output '[["github","o/game",8,"revert-x","main","MERGED","2025-11-06T11:00:00Z","m8","alice",[],[],{"title":"feat: x","prs":[7],"shas":["abcdef1"]},[]],["github","o/game",7,"feat-x","main","MERGED","2025-11-06T10:00:00Z","m7","alice",["session_abc"],["ar-1","ar-0"],null,["landing-queue"]],["github","o/game",5,"dead-end","main","CLOSED",null,null,"alice",[],[],null,[]]]'
   run jq -c '.repos["o/game"] | [.synced_at, .error, (.etag | length > 0)]' "$PRS/sync.json"
   assert_output '["2025-11-06T12:00:00Z",null,true]'
   : > "$GHD/calls"
@@ -932,6 +932,11 @@ assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating j
 assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
 assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
 assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# run 48238134664 job 148084186622 (ar-8530): the bats-vendor cache restore died on the container hook; the steps after it skipped
+vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
+assert c.setup_only(run, rec(vendor))
+assert not c.setup_only(run, rec(job("Run ./.github/actions/bats-vendor", "Fast tier shard")))
+# the job record names the whole composite, so a bootstrap.sh fault inside it reads setup too: accepted, the PR's own gate still goes red
 # NEGATIVE CONTROLS: a test step, a verdict alone, a red job with no failed step, a mixed run, a
 # record that is not whole, a run that is not red or not done: none is setup only
 assert not c.setup_only(run, rec(job("Fast tier shard")))

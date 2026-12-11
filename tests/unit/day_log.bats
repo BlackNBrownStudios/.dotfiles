@@ -508,6 +508,17 @@ status_day() {
   assert_output "$(printf '%s\n' '### trader' '- Backtest (freqtrade_trading_attempt-agent-1, 0 of 2 done)')"
 }
 
+@test "a next row carries its session's project, null when the session row has none (nc-162)" {
+  status_day
+  jq '.sessions += [{target: "lab/freqtrade_trading_attempt-agent-1:1", cwd: "/w/freqtrade_trading_attempt-agent-1", project: "trader",
+    bucket: "WORKING", next_phase: "1. Backtest", phases_done: 0, phases_total: 2}]' "$DAYLOG_STATE" > "$SANDBOX/s.json"
+  mv "$SANDBOX/s.json" "$DAYLOG_STATE"
+  run "$SUBJECT" json
+  assert_success
+  run jq -c '[.next[] | {who, project}]' <<<"$output"
+  assert_output '[{"who":"game-agent-3","project":null},{"who":"game-agent-4","project":null},{"who":"freqtrade_trading_attempt-agent-1","project":"trader"}]'
+}
+
 @test "Needs you groups sessions by why, and the question count is Home's figure, then the newest three rows and where to see all" {
   status_day
   echo 6 > "$SANDBOX/needq"   # Home counts 6; the status file lists 4 rows: the count is Home's

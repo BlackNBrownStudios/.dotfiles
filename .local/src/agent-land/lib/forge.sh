@@ -168,20 +168,8 @@ pr_files() {
   return 1
 }
 
-# gh_pr_files: pr_files on GitHub. GitHub answers 422 "diff is taking too long to generate"
-# (code not_available) for every page of a diff too big to render, so that one answer reads the
-# same list from git: the base...head diff GitHub shows, a rename's old path too. Why: a train
-# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24).
-gh_pr_files() {
-  local out oids base head
-  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
-  out=$(gh api "repos/${pr_ref%#*}/pulls/$pr/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  oids=$(gh pr view "$pr" "${R[@]}" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  git fetch -q "$remote" "$base" "$head" || return 1
-  git diff --name-status -M "$base...$head" | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-}
+# gh_pr_files: pr_files on GitHub (so_gh_pr_files, which reads a diff too big for GitHub from this checkout).
+gh_pr_files() { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; }
 
 # pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
 # verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
@@ -200,6 +188,53 @@ pr_post_status() {
   fi
 }
 
+# mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub
+# repo (its tracker's forgejo_mirror, on forges.forgejo); rc 1 when it names none. A new key, since a
+# tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+mirror_of() {
+  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
+    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null
+}
+
+# mirror_sync: after a GitHub merge, POST mirror-sync on the repo's Forgejo pull mirror (mirror_of), so a
+# job that reads the mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the
+# private repo's queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The POST
+# only queues the pull, so the mirror is read for the merge commit, MIRROR_TRIES times MIRROR_POLL apart.
+# The landing is done, so a refusal or a slow pull is a line, never a failure, and a proxy refusal is
+# tried once (SO_FORGEJO_GATE_TRIES). Forgejo asks write on the mirror for the POST.
+mirror_sync() {
+  [ -z "$fj" ] || return 0
+  local m out err try=1 SO_FORGEJO_GATE_TRIES=1
+  m=$(mirror_of "${pr_ref%#*}") || return 0
+  if ! so_forgejo_auth "$m"; then
+    out=$SO_FORGEJO_ERR
+  else
+    err=$(mktemp) || return 0
+    if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
+      rm -f "$err"
+      until so_forgejo_get "$m" "git/commits/$merged" >/dev/null 2>&1; do
+        if [ "$try" -ge "$MIRROR_TRIES" ]; then
+          echo "mirror: asked $m to sync, and it still lacks ${merged:0:8} after $(((MIRROR_TRIES - 1) * MIRROR_POLL))s; a job that reads it may see the old $base"
+          return 0
+        fi
+        sleep "$MIRROR_POLL"
+        try=$((try + 1))
+      done
+      echo "mirror: $m has ${merged:0:8}"
+      return 0
+    fi
+    # Forgejo's reason is .message in the body; a refusal before Forgejo (no answer, the proxy) is curl's or so_forgejo_get's last stderr line.
+    out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null) || out=''
+    [ -n "$out" ] || out=$(lastline "$(<"$err")")
+    rm -f "$err"
+  fi
+  echo "mirror: $m not synced (${out:-no answer}); it pulls on its own interval"
+}
+
+# PR_UNIQUE_JQ: a PR list with each PR once, first kept (a PR found under two owners, or in either case), in order.
+PR_UNIQUE_JQ='reduce .[] as $p ([]; if any(.[]; .forge == $p.forge and .number == $p.number and ((.repository.nameWithOwner // "") | ascii_downcase) == (($p.repository.nameWithOwner // "") | ascii_downcase)) then . else . + [$p] end)'
+
 # pr_open_naming ITEM [OWNER]: the open PRs of the PR's owner whose body may name ITEM, as gh's JSON (number,
 # repository, body, forge: gh or fj), from GitHub's body search and from every open PR of that owner on
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
@@ -208,14 +243,39 @@ pr_post_status() {
 # private #106 while public #4357 stayed open (2026-12-01, ar-7279). OWNER, when given, is searched in place of
 # the PR's own, on Forgejo only (GitHub has no such owner to search): the private repo is the Forgejo user's, not the org the public repo moved to (2026-12-08, ar-8123:
 # the org's search listed no private PR, so the overlay gate refused a head whose private PR was open).
+# With no OWNER, a landing in either dotfiles repo also searches its pair's owner on the pair's forge (pr_pair_owner):
+# the public repo's GitHub org and the private repo's Forgejo user are two names, so the PR's own owner never
+# listed the other half (2026-12-08, ar-8414: .dotfiles#5212 and #5221 closed merry-wondering-gizmo P4 and P6
+# while private #332 and #333 were open).
 pr_open_naming() {
-  local gh_hits fj_hits owner=${2:-${pr_ref%%/*}}
-  if [ -n "${2:-}" ]; then gh_hits='[]'; else
-    gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
-      { printf '%s' "$gh_hits"; return 1; }
-  fi
-  fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }
-  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))' <<<"$gh_hits$fj_hits" 2>&1
+  local gh_hits fj_hits out o fj_owners=("${2:-${pr_ref%%/*}}")
+  [ -z "${2:-}" ] && fj_owners+=("$(pr_pair_owner "${OVERLAY_PRIVATE:-$PRIV}" fj)")
+  gh_hits='[]'
+  for o in $(pr_gh_owners "${2:-}"); do
+    out=$(gh_open_prs "$o" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
+      { printf '%s' "$out"; return 1; }
+    gh_hits=$(jq -cs 'add // []' <<<"$gh_hits$out" 2>&1) || { printf '%s' "$gh_hits"; return 1; }
+  done
+  fj_hits='[]'
+  for o in $(printf '%s\n' "${fj_owners[@]}" | awk 'NF && !seen[tolower($0)]++'); do
+    out=$(fj_open_prs "$o") || { printf '%s' "$out"; return 1; }
+    fj_hits=$(jq -cs 'add // []' <<<"$fj_hits$out" 2>&1) || { printf '%s' "$fj_hits"; return 1; }
+  done
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_hits$fj_hits" 2>&1
+}
+
+# pr_gh_owners [OWNER]: the GitHub owners to search, one a line, each once: the PR's own, then a dotfiles landing's pair
+# (pr_pair_owner of the public checkout); none when OWNER is given, since an overlay search is Forgejo only.
+# pr_open_naming and pr_open_listed share it, so the two never search different owners.
+pr_gh_owners() {
+  [ -z "${1:-}" ] || return 0
+  printf '%s\n' "${pr_ref%%/*}" "$(pr_pair_owner "$PUB" gh)" | awk 'NF && !seen[tolower($0)]++'
+}
+
+# pr_pair_owner DIR FORGE: the owner of DIR's origin when this PR is in a dotfiles repo (.dotfiles or .dotfiles-private,
+# whichever org or user holds it today), the half the PR's own owner does not name; nothing for any other repo.
+pr_pair_owner() {
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) checkout_origin_owner "$1" "$2" ;; esac
 }
 
 # gh_open_prs OWNER SEARCH-ARGS...: GitHub's search of OWNER's open PRs. On a Forgejo landing, an owner that
@@ -234,16 +294,23 @@ gh_open_prs() {
   printf '%s' "$out"
 }
 
-# pr_open_listed HITS: every open PR of the owner, in pr_open_naming's shape: GitHub's in one search with no
-# body query, beside the Forgejo ones HITS (pr_open_naming's list) already holds whole. plan_pr_gate asks for
-# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses.
+# pr_open_listed HITS: every open PR of the owner and, on a dotfiles landing, of its pair's owner (pr_gh_owners), in
+# pr_open_naming's shape: GitHub's in one search per owner with no body query, beside the Forgejo ones HITS
+# (pr_open_naming's list, which already holds the pair's Forgejo owner) already holds whole. plan_pr_gate asks for
+# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses. Why: it listed only
+# the PR's own owner, so a private landing's plan naming an open public PR in the GitHub org never saw it (2026-12-08,
+# ar-8465, the ar-8414 review). The second search per owner is deliberate (pr_open_naming's is a body search that cannot
+# list a PR with no Item: line); a pair owner the token cannot search refuses the landing, as the first pass does.
 OPEN_PRS_MAX=1000 # the most results one GitHub search returns
 pr_open_listed() {
-  local gh_all owner=${pr_ref%%/*}
-  gh_all=$(gh_open_prs "$owner" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$gh_all"; return 1; }
-  [ "$(jq length <<<"$gh_all" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
-    { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $owner, more than one search returns"; return 1; }
-  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))' <<<"$gh_all$1" 2>&1
+  local gh_all='[]' out o
+  for o in $(pr_gh_owners); do
+    out=$(gh_open_prs "$o" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$out"; return 1; }
+    [ "$(jq length <<<"$out" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
+      { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $o, more than one search returns"; return 1; }
+    gh_all=$(jq -cs 'add // []' <<<"$gh_all$out" 2>&1) || { printf '%s' "$gh_all"; return 1; }
+  done
+  jq -s '((.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))) | '"$PR_UNIQUE_JQ"'' <<<"$gh_all$1" 2>&1
 }
 
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no

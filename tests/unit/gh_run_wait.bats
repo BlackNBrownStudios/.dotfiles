@@ -112,6 +112,33 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_success
 }
 
+@test "--started exits 0 once the run leaves the queue, done or not, and reads no further (ar-8613)" {
+  replies "$(run_json queued)" "$(run_json in_progress)" "$(run_json completed success)"
+  run "$WAIT" --started 42 cut
+  assert_success
+  assert_output --partial 'cut: run 42 started (in_progress) https://x/runs/42'
+  assert_equal "$(grep -c 'run view 42 ' "$BATS_TEST_TMPDIR/gh.log")" 2
+  # A run already done has started too, failed or not: its result is the full wait's to report.
+  replies "$(run_json completed failure)"
+  run "$WAIT" --started 42
+  assert_success
+  # A status outside the queued set counts as started, so the caller's budget bounds it.
+  replies "$(run_json pending)" "$(run_json action_required)"
+  run "$WAIT" --started 42
+  assert_success
+  assert_output --partial 'started (action_required)'
+  # Forgejo's running is started; its waiting is still queued.
+  replies "$(fj_json waiting)" "$(fj_json running)"
+  GH_REPO=git.example/o/r run "$WAIT" --started 42
+  assert_success
+  assert_output --partial 'run 42 started (running)'
+  # NEGATIVE CONTROL: still queued at the guard is exit 4, as a full wait is.
+  replies "$(run_json queued)"
+  SECONDS=$((12 * 3600)) run "$WAIT" --started 5
+  assert_failure 4
+  assert_output --partial 'run 5 still queued after 12h'
+}
+
 @test "no id or a non-numeric id is a usage error, and gh is never called" {
   run "$WAIT"
   assert_failure 2

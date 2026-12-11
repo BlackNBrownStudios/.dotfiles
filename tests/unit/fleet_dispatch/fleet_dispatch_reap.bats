@@ -67,6 +67,19 @@ real_epic_board() {
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d.md)" status)" ok
 }
 
+@test "reap: a gone session with a report and an open PR waiting on its validate item parks it in review, not done (ar-8576)" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug d "research(game): which engine"
+  agent-queue add --project game --slug validate-d-abc12345 "review d" >/dev/null
+  stub wt 'echo "game-d"'
+  cmd_start --item d >/dev/null
+  agent-queue set d report="$SANDBOX/doc.md" open_pr=o/game#12 validate=validate-d-abc12345 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show d --json | jq -r .state)" review
+  assert_equal "$(agent-queue show d --json | jq -r .note)" "session game-d ended; report $SANDBOX/doc.md and its open PR waits on its validate item's verdict, whose agent-land closes it"
+}
+
 @test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
   mkdir -p "$FLEET_DISPATCH_DIR/preempted"
   touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"
@@ -497,6 +510,8 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
+  # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
+  assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)

@@ -58,7 +58,8 @@ FLEET_DISPATCH_DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 : "${JUDGE_EVAL_QUEUE_CMD:=agent-queue list --json --state all}"
 # The notes ingest record: what became of each row a runner wrote (its 7 days are all it keeps, KEEP_DAYS in notes-cli ingest.rs).
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
-CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
 # One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
@@ -95,7 +96,7 @@ LEVELS_JSON="$(jq -cn --arg l "$JUDGE_LEVELS" '$l | split(" ")')"
 lane_shas() {
   local prompt p
   local -a files
-  prompt="$( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
+  prompt="$( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
   IFS=: read -ra files <<<"$prompt"
   for p in "${files[@]+"${files[@]}"}"; do prompt_sha "$p" 2>/dev/null || true; done
 }
@@ -104,7 +105,7 @@ lane_shas() {
 # findings record, scored review-fixed (a conf of the same name wins).
 # SCORES is {lane: its conf's SCORE, the truth source it is scored by (judges.md)}.
 SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
-  for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
     [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done; } |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
@@ -637,7 +638,7 @@ promote_ask() {
   fi
   ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
-    cmd_post --project agent-runtime --agent judge-eval --kind approval \
+    ask_store post -- --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \
       --options "approve=$approve|hold=the cell stays shadow, asked again in $PROMOTE_QUIET_DAYS days if it still meets the bar" \
       --recommend approve --why "its would-be answers have a $lo% Wilson low bound over $n scored, past the $bar% bar for $level" \
@@ -687,7 +688,7 @@ promote() {
 }
 
 # conf_var <lane> <VAR>: one variable of a lane's conf.
-conf_var() { ( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
+conf_var() { ( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
 # lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
 # over its conf line; exit 1 naming it when it cannot be read), else the conf line as the conf sets it.
 lane_var() { if settings_has "runner.$1.$2"; then settings_require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
@@ -710,7 +711,7 @@ BIN_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # defines it, the rule hub-core's Conf::instructed also reads.
 prompt_lanes() {
   local c a
-  for c in "$CONF_DIR"/*.conf; do
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$c" ] || continue
     a="$(basename "$c" .conf)"
     [ -n "$(conf_var "$a" SCORE)$(conf_var "$a" PROMPT)" ] && printf '%s\n' "$a"
@@ -719,7 +720,7 @@ prompt_lanes() {
 
 # prompt_lane <lane>: the lane's full instruction set on stdout, its problems on stderr; 1 when any.
 prompt_lane() {
-  local a="$1" conf="$CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
+  local a="$1" conf="$AGENTCTL_CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
   local -a files
   prompt="$(conf_var "$a" PROMPT)"; schema="$(conf_var "$a" SCHEMA)"; caller="$(conf_var "$a" CALLER)"
   printf '=== %s ===\n' "$a"
@@ -749,11 +750,11 @@ prompt_lane() {
   done
   [ -n "$(conf_var "$a" DELAY_RULES)" ] && gates+="${gates:+$'\n'}JUDGE_HARD_STOPS=\"$JUDGE_HARD_STOPS\""
   printf '\n--- gates in %s.conf ---\n%s\n' "$a" "${gates:-none}"
-  if [ -n "$caller" ] && [ ! -f "$CONF_DIR/$caller.conf" ]; then
+  if [ -n "$caller" ] && [ ! -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
     printf '\n--- gates in %s.conf (its caller) ---\nno conf named %s (it is a script)\n' "$caller" "$caller"
   fi
-  if [ -n "$caller" ] && [ -f "$CONF_DIR/$caller.conf" ]; then
-    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$CONF_DIR/$caller.conf" | while IFS= read -r l; do
+  if [ -n "$caller" ] && [ -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
+    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$AGENTCTL_CONF_DIR/$caller.conf" | while IFS= read -r l; do
       k="${l%%=*}"; [[ "$RUNNER_KEYS" == *[[:space:]]"$k"[[:space:]]* ]] || printf '%s\n' "$l"; done)"
     printf '\n--- gates in %s.conf (its caller) ---\n%s\n' "$caller" "${cc:-none}"
   fi
@@ -789,7 +790,7 @@ prompts() {
   local lanes a rc=0
   local -a want=()
   lanes="$(prompt_lanes)"
-  [ -n "$lanes" ] || { say "no runner conf in $CONF_DIR names a SCORE or a PROMPT"; return 1; }
+  [ -n "$lanes" ] || { say "no runner conf in $AGENTCTL_CONF_DIR names a SCORE or a PROMPT"; return 1; }
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) shift ;;

@@ -1197,6 +1197,27 @@ SS
   run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
 }
 
+@test "pr_holding_head: one walk names the oldest open PR whose head holds HEAD; a head the clone lacks, a side branch and a closed PR hold nothing (ar-8333)" {
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
+  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head mid top side unk
+  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
+  "${g[@]}" commit -q --allow-empty -m two; mid="$("${g[@]}" rev-parse HEAD)"
+  "${g[@]}" commit -q --allow-empty -m three; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
+  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
+  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
+  # newest first: the stack's top (#5), an unknown head (#4), a side branch (#3), the stack's base (#2), a closed PR on mid (#1)
+  printf 'b5\t5\tOPEN\tPASS\t%s\t-\nb4\t4\tOPEN\tPASS\t%s\t-\nb3\t3\tOPEN\tPASS\t%s\t-\nb2\t2\tOPEN\tPASS\t%s\t-\nb1\t1\tCLOSED\tPASS\t%s\t-\n' \
+    "$top" "$unk" "$side" "$mid" "$mid" > "$LEDGER_DIR/prs_o_c.tsv"
+  run pr_holding_head "$SANDBOX/c" "$head"
+  assert_output "$(printf 'b2\t2\tOPEN\tPASS\t%s\t-' "$mid")"
+  run pr_holding_head "$SANDBOX/c"   # HEAD, read from the clone
+  assert_output --partial $'b2\t2\t'
+  run pr_holding_head "$SANDBOX/c" "$top"   # a PR whose head is HEAD itself holds it
+  assert_output --partial $'b5\t5\t'
+  run pr_holding_head "$SANDBOX/c" "$unk"
+  assert_output ''
+}
+
 @test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
   # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out.
   git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'

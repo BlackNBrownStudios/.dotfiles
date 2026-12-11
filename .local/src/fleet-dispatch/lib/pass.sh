@@ -132,7 +132,7 @@ room_fits() {
     [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(host_agent "$it")"
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(workflow_scope_item "$it" && echo workflow) $(host_agent "$it")"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
@@ -156,13 +156,48 @@ settle_board() {
 # It reports under fleet-bench's own name: under this unit's AGENTCTL_NAME its NOOP or WORKED became
 # this pass's, and ended a standing hold (held_since) at the top of every pass.
 triage_pass() {
-  local out
+  local out line
   out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
+  # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less watch or alert) go to this log, so a
+  # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log).
+  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: |add failed for )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
+
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
+# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
+# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
+# any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
+pass_steps_record() {
+  local line
+  # bounded: a 0 or 1 flag and two second counts
+  line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
+    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+  { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
+    mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
+}
+
+# pass_steps_end <ran> -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
+pass_steps_end() {
+  trap - TERM
+  [ -n "$1" ] || return 0
+  say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
+  [ "$DRY" = 1 ] || pass_steps_record 0
+}
+
+# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
+# it got, records it, exits 143.
+pass_stopped() {
+  trap - TERM
+  say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
+  pass_steps_record 1
+  exit 143
+}
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
@@ -195,6 +230,9 @@ pass_room() {
   room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
   room=$(( room + remote ))
   [ "$room" -le "$gap" ] || room=$gap
+  # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
+  # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count).
+  room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
     room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")"
   return 0
@@ -247,11 +285,16 @@ cmd_kick() {
   if [ "$round" -ge "$rounds" ]; then
     kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
-  # The workers' reasons from this kick's newest probe, under the lock as a pass writes them: written only at a
-  # pass's end, a cleared store conflict stayed on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside
-  # a pass, or with no round that probed, the pass's own write covers it. The 7-day failure rates are the last
-  # snapshot's (--kick): a fresh one is a queue read of a week of done items on every kick.
-  if [ "$locked" = 1 ] && [ ${#HOST_PROBE[@]} -gt 0 ]; then hosts_write --kick || true; pass_mark hosts; fi
+  # The workers' reasons from this kick's newest probe: written only at a pass's end, a cleared store conflict stayed
+  # on the bar for a whole 23-minute pass (2026-12-06, ar-7915). Beside a pass too, whose own write may be half an hour
+  # off (ar-8793): each write is its own temp file moved over the last, so two writers never tear it. With no round
+  # that probed, the pass's write covers it. The 7-day failure rates are the last snapshot's (--kick): a fresh one is
+  # a queue read of a week of done items on every kick. Beside a pass the starts are done, so .beside is let go
+  # first: the next pass and kick wait on it, never on this write.
+  if [ ${#HOST_PROBE[@]} -gt 0 ]; then
+    [ "$locked" = 1 ] || exec {beside_fd}>&-
+    hosts_write --kick || true; pass_mark hosts
+  fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
   [ -z "$PASS_TIMES" ] || say "kick steps: $PASS_TIMES; ${SECONDS}s in all"
@@ -305,6 +348,9 @@ kick_yields() { [ "${KICK:-0}" = 1 ] && [ -e "$DIR/.pass-wait" ] && pass_waiting
 # its stop starts the next kick (dispatch_rewake), which starts the rest beside the pass's reap once that pass
 # holds the lock (beside_open), not after it. It sets cmd_kick's kick_yielded, which ends the rounds with no second outcome line.
 kick_yield_end() {
+  # A serve's yield (kick_serve) only ends its own starts: the round it serves beside picks next, yields too and
+  # says the kick's count with the round's launches in it, so the serve's line would be a second, short one.
+  [ -z "${KICK_SERVING:-}" ] || return 0
   local started=${STARTED:-0}   # mechanism: no start counted yet is none
   if [ "$started" -eq 0 ] && [ -z "${SETTLED:-}" ]; then settle NOOP "kick: a pass waits on the lock, it starts the queue"
   else say "kick: a pass waits on the lock, the kick stops after $started started and the pass starts the rest"; fi
@@ -381,13 +427,15 @@ pass_wake_room() {
 
 # fresh_starts -- add to TOTAL_LIVE the sessions started since the fleet state document was written: it is a
 # snapshot, so a burst of kicks would each see the same gap, and a pass would count a slot a kick took
-# beside it as free. Read once after pace_target, before any start of the caller's own.
+# beside it as free. Read once after pace_target, before any start of the caller's own. <slug>... are left out:
+# kick_serve's launches still running, which LAUNCHING_N counts whole, so one already moved to running is not both.
 fresh_starts() {
   local since fresh
   since=$(jq -r '.generated_epoch // 0' "$FLEET_STATE_FILE" 2>/dev/null)
   # bounded: a number or flag with a null or zero default
-  fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" \
-    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s)] | length' 2>/dev/null)
+  fresh=$(agent-queue list --json --state running 2>/dev/null | jq -s --argjson s "${since:-0}" --arg skip "$(printf ' %s' "$@") " \
+    '[.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $s
+      and ((" \(.slug) " as $k | $skip | index($k)) == null))] | length' 2>/dev/null)
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
@@ -417,6 +465,8 @@ kick_start() {
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
+  # The wake file as this queue read finds it: round_wait serves only a wake after it (ar-8458).
+  local queue_seen; queue_seen=$(dispatch_wake_mtime "$DIR")
   local items; items=$(next_items --points); pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
@@ -426,6 +476,77 @@ kick_start() {
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
   [ "$rc" -ne 0 ] || [ -n "$SETTLED" ] || settle NOOP "kick: started nothing"
   return "$rc"
+}
+
+# kick_serves -- rc 0 when round_wait reads a wake beside a round's launches (kick_serve): in a kick that is no dry
+# run, not inside a serve (whose own launches are waited plainly; a wake during them is the round's next serve),
+# not in a floor's round (FLOOR_QUIET: it starts past the gates on units of its own), with inotifywait on PATH
+# (inotify-tools, as inbox-triage's watch on the lease holder).
+kick_serves() {
+  [ "${KICK:-0}" = 1 ] || return 1   # mechanism: KICK is cmd_kick's own mark, never a setting
+  [ "$DRY" != 1 ] && [ -z "${KICK_SERVING:-}" ] || return 1
+  [ "${FLOOR_QUIET:-0}" != 1 ] || return 1   # mechanism: a floor's own mark (start_items), never a setting
+  (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) || return 1   # round_wait's wait -n -p is bash 5.1
+  command -v inotifywait >/dev/null 2>&1 && return 0
+  # inotify-tools is provisioned (.local/src/installation_scripts/packages.conf), so a host without it is said each round.
+  say "kick: no inotifywait (inotify-tools): a wake during a round's launches waits for the round"
+  return 1
+}
+
+# kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
+# round (kick_start: the dispatch hold, PR waits, pace target, room) and the starts that fit, beside the launches
+# rather than after the slowest of them (ar-8458). Each launch still running (round_wait's left, the round's r_*)
+# is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
+# from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
+# The round's own items are left out of the queue it picks from, as a failed launch is still queued.
+# It names the wake on its first line but leaves it unread (no kick_wake, no dispatch_wake_note): its count is
+# conservative (a launch started before the state document is live and launching, which starts fewer) and it may stop on a read it could not
+# make, so cmd_kick's next round reads the wake again with the launches done and fills what the serve left, and a
+# wake the rounds never reach is the unit's rewake. A gate held beside the launches (their pending load) is said and
+# left to that round, which settles it and runs the floors with the launches done (no run_queue here, whose held
+# gate settles BLOCKED and stamps the head's skip). A serve's launches are waited plainly (KICK_SERVING). rc 1 when
+# this round serves no more: a pass waits on the lock (it ends the kick's rounds, which leave the wake unread for the
+# pass or the unit's rewake) or the dispatch hold stands; rc 2 when its launches failed DISPATCH_LAUNCH_FAIL_RUN in a
+# row, which stops the round it serves beside as its own would (start_items).
+kick_serve() {
+  local live room gap items i words why   # live, gap: pass_room's, kept out of the round's own
+  # A launch of the round that failed before the serve gives its units back only once round_wait returns
+  # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
+  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} p
+  local -A going=()
+  local -a launching=()   # the slugs of the launches still running
+  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
+  # The round's own per-pass state (pass_reset) is its, not the serve's.
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
+  local -a NO_ROUTE=()
+  ! pass_waiting || return 1
+  ! stage_held dispatch >/dev/null || return 1
+  # The round's launches until this wake, so the serve's own marks time only its reads and starts.
+  pass_mark "${round_of}launches until a wake"
+  words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
+  say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
+  # The serve's own outcome lines name the wake it served (settle), so stats --kick times its starts from it.
+  local KICK_WAKE=$words
+  for p in "${!left[@]}"; do going[${left[$p]}]=1; done
+  for i in "${!r_it[@]}"; do
+    [ -z "${going[$i]:-}" ] || { LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'; launching+=("${r_slug[i]}"); }
+  done
+  for i in "${!r_slug[@]}"; do slugs+=" ${r_slug[i]}"; done
+  unpark_pr_waits; pass_mark "${KICK_ROUND}pr waits"
+  pace_target
+  [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
+  fresh_starts ${launching[@]+"${launching[@]}"}
+  pass_room
+  for i in "${!r_it[@]}"; do [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
+  pass_mark "${KICK_ROUND}room"
+  [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
+  items=$(next_items --points | jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)')
+  [ -n "$items" ] || { say "kick: nothing more queued to start beside the round's launches"; return 0; }
+  why=$(gate)
+  [ -z "$why" ] || { say "kick: $why beside the $LAUNCHING_N launching, the next round reads it with them done"; return 0; }
+  start_items "$(pass_order "$items")" "$room" || return 2
+  pass_mark "${KICK_ROUND}starts"
+  return 0
 }
 
 # run_args [flag...] -- the pass's flags, read before the lease, the lock or any start: sets DRY. rc 0 runs the pass,
@@ -459,7 +580,7 @@ cmd_run() {
   flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
   exec {beside_fd}>&-
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
-  beside_mark
+  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
@@ -477,7 +598,7 @@ cmd_run() {
   [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
-  pass_room; pass_mark room
+  pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
   # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session

@@ -125,6 +125,7 @@ setup() {
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
+  export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
@@ -159,6 +160,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue, copied (never linked: a test that restubs it must not write through).
   sandbox_split_tool agent-queue
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -820,14 +822,16 @@ regate_gh() {
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
-# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
-# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
-# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
-# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
+# `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
+# answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes them, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began) and failed a test, the gate ran two and failed on its needs.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
 api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+api\ */check-runs/*/annotations*) id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id" ;;
 *"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
 esac'
@@ -839,6 +843,8 @@ lost_rollup() {
         startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
   jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
   jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
+  ann 11 'not ok 3 a pane keeps its title'
+  ann 13 'a shell tests job ended failure'
 }
 ann() {
   local id=$1; shift
@@ -1134,7 +1140,7 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
-# ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
+# ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
@@ -1173,7 +1179,11 @@ EOF
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
-case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
+  # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
+  [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+  # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
+  # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.
   # The worker's fleet-dispatch is this checkout's, never the one deployed on this machine's PATH.
   stub fleet-dispatch "exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'

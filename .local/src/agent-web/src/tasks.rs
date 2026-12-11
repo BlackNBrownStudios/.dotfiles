@@ -128,7 +128,8 @@ impl Got {
             crate::queue::read_candidates()
         );
         let feed = feed.unwrap_or_else(|e| std::sync::Arc::new(Err(e)));
-        let mut errors: Vec<String> = items_err.into_iter().chain(inbox.errors.clone()).collect();
+        let inbox_errors = inbox.errors.iter().map(|e| e.full().to_string());
+        let mut errors: Vec<String> = items_err.into_iter().chain(inbox_errors).collect();
         if let Err(e) = feed.as_ref() {
             errors.push(format!("board: {e}"));
         }
@@ -189,11 +190,12 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and each stage list's total.
+/// registry with its holds, and the queue states' list totals (the inbox, backlog and done nodes
+/// read the snapshot and the shipped count instead).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // Each node's count but done's is its stage list's total (`tasks::counts`), the rows its
-    // table lists; done's is the items shipped today, the bar's figure.
+    // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
+    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the snapshot's).
     let (mut queue, verdict, counts) =
         tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
     queue.verdict = Some(verdict);
@@ -201,8 +203,8 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A stage with no count (`tasks::counts` says why) reads `-`, never another source's;
-        // done always counts from the queue.
+        // A queue stage with no count reads `-`, never another source's; done, the inbox and
+        // the backlog always count from the queue and the snapshot.
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
@@ -217,23 +219,13 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// Each stage's count off the list (`tasks::stage_counts`, done aside: its node is the shipped
-/// count), what the Flow rail draws. With the board unread, the backlog its
-/// rows fill has none, so the rail says it does not know rather than a short count; the queue's
-/// stages still count.
+/// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
+/// the inbox and the backlog are not here: their nodes read the shipped count and the snapshot's
+/// two, the figures the bar, hub and tmux read.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
-    counted(&rows_of(&r), &r.feed.today, got.feed.is_ok())
-}
-
-/// The stage counts over `rows`, without the backlog an unread board leaves short.
-fn counted(rows: &[Row], today: &str, board_read: bool) -> BTreeMap<String, u64> {
-    let mut n = tasks::stage_counts(rows, today);
-    if !board_read {
-        n.remove("backlog");
-    }
-    n
+    tasks::stage_counts(&rows_of(&r), &r.feed.today)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -323,8 +315,8 @@ fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
     });
 }
 
-/// Narrows a stage's rows by `only`: running, on a PR and done to their stuck rows, running to its
-/// waiting part (`waits`). Answers the narrowing it applied.
+/// Narrows a stage's rows by `only`: running, on a PR, done and active to their stuck rows, running
+/// to its waiting part (`waits`). Answers the narrowing it applied.
 fn narrow<'a>(
     kept: &mut Vec<&'a Row>,
     waits: Option<Vec<&'a Row>>,
@@ -332,7 +324,7 @@ fn narrow<'a>(
     only: &str,
 ) -> &'static str {
     match only {
-        "stuck" if matches!(stage, "running" | "review" | "done") => {
+        "stuck" if matches!(stage, "running" | "review" | "done" | "active") => {
             kept.retain(|t| t.stuck.is_some());
             "stuck"
         }
@@ -411,6 +403,12 @@ async fn review_prs(
     read.await.map_err(|e| format!("the read died: {e}"))?
 }
 
+/// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
+/// lists those rows too; another stage never waits on the store.
+fn reads_prs(asked: &str) -> bool {
+    [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
+}
+
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
 /// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
@@ -430,11 +428,10 @@ pub async fn stage(
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let items = recent.unwrap_or_default();
-    // Only the review stage's `ci` cell is a PR's, so another stage never waits on the store.
     let sel = q.get("sel").map(String::as_str);
     let review =
         (items.iter()).any(|i| i.state == hub_queue::State::Review && Some(i.slug.as_str()) == sel);
-    let prs = if review || asked == tasks::stage_of(hub_queue::State::Review) {
+    let prs = if review || reads_prs(&asked) {
         review_prs(&items).await
     } else {
         Ok(None)
@@ -630,7 +627,7 @@ mod tests {
             since: None,
             held: None,
             hash: Some("h1".into()),
-            says: Some("file it".into()),
+            says: Some(hub_core::display::Shown::note("file it")),
             off: false,
         }
     }
@@ -683,30 +680,6 @@ mod tests {
         staged(&r, &qrows, asked, &q, now).expect("a stage")
     }
 
-    #[test]
-    fn an_unread_board_leaves_the_backlog_uncounted_and_the_queues_stages_counted() {
-        let rows = [
-            Row {
-                stage: "running".into(),
-                ..Row::default()
-            },
-            Row {
-                stage: "backlog".into(),
-                lane: "agent".into(),
-                state: "open".into(),
-                ..Row::default()
-            },
-        ];
-        let read = counted(&rows, "2026-12-07", true);
-        assert_eq!(
-            (read.get("running"), read.get("backlog")),
-            (Some(&1), Some(&1))
-        );
-        let unread = counted(&rows, "2026-12-07", false);
-        assert_eq!(unread.get("running"), Some(&1));
-        assert!(!unread.contains_key("backlog"), "{unread:?}");
-    }
-
     fn items(v: &Value) -> Vec<&str> {
         (v["rows"].as_array().unwrap().iter())
             .filter_map(|r| r["item"].as_str())
@@ -737,7 +710,7 @@ mod tests {
         // A landed item, a close with no merge, a retried item with two runs and an old close: the
         // table lists every close today with its total on the `all` tile (ar-8225: 96 against a
         // table of 238); the rail's done node is the shipped count the bar reads, whatever the
-        // list's count (ar-8396, hub-core flow `a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count`).
+        // list's count (ar-8396, hub-core flow `a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure`).
         let queue = concat!(
             r#"{"slug":"d1","state":"done","status":"ok","outcome":"landed","project":"dotfiles","finished":"2026-12-07T10:00:00Z","task":"fix(a): landed"}"#,
             "\n",
@@ -754,6 +727,33 @@ mod tests {
         assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
         assert!(!items(&done).contains(&"old"), "{done}");
         assert_eq!(done["all"], listed, "the table's total is its rows");
+    }
+
+    #[test]
+    fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
+        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus
+        // running plus running's waiting part plus on a PR, and the backlog, inbox and done stay out.
+        let all = |v: &Value| v["all"].as_u64().unwrap();
+        let active = staged_answer("active", &[]);
+        let running = staged_answer("running", &[]);
+        let sum = all(&staged_answer("queued", &[]))
+            + all(&running)
+            + running["waiting"].as_u64().unwrap()
+            + all(&staged_answer("review", &[]));
+        assert_eq!((all(&active), sum), (4, 4), "{active}");
+        let mut got = items(&active);
+        got.sort_unstable();
+        assert_eq!(got, ["p1", "q1", "r1", "w1"]);
+        assert_eq!(
+            active["waiting"],
+            Value::Null,
+            "waiting is a row here, not a tile"
+        );
+        // The stuck tile narrows it as it does running's: r1 runs two hours with no session.
+        assert_eq!(
+            items(&staged_answer("active", &[("only", "stuck")])),
+            ["r1"]
+        );
     }
 
     #[test]

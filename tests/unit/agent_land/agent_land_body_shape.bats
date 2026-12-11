@@ -64,7 +64,7 @@ shape-grow --body - 5eedbase5eedbase HEAD
 gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
-gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt
+gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt
 gh api repos/o/r/rules/branches/main
 gh api repos/o/r/branches/main/protection
 git fetch -q origin

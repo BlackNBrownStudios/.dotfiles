@@ -280,6 +280,7 @@ async fn serve() -> Result<()> {
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
     cache::announce_to(events.clone());
+    cache::limit_refreshes(cache::REFRESH_SLOTS);
     let watch_off = WatchOff::default();
     watch(events.clone(), watch_off.clone())?;
     let (stop, stopping) = watch::channel(false);
@@ -388,7 +389,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
@@ -1037,7 +1038,7 @@ async fn directory(
 }
 
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
-/// build is kept while each read under it is the same one (`cards::home`).
+/// build is kept while each read under it is the same one (`cards::home_from`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     home_built(s).await.map(|(home, _)| home)
 }
@@ -1050,13 +1051,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let reads = cards::HomeReads {
-        parts: parts?,
-        feed: feed?,
-        queue,
-        infra,
-    };
-    Ok((cards::home(reads.clone()).await?, reads))
+    cards::home_from(&cards::API_HOME, parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the

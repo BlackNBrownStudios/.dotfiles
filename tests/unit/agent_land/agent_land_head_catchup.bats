@@ -145,6 +145,21 @@ load 'agent_land_head_catchup'
 }
 
 
+@test "behind main before the checks and pre-push refuses the merged-up head: the failing check and its error are printed, not only git's last line (ar-8482)" {
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' 'pre-push: cargo check' "error[E0432]: unresolved import \`crate::forge\`" ' --> src/lib.rs:3:5' \
+    "error: failed to push some refs to 'git@github.com:o/r.git'" >"$NOTES_FIXTURE/push.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'pre-push: cargo check'
+  assert_output --partial 'error[E0432]: unresolved import `crate::forge`'
+  assert_output --partial 'agent-land: push failed: error[E0432]: unresolved import `crate::forge`'
+  refute_output --partial 'push failed: error: failed to push some refs'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+
 @test "no strict checks, behind main before the checks and none of it can affect a test the head's run picks: no catch-up head is pushed, the head's own run is the gate (ar-6492)" {
   pick_fixture
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"

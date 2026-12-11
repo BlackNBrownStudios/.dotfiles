@@ -40,6 +40,32 @@ load 'fleet_dispatch_run_harness'
 }
 
 
+# 2026-12-10: tr-608 named kubectl and a trader-db port-forward, carried no tag, and started on hp-victus, which has no kube context (ar-8830).
+@test "needs:cluster by title: an untagged item that names the cluster tools stays off every worker, a plain title is placed, and a worker with the login takes it" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug words-cl --priority urgent "Read the trader-db through kubectl --context home-k3s" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item words-cl on razer-laptop'
+  [ -n "$(qitem queued words-cl)" ] || fail "the item that names the cluster tools left the queue: $output"
+  assert_output --partial 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
+  # Positive control: the same item with a plain title is placed on the worker.
+  agent-queue move words-cl done --status ok >/dev/null
+  agent-queue add --project game --slug plain-cl --priority urgent "Read the menu code" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item plain-cl on razer-laptop'
+  # Another machine holds the login: the worker that is it takes the titled item.
+  agent-queue move plain-cl done --status ok >/dev/null
+  agent-queue add --project game --slug words-hl --priority urgent "Check the home-k3s ingress" >/dev/null
+  export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item words-hl on razer-laptop'
+}
+
+
 # 2026-12-05: razer-laptop held the fleet lease with only the fleet-read kubeconfig and started a needs:cluster after-deploy item (ar-7584).
 @test "needs:cluster where another machine holds the tools lease: it waits while no holder is known, a start here is refused, and a pass places it on the holder" {
   route_ready
@@ -58,6 +84,62 @@ load 'fleet_dispatch_run_harness'
   [ -n "$(qitem queued tag-cl)" ] || fail "the refused start here moved the item: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item tag-cl on razer-laptop'
+}
+
+
+# 2026-12-09: hp-victus took the lander of ar-8370 (PR 5194, which changes .github/workflows) and GitHub refused its merge-up push; tr-606 hit the same (ar-8572).
+@test "needs:workflow-scope: a row whose PR changes .github/workflows is skipped by a worker and this machine when no gh token there has the workflow scope" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item wf-pr'
+  [ -n "$(qitem queued wf-pr)" ] || fail "the item left the queue with no scoped host: $output"
+  assert_output --partial 'workflow scope: wf-pr (its PR changes .github/workflows (needs:workflow-scope)'
+  # Negative control: the same item untagged is placed (here, which has room).
+  agent-queue set wf-pr tags="size/s" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item wf-pr'
+}
+
+
+@test "needs:workflow-scope: a worker whose kit lists ghwf takes the row" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # this machine is over its pace, so a worker that takes the row gets it
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item wf-pr on razer-laptop'
+}
+
+
+@test "workflow_scope_held: the kit lists ghwf for a gh token whose scopes include workflow, keeps the answer, and a failed gh call keeps the last one" {
+  rm -f "$WORKFLOW_SCOPE_FILE"   # setup seeded a fresh "no"
+  stub claude 'exit 1'
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo, workflow\r\n\r\n{}\n"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Kept: a second read spends no gh call.
+  stub gh 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Past the TTL a failed gh call keeps the last answer and is not asked again until RETRY_S; a token that lists no scopes reads as none.
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  stub gh 'printf "HTTP/2.0 200 OK\r\n\r\n{}\n"'
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf   # inside the retry wait, so gh is not asked
+  echo "1 yes" > "$WORKFLOW_SCOPE_FILE"   # the retry wait over
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  refute_output --partial ghwf
 }
 
 

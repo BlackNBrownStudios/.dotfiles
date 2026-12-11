@@ -18,9 +18,9 @@ use crate::cache::{failed, off, ReadCache};
 /// The sources change by the hour (a sync, a timer firing), and their read lists systemd's
 /// timers, so tabs and keystrokes share one read for this long.
 const CACHE_SECS: u64 = 60;
-static SOURCES: ReadCache<Sources, CACHE_SECS> = ReadCache::new("pipelines");
+pub(crate) static SOURCES: ReadCache<Sources, CACHE_SECS> = ReadCache::new("pipelines");
 
-/// The table view, under the section's own key prefix.
+/// The table view, under the section's own key prefix (`l`, which Projects by stage shares).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Query {
@@ -43,11 +43,11 @@ struct Shown<'a> {
     at: i64,
     red: usize,
     rows: Vec<&'a Pipeline>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     table: Summary,
 }
 
-fn render(p: &Pipelines, q: &Query) -> String {
+fn rows_json(p: &Pipelines, q: &Query) -> String {
     let view = View::new::<Pipeline>(&q.lq, &q.ls, &q.lsort, &q.ldir);
     let (rows, mut table) = view.summary(&p.rows);
     table.links = hub_core::table::links(&rows);
@@ -75,7 +75,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         Ok::<_, String>(p)
     };
     read.await
-        .map_or_else(|e| failed(&["rows"], e), |p| render(&p, &q))
+        .map_or_else(|e| failed(&["rows"], e), |p| rows_json(&p, &q))
 }
 
 /// The pipeline `q` names, opened, with its last runs cut to `view`: `runs` is the page of rows,
@@ -99,11 +99,6 @@ pub async fn detail(
 /// The view keys' prefix of an opened pipeline's Last runs (`lrq`, `lrs`, `lrsort`, `lrdir`, `lrpg`):
 /// under Pipelines' `l`, since Infra's runners hold `r`.
 pub const RUNS_PRE: &str = "lr";
-
-/// A state.json write: the kept sources are answered once more and refreshed behind them.
-pub fn outdate() {
-    SOURCES.outdate();
-}
 
 #[cfg(test)]
 mod tests {
@@ -137,7 +132,7 @@ mod tests {
     }
 
     fn body(q: Query) -> serde_json::Value {
-        serde_json::from_str(&render(&sample(), &q)).unwrap()
+        serde_json::from_str(&rows_json(&sample(), &q)).unwrap()
     }
 
     #[test]

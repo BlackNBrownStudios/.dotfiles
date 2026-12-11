@@ -2,11 +2,12 @@
 //! `count`, `show`, `decision`, `answer-names`, `resumable`), the verbs the entry routes to `store`
 //! ops (the judge, the due pass, park, the answer verbs `answer`, `said`, `return`, `cancel`,
 //! `released` and `settle-session`, and the delivery verbs `deliver`, `wait-delivered`, `target`,
-//! `reopen` and `reopen-on-answer`), and the `store` ops the bash libs still call (the ask files,
-//! option naming, the locked field drop, the answer state) until the verbs that call them are
-//! ported (cli).
+//! `reopen` and `reopen-on-answer`, and `post`, `check`, `card` and `trace`), and the `store` ops
+//! the bash libs still call (the ask files, option naming, the locked field drop, the answer state)
+//! until the verbs that call them are ported (cli).
 
 pub mod answer;
+pub mod check;
 pub mod cli;
 pub mod delay;
 pub mod deliver;
@@ -16,6 +17,7 @@ pub mod judge;
 pub mod learn;
 pub mod list;
 pub mod ops;
+pub mod post;
 pub mod relay;
 pub mod reopen;
 pub mod reply;
@@ -24,7 +26,9 @@ pub mod set;
 pub mod settle;
 pub mod state;
 pub mod sys;
+pub mod trace;
 pub mod unroute;
+pub mod view;
 
 use std::io;
 

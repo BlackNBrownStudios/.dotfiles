@@ -243,7 +243,15 @@ cmd_record() {
   [ -n "$here" ] || cpu_sample   # the lease holder's tick, on the machine whose pass reads it; a worker's pace reads load average
   record_here || return 1
   restore_tick
-  [ -n "$here" ] || ! fans_out || { worker_records; on_workers --quiet record; }
+  [ -n "$here" ] || ! fans_out || {
+    # The `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and
+    # the command never returned, 2026-12-10, ar-8759) never starts it, so every worker call of this fan-out
+    # ends locally at WORKER_CALL_SECS, or sooner when the caller's deadline is tighter. The entry's verb-wide
+    # bound (SSH_DEADLINE, ar-8767) is longer, and it fills FLEET_SSH_DEADLINE first, so a default would never apply (ar-8855).
+    local d=${FLEET_SSH_DEADLINE:-$WORKER_CALL_SECS}
+    local -x FLEET_SSH_DEADLINE=$(( d < WORKER_CALL_SECS ? d : WORKER_CALL_SECS ))
+    worker_records; on_workers --quiet record
+  }
 }
 
 # record_here -- the pane record of every world a manifest declares on this machine, under record's lock.

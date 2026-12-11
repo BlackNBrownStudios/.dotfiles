@@ -123,6 +123,8 @@ SPLIT_BLOCK = '# >>> fleet-split'
 # A `# bounded: <why>` line is the argjson lint's marker (tests/lint-argjson.py): it is no code, so it
 # does not make a shell function longer.
 BOUNDED_MARK = re.compile(r'\s*#\s*bounded:\s*\S')
+# A Python value's triple quotes, as in UPSERT = """ or QUERY = text(""".
+PY_TRIPLE = re.compile(r'"""|\'\'\'')
 TRIVIAL_VALUES = {'""', "''", 'true', 'false', 'True', 'False', 'None', '()', '[]', '{}'}
 
 # Lines a block copy does not count: comments, imports, and lines with no content of their own.
@@ -476,17 +478,25 @@ def in_generated(raw, gen):
 
 def consts(lang, text):
     """(NAME, value) -> first line, for each UPPER_CASE constant assigned at column 0 to a value with
-    content (empty, 0/1, true/false and the like are left out)."""
+    content (empty, 0/1, true/false and the like are left out). A Python value that opens triple quotes runs
+    to its closing quotes, so two SQL texts that differ after their opening quotes are not one value."""
     out = {}
     pat = CONST[lang]
     gen = False
-    for i, raw in enumerate(text.split('\n'), 1):
+    lines = text.split('\n')
+    skip_to = 0
+    for i, raw in enumerate(lines, 1):
         gen = in_generated(raw, gen)
-        m = pat.match(raw)
+        m = None if i <= skip_to else pat.match(raw)
         if gen or not m:
             continue
         val = m.group(2).strip()
-        if lang != 'rs':
+        opener = PY_TRIPLE.search(val) if lang == 'py' else None
+        if opener and opener.group() not in val[opener.end():]:
+            end = next((j for j in range(i, len(lines)) if opener.group() in lines[j]), len(lines) - 1)
+            val = '\n'.join([val, *lines[i:end + 1]])
+            skip_to = end + 1
+        elif lang != 'rs':
             val = re.sub(r'\s+#.*$', '', val)
         val = val.rstrip(';').strip()
         if len(val) <= 2 or val in TRIVIAL_VALUES:
@@ -859,7 +869,8 @@ OTHER_WRITE = [re.compile(p.replace('UP', UPPER), re.M) for p in (
     r'\bfor[ \t]+(UP)[ \t]+in\b',
     r'\(\([ \t]*(?:\+\+|--)?(UP)[ \t]*(?:\+\+|--|[-+*/%]?=(?!=))',
     r'\(\([ \t]*(?:\+\+|--)(UP)')]
-READ = re.compile(r'\bread((?:\s+-[a-zA-Z]+(?:\s+(?!' + UPPER + r'\b)\S+)?)*)((?:\s+[A-Za-z_]\w*)+)')
+# read's names end at the line or a `;`: `while IFS= read -r l; do` writes no `do` or what the next line sets.
+READ = re.compile(r'\bread((?:[ \t]+-[a-zA-Z]+(?:[ \t]+(?!' + UPPER + r'\b)[^\s;&|]+)?)*)((?:[ \t]+[A-Za-z_]\w*)+)')
 
 
 def body_writes(code):

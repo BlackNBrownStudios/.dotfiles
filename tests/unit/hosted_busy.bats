@@ -61,16 +61,19 @@ flaky() {
   printf '%s\n' "$@" >>"$API/flaky/$name"
 }
 
-# fixture_runs <id>...: the in_progress tests.yml runs; it resets the queued list to empty, so call
+# fixture_runs <id>...: the in_progress tests.yml runs; it resets the waiting list to empty, so call
 # fixture_queued after it
 fixture_runs() {
-  jq -cn '{workflow_runs: [$ARGS.positional[] | {id: tonumber}]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_in_progress_per_page_100"
+  jq -cn '[$ARGS.positional[] | {id: tonumber, status: "in_progress"}]' --args "$@" >"$BATS_TEST_TMPDIR/in_progress.json"
   fixture_queued
 }
 
-# fixture_queued <id>[@<seconds ago updated>]...: the tests.yml runs GitHub lists as queued
+# fixture_queued <id>[@<seconds ago updated>]...: the not-yet-running tests.yml runs, with the
+# status GitHub gives them (STATUS, default queued). Both lists are served as the one unfiltered
+# list the script reads, with a completed run in it.
 fixture_queued() {
-  jq -cn '{workflow_runs: [$ARGS.positional[] | split("@") | {id: (.[0] | tonumber)} + (if .[1] then {updated_at: (now - (.[1] | tonumber) | floor | todate)} else {} end)]}' --args "$@" >"$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
+  jq -cn --arg s "${STATUS:-queued}" '[$ARGS.positional[] | split("@") | {id: (.[0] | tonumber), status: $s} + (if .[1] then {updated_at: (now - (.[1] | tonumber) | floor | todate)} else {} end)]' --args "$@" >"$BATS_TEST_TMPDIR/queued.json"
+  jq -cn --slurpfile a "$BATS_TEST_TMPDIR/in_progress.json" --slurpfile q "$BATS_TEST_TMPDIR/queued.json" '{workflow_runs: ($q[0] + [{id: 900, status: "completed"}] + $a[0])}' >"$API/actions_workflows_tests.yml_runs_per_page_100"
 }
 
 # fixture_jobs <run id> <status:label,label>...: that run's jobs
@@ -114,7 +117,7 @@ fixture_jobs() {
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 2
-  rm "$API/actions_workflows_tests.yml_runs_status_in_progress_per_page_100"
+  rm "$API/actions_workflows_tests.yml_runs_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_failure
 }
@@ -123,24 +126,23 @@ fixture_jobs() {
   fixture_runs 1 2
   fixture_jobs 1 in_progress:ubuntu-24.04
   fixture_jobs 2 queued:ubuntu-24.04 queued:ubuntu-24.04
-  # The 35 s outage of 2026-12-09: the run list answers 502 four times (2+4+8+16 = 30 s of waits),
-  # run 2's jobs a 503, a 429 and a curl timeout (exit 28), the queued list a dropped connection.
-  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502 502 502 502
+  # The 35 s outage of 2026-12-09: the run list answers 502 three times, then a dropped connection
+  # (2+4+8+16 = 30 s of waits), run 2's jobs a 503, a 429 and a curl timeout (exit 28).
+  flaky actions_workflows_tests.yml_runs_per_page_100 502 502 502 exit56
   flaky actions_runs_2_jobs_filter_latest_per_page_100 503 429 exit28
-  flaky actions_workflows_tests.yml_runs_status_queued_per_page_100 exit56
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 3
   [[ $stderr == *"retrying in 2s"* ]]
-  # The waits of the three calls, 4 + 3 + 1 of them, each walk the doubling schedule from 2 s.
-  [ "$(sort -n "$BATS_TEST_TMPDIR/sleeps" | uniq -c | awk '{printf "%s:%s ", $2, $1}')" = "2:3 4:2 8:2 16:1 " ] || fail "waits: $(paste -sd, "$BATS_TEST_TMPDIR/sleeps")"
-  [ "$(grep -c '^actions_workflows_tests.yml_runs_status_in_progress' "$BATS_TEST_TMPDIR/calls")" = 5 ]
+  # The waits of the two calls, 4 + 3 of them, each walk the doubling schedule from 2 s.
+  [ "$(sort -n "$BATS_TEST_TMPDIR/sleeps" | uniq -c | awk '{printf "%s:%s ", $2, $1}')" = "2:2 4:2 8:2 16:1 " ] || fail "waits: $(paste -sd, "$BATS_TEST_TMPDIR/sleeps")"
+  [ "$(grep -c '^actions_workflows_tests.yml_runs_per_page_100' "$BATS_TEST_TMPDIR/calls")" = 5 ]
 }
 
 @test "a 5xx that outlasts the schedule fails the count after the five waits, 2 4 8 16 32" {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502 502 502 502 502 502 502
+  flaky actions_workflows_tests.yml_runs_per_page_100 502 502 502 502 502 502 502
   run --separate-stderr "$SUBJECT"
   assert_failure
   assert_output ''
@@ -151,7 +153,7 @@ fixture_jobs() {
 @test "a status that is not transient fails at once, with no wait" {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 403
+  flaky actions_workflows_tests.yml_runs_per_page_100 403
   run --separate-stderr "$SUBJECT"
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
@@ -162,7 +164,7 @@ fixture_jobs() {
 
 @test "a curl failure that is not a network one (a bad certificate) fails at once, with no wait" {
   fixture_runs 1
-  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 exit60
+  flaky actions_workflows_tests.yml_runs_per_page_100 exit60
   run --separate-stderr "$SUBJECT"
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
@@ -172,7 +174,7 @@ fixture_jobs() {
 @test "no retry starts past the deadline" {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  flaky actions_workflows_tests.yml_runs_status_in_progress_per_page_100 502
+  flaky actions_workflows_tests.yml_runs_per_page_100 502
   HOSTED_BUSY_DEADLINE_S=1 run --separate-stderr "$SUBJECT"
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
@@ -229,8 +231,8 @@ fixture_notice() {
   # next jobs waiting on the pool, was listed as queued with 39 hosted shards planned.
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  fixture_queued 2@60 3 1 4@7200
-  # Run 4 has not moved in two hours: stuck, so its notice is not read.
+  fixture_queued 2@60 3 1 4@90000
+  # Run 4 has not moved in 25 hours, past what GitHub lets a job wait: stuck, so its notice is not read.
   fixture_named 4 "shard weights:completed:success:41" "fleet front binaries:queued::42"
   fixture_notice 41 30
   fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
@@ -239,21 +241,73 @@ fixture_notice() {
   jq -cn '{jobs: []}' >"$API/actions_runs_3_jobs_filter_latest_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  # Run 1 is in both lists and counts once.
+  # Run 1 is listed as in_progress and as queued (a duplicate id the API never returns; this only
+  # exercises the dedup) and counts once.
   assert_output 40
-  # The skipped run is skipped from the queued list too.
+  # The skipped run is skipped whatever its status.
   run --separate-stderr "$SUBJECT" 2
   assert_success
   assert_output 1
-  # Negative control: off the queued list, run 2 plans unseen.
+  # Negative control: no longer waiting, run 2 plans unseen.
   fixture_queued 3
   run --separate-stderr "$SUBJECT"
   assert_success
   assert_output 1
-  # A failed queued list fails the count, as any call does.
-  rm "$API/actions_workflows_tests.yml_runs_status_queued_per_page_100"
+  # A failed run list fails the count, as any call does.
+  rm "$API/actions_workflows_tests.yml_runs_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_failure
+}
+
+@test "a run that waited over an hour on the pool still counts its planned hosted shards" {
+  # Run 48501234179 waited on job-pod 77 minutes (08:10-09:27Z) with 39 hosted shards planned;
+  # 48514599040 counted at 09:27 and read 0 busy for it.
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_queued 2@4620
+  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
+  fixture_notice 21 39
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 40
+  # The other statuses a run not yet running has (waiting, pending, requested) count the same.
+  for s in waiting pending requested; do
+    STATUS=$s fixture_queued 2@4620
+    run --separate-stderr "$SUBJECT"
+    assert_success
+    assert_output 40
+  done
+}
+
+@test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
+  # Run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37 planned shards:
+  # its queue-bin job started 8 s before, so the run left the queued list between the two status
+  # lists the count then read (one list per status). One unfiltered list is one snapshot: a run is in it whatever its
+  # status, and a completed run (id 900 in the fixture) holds nothing.
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  fixture_queued 2@5
+  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:in_progress::22"
+  fixture_notice 21 37
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 38
+  [ "$(grep -c '^actions_workflows_tests.yml_runs' "$BATS_TEST_TMPDIR/calls")" = 1 ]
+  [ "$(grep -c '^actions_workflows_tests.yml_runs_per_page_100$' "$BATS_TEST_TMPDIR/calls")" = 1 ]
+  [ ! -e "$API/actions_runs_900_jobs_filter_latest_per_page_100" ]
+}
+
+@test "a cut run list whose oldest run is still live says so on stderr" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  [[ $stderr != *"may be unseen"* ]]
+  jq '.total_count = 101 | .workflow_runs = [{id: 1, status: "in_progress"}]' "$API/actions_workflows_tests.yml_runs_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_workflows_tests.yml_runs_per_page_100"
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 1
+  [[ $stderr == *"older waiting run may be unseen"* ]]
 }
 
 @test "the job names and notice title the count reads are tests.yml's" {

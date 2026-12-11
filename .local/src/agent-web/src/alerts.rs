@@ -13,7 +13,8 @@
 //! that read and draws the newest one that landed (`latest`) while a newer key reads, so it never
 //! says reading at a refresh. The body each view asks for is kept on that read
 //! (`cache::ViewCache`). `agent-notify pending`, the pages ntfy has not taken, which History lists
-//! beside its Resend button (`action_table`'s `flush`), is kept until agent-notify writes its
+//! beside its Resend button (`action_table`'s `flush`) and Health's ntfy line counts
+//! (`alerts::pulse`), is read for every body and kept until agent-notify writes its
 //! ledger (the `actions` event) or the Resend runs (`pending_written`).
 //!
 //! The list sends what the tables draw: a firing row's words (what it checks, what to do, its probe
@@ -43,6 +44,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 use crate::cache::{failed, EventCache, Keep, Same, ViewCache, KEPT_VIEW_SECS};
+// The reds read follows the queue's event kinds: a fix item filed, started or finished outdates it.
+use crate::queue::KINDS;
 use crate::{infra, Shared};
 
 const REDS_SECS: u64 = 120;
@@ -51,8 +54,6 @@ const REDS_SECS: u64 = 120;
 /// fix filed shows inside a minute (agent-web-bug-bash-1207).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REDS_EVERY: Duration = Duration::from_secs(60);
-/// A fix item filed, started or finished outdates the fixes and every owner.
-const KINDS: [&str; 1] = ["queue"];
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
 /// A flush that writes no ledger line shows inside this.
 const PENDING_SECS: u64 = 60; // mechanism: a backstop; the actions event outdates it
@@ -80,12 +81,14 @@ struct Body<'a> {
     #[serde(flatten, serialize_with = "hub_core::home::toned")]
     level: hub_core::home::Level,
     health: &'a [hub_core::home::Chip],
+    /// Health's ntfy, agents and ci lines (`alerts::pulse`), drawn above the chips.
+    pulse: Vec<alerts::PulseLine>,
     fixes: Reds,
     history: Vec<&'a Action>,
     watches: Vec<WatchRow<'a>>,
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
-    errors: Vec<&'a str>,
+    errors: Vec<Shown>,
     pending: Vec<&'a Pending>,
     rows: Vec<FiringRow<'a>>,
     table: Summary,
@@ -317,7 +320,8 @@ impl Cache {
 
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: HashMap<String, String>) -> String {
-        // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
+        // Every body reads `agent-notify pending` (kept, `PENDING_SECS`): History lists the pages
+        // waiting for ntfy and Health's ntfy line counts them, so the line never lacks the read.
         let (read, pending) =
             tokio::join!(self.read(infra), self.pending(|| alerts::pending(&System)));
         let a = match read {
@@ -420,8 +424,8 @@ async fn row(
         .map_err(|e| crate::bad(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// The body of `a` with `pending` beside it (a failed `agent-notify pending` is an error line, as
-/// `alerts::with_pending` says it), each table's rows the view `q` keeps.
+/// The body of `a` with `pending` beside it (a failed `agent-notify pending` is an error line and
+/// the ntfy line's no data), each table's rows the view `q` keeps.
 fn render(
     a: &Alerts,
     pending: Result<&Vec<Pending>, &String>,
@@ -455,6 +459,11 @@ fn render(
         at: a.at,
         level: a.level,
         health: &a.health,
+        pulse: alerts::pulse(
+            a,
+            err.map_or(Ok(spooled), Err),
+            chrono::Utc::now().timestamp(),
+        ),
         fixes: Reds {
             summary: a.fixes.summary.clone(),
             ..Default::default()
@@ -463,7 +472,7 @@ fn render(
         watches: watches.into_iter().map(WatchRow::of).collect(),
         counts: &a.counts,
         strip: &a.strip,
-        errors: a.errors.iter().map(String::as_str).chain(err).collect(),
+        errors: [&a.errors[..], &Shown::notes(err)].concat(),
         pending,
         rows: rows.into_iter().map(FiringRow::of).collect(),
         table,
@@ -706,7 +715,10 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&render(&a, Err(&down), &query(&[]))).unwrap();
         assert_eq!(v["pending"], serde_json::json!([]));
-        assert_eq!(v["errors"], serde_json::json!([down]));
+        assert_eq!(v["errors"][0]["text"], serde_json::json!(down));
+        assert_eq!(v["pulse"][0]["name"], "ntfy");
+        assert_eq!(v["pulse"][0]["tone"], "neutral", "no data, never ok");
+        assert_eq!(v["pulse"][0]["why"]["text"], down.as_str());
     }
 
     /// Words as long as razer's: a watch's what-it-checks, what-to-do and probe output run to

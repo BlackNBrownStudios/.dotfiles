@@ -318,13 +318,16 @@ fn actions(args: Vec<String>) -> i32 {
     } else {
         hub_core::actions::gather(&paths, since, &items)
     };
-    g.errors.extend(err);
+    g.errors
+        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     if records {
         let lines = g.actions.iter().map(serde_json::to_string);
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
-        g.errors.iter().for_each(|e| eprintln!("hub actions: {e}"));
+        g.errors
+            .iter()
+            .for_each(|e| eprintln!("hub actions: {}", e.full()));
     } else if json {
         println!("{}", serde_json::to_string(&g).unwrap_or_default());
     } else {
@@ -406,10 +409,10 @@ fn ui_text(args: Vec<String>) -> i32 {
     // A page that could not be read has no texts, so say so: a grade over fewer pages is not clean.
     let mut failed = briefing.errors.clone();
     if let Err(e) = &board {
-        failed.push(format!("board: {e}"));
+        failed.push(hub_core::display::Shown::note(&format!("board: {e}")));
     }
     for f in &failed {
-        eprintln!("hub ui-text: could not read {f}");
+        eprintln!("hub ui-text: could not read {}", f.full());
     }
     i32::from(!failed.is_empty())
 }
@@ -733,9 +736,13 @@ fn releases_cmd(args: Vec<String>) -> i32 {
             let paths = hub_core::builds::Paths::from_env();
             let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
             r.with_builds(&b.rows);
+            r.errors.extend(
+                b.errors
+                    .iter()
+                    .map(|e| hub_core::display::Shown::note(&format!("build runs: {}", e.full()))),
+            );
             r.errors
-                .extend(b.errors.iter().map(|e| format!("build runs: {e}")));
-            r.errors.extend(queue_error);
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             match serde_json::to_string(&r) {
                 Ok(s) => println!("{s}"),
                 Err(e) => die(&format!("hub releases --json: {e}")),
@@ -874,11 +881,16 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     a.open_query(section);
     let mut b = read_runs(a, &items, now);
     s.with_builds(&b.rows);
-    s.errors.extend(queue_error.clone());
-    b.errors.extend(queue_error);
+    s.errors.extend(
+        queue_error
+            .clone()
+            .map(|e| hub_core::display::Shown::note(&e)),
+    );
+    b.errors
+        .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
-        releases::tab(),
+        innertabs::of("releases"),
         on,
         &releases::flagged(&s),
         a.p,
@@ -1042,8 +1054,8 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         if !app::is_write(&e.kind) {
             return;
         }
-        if e.paths.iter().any(|p| app::is_job_file(&probe, p)) {
-            let _ = files.send(Msg::Files);
+        if let Some(m) = app::job_msg(&probe, &e) {
+            let _ = files.send(m);
         }
         if e.paths.iter().any(|p| boards.is_token_file(p)) {
             let _ = files.send(Msg::TokenFiles);
@@ -1077,7 +1089,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         }
     });
     // Kept alive until hub exits; dropping it ends the watch.
-    let _watcher = match watcher {
+    let mut watcher = match watcher {
         Ok(mut w) => {
             watch_all(&mut w, paths, &mut app);
             Some(w)
@@ -1120,10 +1132,10 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         loop {
             term.draw(|f| app.draw(f))?;
             let Ok(m) = rx.recv() else { break };
-            app.handle(m);
+            take(m, &mut app, &mut watcher);
             // Drain what is already queued so a burst draws once.
             while let Ok(m) = rx.try_recv() {
-                app.handle(m);
+                take(m, &mut app, &mut watcher);
             }
             if app.quit {
                 break;
@@ -1136,6 +1148,15 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         let _ = std::fs::remove_file(tabreq::dir().join("tab.sock"));
     }
     res
+}
+
+/// Handle one message, first watching a job dir agentctl just made: the watcher lives here, not
+/// in the app.
+fn take(m: Msg, app: &mut App, watcher: &mut Option<impl Watcher>) {
+    if let (Msg::JobDir(d), Some(w)) = (&m, watcher.as_mut()) {
+        watch_all(w, vec![(d.clone(), false)], app);
+    }
+    app.handle(m);
 }
 
 /// Watch each directory. A source that is not installed here has no directory, and its rows

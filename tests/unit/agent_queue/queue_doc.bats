@@ -226,10 +226,10 @@ alert_named() {
   grep -qF 'format!("inboxed {name} -> inbox")' "$PUB/.local/src/fleet/src/queue/admit.rs" || { echo "agent-queue (fleet src/queue/admit.rs overflow_said) no longer prints 'inboxed <slug> -> inbox'"; return 1; }
 }
 
-@test "Red triage: the routes file is tracked and lib/triage-routes.sh's default, --coverage is a triage flag, routes_unresolved a KPI" {
+@test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF ': "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"' "$PUB/.local/lib/triage-routes.sh" || { echo "lib/triage-routes.sh (fleet-bench and fleet-dispatch source it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }

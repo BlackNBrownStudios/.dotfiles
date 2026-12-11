@@ -173,8 +173,8 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
         .as_mut()
         .unwrap()
         .push(run("dream", None, "BLOCKED", NOW - 1800));
-    i.errors.push("watches: no such dir".into());
-    i.home.errors.push("no fleet state yet".into());
+    i.errors.note("watches: no such dir");
+    i.home.errors.note("no fleet state yet");
     let n = night(&i);
     let names: Vec<&str> = n.rows.iter().map(|r| r.area.name).collect();
     assert_eq!(names, ["Workers overnight", "Nightly"], "briefing order");
@@ -455,7 +455,7 @@ fn the_briefing_fixture_passes_its_lint() {
     let found = grader::grade(&["--channel", "briefing"], &md);
     assert!(found.is_empty(), "{found:?}\n{md}");
     for l in &b.needs {
-        let f = grader::grade(&["--channel", "ui", "--role", "next"], l);
+        let f = grader::grade(&["--channel", "ui", "--role", "next"], l.text());
         assert!(f.is_empty(), "{l}: {f:?}");
     }
     // Negative control: the line this replaced, a bare id up front, fails the same lint.
@@ -500,6 +500,11 @@ fn a_stalled_session_detail_leads_with_the_idle_time() {
     assert!(found.iter().any(|c| c == "item-id"), "{found:?}\n{old}");
 }
 
+/// The uncut words of each line.
+fn fulls(v: &[Shown]) -> Vec<&str> {
+    v.iter().map(Shown::full).collect()
+}
+
 #[test]
 fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_you() {
     let mut i = green();
@@ -524,7 +529,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         need(Kind::Queue, "ar-1", "Pick the cap"),
     ];
     let b = build(&i);
-    let waits = b.needs.join("\n");
+    let waits = fulls(&b.needs).join("\n");
     assert!(
         waits.contains("crit01") && waits.contains("ar-1"),
         "{waits}"
@@ -533,28 +538,22 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         !waits.contains("bat00") && !waits.contains("Plan: one batch"),
         "{waits}"
     );
-    assert_eq!(b.decisions.len(), 4, "{:?}", b.decisions);
+    let d = fulls(&b.decisions);
+    assert_eq!(d.len(), 4, "{d:?}");
     assert!(
-        b.decisions[0].starts_with("Take dotfiles on: Which repo takes the guard?"),
-        "{:?}",
-        b.decisions
+        d[0].starts_with("Take dotfiles on: Which repo takes the guard?"),
+        "{d:?}"
     );
-    assert!(b.decisions[0].contains("ask bat001"), "{:?}", b.decisions);
+    assert!(d[0].contains("ask bat001"), "{d:?}");
     assert!(
-        b.decisions[1].starts_with("No pick; choose on: Rename the lane?"),
-        "{:?}",
-        b.decisions
-    );
-    assert!(
-        b.decisions[2].starts_with("Approve the plan: Plan: one batch"),
-        "{:?}",
-        b.decisions
+        d[1].starts_with("No pick; choose on: Rename the lane?"),
+        "{d:?}"
     );
     assert!(
-        b.decisions[3].starts_with("Reply once: Take all picks"),
-        "{:?}",
-        b.decisions
+        d[2].starts_with("Approve the plan: Plan: one batch"),
+        "{d:?}"
     );
+    assert!(d[3].starts_with("Reply once: Take all picks"), "{d:?}");
     // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
         b.overview.starts_with(&format!(
@@ -567,7 +566,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     let md = b.markdown();
     assert!(md.contains("## Decisions\n\n- Take dotfiles on:"), "{md}");
     for l in &b.decisions {
-        let f = grader::grade(&["--channel", "ui", "--role", "next"], l);
+        let f = grader::grade(&["--channel", "ui", "--role", "next"], l.text());
         assert!(f.is_empty(), "{l}: {f:?}");
     }
     // Negative control: with nothing batched the section says so and no reply line shows.
@@ -670,7 +669,7 @@ fn a_source_that_could_not_be_read_says_so_and_never_reads_ok() {
     let mut i = green();
     i.runs = None;
     i.watches = None;
-    i.errors.push("watches: no such dir".into());
+    i.errors.note("watches: no such dir");
     let b = build(&i);
     assert_eq!(area(&b, "Workers overnight").level, Level::Warn);
     assert_eq!(area(&b, "Infra").level, Level::Warn);
@@ -769,12 +768,13 @@ fn an_urgent_fix_outranks_a_feature_and_the_fleets_own_tooling_is_one_count_line
         item("tmux-fav", "agent-runtime:ar-5", "urgent"),
     ]);
     let b = build(&i);
+    // A line is a Shown, so its `type(area):` head goes as it goes from every text the hub draws.
     assert_eq!(
         b.landed,
         [
-            "feat(drone): drone stash (Games, urgent)",
-            "fix(orb): login loop (orbit)",
-            "feat(shapecity): a new level (Shape City)",
+            "drone stash (Games, urgent)",
+            "login loop (orbit)",
+            "a new level (Shape City)",
             "Fleet tooling: 2 changes, 1 urgent (see the agents briefing).",
         ]
     );
@@ -784,7 +784,7 @@ fn an_urgent_fix_outranks_a_feature_and_the_fleets_own_tooling_is_one_count_line
         b.overview
     );
     // the ids go last and the PR title's own id never shows
-    assert!(!b.landed.iter().any(|l| l.contains("ucp-391")));
+    assert!(!b.landed.iter().any(|l| l.full().contains("ucp-391")));
 }
 
 #[test]
@@ -806,9 +806,16 @@ fn no_record_for_yesterday_says_so_in_landed_and_money() {
     i.days.clear();
     let b = build(&i);
     assert_eq!(b.landed, ["Not read: no day-log record for yesterday."]);
-    assert!(b.money[0].starts_with("Spend not read"), "{:?}", b.money);
+    assert!(
+        b.money[0].full().starts_with("Spend not read"),
+        "{:?}",
+        b.money
+    );
     assert!(!b.overview.contains("Yesterday"), "{}", b.overview);
-    assert!(b.money.iter().any(|l| l.starts_with("Stores: not read")));
+    assert!(b
+        .money
+        .iter()
+        .any(|l| l.full().starts_with("Stores: not read")));
 }
 
 #[test]
@@ -903,10 +910,16 @@ fn a_new_deploy_in_the_window_shows_under_builds_and_an_old_one_does_not() {
     ]);
     let b = build(&i);
     assert_eq!(b.builds.len(), 2, "{:?}", b.builds);
-    assert!(b.builds[0].starts_with("orbit prod: v1.19.0 deployed at "));
-    assert!(b.builds[1].starts_with("shape-city beta: v0.5.0 failed to deploy at "));
+    assert!(b.builds[0]
+        .full()
+        .starts_with("orbit prod: v1.19.0 deployed at "));
+    assert!(b.builds[1]
+        .full()
+        .starts_with("shape-city beta: v0.5.0 failed to deploy at "));
     i.releases = Some(vec![]);
-    assert!(build(&i).builds[0].starts_with("No release changes since "));
+    assert!(build(&i).builds[0]
+        .full()
+        .starts_with("No release changes since "));
     // negative control: an unread release-state is said, never an empty all-clear
     i.releases = None;
     assert_eq!(
@@ -988,7 +1001,7 @@ fn projects_has_one_line_per_project_red_first_with_its_drill_down_link() {
             "{p:#?}"
         );
     // the fleet's own repo has no line, and a project with no page ends without a link
-    assert!(!p.iter().any(|l| l.starts_with("dotfiles")), "{p:?}");
+    assert!(!p.iter().any(|l| l.full().starts_with("dotfiles")), "{p:?}");
 }
 
 #[test]
@@ -1049,7 +1062,7 @@ fn a_project_line_is_cut_before_its_link_never_through_it() {
     i.days[at].1["ci"] = json!({"repos": {"Acme/p": {"cost": {"nightly": wfs}}}});
     let link = "[[lab/projects/current/p/summary]]";
     i.drill.insert("p".into(), link.into());
-    let line = &build(&i).by_project[0];
+    let line = build(&i).by_project[0].full().to_string();
     assert!(
         line.ends_with(link) && line.chars().count() <= ITEM_MAX,
         "{line}"
@@ -1092,7 +1105,8 @@ fn overnight_names_failed_product_work_and_a_red_product_watch() {
     assert_eq!(o.len(), 2, "{o:?}");
     assert_eq!(o[0], "orbit: login failed.");
     assert!(
-        o[1].starts_with("orbit: watch orb-api-health is tripped for 2h"),
+        o[1].full()
+            .starts_with("orbit: watch orb-api-health is tripped for 2h"),
         "{o:?}"
     );
     // negative control: a quiet night says so
@@ -1235,7 +1249,7 @@ fn overnight_never_calls_an_unread_source_quiet_and_skips_a_pending_watch() {
     i.done = None;
     i.releases = None;
     let o = build(&i).overnight;
-    assert!(o.iter().all(|l| l.starts_with("Not read:")), "{o:?}");
+    assert!(o.iter().all(|l| l.full().starts_with("Not read:")), "{o:?}");
     assert_eq!(o.len(), 2, "{o:?}");
     // negative control: a pending or missing watch is not a tripped one
     let mut j = green();
@@ -1263,7 +1277,9 @@ fn a_busy_day_of_builds_folds_inside_the_section_cap() {
     let b = build(&i).builds;
     assert_eq!(b.len(), BUILDS_SHOWN + 1, "{b:?}");
     assert!(
-        b[BUILDS_SHOWN].starts_with("and 8 more build changes"),
+        b[BUILDS_SHOWN]
+            .full()
+            .starts_with("and 8 more build changes"),
         "{b:?}"
     );
 }

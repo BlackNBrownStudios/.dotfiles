@@ -222,6 +222,18 @@ realrepo() {
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
+@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
+  # one line per process: how many files it got; the second process fails
+  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+  chmod +x "$sc"
+  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ "$(paste -sd, "$calls")" = "25,5" ]
+  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+}
+
 @test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {
   realrepo
   export CALLS

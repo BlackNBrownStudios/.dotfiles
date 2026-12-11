@@ -95,3 +95,37 @@ load 'fleet_dispatch_run_trainee'
   assert_success
   assert_output --partial 'trainee floor: the batch review did not file or start (rc 1); the trainee slots still fill'
 }
+
+
+# 2026-12-02 had 0 trainee runs and the dispatch log no trainee line: the floor's why was said on the pass's
+# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512).
+@test "trainee floor: a pass with no trainee run writes its why to the journal, a dry pool and a shut floor; a pass that starts one writes none (ar-8512)" {
+  trainee_ready
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  fleet_state 8
+  r="$SANDBOX/repos/game"
+  mkdir -p "$r/scripts"
+  printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  # No eligible trainee row: the only one is over the trainee's points.
+  row game agent tr-big "- [ ] fix(menu): fix scripts/setup #pts/8 #high $T <!-- id:tr-big -->"
+  verdict game agent tr-big dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: gotrain has a slot, and no queued or board row is one it takes'
+  run grep -c 'trainee floor: gotrain has a slot, and no queued or board row is one it takes' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # A row it takes starts: no trainee floor line.
+  : > "$FLEET_DISPATCH_JOURNAL"
+  row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
+  verdict game agent tr-ok dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  run grep -c 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 0
+  # A shut floor names its gate.
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  stub curl 'exit 7'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+}

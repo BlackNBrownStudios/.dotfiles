@@ -57,7 +57,7 @@ function Die($m) { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
 if ($Name  -cnotmatch '^[a-z0-9-]+$') { Die "-Name must be kebab-case: [a-z0-9-] only" }
 if ($Group -cnotmatch '^[a-z0-9-]+$') { Die "-Group must be kebab-case: [a-z0-9-] only" }
 
-$PushUrl = 'https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.config/windows/scripts/fleet-push.ps1'
+$PushUrl = 'https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.config/windows/scripts/fleet-push.ps1'
 $Dir     = Join-Path $env:USERPROFILE 'fleet-pulse'
 $Push    = Join-Path $Dir 'fleet-push.ps1'
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null

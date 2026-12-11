@@ -75,9 +75,10 @@ pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
 /// in file order on a tie (so main wins it). A rank that is not a number sorts first, as `sort -g`
 /// put one.
 pub(crate) fn best(rows: &[Value]) -> Option<&Value> {
-    let rank = |r: &Value| match r.get("rank") {
-        Some(Value::Num(n)) => *n,
-        _ => f64::NEG_INFINITY,
+    let rank = |r: &Value| {
+        r.get("rank")
+            .and_then(Value::as_f64)
+            .unwrap_or(f64::NEG_INFINITY)
     };
     rows.iter()
         .filter(|r| r.get("state").and_then(Value::as_str) != Some("unread"))
@@ -446,6 +447,21 @@ mod tests {
             let os: Vec<OsString> = args.iter().map(OsString::from).collect();
             assert_eq!(main(&os), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn best_reads_a_rank_written_with_a_fraction_as_a_number() {
+        let r = rows(&[
+            r#"{"name":"main","rank":2.0}"#,
+            r#"{"name":"alt","rank":1.0}"#,
+        ]);
+        assert_eq!(
+            best(&r)
+                .and_then(|b| b.get("name"))
+                .map(Value::text)
+                .as_deref(),
+            Some("alt")
+        );
     }
 
     #[test]

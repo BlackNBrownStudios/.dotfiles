@@ -72,9 +72,10 @@ case "$*" in
 esac
 jq -r "$q" <<<"$j"
 EOF
-  # gh-run-wait: the cut run ends as $FX/cutrun says; a green one pushes the tag, as cut.yml does.
+  # gh-run-wait: the cut run starts at once (--started) and ends as $FX/cutrun says; a green one pushes the tag, as cut.yml does.
   cat > "$SANDBOX/bin/gh-run-wait" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != --started ] || exit 0
 echo "$GH_REPO $*" >> "$FX/waited"
 [ "$(cat "$FX/cutrun" 2>/dev/null)" = failure ] && exit 1
 git -C "$ORIGIN" tag v1.2.0 main
