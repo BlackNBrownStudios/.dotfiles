@@ -492,6 +492,25 @@ DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
   notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
   proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
 
+# open_window NAME: a project with no window on the board gets its open version's window recorded
+# (`notes projects --commit` with no hours: due its last cut plus the cadence, the record a cut makes
+# for the next version) and the board re-read; sets OPENED to the window's profile. Only a cut opens the next
+# window, so a project whose last cut came before it had one waited on a cut that never came
+# (kenneth-black-portfolio and bnb-studios, uncut since 2026-11, ar-9113). Fails, cutting nothing,
+# when it cannot open one.
+open_window() {
+  local name="$1" p out
+  OPENED=""
+  p="$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .profile) // empty' <<<"$STATS")"
+  [ -n "$p" ] || { say "$name: no window on the board and no stats to open one from, nothing to cut"; return 1; }
+  if [ "$DRY" = 1 ]; then say "$name: no window on the board, would open its window, nothing to cut"; return 1; fi
+  out="$(notes --profile "$p" projects --commit "$name" 2>&1)" || {
+    fail "$name: no window on the board, and notes projects --commit could not open one: ${out##*$'\n'}"; return 1; }
+  log "$name: no window on the board, opened one: ${out##*$'\n'}"
+  BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || { fail "$name: notes board --json gave no board after opening its window"; return 1; }
+  OPENED="$p"
+}
+
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$name"; then
@@ -514,7 +533,10 @@ while IFS= read -r name; do
   # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
   profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
-  [ -n "$profile" ] || { say "$name: no window on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
+  if [ -z "$profile" ]; then
+    open_window "$name" || { promote "$name" "$repo" "$cfg"; continue; }
+    profile="$OPENED"
+  fi
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
   sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.windows[]? | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
   if [ -z "$sp" ]; then
