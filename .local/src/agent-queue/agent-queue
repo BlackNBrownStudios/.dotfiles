@@ -647,6 +647,9 @@ AQ_EX_WATCH_OPEN=6
 # cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
 # AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).
 AQ_EX_VALIDATE_OPEN=7
+# cmd_move's done ok with no pr: and no report: on a plan phase whose box is still open exits AQ_EX_PHASE_OPEN
+# (phase_close_check), so a closer with no session to tick it parks the item in waiting, where reap runs it again (ar-9096).
+AQ_EX_PHASE_OPEN=9
 
 # lane_outcome <lane_run> <from> <to> <status> [end] [cause] [note] [item from] -- the model-lane run a dispatch start
 # logged gets what became of it and why (CAUSES, lib/end-reasons.sh): done ok is ok and done failed is
