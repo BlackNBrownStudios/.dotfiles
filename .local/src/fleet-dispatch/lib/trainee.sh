@@ -290,6 +290,63 @@ trainee_waiting() {
   return 0
 }
 
+# trainee_title <text> -> a title as trainee_landed compares it: lower case, with no <!-- --> comment, #tags,
+# leading type(scope): or trailing (ar-N) and (#N) asides.
+trainee_title() {
+  sed -E 's/<!--.*-->//g; s/(^|[[:space:]])#[^[:space:]]+//g; s/^[[:space:]]*[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//;
+    :a; s/[[:space:]]*\((#[0-9]+|[A-Za-z]+-[0-9]+)\)[[:space:]]*$//; ta; s/[[:space:]]+/ /g; s/^ //; s/[ .]*$//' <<<"$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# trainee_landed <item json> -> owner/repo#N, the squash-merged PR on its project's origin/main since the
+# trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title) or names its
+# slug as (<slug>); rc 1 for none, or a base, repo or origin it cannot read. The fix of a row filed twice, or
+# landed under another item, records no PR on it, so the row sat in review until a batch review found it
+# by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). origin is fetched once a repo a pass.
+declare -gA trainee_fetched=()
+trainee_landed() {
+  local slug dir base repo title sha subj n
+  slug=$(jq -r .slug <<<"$1")
+  dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
+  title=$(trainee_title "$(item_headline "$1")"); [ -n "$title" ] || return 1
+  repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
+  [ -n "${trainee_fetched[$dir]+set}" ] || { git -C "$dir" fetch -q origin main 2>/dev/null; trainee_fetched[$dir]=1; }
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || return 1
+  while IFS=$'\t' read -r sha subj; do
+    [[ "$subj" =~ \(#([0-9]+)\)$ ]] || continue
+    n=${BASH_REMATCH[1]}
+    [ "$(trainee_title "$subj")" = "$title" ] || [[ "$subj" == *"($slug)"* ]] || continue
+    echo "$repo#$n"; return 0
+  done < <(git -C "$dir" log --format='%H%x09%s' "$base..origin/main" 2>/dev/null)
+  return 1
+}
+
+# trainee_drop_landed <item json lines> -- drop each waiting row whose fix is already on main (trainee_landed)
+# with agent-queue drop --done-by, so its row closes as done; its trainee run is filed unrated (already-fixed:
+# a diff that duplicates main is no reject) and its patch goes. A drop that fails leaves the row waiting, logged.
+# Rc 0 when it dropped one, so the caller reads the waiting rows again.
+trainee_drop_landed() {
+  local it slug pr run why err dropped=1
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    pr=$(trainee_landed "$it") || continue
+    slug=$(jq -r .slug <<<"$it")
+    why="its fix landed on main by $pr after trainee $(jq -r .trainee <<<"$it")'s base, so its diff duplicates main"
+    if [ "$DRY" = 1 ]; then say "trainee floor: would drop $slug: $why"; continue; fi
+    if ! err=$(agent-queue drop "$slug" --done-by "$pr" --why "$why" 2>&1 >/dev/null); then
+      err="$pr looks like its fix, but agent-queue drop refused it: ${err//$'\n'/; }"
+      say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
+    fi
+    run=$(jq -r '.lane_run // empty' <<<"$it")
+    [ -z "$run" ] || model-lane outcome "$run" unrated --why "$why" --cause already-fixed >/dev/null 2>&1 ||
+      logline "model-lane outcome $run unrated failed; $slug's drop reason is on its item only"
+    rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
+    say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
+    dropped=0
+  done <<<"$1"
+  return "$dropped"
+}
+
 # trainee_fetch <item json> -- copy the patch and base a trainee run on the item's fleet worker (host:)
 # left in that worker's TRAINEE_DIR into this one's; rc 1, the files untouched, when it ran here, the
 # worker does not answer, or it holds no patch.
@@ -771,7 +828,8 @@ row_item() {
 # normal queue, whose cap would hold it behind the pace target. Its brief is made from
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
-# again each pass it is started). Rc FLOOR_SHUT when none is due.
+# again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
+# a new batch counts it (trainee_drop_landed). Rc FLOOR_SHUT when none is due.
 trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
@@ -792,6 +850,10 @@ trainee_batch_start() {
     BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$batch" 1; rc=$?
     [ "${STARTED:-0}" -gt "$before" ] || say "trainee floor: $slug, the batch review still queued, did not start this pass"
     return "$rc"
+  fi
+  if trainee_drop_landed "$waiting"; then
+    waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
+    [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
   fi
   want=$(jq -r '.review_batch // 1' <<<"$TRAINEE_CONF"); max=$(jq -r '.max_waiting // 2' <<<"$TRAINEE_CONF")
   for h in $(jq -r '[.candidates[]?.harness] | unique[]' <<<"$TRAINEE_CONF"); do
