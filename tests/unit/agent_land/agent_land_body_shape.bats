@@ -58,6 +58,7 @@ git rev-list --count HEAD..origin/main
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
+git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
 git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows
 git merge-base HEAD origin/main
 shape-grow --body - 5eedbase5eedbase HEAD
@@ -75,6 +76,7 @@ git diff --name-only --no-renames 5eedbase5eedbase HEAD
 git rev-parse HEAD
 git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
+git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 git rev-list --first-parent --merges origin/main..HEAD
