@@ -123,9 +123,11 @@ room_record() {
 # at room or when no place has a unit left. A queue jq cannot read leaves room as it was.
 room_fits() {
   local rows slug w p key it need place n=0 left; local -A places=() budget=()
+  local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0
   [ "$2" -gt 0 ] || { echo 0; return 0; }
   rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
     { echo "$2"; return 0; }
+  acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as unplaced reads it: unread, each item read it, 1 s each
   budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
   for place in "${!HOST_ROOM[@]}"; do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
   while read -r slug w p; do
