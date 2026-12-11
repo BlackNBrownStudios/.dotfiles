@@ -53,6 +53,27 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+@test "held: a trainee pair model-lane holds from a class gets no row of it, and still trains on another class (ar-9068)" {
+  trainee_ready
+  export LANE=opus
+  # Negative control: unheld, h-two's slug picks glm and it trains there.
+  agent-queue add --project game --slug h-two --priority urgent --tags tier1 "Fix the menu border #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-two on gotrain (glm), a trainee run'
+  # Held from the menu class: the same pick (h-four's slug lands on glm too) falls to the pair's other model.
+  export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
+  agent-queue add --project game --slug h-four --priority urgent --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-four on gotrain (kimi), a trainee run'
+  assert_equal "$(qfield "$(qitem running h-four)" trainee)" gotrain:kimi
+  # Another class (a headline the hold does not name): the held pair takes the row, on glm as its pick says.
+  agent-queue add --project game --slug h-five --priority urgent --tags tier1 "Fix the save border #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item h-five on gotrain (glm), a trainee run'
+  assert_equal "$(qfield "$(qitem running h-five)" trainee)" gotrain:glm
+}
+
+
 @test "run: a machine that does not hold the fleet lease stands down and writes nothing" {
   game_ready
   worker '2.0 16 1 50'

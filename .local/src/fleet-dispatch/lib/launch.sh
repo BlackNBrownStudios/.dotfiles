@@ -619,11 +619,11 @@ route() {
   # by the slug, so a trainee takes it whenever its source has room, the Claude hold or not; a trainee
   # past its cap or with no room falls to the verdict's own candidates. Only a harness in a lane sandbox
   # trains: that is where its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A
-  # pair the verdict promoted for the class is no trainee there: it stays at its own fit and runs direct.
+  # pair the verdict promoted for the class is no trainee there (it runs direct), nor is one it holds (`held`).
   if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
     # bounded: the trainee lane config, a few KB; an epoch second or a count; a number or flag with a null or zero default
     trn=$(jq -c --argjson t "$TRAINEE_CONF" --slurpfile H "$HARNESSES" --argjson n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" \
-      --argjson v "${verdict:-null}" '. as $c | (($v // {}).direct // []) as $p
+      --argjson v "${verdict:-null}" '. as $c | ((($v // {}).direct // []) + (($v // {}).held // [])) as $p
         | [$t.candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
         | [group_by(.harness)[] | .[$n % length] | . + {fit: -1}] + $c' <<<"$cands"); then
     cands=$trn
