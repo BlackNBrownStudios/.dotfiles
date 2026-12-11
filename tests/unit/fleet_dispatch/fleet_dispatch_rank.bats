@@ -6,6 +6,10 @@
 
 load 'main'
 
+# faulted: as ranked, for a row the feed ranks as a fault (its `fault` bit, notes-cli Rank::fault). It lives in
+# this file, not common.bash, so the fail-before run on the base fails on the label, not on a missing helper.
+faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.rows"; }
+
 @test "candidates: a live dispatched session does not hold its project" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
