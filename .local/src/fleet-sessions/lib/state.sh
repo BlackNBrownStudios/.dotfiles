@@ -803,8 +803,9 @@ json_rows() {
 # with no base sampled yet there is no verdict. Not
 # overdue: a finished plan; a phase whose queue item has not started (phase_queued: queued, held by an
 # after: or at: gate, or a gated board row; ar-528), since nothing works it yet; a session in a landing
-# wait (wait_min, or landing_queue: the open PR carries the landing-queue label, whether or not a gate is
-# live to give it minutes; on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
+# wait (wait_min, or landing_queue: set while the session's gate is queued or its open PR is in the landing
+# queue, rides a train or was refused by the slot holder, whether or not a gate is live to give it minutes, and
+# 0 is still set; on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
 # green and was nudged overdue, ar-2525; ar-8854). The verdict goes on the session running the phase
 # (phase_runner), not on every session on the plan file (ar-1497); a runner with no row of its own
 # leaves it on the plan row. One verdict a session, the longest open: {phase ("phase k/n"), name,

@@ -770,7 +770,7 @@ seed_live() {
   assert_output --regexp $'^a\t[0-9]{2}:[0-9]{2} p34\t[0-9]+$'
 }
 
-@test "overdue_of: a phase worked twice its estimate and the floor is overdue, on the session running it; a queued phase, a landing wait or a night on the human is not (ar-528)" {
+@test "overdue_of: a phase worked twice its estimate and the floor is overdue, on the session running it; a queued phase, a landing wait (wait_min, or landing_queue even at 0 with no wait_min, on the plan row or its runner; ar-8854) or a night on the human is not (ar-528)" {
   local now=1800000000
   cat > "$SANDBOX/rows" <<'J'
 {"session_id":"a","target":"lab/a:1","next_phase":"P2 build","active_min":131}
@@ -780,6 +780,9 @@ seed_live() {
 {"session_id":"q","target":"lab/q:1","next_phase":"P2","phase_queued":true,"active_min":500}
 {"session_id":"w","target":"lab/w:1","next_phase":"P2","wait_min":12,"active_min":500}
 {"session_id":"lq","target":"lab/lq:1","next_phase":"P2","landing_queue":2,"active_min":500}
+{"session_id":"lq0","target":"lab/lq0:1","next_phase":"P2","landing_queue":0,"active_min":500}
+{"session_id":"lqp","target":"lab/lqp:1","next_phase":"P2","phase_runner":"lab/lqrun","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
+{"session_id":"lqrun","target":"lab/lqrun:1","landing_queue":3,"active_min":95}
 {"session_id":"night","target":"lab/night:1","next_phase":"P2","active_min":79}
 {"session_id":"nobase","target":"lab/nobase:1","next_phase":"P2","active_min":500}
 {"session_id":"plan","target":"lab/plan:1","next_phase":"P2","phase_runner":"lab/run","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
@@ -793,6 +796,8 @@ J
     line q 1 false 40 $((now - 500 * 60)) 0         # its item waits on a gate: nothing works it yet
     line w 1 false 40 $((now - 500 * 60)) 0         # waiting its landing turn
     line lq 1 false 40 $((now - 500 * 60)) 0        # its PR carries the landing-queue label, no gate live: wait_min null (ar-8854)
+    line lq0 1 false 40 $((now - 500 * 60)) 0       # an empty depth is still a landing wait (a train or the slot holder), not a missing field
+    line lqp 1 false 40 $((now - 90 * 60)) 0        # its runner sits in the landing queue: the runner's verdict is dropped
     line night 1 false 40 $((now - 600 * 60)) 0     # 10h open, 79m of it worked: the rest was the human's night
     line nobase 1 false 40 $((now - 500 * 60)) null # no sample of its work time yet
     line plan 1 false 40 $((now - 90 * 60)) 0; } > "$SANDBOX/eta"
