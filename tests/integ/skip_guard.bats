@@ -74,9 +74,10 @@ each() {
 
 @test "a push whose destination is the default branch is denied, by refspec or from that branch" {
   each denied "$T/wt" 'git push origin HEAD:main' 'git push origin feat/x:main' 'git push origin +HEAD:refs/heads/main' \
-    'git push origin main' 'git push origin :main' 'git push --all origin' 'git push origin :' 'git push --repo=origin main' \
+    'git push origin main' 'git push origin :main' 'git push --all origin' 'git push origin :' 'git push --repo=origin origin main' \
+    'git push --repo=elsewhere origin main' 'git push --repo elsewhere -- origin HEAD:main' \
     "git -C '$T/wt' push -q origin HEAD:main" "git push '$T/origin.git' HEAD:main"
-  each denied "$T/repo" 'git push' 'git push origin' 'git push origin HEAD' 'git push -u origin HEAD'
+  each denied "$T/repo" 'git push' 'git push origin' 'git push origin HEAD' 'git push -u origin HEAD' 'git push --repo=origin'
   run at "$T/wt" 'git push origin HEAD:main'
   assert_output --partial 'main, the default branch'
   assert_output --partial 'agent-land <N>'

@@ -52,6 +52,17 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
+@test "a tag push with --repo is denied: git reads the first positional as the remote, the rest as refspecs (ar-8660)" {
+  local c
+  for c in 'git push --repo=origin origin v0.5.5' 'git push --repo origin origin v0.5.5' 'git push --repo origin origin tag v0.5.5' \
+           'git push --repo=origin origin HEAD:refs/tags/v0.5.5' 'git push --repo=origin -- origin v0.5.5' 'git push --repo=origin --tags'; do
+    run at "$T/game" "$c"
+    denied
+  done
+  run at "$T/game" 'git push --repo=origin origin main'
+  allowed
+}
+
 @test "a cut by workflow or script, and the untested override, are denied" {
   local c
   for c in 'gh workflow run cut.yml -f version=0.5.5 -f sha=abc' 'gh workflow run .github/workflows/cut.yml' \

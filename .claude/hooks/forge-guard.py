@@ -247,26 +247,38 @@ def clone_for(slug):
     return os.path.expanduser((by_slug or by_name)[0]) if by_slug or by_name else None
 
 
-def push_target(top, args):
-    """The remote (name or URL) a `git push <args>` writes to."""
-    pos, i = [], 0
+def push_argv(args):
+    """(remote, refspecs, flags) of `git push <args>` as git reads them: the first positional is the
+    remote and the rest are refspecs; `--repo` names the remote only when no positional does
+    (git-push(1): "the command-line argument takes precedence", probed on git 2.56, ar-8660). remote
+    is None when neither names one. flags are the options that take no value. The one push parser:
+    forge-guard, skip-guard and release-guard all read a push through it."""
+    pos, flags, repo, i = [], [], None, 0
     while i < len(args):
         a = args[i]
         if a == "--":
             pos.extend(args[i + 1 :])
             break
         if a.startswith("--repo="):
-            return a.split("=", 1)[1]
-        if a == "--repo" and i + 1 < len(args):
-            return args[i + 1]
-        if a in PUSH_OPT_ARG:
-            i += 2
-            continue
-        if not a.startswith("-"):
+            repo = a.split("=", 1)[1]
+        elif a == "--repo":
+            repo = args[i + 1] if i + 1 < len(args) else None
+            i += 1
+        elif a in PUSH_OPT_ARG:
+            i += 1
+        elif a.startswith("-"):
+            flags.append(a)
+        else:
             pos.append(a)
         i += 1
-    if pos:
-        return pos[0]
+    return (pos[0] if pos else repo), pos[1:], flags
+
+
+def push_target(top, args):
+    """The remote (name or URL) a `git push <args>` writes to."""
+    remote = push_argv(args)[0]
+    if remote:
+        return remote
     branch = git(top, "symbolic-ref", "--short", "-q", "HEAD")
     keys = ["branch.%s.pushRemote" % branch, "remote.pushDefault", "branch.%s.remote" % branch] if branch else ["remote.pushDefault"]
     for key in keys:
