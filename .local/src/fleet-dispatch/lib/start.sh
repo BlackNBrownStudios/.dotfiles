@@ -441,7 +441,9 @@ start_fresh() {
   # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
-  [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"; start_mark link; }
+  # claude-acct link exits 0 even on a first-run screen, so a failure here is ssh's: 255 is a worker that did
+  # not answer, which fleet-hosts or ssh already said, so only another exit is said here.
+  [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || { local lrc=$?; [ "$lrc" -eq 255 ] || say "start: claude-acct link failed on $host (exit $lrc)"; }; start_mark link; }
   # A pane on another host reads that host's store clone, and an item missing there is read from origin
   # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
   # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
