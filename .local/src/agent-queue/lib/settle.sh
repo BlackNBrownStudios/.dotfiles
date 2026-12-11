@@ -295,6 +295,24 @@ clear_shaping_row() {
   return "$rc"
 }
 
+# return_ask_gate <slug> <ask id> <drop> -> the board gate a return's --ask adds: ask/<id> while that ask is
+# pending, else nothing. --ask names the ask the return is about, so a pending one is its row's gate too
+# (ar-8991: pmp-488, a shaping return that needs no --gate, went back with ask YqxpSL open and no #ask/ tag,
+# so dispatch could judge its row again before the answer). An answered or dead ask is only the record
+# (cancel_why), and --drop or an item with no row gates nothing. An unread one refuses, as an unread --gate
+# does in cmd_return, rather than hand the row back ungated.
+return_ask_gate() {
+  local f st
+  [ -n "$2" ] && [ -z "$3" ] && [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  f="$(find_item "$1")"; [ -n "$f" ] && [ -n "$(item_row "$f")" ] || return 0
+  st="$( (cmd_gate --json "ask/$2") 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
+  case "$st" in
+    pending) echo "ask/$2" ;;
+    clear | dead) ;;
+    *) die "cannot return $1 with --ask $2: agent-queue gate could not read ask/$2, so its row could go back ungated; try again once it answers" ;;
+  esac
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one (an --ask naming a pending ask is one: ask/<id>): a session hands its row back
@@ -320,19 +338,8 @@ cmd_return() {
   cancel_check "$why"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
   local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
-  [ "${#gtags[@]}" -eq 0 ] && [ -z "$ask" ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
-  # --ask names the ask the return is about, and one still pending is its row's gate too (ar-8991: pmp-488, a
-  # shaping return that needs no --gate, went back with ask YqxpSL open and no #ask/ tag, so dispatch could judge
-  # its row again before the answer). An answered or dead ask is only the record (cancel_why); --drop or no row
-  # gates nothing. An unread one refuses, as an unread --gate does, rather than hand the row back ungated.
-  if [ -n "$ask" ] && [ -z "$drop" ] && [ -n "$own" ] && [[ "$ask" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    st="$( (cmd_gate --json "ask/$ask") 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
-    case "$st" in
-      pending) gtags+=("ask/$ask") ;;
-      clear | dead) ;;
-      *) die "cannot return $slug with --ask $ask: agent-queue gate could not read ask/$ask, so its row could go back ungated; try again once it answers" ;;
-    esac
-  fi
+  [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
+  g="$(return_ask_gate "$slug" "$ask" "$drop")" || exit 1; [ -z "$g" ] || gtags+=("$g")
   for t in "${gtags[@]}"; do
     # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
     t="${t#\#}"; ! gate_board_tag "$t" || t=$GB
