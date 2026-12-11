@@ -735,7 +735,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # rows the board holds that no step will move, from board_links (which says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
 # normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
-# (prio_defaults); 0 when every row it saw has both.
+# (prio_defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
 # request_to_live_h: the p50 hours from request to live (lead_time_json), ? until every
 # BENCH_LEAD_TRUST KPI holds its bound (lead_untrusted).
 # wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS

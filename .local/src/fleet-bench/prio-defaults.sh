@@ -16,11 +16,17 @@
 # 09:44 on 2026-12-09, ar-6525); an inbox-list split has no id and names none. pass: the start of the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
 # before 2026-12-08), its first tag: a pass reads the board once and tags over minutes, so a row filed after its
 # first tag was never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
-# one pass. null when no pass wrote a tag. rc 1 when the record cannot be read.
+# one pass. null when no pass wrote a tag. The record read is the fleet lease holder's (holder_run), the one that holds
+# every worker's lines: on 2026-12-11 hp-victus's own record (3022 lines to the holder's 111643) left 33 rows
+# unrecorded and its table read prio_default 39 beside the holder's 0 (ar-8982). rc 1 when the record cannot be read,
+# there or from here.
 prio_origins() {
-  [ -r "$BENCH_INGEST" ] || return 1
-  # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
-  { grep -hE '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' "$BENCH_INGEST" || :; } | jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
+  # the grep runs where the record is, so only its matching lines cross; grep's 1 is no match, not a failed read
+  # shellcheck disable=SC2016 # the holder's shell expands these
+  holder_run sh -c '[ -r "$1" ] || exit 2; grep -hE "$2" "$1"; [ $? -le 1 ]' prio-origins "$BENCH_INGEST" \
+    '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' |
+    # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
+    jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
       if $e.action == "tagged" and ($e.by == "inbox-priority" or ($e.by == "inbox-triage" and (($e.why // "") | test("(^| )[+]#(urgent|high|normal|low)( |$)")))) then
         ($e.ts | epoch) as $t | if $t != null then .tags += [$t] else . end
@@ -44,13 +50,13 @@ prio_origins() {
 # after the day it was written: a miss can show a day late, never be hidden. A row with neither time
 # counts (null sorts before any epoch), and with no pass in the record every row counts. Grouped by that event's origin, else its writer, "human" for a hand write, "unrecorded"
 # with no event, most first, ids sampled (PRIO_SAMPLE).
-# Nothing and rc 1 when the board feed cannot be read; an unreadable chain event log leaves every origin
-# "unrecorded" and counts every row. Rows of a project with automation off are not counted, and nor is
+# Nothing and rc 1 when the board feed or the chain record cannot be read: a count without the record's filing
+# times would count every row (ar-8982). Rows of a project with automation off are not counted, and nor is
 # an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
 # never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).
 prio_defaults() {
   local origins
-  origins=$(bench_read prio_origins) || origins=null
+  origins=$(bench_read prio_origins) || return 1
   # bounded: a numeric setting
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "${origins:-null}") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
     $o[0] as $o | ($o.pass // null) as $pass
