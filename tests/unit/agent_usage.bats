@@ -344,6 +344,18 @@ burn() {
   assert_equal "$(burn '[.merged_prs, .per_merged_pr.cost_usd]')" '[2,2.5]'
 }
 
+@test "burn: a PR agent-land merged is credited to the session that ran it, once under any owner (ar-9101)" {
+  burn_home
+  q="$HOME/.agent/queue/done"
+  # h1's outcome names only o/r#1; its landing of o/r#3 is on the item, and old/r#1 is o/r#1 before a rename.
+  printf 'slug: land\nproject: demo\nlanded_by: h1=o/r#3 h1=old/r#1\nfinished: 2026-01-01T12:00:00Z\n---\nland it\n' > "$q/land.md"
+  # negative control: an item that landed before the window credits nothing
+  printf 'slug: early\nproject: demo\nlanded_by: h1=o/r#9\nfinished: 2025-12-30T12:00:00Z\n---\nearlier\n' > "$q/early.md"
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  assert_equal "$(jq -c '[.merged_prs, .by_session.h1.merged_prs, .by_session.s1.merged_prs]' <<<"$out")" \
+    '[3,["o/r#1","o/r#3"],["o/r#1","o/r#2"]]'
+}
+
 @test "burn: with Prometheus down every dollar figure is unknown and says why, never the billed-only sum" {
   burn_home
   export PROM_LIB="$HOME/prom-down.sh"
