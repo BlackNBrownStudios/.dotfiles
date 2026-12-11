@@ -574,8 +574,9 @@ parked_lines() {
 # An item still running or waiting here wins over one that moved on; an item that recorded no
 # session: (added by hand, `add --running`) is here when it names this Claude session, and
 # here:<slug> is one waiting here, which decides no bucket but names the item on the row. An item whose host: names
-# another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's, never
-# here: worktree and tmux names repeat on every machine (ar-8936).
+# another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's unless this
+# session is the newest in its sessions:: joined by the tmux name alone it is no match (worktree and tmux names repeat
+# on every machine), and joined by an older session id it moved on, never here (ar-8936).
 # review:<slug> is one this session parked in review/: its open PR is the item's, and
 # fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
 # so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
@@ -584,11 +585,13 @@ parked_lines() {
 item_of() {
   awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" -v local_host="${FLEET_HOST:-}" '
     function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
+    function last_sid(list,   n, a) { n = split(list, a, " "); return n ? a[n] : "" }
     BEGIN { bare = me; sub(/^[^@:]*@/, "", bare); rhost = (bare != me) ? substr(me, 1, index(me, "@") - 1) : local_host }
     {
       bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
       if (!bysid && !bysess) next
-      onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost)
+      onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost || (sid != "" && last_sid($3) == sid))
+      if (!bysid && !onhost) next
       if (($1 == "running" || $1 == "waiting" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
         if ($1 == "running") own = own (own == "" ? "" : ",") $4
         else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }

@@ -953,12 +953,21 @@ load 'common'
   assert_success
   assert_line --index 0 "now: quiet 0m, nothing to land"
   refute_output --partial "running here"
-  # Running again, but its host: names a peer: that machine holds it, not this session.
+  # Running again with a host: that names a peer while this session is still its newest claimant: a name that
+  # differs, never a hand-off, so the blocker holds (fail closed).
   "$SANDBOX/bin/agent-queue" move hc-w running >/dev/null
-  sed -i 's/^host: .*/host: cachyos-x8664-main/' "$HOME/.agent/queue/running/"*-hc-w.md
-  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host)"')" = "running cachyos-x8664-main" ]
+  local run_item; run_item="$(ls "$HOME/.agent/queue/running/"*-hc-w.md)"
+  sed -i 's/^host: .*/host: cachyos-x8664-main/' "$run_item"
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host) \(.sessions)"')" = "running cachyos-x8664-main sid-w" ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-w is running here"
+  # A newer session on that peer took it up: the peer holds it, not this session.
+  sed -i 's/^sessions: .*/sessions: sid-w sid-peer/' "$run_item"
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host) \(.sessions)"')" = "running cachyos-x8664-main sid-w sid-peer" ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
+  assert_line --index 0 "now: quiet 0m, nothing to land"
   refute_output --partial "running here"
 }
 
@@ -970,11 +979,17 @@ load 'common'
   assert_output 'own:a'
   run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}cachyos-x8664-main" sid-9 lab:s1 1 "$start"
   assert_output 'own:a'
-  # a recycled tmux name on another machine: the peer's item moved on from here, running or waiting
+  # a recycled tmux name on another machine, joined by the name alone, is no match, running or done
   run item_of "running${t}lab:s1${t}-${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (running in lab:s1)'
-  run item_of "waiting${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
+  assert_output '-'
+  run item_of "done${t}lab:s1${t}-${t}a${t}1500${t}-${t}ok${t}hp-victus" sid-9 lab:s1 1 "$start"
+  assert_output '-'
+  # joined by an older session id while a newer session on the peer holds it: moved on
+  run item_of "waiting${t}lab:s1${t}sid-9 sid-8${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
   assert_output 'moved:a moved on (waiting in lab:s1)'
+  # still the newest claimant: a host: that differs is a name, not a hand-off
+  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
+  assert_output 'own:a'
   # an item that records no host keeps the old join
   run item_of "running${t}lab:s1${t}sid-9${t}a${t}0" sid-9 lab:s1 1 "$start"
   assert_output 'own:a'
