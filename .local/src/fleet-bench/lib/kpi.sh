@@ -576,7 +576,6 @@ landed_events() {
 # outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
 # ended (`reds`; null when reds cannot be read). Counted, never judged.
 landed_json() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads landed_json "$@"; return; }
   local t="$1" p="$2" since items reds read=true REDS_DAYS=$LANDED_DAYS
   since=$(( t - LANDED_DAYS * 86400 ))
   [ -r "$(ingest_path)" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"; return 1; }
@@ -656,7 +655,7 @@ cmd_landed() {
       *) say "usage: fleet-bench landed [--project P] [--days N] [--json]"; return 2 ;;
     esac
   done
-  j=$(landed_json "$(now)" "$p") || return 1
+  j=$(with_reads landed_json "$(now)" "$p") || return 1
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
   jq -r 'def c($a; $b): if $b == 0 then "-" else "\($a)/\($b)" end;
     def kpi: if .kpi_claims == 0 then "-" else "\(.kpi_claims) (\(.kpi_improved) improved, \(.kpi_regressed) regressed, \(.kpi_pending) pending)" end;
