@@ -204,19 +204,20 @@ stamp_workflow_scope() {
   into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
 }
 
-# set_with_stamp <slug> <key=value>... -- agent-queue set, where a tags= entry (stamp_workflow_scope's) is the one that may be refused:
-# set re-validates every tag the item already carries, so a stale ask: tag (its ask cancelled, or the record gone) fails the whole
-# write, and with it the requeue or the adoption (ar-9056). A refused write is logged with agent-queue's own error and retried
-# without the tags= entry, so the other keys still land; the item then lacks needs:workflow-scope, and the log says so. rc is the
-# last write's. agent-queue has no add-one-tag form that skips the re-validation, and its tag validation is not this layer's to change.
+# set_with_stamp <slug> <key=value>... -- agent-queue set, with a tags= entry (stamp_workflow_scope's) written apart, after the rest:
+# set re-validates every tag the item already carries, so a stale ask: tag (its ask cancelled, or the record gone) refuses a tags=
+# write, and when it rode in the same set it took the requeue or the adoption with it, unlogged (ar-9056). The other keys go first and
+# fail as before (agent-queue's own error on stderr, rc 1); a refused tags= is logged with that error, and the item then lacks
+# needs:workflow-scope. agent-queue has no add-one-tag form that skips the re-validation, and its tag validation is not this layer's to change.
 set_with_stamp() {
-  local slug=$1 a err rest=()
+  local slug=$1 a err rest=() stamp=''
   shift
-  err=$(agent-queue set "$slug" "$@" 2>&1 >/dev/null) && return 0
-  for a in "$@"; do [[ "$a" == tags=* ]] || rest+=("$a"); done
-  [ "${#rest[@]}" -lt "$#" ] || return 1
-  logline "queue item $slug: agent-queue set refused (${err##*$'\n'}), so needs:workflow-scope is not stamped; the rest is written without it"
-  agent-queue set "$slug" "${rest[@]}" >/dev/null
+  for a in "$@"; do if [[ "$a" == tags=* ]]; then stamp=$a; else rest+=("$a"); fi; done
+  agent-queue set "$slug" "${rest[@]}" >/dev/null || return 1
+  [ -n "$stamp" ] || return 0
+  err=$(agent-queue set "$slug" "$stamp" 2>&1 >/dev/null) ||
+    logline "queue item $slug: agent-queue set refused its tags (${err##*$'\n'}), so needs:workflow-scope is not stamped; the rest is written"
+  return 0
 }
 
 # pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
