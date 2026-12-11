@@ -318,24 +318,22 @@ load 'run'
 
 @test "a pass's tail write of the candidates snapshot runs only when the judge or the starts changed what its early write read" {
   candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; }
-  VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"; : > "$VERDICTS"; STARTED=0
-  candidates_pass_write
+  CANDIDATES="$BATS_TEST_TMPDIR/candidates.jsonl" VERDICTS="$BATS_TEST_TMPDIR/verdicts.jsonl"; STARTED=0
+  : > "$VERDICTS"; : > "$CANDIDATES"; touch -d '-1 minute' "$VERDICTS"
   candidates_end_write
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" candidates_write
-  # A verdict the judge wrote since: the tail reads the board again.
-  echo '{}' >> "$VERDICTS"
+  [ ! -e "$BATS_TEST_TMPDIR/writes" ] || fail "a quiet pass wrote the snapshot twice"
+  # A verdict the judge wrote since: the verdicts file is newer, so the tail reads the board again.
+  touch -d '+1 minute' "$VERDICTS"
   candidates_end_write
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 1
   # A start since, the same.
-  candidates_pass_write; : > "$BATS_TEST_TMPDIR/writes"; STARTED=1
+  touch -d '-1 minute' "$VERDICTS"; STARTED=2
   candidates_end_write
-  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" candidates_write
-  # Negative control: an early write that did not land leaves no mark, so the tail writes it whole.
-  : > "$BATS_TEST_TMPDIR/writes"; CANDIDATES_AT=''
-  candidates_write() { echo candidates_write >> "$BATS_TEST_TMPDIR/writes"; return 1; }
-  candidates_pass_write || true
-  candidates_end_write || true
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 2
+  # Negative control: no snapshot (the early write did not land) is written whole.
+  STARTED=0; rm -f "$CANDIDATES"
+  candidates_end_write
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/writes")" 3
 }
 
 @test "with no account room a pass routes a Sonnet-lane item to the source with room, and records the route" {
