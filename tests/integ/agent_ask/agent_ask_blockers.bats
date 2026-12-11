@@ -73,7 +73,15 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   # A different set, or a set on an ask that has none, would be lost by a join: refused, nothing filed.
   run --separate-stderr blocked sid-3 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=90|'
   assert_failure 2
-  [[ "$stderr" == *"whose --set differs"*"$first"* ]] || fail "$stderr"
+  [[ "$stderr" == *"whose --options or --set differ"*"$first"* ]] || fail "$stderr"
+  # The same set under other options is refused too: a set is positional.
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-6 "$AGENT_ASK" post --project demo --blocker kblack0610/fleet:gate-set \
+    --options 'wait=wait|fix=fix billing' --set 'pace.BURN_OVER_PCT=100|' 'GitHub billing blocks the private checks: fix it?'
+  assert_failure 2
+  # A post with no --set joins an ask that has one.
+  run --separate-stderr blocked sid-7 demo kblack0610/fleet:gate-set
+  assert_success
+  assert_output "$first"
   blocked sid-4 demo kblack0610/fleet:gate-plain >/dev/null 2>&1
   run --separate-stderr blocked sid-5 demo kblack0610/fleet:gate-plain --set 'pace.BURN_OVER_PCT=100|'
   assert_failure 2
