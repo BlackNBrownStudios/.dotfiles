@@ -1138,7 +1138,7 @@ final_item() {
 }
 
 # ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
-@test "triage: a spent red's ask context carries the watch's output now, and says no output when it has none" {
+@test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
   log_triage_setup
   source "$SUBJECT_TRIAGE"
   mkdir -p "$TRIAGE_WATCH_STATE"
@@ -1152,6 +1152,6 @@ final_item() {
   rm "$TRIAGE_WATCH_STATE/alpha.out"; : > "$ASKLOG"
   run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
   assert_success
-  run grep -c 'What the watch says now: no output' "$ASKLOG"
+  run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
   assert_output 1
 }

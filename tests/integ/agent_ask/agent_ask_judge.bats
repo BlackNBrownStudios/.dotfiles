@@ -874,6 +874,9 @@ drop_items() {
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answer: wait'
+  # the judge reads that output: it is in the prompt it is given, beside the owner's note
+  run grep -c 'What the watch says now: no run is in progress' "$BATS_TEST_TMPDIR/judge.calls"
+  assert_output 1
   # a wait on a blocker that is not a triage red is left to the judge
   id="$("$AGENT_ASK" post --project demo --blocker other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"

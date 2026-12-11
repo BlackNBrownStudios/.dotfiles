@@ -28,13 +28,13 @@ red_family() {
 }
 
 # triage_watch_now <key> -> the first words of what the red's watch printed on its last run, one line (its
-# probe output in TRIAGE_WATCH_STATE), else `no output`. A spent ask carries it as "What the watch says now:",
+# probe output in TRIAGE_WATCH_STATE), else `(no watch output)`. A spent ask carries it as "What the watch says now:",
 # the one thing a `wait` answer may rest on: the owner's note above it says what the red was, and the judge
 # answered wait from a note's 11-29 paused schedule while the watch's own output showed a real failure
 # (ask Kl5TLG, ar-9015). agent-ask's judge sends a wait with no output here to the human (stale_wait).
 triage_watch_now() {
   local w out
-  w=$(key_watch "$1") && out=$(head -c 700 "$TRIAGE_WATCH_STATE/$w.out" 2>/dev/null | tr '\n\t\r' '   ' | tr -s ' ') && [ -n "${out// /}" ] || { printf 'no output'; return 0; }
+  w=$(key_watch "$1") && out=$(head -c 700 "$TRIAGE_WATCH_STATE/$w.out" 2>/dev/null | iconv -c -t UTF-8 | tr '\n\t\r' '   ' | tr -s ' ') && [ -n "${out// /}" ] || { printf '(no watch output)'; return 0; }
   printf '%s' "$out"
 }
 

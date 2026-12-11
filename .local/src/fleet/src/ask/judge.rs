@@ -674,13 +674,15 @@ fn guard_hold(
 
 /// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
 const WATCH_NOW: &str = "What the watch says now:";
+/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+const NO_OUTPUT: &str = "(no watch output)";
 
 /// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
 /// cause (ar-9015: Kl5TLG answered wait from a paused schedule of 11-29 while the watch's run was a
 /// real failure, and triage was silent for 7 days). An ask that carries no output from the watch
 /// (none printed, or an ask posted before the line existed) gives the judge nothing current to
-/// ground a wait on, so it is the human's. Whether the output shows a failure is the model's read,
-/// under policy.md.
+/// ground a wait on, so it is the human's. The code covers that missing case only; whether the output shows a
+/// failure is the model's read, under policy.md.
 fn stale_wait(ask: &Ask, given: &str, met: &str, reason: &str) -> Option<(String, String, String)> {
     if !ask.get("blocker").starts_with("fleet-bench/triage:") {
         return None;
@@ -697,7 +699,7 @@ fn stale_wait(ask: &Ask, given: &str, met: &str, reason: &str) -> Option<(String
         .split_once(WATCH_NOW)
         .map(|(_, t)| t.trim())
         .unwrap_or("");
-    if !now.is_empty() && !now.starts_with("no output") {
+    if !now.is_empty() && !now.starts_with(NO_OUTPUT) {
         return None;
     }
     Some((
@@ -899,12 +901,13 @@ mod tests {
         let held = |a: &Ask, given: &str| stale_wait(a, given, "reversible grounded", "stale");
         // The owner's note alone, or an output line that says none, grounds nothing.
         assert!(held(&ask("What ar-1 found: a paused schedule"), "wait").is_some());
-        assert!(held(&ask("What the watch says now: no output"), "wait").is_some());
+        assert!(held(&ask("What the watch says now: (no watch output)"), "wait").is_some());
         let (met, evidence, _) = held(&ask("What ar-1 found: x"), "wait").unwrap();
         assert_eq!(met, "reversible");
         assert!(evidence.ends_with("(absent)"));
         // NEGATIVE CONTROLS: the watch's output, another answer, another blocker.
-        let now = ask("What ar-1 found: x What the watch says now: Tests (all) run 48724962381 failed");
+        let now =
+            ask("What ar-1 found: x What the watch says now: Tests (all) run 48724962381 failed");
         assert!(held(&now, "wait").is_none());
         assert!(held(&ask("What ar-1 found: x"), "fix").is_none());
         let other = Ask::parse("blocker: other\noptions: fix|wait\ncontext: x\n");
