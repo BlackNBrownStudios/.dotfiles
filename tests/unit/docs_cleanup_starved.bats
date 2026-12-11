@@ -238,7 +238,7 @@ STUB
 # P2 of the plan to remove the daily cap: no reader of the cap's words is left, so any exit 6 not in the
 # gate's words is the board's own refusal, held and filed again.
 @test "an exit 6 in any words but the gate's is held, never read for the cap" {
-  GATE_REFUSAL='agent-runtime has taken its 200 new agent rows for today (intake.daily_cap)' ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
+  GATE_REFUSAL='agent-runtime has no room for a new agent row' ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
   assert_success
   assert_output --partial "docs-cleanup-pass-docs held by the board's intake, filed again next night"
   refute_output --partial "refused by the board's intake gate"

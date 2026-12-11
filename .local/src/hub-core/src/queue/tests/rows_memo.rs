@@ -930,6 +930,28 @@ fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
 }
 
 #[test]
+fn an_active_state_list_reads_today_alone_and_not_the_earlier_days() {
+    let r = Rig::new("active-today", true);
+    let old = days_ago(2);
+    std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
+    r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
+    for state in ["active", "queued", "running", "waiting", "review"] {
+        list(&r, state).unwrap();
+    }
+    assert_eq!(
+        r.runs(),
+        1,
+        "today holds every active item, so a cold page waits on no earlier day (ar-8853)"
+    );
+    list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
+    assert_eq!(
+        r.runs(),
+        2,
+        "the window reads the earlier days, and today once"
+    );
+}
+
+#[test]
 fn a_one_state_list_comes_from_the_memo_with_only_that_states_items() {
     let r = Rig::new("one-state", true);
     for _ in 0..3 {
