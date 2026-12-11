@@ -908,9 +908,9 @@ queued = {**job(["ubuntu-24.04"], end="2025-11-06T10:09:00Z"), "conclusion": "ca
 assert c.cost(run, rec(job(["ubuntu-24.04"]), queued)) == {"cost_min": 3, "cost_usd": 0.024}, c.cost(run, rec(job(["ubuntu-24.04"]), queued))
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
-assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False}], got
+assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False, "pending_only": False}], got
 assert c.price_runs(got, {key(two): two}, key) == []
-assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None, "setup_only": False}]
+assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None, "setup_only": False, "pending_only": False}]
 print("ok")
 PY
   assert_success
@@ -956,6 +956,38 @@ assert not c.setup_only({**run, "conclusion": "success"}, rec(job("Run actions/c
 assert not c.setup_only({**run, "conclusion": "cancelled"}, rec(job("Run actions/checkout@v4")))
 assert not c.setup_only({**run, "status": "in_progress"}, rec(job("Run actions/checkout@v4")))
 assert c.facts(run, rec(job("Run actions/checkout@v4")))["setup_only"] is True
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "pending_only: a failed run whose every failed step is a [pending] step is true, any other red false (ar-8879)" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+c = m.RunClasses(sys.argv[2])
+def job(*failed, conclusion="failure", cancelled=()):
+    return {"conclusion": conclusion, "steps": [{"name": "Set up job", "conclusion": "success"}, *({"name": n, "conclusion": "failure"} for n in failed),
+                                                *({"name": n, "conclusion": "cancelled"} for n in cancelled)]}
+rec = lambda *jobs, complete=True: {"complete": complete, "jobs": [job(conclusion="success"), *jobs]}
+run = {"status": "completed", "conclusion": "failure"}
+# unity-core-playground Checks on a PR pushed before its gate: only the gate line is red
+assert c.pending_only(run, rec(job("Merge gate line")))
+assert c.facts(run, rec(job("Merge gate line"))) == {"cost_min": None, "cost_usd": None, "setup_only": False, "pending_only": True}
+# NEGATIVE CONTROLS: a PlayMode shard red, the gate line beside a real red in another job or in the
+# same one, the summary step over cancelled siblings, a verdict step, a setup red, a cancelled test
+# step, a record that is not whole, a run that is not red: none is pending only
+assert not c.pending_only(run, rec(job("PlayMode tests")))
+assert not c.pending_only(run, rec(job("Merge gate line"), job("PlayMode tests")))
+assert not c.pending_only(run, rec(job("Merge gate line", "Every check passed")))
+assert not c.pending_only(run, rec(job("Merge gate line"), job("Every gating job passed")))
+assert not c.pending_only(run, rec(job("Run actions/checkout@v4")))
+assert not c.pending_only(run, rec(job("Merge gate line", cancelled=["PlayMode tests"])))
+assert not c.pending_only(run, rec(job("Merge gate line"), complete=False))
+assert not c.pending_only(run, None)
+assert not c.pending_only({**run, "conclusion": "cancelled"}, rec(job("Merge gate line")))
+assert not c.setup_only(run, rec(job("Merge gate line")))
 print("ok")
 PY
   assert_success
