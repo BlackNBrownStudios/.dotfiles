@@ -555,6 +555,29 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
+@test "pipeline --check owner and chain: a waiting item gated on a pending ask is owned by it; no ask tag, an answered or a cancelled ask still trip (ar-9060)" {
+  export BENCH_ITEMS_CMD=items-stub
+  asks=$'ask1\tgame\tdefault\tpending\nask2\tgame\tdefault\tanswered\nask3\tgame\tdefault\tcancelled'
+  printf '%s\n' "$asks" > "$ASKSALL"
+  items_stub "$(item a waiting low human '{"tags":"cleanup ask:ask1=keep"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: no ask tag, an answered ask and a cancelled ask are no owner
+  items_stub "$(item a waiting low human '{"tags":"ask:ask1=keep"}')" "$(item b waiting low human)" \
+    "$(item c waiting low human '{"tags":"ask:ask2=keep"}')" "$(item d waiting low human '{"tags":"ask:ask3=keep"}')" \
+    "$(item e running low human '{"tags":"ask:ask1=keep"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 1
+  assert_output '4 running, review or waiting with no session: b (waiting), c (waiting), d (waiting), e (running)'
+  # the chain KPI reads the same marks
+  run "$SUBJECT" chain
+  assert_line 'ownerless_running: b, c, d, e'
+  # an unreadable ask list is unreadable, never a false ownerless count
+  BENCH_ASKS_ALL_CMD=false run "$SUBJECT" pipeline --check owner
+  assert_failure 2
+}
+
 @test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {
   pipeline_fixture
   jq -c '(.steps[] | select(.step == "running")) += {problems_n: 1, problems: [{ts: "t", subject: "r1", kind: "failed", why: "died", n: 1}]}
