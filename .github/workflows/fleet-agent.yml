@@ -78,10 +78,7 @@ jobs:
             --build-arg FLEET_REV="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" .
       - name: Smoke - a fresh node reads not ready, a signed-in one ready
         run: tests/fleet-agent-smoke.sh "$IMAGE:$GITHUB_SHA"
-      # A push that fails retries, up to 3 attempts inside the job's timeout: ghcr answered one blob
-      # upload with 503 and left main red at f64fdc5f (run 48602282987, ar-8852) while build and smoke
-      # were green. A re-push skips the layers the registry already has, so it sends only what failed
-      # (the delay is a retry backoff, there is no event to wait for).
+      # The sha tag first, :latest once it is complete; a transient registry error retries (push.sh).
       - name: Push
         if: github.ref == 'refs/heads/main'
         env:
@@ -89,9 +86,4 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          for attempt in 1 2 3; do
-            docker push --all-tags "$IMAGE" && exit 0
-            [ "$attempt" -eq 3 ] || { echo "::warning::push attempt $attempt of 3 failed; retrying"; sleep $((attempt * 15)); }
-          done
-          echo "::error::push of $IMAGE failed 3 times"
-          exit 1
+          containers/fleet-agent/push.sh "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
