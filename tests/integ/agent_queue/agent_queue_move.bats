@@ -745,6 +745,37 @@ notes --profile bnb ptask game --agent run gm-9"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)" status)" = ok ]
 }
 
+# ci-cleanup-dotfiles-p1 closed ok 87 s after agent-land queued its validate item: stamped no-pr, the
+# verdict had no item to land and #5194 sat 18 h (ar-8576).
+@test "done ok refuses an item whose open_pr: waits on an active validate item, and closes once it is done or pr: is set (ar-8576)" {
+  "$AQ" add --project game --running --slug p "p" >/dev/null
+  "$AQ" add --project game --slug validate-p-abc12345 "review p" >/dev/null
+  "$AQ" set p open_pr=o/game#9999 validate=validate-p-abc12345 >/dev/null
+  run "$AQ" move p done --status ok
+  assert_failure 7
+  assert_output --partial 'p has open_pr:o/game#9999 waiting on its validate item validate-p-abc12345 (queued)'
+  [ -f "$(item running p)" ]
+  # failed and cancelled are no landing claim: they still close.
+  "$AQ" add --project game --running --slug f "f" >/dev/null
+  "$AQ" set f open_pr=o/game#9998 validate=validate-p-abc12345 >/dev/null
+  "$AQ" move f done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-f.md)" status)" = failed ]
+  # The validate item done, the same move closes it.
+  "$AQ" move validate-p-abc12345 done --status ok >/dev/null
+  run "$AQ" move p done --status ok
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = ok ]
+  # pr: set (the landing agent-land records) closes it while the validate item is still queued.
+  "$AQ" add --project game --running --slug q "q" >/dev/null
+  "$AQ" add --project game --slug validate-q-abc12345 "review q" >/dev/null
+  "$AQ" set q open_pr=o/game#9997 validate=validate-q-abc12345 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_failure 7
+  "$AQ" set q pr=o/game#9997 merged=abc123 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_success
+}
+
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
   "$AQ" add --project game --running --slug re "re" >/dev/null
   "$AQ" set re pr=o/game#1 merged=aaa111 >/dev/null

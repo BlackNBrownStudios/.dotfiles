@@ -450,18 +450,21 @@ HOOK
 0 move parked-1 done --status ok --if running"
 }
 
-@test "an item refused because its watch still trips (exit 6) is parked in review, not retried done; a park that fails is logged once (ar-7901)" {
-  stub agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$3" != done ] || { echo "agent-queue: $2 is a red item for watch w" >&2; exit 6; }; [ "$2" != stuck ] || exit 1; exit 0'
+@test "an item refused because its watch still trips (exit 6) or its PR waits on a validate verdict (exit 7) is parked in review, not retried done; a park that fails is logged once (ar-7901, ar-8576)" {
+  stub agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$3" != done ] || { [ "$2" != val-1 ] || exit 7; echo "agent-queue: $2 is a red item for watch w" >&2; exit 6; }; [ "$2" != stuck ] || exit 1; exit 0'
   items='{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["red-1"]}}'
-  doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")")]"
+  doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")"), $(crow 3 STALLED after "$(jq -c '.close.items = ["val-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
   assert_output "0 move red-1 done --status ok --if running
 0 move red-1 review --if running
 0 move stuck done --status ok --if running
-0 move stuck review --if running"
+0 move stuck review --if running
+0 move val-1 done --status ok --if running
+0 move val-1 review --if running"
   grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
-  grep -q 'close: lab/2:1: its item stuck waits on its watch and could not be parked in review' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q 'close: lab/2:1: its item stuck could not be parked in review (its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
+  grep -q "close: lab/3:1: parked its item val-1 in review, its PR waits on its validate item's verdict" "$FLEET_SHEPHERD_DIR/log.md"
   # The failed park waits the close timer; the parked item is tried again only while the row still names it.
   : > "$HOME/aq.calls"; doc "[$(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")")]"
   "$SH" check >/dev/null || true

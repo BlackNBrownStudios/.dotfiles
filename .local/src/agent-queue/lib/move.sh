@@ -141,6 +141,18 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ -n "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" merged)" ]; then
     die "$slug has pr:$(fm_get "$f" pr) and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
   fi
+  # An open PR waiting on its validate item's verdict lands through that verdict: agent-land records
+  # pr:, clears open_pr: and closes the item. Closed ok first, it is stamped no-pr and the verdict has
+  # no item to land (ci-cleanup-dotfiles-p1, #5194 sat 18 h, ar-8576). Read from the queue, no gh call.
+  if [ "$to" = done ] && [ "$status" = ok ] && [ -z "$(fm_get "$f" pr)" ] && [ -n "$(fm_get "$f" open_pr)" ]; then
+    vi="$(fm_get "$f" validate)"; vf=""
+    [ -z "$vi" ] || vf="$(find_item "$vi")" || true
+    if [ -n "$vf" ]; then
+      echo "agent-queue: $slug has open_pr:$(fm_get "$f" open_pr) waiting on its validate item $vi ($(state_of "$vf")): done ok would stamp it no-pr and strand the PR. It lands through $vi's verdict (agent-land records the merge and closes $slug), so move it to review meanwhile (agent-queue move $slug review)" >&2
+      # gate: aq-validate-close
+      exit "$AQ_EX_VALIDATE_OPEN"
+    fi
+  fi
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
