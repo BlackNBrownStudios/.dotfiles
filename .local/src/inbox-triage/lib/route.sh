@@ -46,18 +46,17 @@ file_routed() {
   return 1
 }
 
-# file_instead <dup_filed's 9 args> <how> <from> [<blocker>]: the dest, lane, rows and how of a
-# verdict that is filed as written instead: a dup of a line this sweep filed (dup_filed), an
-# improvement verdict on board work, since `notes improve` refuses what the gate admits (improve.rs
-# board_work reads the same admission rows) and a line left on that refusal is skipped by every
-# later sweep, or an improvement or skip verdict on a blocker (blocker_of's "<project> <id>"): kept
-# or dropped, its gated row reads the outbox gate dead and re-dispatches with the blocker unowned
-# (ar-8824 ran twice in 35 minutes, 2026-12-11).
+# file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
+# filed as written instead: a dup of a line this sweep filed (dup_filed), an improvement verdict on
+# board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep, or an
+# improvement or skip verdict on a blocker (blocker_of): kept or dropped, its gated row reads the
+# outbox gate dead and re-dispatches with the blocker unowned (ar-8824 ran twice in 35 minutes, 2026-12-11).
 file_instead() {
-  local rw
+  local rw blk
   if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
-  if [ -n "${12:-}" ] && { [ "$2" = improvement ] || [ "$2" = skip ]; }; then
-    printf '%s\x1f%s\x1f%s\x1f%s\n' "${7:-${12%% *}}" agent "$5" "blocks row ${12#* }, filed as its #after gate; ${10}"
+  if { [ "$2" = improvement ] || [ "$2" = skip ]; } && blk="$(blocker_of "$5" "$6")"; then
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "${7:-${blk%% *}}" agent "$5" "blocks row ${blk#* }, filed as its #after gate; ${10}"
     return 0
   fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
@@ -70,20 +69,25 @@ blocker_of() {
   local slug
   slug="$(from_item "$1")"
   [ -n "$slug" ] && jq -er --arg g "outbox/$slug" \
-    'first(.rows[]? | select(.id != null and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
+    'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
 }
 
-# blocker_row <row>: <row> as a blocker files, past the intake gate: its own urgent or high reason
-# stands (the gate admits it), any other reason and priority give way to `#high #why/blocks-work`.
+# blocker_row <row> <text> <board>: <row> (row_checked's) as it files when <text> is a blocker
+# (blocker_of), past the intake gate: its own urgent or high reason stands (the gate admits it), any
+# other reason gives way to `#why/blocks-work` at `#high`, or `#urgent` when the row said so. Any
+# other row, or none, as it is.
 blocker_row() {
-  local r="$1" slug='' lvl='' t
+  local r="$1" slug='' lvl='' t pri='#high'
   local -a words out=()
+  [ -n "$r" ] && blocker_of "$2" "$3" >/dev/null || { printf '%s\n' "$r"; return 0; }
   [[ " $r " =~ [[:space:]]#why/([a-z0-9-]+) ]] && slug="${BASH_REMATCH[1]}"
   [ -z "$slug" ] || lvl="$(reason_priority "$slug")"
   case "$slug:$lvl" in requested:* | quick-fault:*) ;; *:urgent | *:high) printf '%s\n' "$r"; return 0 ;; esac
   read -r -a words <<<"$r"
-  for t in "${words[@]}"; do case "${t,,}" in '#why/'* | '#urgent' | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac; done
-  printf '%s #high #why/blocks-work\n' "${out[*]}"
+  for t in "${words[@]}"; do
+    case "${t,,}" in '#urgent') pri='#urgent' ;; '#why/'* | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
+  done
+  printf '%s %s #why/blocks-work\n' "${out[*]}" "$pri"
 }
 
 # board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
@@ -287,7 +291,7 @@ route() {
   # beside it is filed, with their projects (see pass).
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
-  local own rw blk
+  local own rw
   feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
   while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
@@ -308,8 +312,7 @@ route() {
       apply_proposal "$action" "$id" "$dest" "$rows" "$why" "$how" "$epics" "$board" && line_dest[$n]="$PROPOSAL_DEST"
       continue
     fi
-    blk="$(blocker_of "$text" "$board")" || blk=''
-    if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from" "$blk")"; then
+    if rw="$(file_instead "$n" "$action" "$of" "$id" "$text" "$board" "$dest" "$lane" "$rows" "$how" "$from")"; then
       IFS=$'\x1f' read -r dest lane rows how <<<"$rw"; action=file id='' of=''
     fi
     case "$action" in
@@ -345,8 +348,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")"
-            [ -z "$r" ] || [ -z "$blk" ] || r="$(blocker_row "$r")"
+            r="$(blocker_row "$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
