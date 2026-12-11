@@ -87,9 +87,10 @@ case "$1 $2" in
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
 'pr list') q="$NOTES_FIXTURE/open.seq" r='[]'; case "$*" in *isDraft*) [ ! -s "$q" ] || { r=$(head -1 "$q"); sed -i 1d "$q"; }; [ "$r" != ERR ] || exit 1; echo "$r" ;; *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;; esac ;;
-# merge.fail: gh pr merge errors and merges nothing
+# merge.fail: gh pr merge errors and merges nothing; merge.side: a script run as the merge lands, another writer acting meanwhile
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
-  cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
+  cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state"
+  [ ! -f "$NOTES_FIXTURE/merge.side" ] || bash "$NOTES_FIXTURE/merge.side" ;;
 # search.owner.<owner>.json: the same for that --owner alone; search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
 'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }; [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
   o="$*"; o=${o#*--owner }; o=${o%% *}

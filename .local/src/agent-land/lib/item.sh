@@ -677,7 +677,10 @@ settle_prior() {
   [ "${#oids[@]}" -eq 0 ] || [ "${#oids[@]}" -ge "${#refs[@]}" ] ||
     die "queue item $item records pr:${refs[*]} with merged:${oids[*]}, out of step: set both lists (agent-queue set $item pr=... merged=...), then re-run"
   for i in "${!refs[@]}"; do
-    [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] && [ -z "${oids[i]:-}" ] || continue
+    [ "${refs[i]}" != "$pr_ref" ] && [ "${refs[i]}" != "$pr" ] || continue
+    # A merge recorded now is kept too: a writer that sets a new pr: during the checks drops merged: (agent-queue
+    # set), and the record step's re-read would find none (ar-9003: private #418's first landing failed on #5558).
+    if [ -n "${oids[i]:-}" ]; then prior_oid[${refs[i]}]=${oids[i]}; continue; fi
     [[ "${refs[i]}" == */*#* ]] || die "queue item $item records pr:${refs[i]} with no merge, and a bare number names no repo to look it up in"
     out=$(so_pr_view "${refs[i]}" "$(so_pr_dir "${refs[i]}")" state,mergeCommit '.mergeCommit.oid // .state') ||
       { rc=$?; [ "$rc" -eq 3 ] && out=CLOSED || die "reading ${refs[i]} from its forge failed (so_pr_view rc $rc): re-run"; }
