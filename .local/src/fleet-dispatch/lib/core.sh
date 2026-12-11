@@ -634,7 +634,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$*" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$1 ${2:-}" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
   esac
   case "${1:-}" in
     run)

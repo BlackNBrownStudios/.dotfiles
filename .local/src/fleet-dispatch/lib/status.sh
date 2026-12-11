@@ -1007,9 +1007,12 @@ headroom_last() {
 }
 
 # headroom_write -- the pass's end (holder only, never --dry-run): HEADROOM read now, renamed into place, then
-# pushed to every peer (headroom_push). An unreadable headroom leaves the last file and pushes nothing.
+# pushed to every peer (headroom_push) by the pass that holds the lock alone, so two passes never write one peer's
+# copy at once. An unreadable headroom leaves the last file and pushes nothing.
 headroom_write() {
-  if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then headroom_push; else rm -f "$HEADROOM.$$"; fi
+  if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then
+    ! flock -n 9 2>/dev/null || headroom_push
+  else rm -f "$HEADROOM.$$"; fi
 }
 
 # room_snapshot -> the headroom file stats --room reads: HEADROOM on the holder (reads_here), else the copy the
