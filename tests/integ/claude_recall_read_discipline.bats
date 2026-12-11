@@ -121,6 +121,23 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,["/home/u/proj/src/a.py"]]'
 }
 
+@test "negative control: pages that share their boundary line are no re-read; one line read again is" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T13:30:00Z\",\"message\":{\"content\":\"page\"}}"
+    A p1 10 01 "$(B u1 'sed -n 1,40p src/p.py')"
+    R u1 'code'
+    A p2 20 02 "$(B u2 'sed -n 40,80p src/p.py')"
+    R u2 'code'
+    A p3 30 03 "$(B u3 'sed -n 80p src/p.py')"
+    R u3 'code'
+    A p4 40 04 ''
+  } > "$D/projects/p/s4.jsonl"
+  run jq -c '.buckets.all | [.reads, .reread_same_lines // 0, .reread_same_lines_ctx // 0]' <<<"$(out)"
+  # p2 shares line 40 with p1 and reads 41-80 new; p3 prints line 80 only, which p2 printed
+  assert_output '[3,1,40]'
+}
+
 @test "negative control: a grep that shows no numbered hit in the file read is no locate pair" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {

@@ -488,12 +488,19 @@ def _emit_causes(w, r, measure, ctx, p, name, inp, located):
         w.emit("cause", w.project, measure, dim, keys[dim], ctx)
 
 
+def repeats_lines(lo, hi, l, h):
+    """Whether a read of lo..hi repeats lines an earlier read of l..h printed (hi, h None: to the end): more
+    than the one line two pages share (sed -n 1,40p, then 40,80p), or a read that printed nothing new."""
+    shared = min(hi or math.inf, h or math.inf) - max(lo, l) + 1
+    return shared > 1 or shared == 1 and l <= lo and (hi or math.inf) <= (h or math.inf)
+
+
 def _walk_reads(w, r, i, win, name, inp, nctx, err):
     """Track the spans a call read and, in the window, emit the read-discipline counts they price."""
     emit, kind, project = w.emit, w.kind, w.project
     for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
         again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
-            s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in w.spans.get(p, ()))
+            s == r["seg"] and repeats_lines(lo, hi, l, h) for s, l, h in w.spans.get(p, ()))
         found = located_by(p, lo, hi, w.recent, r["seg"], i, w.written.get(p, -1))
         segs = {s for s, _, _ in w.spans.get(p, ())}
         fresh = r["seg"] not in segs  # first read of p in this stretch
