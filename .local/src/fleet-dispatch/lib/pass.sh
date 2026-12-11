@@ -180,8 +180,18 @@ pass_steps_record() {
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }
 
-# pass_stopped -- a real pass's TERM trap (main): the unit's RuntimeMaxSec stops a pass that runs past it, and the
-# pass steps line is said only at the end, so a stopped pass named no step. It says how far it got, records it, exits 143.
+# pass_steps_end <ran> -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
+pass_steps_end() {
+  trap - TERM
+  [ -n "$1" ] || return 0
+  say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
+  [ "$DRY" = 1 ] || pass_steps_record 0
+}
+
+# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
+# it got, records it, exits 143.
 pass_stopped() {
   trap - TERM
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
@@ -567,7 +577,7 @@ cmd_run() {
   flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
   exec {beside_fd}>&-
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
-  beside_mark
+  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns

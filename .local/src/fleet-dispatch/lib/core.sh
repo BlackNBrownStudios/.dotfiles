@@ -636,7 +636,6 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      [ "$DRY" = 1 ] || trap pass_stopped TERM
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
@@ -661,7 +660,7 @@ main() {
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      [ -z "$ran" ] || { say "pass steps: $PASS_TIMES; ${SECONDS}s in all"; [ "$DRY" = 1 ] || pass_steps_record 0; }
+      pass_steps_end "$ran"
       return "$rc" ;;
     kick) cmd_kick ;;
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;

@@ -127,5 +127,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 143
   assert_output --partial 'pass stopped after '
-  assert_equal "$(jq -sr 'length, (.[-1] | .stopped, (.open >= 0))' "$log" | paste -sd ' ')" '2 true true'
+  refute_output --partial 'pass steps: '
+  # Stopped inside its starts: the steps end before the rest of the pass, whose own mark is never reached.
+  assert_equal "$(jq -sr 'length, (.[-1] | .stopped, (.steps | test("reap wait [0-9]+s") and (test("rest \\(") | not)), (.open >= 0 and .open <= .secs))' "$log" | paste -sd ' ')" '2 true true true'
 }
