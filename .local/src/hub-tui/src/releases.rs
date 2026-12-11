@@ -17,6 +17,7 @@ use ratatui::text::{Line, Span};
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fmt::{clock, Palette};
+use crate::innertabs;
 use crate::projtab::wrapped;
 
 /// A line's colour where only trouble is coloured: a green line would shout.
@@ -132,11 +133,6 @@ pub struct ReleasesView {
     pub flow_down: usize,
 }
 
-/// Releases' layout entry: its inner tabs.
-pub fn tab() -> &'static layout::Tab {
-    layout::resolve("releases").expect("releases is a tab")
-}
-
 /// The Releases sections that need a look, for the counts on their inner tabs: a bad app.
 pub fn flagged(s: &Releases) -> Vec<&'static str> {
     let mut out = vec![];
@@ -208,7 +204,7 @@ impl ReleasesView {
 
     /// The inner tab shown: the one picked, or the first.
     pub fn on(&self) -> &'static str {
-        layout::inner_tab(tab(), Some(self.inner)).map_or("", |i| i.id)
+        layout::inner_tab(innertabs::of("releases"), Some(self.inner)).map_or("", |i| i.id)
     }
 
     /// Show inner tab `id`. The app pane is the Apps tab's: it closes when another is shown.
@@ -360,7 +356,10 @@ impl ReleasesView {
         }
         if !s.errors.is_empty() {
             out.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    hub_core::display::Shown::joined(&s.errors, "; ")
+                ),
                 p.warn(),
             ));
         }
@@ -923,7 +922,7 @@ pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
         out.push(clip_line(Line::styled(f.clipped.clone(), p.warn()), w));
     }
     for e in &f.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }
     let axis = {
         // A day pair that ended before now ends the axis on its own clock.

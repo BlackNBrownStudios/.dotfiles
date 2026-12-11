@@ -128,6 +128,19 @@ impl DataTable {
         true
     }
 
+    /// A key `moves` reads as a row or an end (j/k, g/G, arrows, Home/End), not a page: for a
+    /// caller whose PgUp/PgDn, space and Ctrl-d/u scroll the page instead.
+    pub fn is_row_key(code: KeyCode) -> bool {
+        matches!(
+            code,
+            KeyCode::Char('j' | 'k' | 'g' | 'G')
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Home
+                | KeyCode::End
+        )
+    }
+
     /// What Enter on a row opens: its lead column's record, else the first column that names
     /// one (`Row::link`, the resolver agent-web draws its anchors from).
     pub fn opens<R: Row>(row: &R) -> Option<Link> {

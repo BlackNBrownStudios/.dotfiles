@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 
 use crate::controls::page_field;
 use crate::fit::clip_line;
-use crate::fmt::{clock, heading, Palette};
+use crate::fmt::{heading, history_head, page_head, Palette};
 use crate::machinetab::{block as share_block, BLOCKS};
 
 /// The page's own keys, as its heading says them.
@@ -33,17 +33,14 @@ pub fn page(
         }
         Some(Ok(x)) => x,
     };
-    let mut out = vec![Line::from(vec![
-        Span::styled(page.pool.to_uppercase(), p.head()),
-        Span::styled(
-            format!(
-                "  {}  read {}  {PAGE_KEYS}",
-                page.head,
-                clock(page.at as i64, now)
-            ),
-            p.dim(),
-        ),
-    ])];
+    let mut out = vec![page_head(
+        &page.pool,
+        &page.head,
+        page.at as i64,
+        PAGE_KEYS,
+        now,
+        p,
+    )];
     for e in &page.errors {
         out.push(Line::styled(format!("  {e}"), p.warn()));
     }
@@ -73,21 +70,15 @@ pub fn page(
 /// Its jobs running and the jobs waiting, one block per bucket of hours, an
 /// hour with no reading a `.`.
 fn history(h: &PoolHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let days = (h.to.saturating_sub(h.from) / 86_400).max(1);
-    let mut out = vec![heading(
-        &format!("{days} DAYS"),
-        format!(
-            "  by hour from {}, {} readings",
-            clock(h.from as i64, now),
-            h.readings
-        ),
+    let mut out = history_head(
+        (h.from, h.to),
+        h.readings,
+        "by hour",
+        h.hours.is_empty(),
+        now,
         p,
-    )];
+    );
     if h.hours.is_empty() {
-        out.push(Line::styled(
-            format!("  {} in the window", hub_core::reading::NO_DATA),
-            p.dim(),
-        ));
         return out;
     }
     let room = w.saturating_sub(12).max(1);
@@ -159,7 +150,7 @@ mod tests {
             waiting: vec![Queued {
                 job: "Tests".into(),
                 pool: "unity".into(),
-                needs: vec!["unity".into()],
+                labels: vec!["unity".into()],
                 stuck: true,
                 ..Default::default()
             }],

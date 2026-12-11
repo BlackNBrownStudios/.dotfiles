@@ -107,7 +107,7 @@ pub struct TestsPart {
     /// What the comparison with main's last green run was: `new against #4412 (3 new)`, or why it was not made.
     pub compared: String,
     /// Reports that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -183,7 +183,7 @@ pub struct Artifacts {
     /// Live ones first, then expired, each by name.
     pub items: Vec<Artifact>,
     /// A source that could not be read (`GitHub: ...`, `store: ...`).
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -211,7 +211,8 @@ fn clone_of(o: &Env, run: &Run) -> Result<std::path::PathBuf, String> {
 pub struct WfJob {
     pub id: String,
     pub name: Option<String>,
-    pub needs: Vec<String>,
+    /// The ids of the jobs it waits on.
+    pub deps: Vec<String>,
 }
 
 /// What the page reads of a workflow file: its jobs with their `needs:`, and the workflows
@@ -339,7 +340,7 @@ pub fn parse_workflow(text: &str) -> Workflow {
                     job.name = Some(unquote(v));
                 } else if l.starts_with("needs:") {
                     let (list, last) = items(&lines, i);
-                    job.needs = list;
+                    job.deps = list;
                     i = last;
                 }
             }
@@ -435,7 +436,7 @@ pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages
     for _ in 0..wf.jobs.len() {
         for j in &wf.jobs {
             let d = j
-                .needs
+                .deps
                 .iter()
                 .filter_map(|n| depth.get(n.as_str()))
                 .max()
@@ -770,8 +771,8 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             note: Shown::note(
                 loaded
                     .note
-                    .as_deref()
-                    .unwrap_or("the run's reports hold no tests"),
+                    .as_ref()
+                    .map_or("the run's reports hold no tests", |n| n.full()),
             ),
             errors: loaded.errors.clone(),
             ..Default::default()
@@ -1035,7 +1036,7 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
         note: Shown::note(&note),
         says: Shown::note(&says),
         items,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

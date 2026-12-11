@@ -376,11 +376,7 @@ impl App {
             && !armed(&self.controls)
             && matches!(k.code, KeyCode::Left | KeyCode::Right)
         {
-            let to = crate::innertabs::step(
-                sessions_tab(),
-                self.sessions_inner,
-                k.code == KeyCode::Left,
-            );
+            let to = innertabs::step_key("sessions", self.sessions_inner, k.code);
             self.sessions_go(to);
             return true;
         }
@@ -474,7 +470,7 @@ impl App {
         }
         match k.code {
             KeyCode::Left | KeyCode::Right => {
-                let to = crate::innertabs::step(log_tab(), self.log_inner, k.code == KeyCode::Left);
+                let to = innertabs::step_key("log", self.log_inner, k.code);
                 self.log_go(to);
             }
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
@@ -508,7 +504,7 @@ impl App {
                 let Some(&(name, ..)) = FOLDS.iter().find(|f| f.1 == c) else {
                     return true;
                 };
-                if let Some(id) = crate::innertabs::named(log_tab(), name) {
+                if let Some(id) = innertabs::named(innertabs::of("log"), name) {
                     self.log_go(id);
                     self.seek = Some(name);
                 }
@@ -608,8 +604,8 @@ impl App {
             _ => None,
         };
         let day = match k.code {
-            KeyCode::Char('[') => note.and_then(|n| n.prev.clone()),
-            KeyCode::Char(']') => note.and_then(|n| n.next.clone()),
+            KeyCode::Char('[') => note.and_then(|n| n.prev_target.clone()),
+            KeyCode::Char(']') => note.and_then(|n| n.next_target.clone()),
             KeyCode::Char('t') if self.focus_day.is_some() => None,
             _ => return false,
         };
@@ -627,8 +623,8 @@ impl App {
     /// Reports' and Settings' own keys: Left and Right step the inner tab, each from its top.
     pub(super) fn inner_key(&mut self, k: KeyEvent) -> bool {
         let (tab, on) = match self.tab {
-            Tab::Reports => (reportstab::tab(), &mut self.on.reports),
-            Tab::Settings => (crate::settingstab::tab(), &mut self.on.settings),
+            Tab::Reports => (innertabs::of("reports"), &mut self.on.reports),
+            Tab::Settings => (innertabs::of("settings"), &mut self.on.settings),
             _ => return false,
         };
         if k.modifiers
@@ -637,7 +633,7 @@ impl App {
         {
             return false;
         }
-        *on = crate::innertabs::step(tab, on, k.code == KeyCode::Left);
+        *on = innertabs::step(tab, on, k.code == KeyCode::Left);
         self.scroll = 0;
         true
     }
@@ -649,7 +645,7 @@ impl App {
         if self.tab == Tab::Reports {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             self.on.reports = reportstab::inner_of(q, &today);
-        } else if let Some(id) = crate::innertabs::named(crate::settingstab::tab(), q) {
+        } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {
             self.on.settings = id;
         }
     }
@@ -728,6 +724,9 @@ impl App {
         let waits = home.waiting_sessions();
         // A stat while the day-log record is unchanged (`phone::merged_today` keeps its parse).
         let merged = hub_core::phone::merged_today();
+        let now = jobs::now();
+        // The Flow card's rail, the Flow tab's (`App::rail`): reading until the queue is in.
+        let rail = self.queue.as_ref().map(|q| self.rail(q, now));
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
             waits: Some(Ok(&waits)),
@@ -738,7 +737,7 @@ impl App {
                 .map(|t| t.as_ref().map_err(String::as_str)),
             queue: self.queue.as_ref().map(Ok),
             merged: merged.as_deref(),
-            now: jobs::now(),
+            now,
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
@@ -746,6 +745,9 @@ impl App {
             releases: self.releases.as_ref().map(Ok),
             schedules: self.schedules.as_ref().map(Ok),
             projects: projects.as_ref().map(Ok),
+            rail: rail.as_ref(),
+            needs: Some(home.waiting().count),
+            trader: self.polls.trader.data.as_ref().map(Ok),
         })
     }
 
@@ -772,6 +774,7 @@ impl App {
         self.read_reds();
         self.read_alerts();
         self.read_costs();
+        self.read_trader();
         self.read_schedules();
         self.read_releases();
         self.read_cards();
@@ -803,6 +806,7 @@ impl App {
                 hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
             });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
+            let trader = s.spawn(move || hub_core::money::trader_today_from_prom(now));
             let daylog = &self.files.daylog;
             let projects = s.spawn(move || projtab::load(runner, daylog));
             // `--once` with no tab has read Alerts already; it is not read twice.
@@ -823,6 +827,9 @@ impl App {
             self.costs = costs.join().ok();
             self.schedules = schedules.join().ok();
             self.releases = releases.join().ok();
+            if let Ok(t) = trader.join() {
+                self.polls.trader.got(t);
+            }
             self.projects = projects.join().ok();
             if let Some((a, reds)) = alerts.and_then(|h| h.join().ok()) {
                 self.alerts = Some(a);
@@ -961,11 +968,7 @@ impl App {
             }
             match k.code {
                 KeyCode::Left | KeyCode::Right => {
-                    self.infra_inner = crate::innertabs::step(
-                        infra_tab(),
-                        self.infra_inner,
-                        k.code == KeyCode::Left,
-                    );
+                    self.infra_inner = innertabs::step_key("infra", self.infra_inner, k.code);
                     // Another inner tab is another page: it opens at its top.
                     self.scroll = 0;
                 }
@@ -1058,7 +1061,7 @@ impl App {
         match k.code {
             KeyCode::Left | KeyCode::Right if !typing => {
                 let back = k.code == KeyCode::Left;
-                self.av.inner = crate::innertabs::step(alertstab::tab(), self.av.on(), back);
+                self.av.inner = innertabs::step(innertabs::of("alerts"), self.av.on(), back);
                 self.scroll = 0;
                 self.av.follow = true;
                 return true;
@@ -1084,15 +1087,7 @@ impl App {
             }
         }
         let rows = self.alerts.as_ref().map_or(0, |a| self.av.shown(a).len());
-        if matches!(
-            k.code,
-            KeyCode::Char('j' | 'k' | 'g' | 'G')
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-        ) && self.av.table.moves(k, rows, self.page)
-        {
+        if DataTable::is_row_key(k.code) && self.av.table.moves(k, rows, self.page) {
             self.av.follow = true;
             return true;
         }
@@ -1307,7 +1302,7 @@ impl App {
         let on = self.rv.on();
         // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
-            let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
+            let to = innertabs::step_key("releases", on, k.code);
             self.rv.show(to);
             return true;
         }

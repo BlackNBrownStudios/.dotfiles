@@ -306,8 +306,8 @@ fn a_trip_reads_its_route_row_and_the_fix_filed_for_it() {
     );
     let reds = [
         Red {
-            pr: Some("Kblack0610/.dotfiles#7".into()),
-            pr_url: Some("https://github.com/Kblack0610/.dotfiles/pull/7".into()),
+            pr: Some("Kblack0610-lab/.dotfiles#7".into()),
+            pr_url: Some("https://github.com/Kblack0610-lab/.dotfiles/pull/7".into()),
             ..first
         },
         fix(
@@ -343,15 +343,15 @@ fn a_trip_reads_its_route_row_and_the_fix_filed_for_it() {
             [
                 "route -, no fix item",
                 "route agent nightly-fix, item ar-2 fixing",
-                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610/.dotfiles#7",
-                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610/.dotfiles#7",
+                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610-lab/.dotfiles#7",
+                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610-lab/.dotfiles#7",
             ],
             "a trip while a fix is open is that fix's; a fix queued after the next trip is not this one's"
         );
     let t = a[3].triage.as_ref().unwrap();
     assert_eq!(
         t.pr_url.as_deref(),
-        Some("https://github.com/Kblack0610/.dotfiles/pull/7")
+        Some("https://github.com/Kblack0610-lab/.dotfiles/pull/7")
     );
     assert_eq!(
         t.item.as_ref().map(Link::href).as_deref(),
@@ -508,7 +508,7 @@ fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let g = gather(&p, 0, &[]);
     assert!(g.actions.is_empty());
     assert_eq!(g.errors.len(), 1, "{:?}", g.errors);
-    assert!(g.errors[0].contains("notify"));
+    assert!(g.errors[0].full().contains("notify"));
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -547,7 +547,7 @@ fn the_digest_counts_per_actor_and_lists_the_headlines_oldest_first() {
     let g = Gathered {
         counts: counts(&actions),
         actions,
-        errors: vec!["runs.jsonl: denied".into()],
+        errors: vec![Shown::note("runs.jsonl: denied")],
         ..Gathered::default()
     };
     let text = digest_in(&g, &pst());

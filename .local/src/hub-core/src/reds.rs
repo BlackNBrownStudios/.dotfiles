@@ -316,7 +316,7 @@ fn failed(e: &str) -> String {
     format!("{SOURCE}: {}", why.join("; "))
 }
 
-/// A route from `fleet-triage triage`'s table (TRIAGE_ROUTES), as `--route` prints it: where a red
+/// A route from fleet-triage's table (TRIAGE_ROUTES), as `triage --route` prints it: where a red
 /// filed under its key goes, the skill that takes it and the row's tags.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -335,7 +335,7 @@ impl Route {
     }
 }
 
-/// `fleet-triage triage --route` lines by key; a key the table has no route for (`-`) is left out.
+/// `triage --route` lines (`key TAB route TAB skill TAB tags`) by key; a key the table has no route for (`-`) is left out.
 pub fn parse_routes(out: &str) -> HashMap<String, Route> {
     out.lines()
         .filter_map(|l| {
@@ -350,9 +350,21 @@ pub fn parse_routes(out: &str) -> HashMap<String, Route> {
         .collect()
 }
 
-/// The route of each key (`watch X`, `runner X`, `unit X`), from one `fleet-triage triage --route`.
-pub fn routes(
-    runner: &dyn Runner,
+/// The route of each key (`watch X`, `runner X`, `unit X`): fleet-triage's `triage --route`, run in
+/// process through the fleet crate, its settings read from this process's environment.
+pub fn routes(keys: Vec<String>) -> Result<HashMap<String, Route>, String> {
+    let watches = agent_core::store::path("watches");
+    routes_in(
+        &fleet_tools::bench::routes::process_env,
+        &watches.to_string_lossy(),
+        keys,
+    )
+}
+
+/// `routes` with the environment `var` reads and the watch folder TRIAGE_WATCHES falls back to.
+pub fn routes_in(
+    var: &dyn Fn(&str) -> Option<String>,
+    watches: &str,
     mut keys: Vec<String>,
 ) -> Result<HashMap<String, Route>, String> {
     keys.sort();
@@ -360,11 +372,9 @@ pub fn routes(
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut argv: Vec<String> = ["fleet-triage", "triage", "--route"]
-        .map(String::from)
-        .to_vec();
-    argv.extend(keys);
-    runner.run(&argv).map(|o| parse_routes(&o))
+    let mut ctx = fleet_tools::bench::routes::Ctx::from_env(var, watches)?;
+    ctx.load_table()?;
+    Ok(parse_routes(&ctx.triage_lookup(&keys)))
 }
 
 /// The rows as the section shows them; see `Reds`.
@@ -457,7 +467,7 @@ mod tests {
 
     // One of each outcome, in no useful order, with the field types fleet-bench prints.
     const OUT: &str = concat!(
-        r#"{"slug":"ar-1","red":"watch a","cause":null,"state":"done","queued":"2026-11-05T10:00:00Z","finished":"2026-11-05T10:34:00Z","pr":"Kblack0610/.dotfiles#1185","merged":"0a982c08","fix_min":34,"outcome":"fixed"}"#,
+        r#"{"slug":"ar-1","red":"watch a","cause":null,"state":"done","queued":"2026-11-05T10:00:00Z","finished":"2026-11-05T10:34:00Z","pr":"Kblack0610-lab/.dotfiles#1185","merged":"0a982c08","fix_min":34,"outcome":"fixed"}"#,
         "\n",
         r#"{"slug":"ar-2","red":"watch playground-nightly","cause":"4be3eead","state":"queued","queued":"2026-11-06T17:31:45Z","finished":null,"pr":null,"merged":null,"fix_min":null,"outcome":"queued"}"#,
         "\n",
@@ -571,7 +581,7 @@ mod tests {
         assert_eq!(by("ar-5").pr_url, None, "a bare number names no repo");
         assert_eq!(
             by("ar-1").pr_url.as_deref(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/1185")
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/1185")
         );
         assert_eq!(
             by("ar-3").pr_url.as_deref(),
@@ -586,7 +596,7 @@ mod tests {
 
     #[test]
     fn a_fix_links_its_ticket_run_session_and_pr_in_that_order() {
-        let line = r#"{"slug":"red-fleet-liveness-1124","row":"ar-5133","red":"watch fleet-liveness","state":"done","session":"lab:dotfiles-agent-1","queued":"2026-11-24T15:13:08Z","pr":"Kblack0610/.dotfiles#3409","merged":"d231ad22","outcome":"fixed"}"#;
+        let line = r#"{"slug":"red-fleet-liveness-1124","row":"ar-5133","red":"watch fleet-liveness","state":"done","session":"lab:dotfiles-agent-1","queued":"2026-11-24T15:13:08Z","pr":"Kblack0610-lab/.dotfiles#3409","merged":"d231ad22","outcome":"fixed"}"#;
         let r = split(vec![serde_json::from_str(line).unwrap()]);
         let f = &r.settled[0];
         assert_eq!(f.row.as_deref(), Some("ar-5133"));
@@ -616,12 +626,12 @@ mod tests {
                 (
                     "pr",
                     ".dotfiles#3409".into(),
-                    "https://github.com/Kblack0610/.dotfiles/pull/3409".into()
+                    "https://github.com/Kblack0610-lab/.dotfiles/pull/3409".into()
                 ),
                 (
                     "ci",
-                    "CI runs of kblack0610/.dotfiles#3409".into(),
-                    Link::to(Kind::PrRuns, "kblack0610/.dotfiles#3409").href()
+                    "CI runs of kblack0610-lab/.dotfiles#3409".into(),
+                    Link::to(Kind::PrRuns, "kblack0610-lab/.dotfiles#3409").href()
                 ),
             ]
         );
@@ -681,6 +691,45 @@ mod tests {
             reds.summary,
             "2 open: 1 went red, 1 no fix | 1 held, 1 holding, 1 recovered in 7d"
         );
+    }
+
+    #[test]
+    fn routes_read_the_table_in_process_and_fail_on_a_missing_one() {
+        let d = std::env::temp_dir().join(format!("hub-reds-routes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("routes"),
+            "^fix.runner.: dream is\tagent\tfix-red\tfix it\t#size/s\n",
+        )
+        .unwrap();
+        let root = d.display().to_string();
+        let var = |table: &'static str| {
+            let root = root.clone();
+            move |k: &str| match k {
+                "TRIAGE_ROUTES" => Some(format!("{root}/{table}")),
+                "TRIAGE_WATCH_STATE" => Some(format!("{root}/state")),
+                "BENCH_SKILLS_DIR" => Some(format!("{root}/skills")),
+                "BENCH_NOTES_CMD" => Some("no-such-notes-command".into()),
+                _ => None,
+            }
+        };
+        let watches = format!("{root}/watches");
+        let keys = vec![
+            "runner dream".into(),
+            "runner other".into(),
+            "runner dream".into(),
+        ];
+        let got = routes_in(&var("routes"), &watches, keys.clone()).unwrap();
+        assert_eq!(got.len(), 1, "a key no line routes is left out: {got:?}");
+        assert_eq!(got["runner dream"].word(), "agent fix-red");
+        assert_eq!(got["runner dream"].tags, "#size/s");
+        assert!(routes_in(&var("routes"), &watches, vec![])
+            .unwrap()
+            .is_empty());
+        let err = routes_in(&var("missing"), &watches, keys).unwrap_err();
+        assert!(err.starts_with("cannot read "), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

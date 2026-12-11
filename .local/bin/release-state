@@ -19,11 +19,12 @@
 #   release-state released <project> <sha>...
 #                                         per commit, one JSON line: the first tag of the project's
 #                                         line that holds it and when that tag was made
-#   release-state provenance [--fetch] <project> [value...]
+#   release-state provenance [--fetch] [--dated] <project> [value...]
 #                                         one JSON line per tag the project owns (release and
 #                                         build tags, newest first) with its tagger and provenance,
 #                                         or per value given, the provenance of that version;
-#                                         --fetch reads the remote's tags first
+#                                         --dated takes <value> <epoch> pairs and places a value
+#                                         with no x.y.z by its date; --fetch reads remote tags first
 #
 # Declared targets live in project-map.json `trackers.<p>.targets`; pinned is read from the
 # fetched remote branch or, for a store channel, the newest recorded deploy; live from the
@@ -32,9 +33,8 @@
 # statuses: docs/operations/release-state.md.
 set -uo pipefail
 
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 # shellcheck source=../lib/origin-repo.sh
@@ -53,7 +53,8 @@ NAME=release-state   # the runner refresh publishes under, never an inherited AG
 STATE_DIR="${RELEASE_STATE_DIR:-$(store_dir releases --write)}" || exit 2
 STATE="$STATE_DIR/state.json"
 WATCH_DIR="${WATCH_DIR:-$(store_dir watches)}" || exit 2
-WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
+# shellcheck source=../lib/sentinel-watch.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/sentinel-watch.sh"   # WATCH_STATE_DIR
 KUBECTL="${KUBECTL:-kubectl}"
 # Timeout guard on every external call (git fetch, kubectl, curl), in seconds.
 PROBE_TIMEOUT="${RELEASE_PROBE_TIMEOUT:-20}" # mechanism: a guard on each external call
@@ -65,16 +66,13 @@ DEPLOY_HISTORY=10
 HISTORY_TAGS=20
 # How many PRs a tag in that history names at most: the first tag of a line spans all history before it.
 HISTORY_PRS=500
-# The read-only store credentials: one rbw entry per store, each a single line. Never the release
-# keys the upload workflows use. Formats: docs/operations/release-state.md, "Store credentials".
+# The read-only Steam key, one rbw entry; Play's and the App Store's are store-auth.sh's RBW_APP_*.
+# Never the release keys the upload workflows use. Formats: docs/operations/release-state.md,
+# "Store credentials".
 RBW_STEAM=release_state_steam
-RBW_PLAY=release_state_play
-RBW_ASC=release_state_asc
 # How far back GetAppBuilds looks for the build a branch is on.
 STEAM_BUILDS=50
 STEAM_API=https://partner.steam-api.com/ISteamApps
-PLAY_API=https://androidpublisher.googleapis.com/androidpublisher/v3
-ASC_API=https://api.appstoreconnect.apple.com/v1
 # Set once by store_credentials, before the probes' subshells: the value, or why there is none. The
 # Play and App Store Connect tokens are store_tokens' PLAY_* and ASC_*.
 STEAM_KEY="" STEAM_WHY=""
@@ -107,7 +105,7 @@ die() {
   [ -n "${REFRESH_WHY:-}" ] && [ ! -s "$REFRESH_WHY" ] && printf '%s' "$*" > "$REFRESH_WHY"
   exit 2
 }
-usage() { sed -n '4,25p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '4,27p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 now_epoch() { date +%s; }
 
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
@@ -149,11 +147,13 @@ _prov_core() {
   return 0
 }
 
-# provenance <project> <version> <tagger> -> flow, legacy or outside. legacy: the project has no
-# releaseFrom, or the version is below it. flow: the version is releaseFrom's own x.y.z (the
+# provenance <project> <version> <tagger> [epoch] -> flow, legacy or outside. legacy: the project
+# has no releaseFrom, or the version is below it. flow: the version is releaseFrom's own x.y.z (the
 # grandfathered start of the line, its game builds with it: v0.5.3, v0.5.3-dodginballs5), or the
 # project's cut workflow tagged it. outside: after the start and made some other way, a hand tag,
-# or a value with no x.y.z to place on the line (a sha, `latest`) once the line has started.
+# or a value with no x.y.z to place on the line (a sha, `latest`) once the line has started. Given
+# the epoch such a value was recorded at (a Deployment), it is placed by that date instead: legacy
+# before the line starts (_before_line), outside after or with no tags to date the line by.
 provenance() {
   prov_load "$1"
   local from="${PROV_FROM[$1]}" cutter="${PROV_CUTTER[$1]}" core
@@ -161,7 +161,7 @@ provenance() {
   if [ -z "$from" ] || [ -z "$2" ]; then
     echo legacy
   elif [ -z "$core" ]; then
-    echo outside
+    if _before_line "$1" "${4:-}"; then echo legacy; else echo outside; fi
   elif ! git_version_ge "$2" "$from"; then
     echo legacy
   elif [ "$core" = "${PROV_CORE[$1]}" ] || { [ -n "$cutter" ] && [ "$3" = "$cutter" ]; }; then
@@ -171,15 +171,16 @@ provenance() {
   fi
 }
 
-# value_provenance <project> <value> -> provenance of a version some side reads, its tagger read
-# from the project's own tag of that version: a pin, an image or a store reads `1.4.0` where the
-# line tags `web-v1.4.0`, so the value is matched by version over the line's tags (release and
-# build), then as a tag name, its `v` put back on a bare build value.
+# value_provenance <project> <value> [epoch] -> provenance of a version some side reads, its tagger
+# read from the project's own tag of that version: a pin, an image or a store reads `1.4.0` where
+# the line tags `web-v1.4.0`, so the value is matched by version over the line's tags (release and
+# build), then as a tag name, its `v` put back on a bare build value. A value with no x.y.z has no
+# tag to read: provenance places it without a tagger, by the epoch when one is given.
 value_provenance() {
   local tag="" who=""
   prov_load "$1"
   [ -n "${PROV_FROM[$1]}" ] || { echo legacy; return 0; }
-  if project_tag_scope "$1"; then
+  if [ -n "$(_prov_core "$2")" ] && project_tag_scope "$1"; then
     tag="$(git_tag_for_version "$_PTS_REPO" "$1" "$2" \
       "$(_gr_glob "$_PTS_REPO" "$1" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")"
     # No tag of the line's own: the value names one, the value itself first. An image drops a
@@ -193,7 +194,49 @@ value_provenance() {
     fi
     who="$(git_tag_at "$_PTS_REPO" "$tag" | cut -s -d' ' -f3-)"
   fi
-  provenance "$1" "$2" "$who"
+  provenance "$1" "$2" "$who" "${3:-}"
+}
+
+# tag_provenance <project> -> every tag the project owns (its release family and its buildTags),
+# newest first, one {tag, version, sha, at, tagger, provenance} a line. Fails with no checkout.
+tag_provenance() {
+  local t sa who
+  project_tag_scope "$1" || return 1
+  prov_load "$1"
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    sa="$(git_tag_at "$_PTS_REPO" "$t")"
+    who="$(cut -s -d' ' -f3- <<<"$sa")"
+    jq -nc --arg t "$t" --arg v "$(git_tag_version "$t")" --arg sa "$sa" --arg who "$who" \
+      --arg p "$(provenance "$1" "$t" "$who")" '($sa | split(" ")) as $f
+      | {tag: $t, version: $v, sha: ($f[0] // null), at: ($f[1] // "" | tonumber? // null),
+         tagger: (if $who == "" then null else $who end), provenance: $p}'
+  done < <(git_tags "$_PTS_REPO" "$1" "$_PTS_SCOPED" \
+    "$(_gr_glob "$_PTS_REPO" "$1" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")
+}
+
+# line_start <project> -> sets PROV_START: when the project's line starts in time, the date of its
+# oldest flow tag; "never" while it has no flow tag yet; "" with no line, or no checkout to read
+# its tags. A reader that runs inside $(...) has it called first in the caller's shell (refresh,
+# cmd_provenance), so the tags are read once.
+declare -A PROV_START=()
+line_start() {
+  [ -v "PROV_START[$1]" ] && return 0
+  prov_load "$1"
+  PROV_START[$1]=""
+  [ -n "${PROV_FROM[$1]}" ] || return 0
+  PROV_START[$1]="$(tag_provenance "$1" 2>/dev/null \
+    | jq -rs 'if length == 0 then "" else [.[] | select(.provenance == "flow") | .at | numbers] | min // "never" end' 2>/dev/null)"
+  return 0
+}
+
+# _before_line <project> <epoch>: true when the epoch falls before the line starts (line_start),
+# or the line has no flow tag yet; false with no epoch or no tags to date the line by.
+_before_line() {
+  [[ $2 =~ ^[0-9]+$ ]] || return 1
+  line_start "$1"
+  local s="${PROV_START[$1]}"
+  [ "$s" = never ] || { [[ $s =~ ^[0-9]+$ ]] && [ "$2" -lt "$s" ]; }
 }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
@@ -270,7 +313,7 @@ fetch_tags() {
 
 # pinned <project> <target-json> <deploys-json> <release-tag> -> {value, source, error}
 pinned() {
-  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir blob v="" deployed
+  local proj="$1" t="$2" d="$3" tag="$4" repo path key image branch dir v="" deployed
   deployed="$(jq -r '.pinned.deployed // false' <<<"$t")"
   if [ "$deployed" = manual ]; then
     # A channel moved by hand (Steam's public branch is set in Steamworks): nothing records a
@@ -311,9 +354,8 @@ pinned() {
   ref="$(branch_ref "$dir" "$branch")"
   at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
   fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
-  blob="$(git -C "$dir" show "$ref:$path" 2>/dev/null)" \
+  v="$(pin_at "$dir" "$ref" "$path" "$image" "${key:-tag}")" \
     || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
-  v="$(pin_value "$blob" "$image" "${key:-tag}")"
   if [ -z "$v" ]; then
     jq -nc "${at_pin[@]}" --arg k "${image:-${key:-tag}}" '{value: null, source: $s, repo: $r, path: $p, error: "no \($k) in file"}'
     return
@@ -323,17 +365,37 @@ pinned() {
   # gitops PR merged, not the moment the cluster applied it.
   # -S also hits a commit that moved another pin holding the same string (two images in one
   # file), so the newest hit whose parent pinned something else for THIS key is the one.
-  local hit at="" was=""
+  # A gitlink has no text to pickaxe: every commit on its path moved it.
+  local hit at="" was="" pick=()
+  gitlink_at "$dir" "$ref" "$path" >/dev/null || pick=(-S"$v")
   while read -r hit; do
-    blob="$(git -C "$dir" show "${hit%% *}^:$path" 2>/dev/null)" || blob=""
-    was="$(pin_value "$blob" "$image" "${key:-tag}")"
+    was="$(pin_at "$dir" "${hit%% *}^" "$path" "$image" "${key:-tag}")" || was=""
     [ "$was" = "$v" ] && continue
     at="${hit#* }"
     break
-  done < <(git -C "$dir" log --format='%H %ct' -S"$v" "$ref" -- "$path" 2>/dev/null)
+  done < <(git -C "$dir" log --format='%H %ct' "${pick[@]}" "$ref" -- "$path" 2>/dev/null)
   [ -n "$at" ] || was=""
   jq -nc --arg v "$v" "${at_pin[@]}" --arg at "$at" --arg was "$was" --arg pr "$(value_provenance "$proj" "$v")" \
     '{value: $v, source: $s, repo: $r, path: $p, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
+}
+
+# gitlink_at <dir> <rev> <path> -> the commit a submodule path (mode 160000) records at rev;
+# fails for any other path. git show reads no object for it: the commit lives in the submodule.
+gitlink_at() {
+  local entry
+  entry="$(git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null)"
+  [ "${entry%% *}" = 160000 ] || return 1
+  entry="${entry%%$'\t'*}"
+  printf '%s' "${entry##* }"
+}
+
+# pin_at <dir> <rev> <path> <image> <key> -> the version the path pins at rev (a submodule's
+# gitlink commit, else the file's pin); fails when the path is not there.
+pin_at() {
+  local blob
+  gitlink_at "$1" "$2" "$3" && return 0
+  blob="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 1
+  pin_value "$blob" "$4" "$5"
 }
 
 # pin_value <file-text> <image> <key> -> the version a gitops file pins, or "".
@@ -360,8 +422,8 @@ store_credentials() {
   local kinds need=()
   kinds="$(jq -r '.target.live | objects | keys[]' <<<"$1" 2>/dev/null | sort -u)"
   grep -qxE 'steam|play|testflight' <<<"$kinds" || return 0
-  grep -qx play <<<"$kinds" && need+=(play "$RBW_PLAY" https://www.googleapis.com/auth/androidpublisher)
-  grep -qx testflight <<<"$kinds" && need+=(asc "$RBW_ASC")
+  grep -qx play <<<"$kinds" && need+=(play "$RBW_APP_PLAY" "$PLAY_SCOPE")
+  grep -qx testflight <<<"$kinds" && need+=(asc "$RBW_APP_ASC")
   # store_tokens checks rbw first, with no store named too: steam needs that check alone.
   store_tokens "${need[@]}" || { STEAM_WHY="$STORE_WHY"; return 0; }
   if grep -qx steam <<<"$kinds"; then
@@ -472,7 +534,7 @@ live() {
     else
       v=latest
     fi
-    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --argjson r "$ready" '{value: $v, source: $s, image: $i, ready: $r}'
+    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --slurpfile r <(printf '%s\n' "$ready") '{value: $v, source: $s, image: $i, ready: $r[0]}'
   elif jq -e '.live.health' <<<"$t" >/dev/null 2>&1; then
     url="$(jq -r '.live.health.url' <<<"$t")"
     field="$(jq -r '.live.health.field // "commit"' <<<"$t")"
@@ -515,11 +577,12 @@ deploys_none() {
 # every build read null and a Play row compared a versionCode with a versionName (ar-3379).
 # last is the newest finished one, whatever its result;
 # prev is the newest version that succeeded before the one now succeeded.
-# Each entry carries its creator's login and its provenance: its version's tag provenance, except
+# Each entry carries its creator's login and its provenance: its version's tag provenance, placed by
+# the day the Deployment was recorded when the version has no x.y.z (provenance), except
 # that a flow version some other creator recorded (a hand back-fill) is outside, since only the
 # deploy workflow's bot records what the flow shipped.
 deploys() {
-  local proj="$1" t="$2" id slug out read_ok pmap
+  local proj="$1" t="$2" id slug out read_ok pairs pmap v at
   if [ "$(jq -r '.implicit // false' <<<"$t")" = true ]; then
     deploys_none none
     return
@@ -543,6 +606,7 @@ deploys() {
       version: ((.description | blank) // .ref.name // .commitOid[0:8]),
       state: ((.latestStatus.state // "pending") | word),
       at: ((.latestStatus.createdAt // .createdAt) | fromdate),
+      recorded: (.createdAt | fromdate),
       url: (.latestStatus.logUrl | blank),
       sha: (.commitOid | blank),
       creator: (.creator.login // null),
@@ -555,12 +619,16 @@ deploys() {
     deploys_none "$slug" "unreadable answer"
     return
   fi
-  pmap="$(jq -r '[.history[].version | strings | select(test("^[^\t\n]+$"))] | unique[]' <<<"$read_ok" \
-    | while IFS= read -r v; do printf '%s\t%s\n' "$v" "$(value_provenance "$proj" "$v")"; done \
-    | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')"
-  jq -c --argjson pm "$pmap" --arg bot "$FLOW_CREATOR" '
+  # Each (version, recorded) pair once: a version with no x.y.z is placed by the day it was recorded.
+  pairs="$(jq -r '.history[] | select(.version | strings | test("^[^\t\n]+$")) | "\(.version)\t\(.recorded)"' <<<"$read_ok" | sort -u)"
+  pmap="$(while IFS=$'\t' read -r v at; do
+      [ -n "$v" ] && printf '%s\t%s\t%s\n' "$v" "$at" "$(value_provenance "$proj" "$v" "$at")"
+    done <<<"$pairs" | jq -Rn '[inputs | split("\t") | {(.[0] + "\t" + .[1]): .[2]}] | add // {}')"
+  jq -c --slurpfile pm <(printf '%s\n' "$pmap") --arg bot "$FLOW_CREATOR" '
     .history |= map(((.creator // "") | sub("\\[bot\\]$"; "")) as $by
-      | . + {provenance: ($pm[.version] // "legacy" | if . == "flow" and $by != $bot then "outside" else . end)})' <<<"$read_ok"
+      | . + {provenance: ($pm[0][(.version // "") + "\t" + (.recorded | tostring)] // "legacy"
+          | if . == "flow" and $by != $bot then "outside" else . end)} | del(.recorded))
+    | .last |= del(.recorded)' <<<"$read_ok"
 }
 
 # history <project> -> {line, glob, repo, error, tags}: the project's tags, newest first, at most
@@ -611,10 +679,10 @@ history() {
   prov_load "$proj"
   local past='null'
   [ "$line" != release ] || past="$(ahead "$proj" "$repo" "$(head -n 1 <<<"$tags")" "$([ "$_PTS_SCOPED" = 0 ] || printf '%s' "$path")")"
-  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --argjson tags "$out" --arg from "${PROV_FROM[$proj]}" \
+  jq -nc --arg l "$line" --arg g "$glob" --arg r "$name" --slurpfile tags <(printf '%s\n' "$out") --arg from "${PROV_FROM[$proj]}" \
     --arg ahead "$past" \
     --arg note "$( { [ "${TAGS_FETCHED[$repo]:-}" != fail ] || echo 'tags not fetched'; [ -z "${PROV_NOTE[$proj]}" ] || echo "${PROV_NOTE[$proj]}"; } | paste -sd ';' | sed 's/;/; /g')" \
-    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags,
+    '{line: $l, glob: $g, repo: (if $r == "" then null else $r end), error: null, tags: $tags[0],
       from: (if $from == "" then null else $from end), ahead: (try ($ahead | fromjson) catch {ref: null, error: "ahead unreadable"})} + (if $note == "" then {} else {note: $note} end)'
 }
 
@@ -762,15 +830,16 @@ row() {
     [ "$psrc" = manual ] && p="$(jq -c --arg lp "$lp" '. + {provenance: $lp}' <<<"$p")"
   fi
   l="$(jq -c --arg lp "$lp" '. + {provenance: (if $lp == "" then null else $lp end)}' <<<"$l")"
-  jq -nc --arg proj "$proj" --argjson t "$t" --argjson p "$p" --argjson l "$l" --argjson d "$d" --argjson tel "$tel" \
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
+  jq -nc --arg proj "$proj" --argjson t "$t" --slurpfile p <(printf '%s\n' "$p") --argjson l "$l" --slurpfile d <(printf '%s\n' "$d") --slurpfile tel <(printf '%s\n' "$tel") \
     --arg status "$status" --arg tag "$tag" --arg ds "$drift_since" --argjson now "$now" '{
       project: $proj, id: $t.id, channel: ($t.channel // "release"), where: ($t.where // null),
       implicit: ($t.implicit // false), tag: (if $tag == "" then null else $tag end),
-      pinned: $p, live: $l, deploys: $d, status: $status,
-      provenance: ([$l.provenance, $p.provenance] | map(strings)
+      pinned: $p[0], live: $l, deploys: $d[0], status: $status,
+      provenance: ([$l.provenance, $p[0].provenance] | map(strings)
         | if index("outside") then "outside" elif index("flow") then "flow" elif index("legacy") then "legacy" else null end),
       drift_since: (if $ds == "" then null else ($ds | tonumber) end),
-      telemetry: $tel, deps: ($t.deps // []), probed_at: $now }'
+      telemetry: $tel[0], deps: ($t.deps // []), probed_at: $now }'
 }
 
 # stage_facts <state-file> <labs-file> -> {stages: {project: {stage, rungs, needs}}}: what each
@@ -841,6 +910,7 @@ link_facts() {
     if [ -n "$slug" ]; then
       if envs="$(timeout "$PROBE_TIMEOUT" gh api graphql -f query="$ENV_QUERY" -F owner="${slug%%/*}" -F name="${slug#*/}" \
           --jq '[.data.repository.deployments.nodes[] | select((.description // "") != "") | .environment] | unique' 2>/dev/null)"; then
+        # bounded: a number, flag or timestamp
         jq -nc --arg k "$key" --arg s "$slug" --argjson e "$envs" '{key: $k, value: {slug: $s, names: $e}}'
       else
         jq -nc --arg k "$key" --arg s "$slug" '{key: $k, value: {slug: $s, names: [], error: "gh api deployments failed"}}'
@@ -864,6 +934,7 @@ link_facts() {
       if [[ "${f##*/}" =~ $DEPLOY_NAMES ]] || grep -Eiq -- "$DEPLOY_MARKERS" <<<"$(workflow_code "$dir" "$ref" "$f")"; then
         deploy=true
       fi
+      # bounded: a number, flag or timestamp
       jq -nc --arg p "$f" --argjson d "$deploy" '{path: $p, deploy: $d}' >>"$tmp/files"
     done < <(git -C "$dir" ls-tree -r --name-only "$ref" -- .github/workflows .forgejo/workflows 2>/dev/null)
     jq -sc --arg k "$key" --arg b "$branch" '{key: $k, value: {branch: $b, files: .}}' "$tmp/files" >>"$tmp/wf"
@@ -903,6 +974,7 @@ link_facts() {
     (.trackers // {}) | to_entries[] | select(.value | type == "object") | select(.key | visible($m))
     | select(.value.lab and (.value.type == "app" or .value.type == "game"))
     | "\(.key)\u001f\(.value.lab)"' "$MAP")
+  # bounded: an epoch second or a count
   out="$(jq -n --argjson since "$(date -d "$RELEASE_NOTES_SINCE" +%s)" \
     --slurpfile e <(cat "$tmp/env" 2>/dev/null) --slurpfile w <(cat "$tmp/wf" 2>/dev/null) --slurpfile v <(cat "$tmp/ver" 2>/dev/null) \
     '{links: {since: $since, environments: ($e | from_entries), workflows: ($w | from_entries), versions: ($v | from_entries)}}')"
@@ -936,9 +1008,9 @@ refresh_snapshot() {
   store_credentials "$targets"
   fetch_tags "$targets"
   fetch_heads "$targets"
-  # Load each project's provenance facts in this shell: every reader runs inside a $(...), so a
-  # fact it loaded itself would be read again on every call.
-  while IFS= read -r proj; do prov_load "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
+  # Load each project's provenance facts and line start in this shell: every reader runs inside a
+  # $(...), so a fact it loaded itself would be read again on every call.
+  while IFS= read -r proj; do prov_load "$proj"; line_start "$proj"; done < <(jq -r '.project' <<<"$targets" | sort -u)
   tmp="$(mktemp -d "$STATE_DIR/.refresh.XXXXXX")" || die "cannot write in $STATE_DIR"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -960,6 +1032,7 @@ refresh_snapshot() {
   local out="$STATE_DIR/.state.$$"
   # Files, never --argjson: the snapshot passed 128 KB on 2026-11-11, the kernel's cap on one
   # argument (MAX_ARG_STRLEN), and every refresh died with "Argument list too long".
+  # bounded: a number, flag or timestamp
   jq -n --slurpfile rows "$tmp/rows" --slurpfile releases "$tmp/rel" --slurpfile prev "$tmp/prev" --arg only "$only" --argjson now "$(now_epoch)" '
     $rows[0] as $rows | $releases[0] as $releases | $prev[0] as $prev
     | ($only | split(" ") | map(select(. != ""))) as $o
@@ -1020,7 +1093,9 @@ cmd_show() {
     jq --arg p "$proj" 'if $p == "" then . else .rows |= map(select(.project == $p)) end' "$STATE"
     return
   fi
+  # bounded: a number, flag or timestamp
   jq -r --argjson now "$(now_epoch)" '"refreshed \(.generated_at) (\((($now - .generated_epoch) / 60) | floor)m ago)"' "$STATE"
+  # bounded: a fixed table of six states
   jq -r --arg p "$proj" --argjson rank "$RANK" '
     # A blank says why: a pin nothing recorded yet, a live side nothing probes, a read that failed.
     def v(x; none): (x.value // (if x.source == "manual" then "manual" elif x.error == "no release tag" then "not recorded"
@@ -1049,6 +1124,7 @@ cmd_check() {
   done
   [ -f "$STATE" ] || { echo "STALE no snapshot at $STATE"; return 1; }
   local out
+  # bounded: a number, flag or timestamp
   out="$(jq -r --argjson now "$(now_epoch)" --argjson grace "$grace" --argjson max "$max_age" '
     (if ($now - .generated_epoch) > ($max * 60)
      then "STALE snapshot is \((($now - .generated_epoch) / 60) | floor)m old (max \($max)m)" else empty end),
@@ -1246,13 +1322,20 @@ cmd_released() {
     | {sha: $s, tag: ($f[0] // null), at: ($f[1] // "" | tonumber? // null)} + (if $e == "" then {} else {error: $e} end)' --args -- "${fields[@]}"
 }
 
-# cmd_provenance <project> [value...] -> with no value, every tag the project owns (its release
-# family and its buildTags), newest first, one {tag, version, sha, at, tagger, provenance} a line;
-# with values, one {value, provenance} each. The door to the rule for a reader outside this
-# script (release-legacy-archive), so the rule has no second copy.
+# cmd_provenance [--fetch] [--dated] <project> [value...] -> with no value, every tag the project
+# owns (tag_provenance); with values, one {value, provenance} each; with --dated, the values come
+# in pairs <value> <epoch it was recorded> (a Deployment) and each reads {value, at, provenance},
+# a value with no x.y.z placed by that date. The door to the rule for a reader outside this script
+# (release-legacy-archive), so the rule has no second copy.
 cmd_provenance() {
-  local fetch=0 proj t sa who
-  [ "${1:-}" = --fetch ] && { fetch=1; shift; }
+  local fetch=0 dated=0 proj t
+  while :; do
+    case "${1:-}" in
+      --fetch) fetch=1; shift ;;
+      --dated) dated=1; shift ;;
+      *) break ;;
+    esac
+  done
   proj="${1:-}"
   [ -n "$proj" ] || usage
   shift
@@ -1260,22 +1343,21 @@ cmd_provenance() {
     fetch_tags "$(jq -nc --arg p "$proj" '{project: $p}')"
     [ "${TAGS_FETCHED[$(project_repo_path "$proj")]:-}" = ok ] || echo "release-state: $proj: tags not fetched, reading the local ones" >&2
   fi
+  if [ "$dated" = 1 ]; then
+    [ $(( $# % 2 )) = 0 ] || die "provenance --dated takes <value> <epoch> pairs"
+    line_start "$proj"
+    while [ $# -gt 0 ]; do
+      jq -nc --arg v "$1" --arg at "$2" --arg p "$(value_provenance "$proj" "$1" "$2")" \
+        '{value: $v, at: ($at | tonumber? // null), provenance: $p}'
+      shift 2
+    done
+    return 0
+  fi
   if [ $# -gt 0 ]; then
     for t in "$@"; do jq -nc --arg v "$t" --arg p "$(value_provenance "$proj" "$t")" '{value: $v, provenance: $p}'; done
     return 0
   fi
-  project_tag_scope "$proj" || die "$proj has no checkout, so no tags to read"
-  prov_load "$proj"
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    sa="$(git_tag_at "$_PTS_REPO" "$t")"
-    who="$(cut -s -d' ' -f3- <<<"$sa")"
-    jq -nc --arg t "$t" --arg v "$(git_tag_version "$t")" --arg sa "$sa" --arg who "$who" \
-      --arg p "$(provenance "$proj" "$t" "$who")" '($sa | split(" ")) as $f
-      | {tag: $t, version: $v, sha: ($f[0] // null), at: ($f[1] // "" | tonumber? // null),
-         tagger: (if $who == "" then null else $who end), provenance: $p}'
-  done < <(git_tags "$_PTS_REPO" "$proj" "$_PTS_SCOPED" \
-    "$(_gr_glob "$_PTS_REPO" "$proj" "$_PTS_SCOPED" "$_PTS_GLOB") $_PTS_BUILDS")
+  tag_provenance "$proj" || die "$proj has no checkout, so no tags to read"
 }
 
 case "${1:-}" in

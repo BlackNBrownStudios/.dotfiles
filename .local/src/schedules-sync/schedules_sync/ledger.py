@@ -35,6 +35,14 @@ from .forge import gh
 from .forgejo import FjGone, fj_public, fj_web
 from .workflows import read_map
 
+# A job archive reader's raw-line pick (pr_checks, work): every run id a line names, nested ones too, so the pick is a superset.
+RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
+
+
+def run_id_pick(ids):
+    """-> read_ledger's pick for the job archive lines of the runs in <ids> (str run ids)."""
+    return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
+
 
 def run_key(r):
     return (r["forge"], r["repo"], r["id"], r["attempt"])
@@ -416,8 +424,23 @@ def jobs(argv):
         return 1, f"no job archive at {JOBS_LEDGER}"
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
             and not (since and (when(r.get("created_at")) or since) < since)]
+    if run is not None and not rows:
+        rows = [r for r in moved_run_rows(name, run) if not (since and (when(r.get("created_at")) or since) < since)]
     rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
     return 0, json.dumps(rows, separators=(",", ":"))
+
+
+def moved_run_rows(name, run):
+    """The archive's records of GitHub run `run`, filed under the slug its repo had before a move, shown
+    under `name` -> list. Only when the run ledger lists the run under `name`: run ids are unique across
+    GitHub repos, and a pass lists a moved repo's runs under its new slug, so it is the same repo (the
+    premise of refile_moved, which files these rows under `name` for good on the pass after)."""
+    own, _, _ = read_ledger(path=LEDGER, pick=lambda ln: f'"id":{run}' in ln)  # a superset of the lines: filtered below
+    slug = next((r["repo"] for r in (own or {}).values() if r["forge"] == "github" and r["id"] == run and r["repo"].lower() == name), None)
+    if slug is None:
+        return []
+    old, _, _ = read_ledger(path=JOBS_LEDGER, key=job_key, pick=lambda ln: f'"run_id":{run}' in ln)
+    return [{**r, "repo": slug} for r in (old or {}).values() if r["forge"] == "github" and r["run_id"] == run]
 
 
 def fj_log_text(steps, got):

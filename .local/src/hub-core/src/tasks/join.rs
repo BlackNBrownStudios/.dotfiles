@@ -210,7 +210,7 @@ fn line_row(l: &Line) -> Row {
         source: Some(l.source.to_string()),
         since: day,
         hold: l.held.clone(),
-        answer: l.says.clone(),
+        answer: l.says.as_ref().map(|s| s.full().to_string()),
         title: Shown::title(&l.text),
         ..Row::default()
     }
@@ -275,13 +275,24 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
         .collect()
 }
 
-/// The `flow.json` states that list tasks, each with a [`preset`].
-pub const PRESET_STAGES: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "waiting", "review", "done",
+/// The `flow.json` states that list tasks, each with a [`preset`], plus `active`, the work in
+/// progress across them ([`ACTIVE`]): Flow's chip for it is no `flow.json` state, so no rail node
+/// reads its count (ar-8550).
+pub const PRESET_STAGES: [&str; 8] = [
+    "inbox", "backlog", "queued", "running", "waiting", "review", "done", "active",
 ];
 
+/// The stages that are work in progress: up next, running, waiting and on a PR. The `active`
+/// preset lists them together, a repeated key being an OR (`table`).
+pub const ACTIVE: [State; 4] = [State::Queued, State::Running, State::Waiting, State::Review];
+
+/// The states whose rail count is one figure every surface reads, never their table's total: done
+/// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
+/// move after it, so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+pub const SNAPSHOT_COUNTED: [&str; 3] = ["inbox", "backlog", "done"];
+
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
-/// counts it ([`stage_counts`]), and the same words typed on the Tasks tab list the same rows.
+/// counts it ([`stage_counts`], the [`SNAPSHOT_COUNTED`] states aside), and the same words typed on the Tasks tab list the same rows.
 /// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
@@ -290,17 +301,21 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
         // row, nor one a `run:` marker says is doing with no live item behind it.
         "backlog" => "stage:backlog lane:agent state:open".to_string(),
         "done" => format!("stage:done closed:{today}"),
+        "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
     })
 }
 
-/// Each stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers, so
-/// a count and the list it opens never disagree.
+/// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
+/// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
+/// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
+/// have none here (ar-8396, ar-8423).
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
         .iter()
+        .filter(|s| !SNAPSHOT_COUNTED.contains(s))
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
@@ -482,6 +497,68 @@ mod tests {
         assert_eq!(rows[0].item, None);
     }
 
+    /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
+    /// and a human row moved to the agent board (`notes ptask lane agent`) is in the AI backlog.
+    #[test]
+    fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
+        let human = Row {
+            lane: "human".into(),
+            ..board("hm-1", "open")
+        };
+        let backlog = |rows: &[Row]| -> Vec<String> {
+            let q = preset("backlog", "2026-12-07").unwrap();
+            View::new::<Row>(&q, "", "", "")
+                .apply(rows)
+                .iter()
+                .map(|r| r.key())
+                .collect()
+        };
+        let solo = item("solo", State::Running, None);
+        let before = run(
+            &feed(vec![human.clone(), board("ar-2", "open")], vec![]),
+            std::slice::from_ref(&solo),
+            &[],
+            &[],
+        );
+        assert_eq!(
+            stage(&before, "solo").stage,
+            "running",
+            "no row: its own task"
+        );
+        assert_eq!(stage(&before, "ar-2").item, None);
+        assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
+
+        let wired = Item {
+            row: Some("dotfiles:ar-2".into()),
+            ..solo
+        };
+        let sent = Row {
+            lane: "agent".into(),
+            ..human
+        };
+        let after = run(
+            &feed(vec![sent, board("ar-2", "open")], vec![]),
+            &[wired],
+            &[],
+            &[],
+        );
+        assert!(
+            after.iter().all(|r| r.key() != "solo"),
+            "drawn once, on its task"
+        );
+        let task = stage(&after, "ar-2");
+        assert_eq!(
+            (task.item.as_deref(), task.stage.as_str()),
+            (Some("solo"), "running")
+        );
+        assert_eq!(stage(&after, "hm-1").lane, "agent");
+        assert_eq!(
+            backlog(&after),
+            ["hm-1"],
+            "the moved row waits in the AI backlog"
+        );
+    }
+
     #[test]
     fn an_item_with_no_row_is_a_row_of_its_own_keyed_by_its_slug() {
         let f = feed(vec![], vec![]);
@@ -523,7 +600,7 @@ mod tests {
         i.status = Some("failed".into());
         i.plan_label = Some("a-plan P2".into());
         i.cost_usd = Some(1.5);
-        i.pr = Some("Kblack0610/.dotfiles#12, #13".into());
+        i.pr = Some("Kblack0610-lab/.dotfiles#12, #13".into());
         let all_done = all(&Sources {
             feed: &f,
             items: &[i],
@@ -543,7 +620,7 @@ mod tests {
         assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
         assert_eq!(
             r.pr_url.as_deref(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/12")
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/12")
         );
         let day = r.done_at().expect("a finished item says when");
         assert_eq!(day.len(), "2026-12-03T08:30".len());

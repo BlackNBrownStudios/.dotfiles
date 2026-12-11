@@ -50,16 +50,20 @@ main_runs() {
   local runs rc=0
   runs="$("$SCHEDULES_SYNC" runs "$1" ${2:+--branch "$2"})" || rc=$?
   case $rc in 0) ;; 3) return 3 ;; 5) return 4 ;; *) return 1 ;; esac
-  jq -ce 'map({id, event, workflowName: .workflow, workflowPath: .path, headBranch: .branch, status, conclusion, headSha: .sha, createdAt: .created_at, setupOnly: (.setup_only // false)})' <<<"$runs"
+  jq -ce 'map({id, attempt: (.attempt // 1), event, workflowName: .workflow, workflowPath: .path, headBranch: .branch, status, conclusion, headSha: .sha, createdAt: .created_at, setupOnly: (.setup_only // false)})' <<<"$runs"
 }
 
-# pr_store <store key> [prs args] -> the PR store's rows (`schedules-sync prs`, JSON array: --state, --since,
-# --branch, --checks) for the repo, the one reader of it for the bash callers; the key is origin_store_name's.
+# pr_store [--partial] <store key> [prs args] -> the PR store's rows (`schedules-sync prs`, JSON array: --state,
+# --since, --branch, --checks) for the repo, the one reader of it for the bash callers; the key is origin_store_name's.
 # rc as main_runs: 1 when the store cannot answer (stale, or any failure: the caller reads unknown, never
 # none), 3, and nothing, for a repo it does not list, which the caller decides. stderr is the reader's own.
+# --partial prints what `all` printed on rc 1 too (every repo's rows, a stale one's as last read), for a
+# caller to whom a stale row is still true: a MERGED PR stays merged (wt_merged_pr_heads' head pass).
 pr_store() {
-  local out rc=0
+  local out rc=0 partial=''
+  [ "${1-}" != --partial ] || { partial=1; shift; }
   out="$("$SCHEDULES_SYNC" prs "$@")" || rc=$?
+  [ "$rc" != 1 ] || [ -z "$partial" ] || [ -z "$out" ] || printf '%s\n' "$out"
   case "$rc" in
     0) printf '%s\n' "$out" ;;
     3) return 3 ;;

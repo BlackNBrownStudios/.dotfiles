@@ -836,6 +836,15 @@ cases = [
     ("github", job(["ubuntu-24.04"], end=None), ("hosted-linux", None, None)),
     ("forgejo", job([], end=None), ("forgejo", None, None)),
     ("github", job(["some-other"]), ("unknown", 2, None)),
+    # ar-8357: GitHub stamps started_at on a queued job; cancelled or skipped with no runner and no step, it never ran
+    ("github", {**job(["ubuntu-24.04"], end="2025-11-06T10:03:00Z"), "conclusion": "cancelled", "runner_name": "", "steps": []}, ("hosted-linux", 0, 0)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "skipped", "runner_name": None, "steps": []}, ("hosted-linux", 0, 0)),
+    # NEGATIVE CONTROLS: a cancelled job a runner took, or one with a step, a finished job with no runner, a Forgejo one
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "GitHub Actions 1", "steps": []}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": "", "steps": [{"name": "Set up job"}]}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "success", "runner_name": "", "steps": []}, ("hosted-linux", 2, 0.016)),
+    ("github", {**job(["ubuntu-24.04"]), "conclusion": "cancelled", "runner_name": ""}, ("hosted-linux", 2, 0.016)),  # a record with no step list says nothing
+    ("forgejo", {**job([]), "conclusion": "cancelled"}, ("forgejo", 2, 0)),
 ]
 for forge, j, want in cases:
     r = rec(forge, j)
@@ -894,6 +903,9 @@ assert c.cost(run, rec(job(["ubuntu-24.04"]), complete=False)) == {"cost_min": N
 assert c.cost(run, None) == {"cost_min": None, "cost_usd": None}
 assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost_usd": None}
 assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
+# ar-8357: a job queued and cancelled before a runner took it adds nothing to its run's minutes
+queued = {**job(["ubuntu-24.04"], end="2025-11-06T10:09:00Z"), "conclusion": "cancelled", "runner_name": "", "steps": []}
+assert c.cost(run, rec(job(["ubuntu-24.04"]), queued)) == {"cost_min": 3, "cost_usd": 0.024}, c.cost(run, rec(job(["ubuntu-24.04"]), queued))
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
 assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False}], got
@@ -920,6 +932,11 @@ assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating j
 assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
 assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
 assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# run 48238134664 job 148084186622 (ar-8530): the bats-vendor cache restore died on the container hook; the steps after it skipped
+vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
+assert c.setup_only(run, rec(vendor))
+assert not c.setup_only(run, rec(job("Run ./.github/actions/bats-vendor", "Fast tier shard")))
+# the job record names the whole composite, so a bootstrap.sh fault inside it reads setup too: accepted, the PR's own gate still goes red
 # NEGATIVE CONTROLS: a test step, a verdict alone, a red job with no failed step, a mixed run, a
 # record that is not whole, a run that is not red or not done: none is setup only
 assert not c.setup_only(run, rec(job("Fast tier shard")))

@@ -23,6 +23,13 @@ fn infra(extra: Vec<(&'static str, Vec<Value>)>) -> Infra {
         "cc",
         series(vec![metric("cc:overall_status", json!({}), "0")]),
     );
+    // GitHub's reads answered (`Infra::github_gap`), so no CI figure is unread unless a test says so.
+    for k in ["exporter_up", "api"] {
+        inf.instant
+            .insert(k, series(vec![metric("x", json!({}), "1")]));
+    }
+    inf.instant
+        .insert("rate_left", series(vec![metric("x", json!({}), "4000")]));
     for (k, rows) in extra {
         inf.instant.insert(k, series(rows));
     }
@@ -714,7 +721,8 @@ fn a_failed_queue_list_is_not_a_zero_and_a_missing_status_counts_in_neither() {
         "Done today: 0 shipped, 0 checks, 85 PRs merged"
     );
     q.items.clear();
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let p = phone(&state(), Some(&q), None);
     assert_eq!(texts(&p, "done")[0], "Done today: 85 PRs merged");
 }
@@ -772,6 +780,28 @@ fn ci_sums_the_sites_and_names_only_what_is_down() {
     inf.ci.glance.busy = 0;
     let p = phone(&state(), None, Some(&inf));
     assert!(texts(&p, "ci").is_empty());
+}
+
+#[test]
+fn the_ci_row_says_github_is_unread_never_zero_running() {
+    let mut inf = infra(vec![]);
+    inf.ci.glance.busy = 0;
+    inf.ci.glance.queued = 0;
+    inf.ci.glance.unread = Some("GitHub rate-limited until 16:35".into());
+    let p = phone(&state(), None, Some(&inf));
+    let row = p.rows.iter().find(|r| r.head == "ci").unwrap();
+    assert_eq!(
+        texts(&p, "ci"),
+        ["CI: GitHub rate-limited until 16:35, -/- up"]
+    );
+    assert_eq!(row.level, Level::Warn);
+    // A runner already down stays red: the unread words never lower it.
+    inf.ci.glance.alert = Level::Red;
+    let p = phone(&state(), None, Some(&inf));
+    assert_eq!(
+        p.rows.iter().find(|r| r.head == "ci").unwrap().level,
+        Level::Red
+    );
 }
 
 #[test]
@@ -1060,7 +1090,8 @@ fn the_done_card_and_the_done_section_are_one_count() {
 #[test]
 fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let mut q = queue_of(vec![]);
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let m = merged(3);
     let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
     // The headline is the items shipped, which were not read: the PRs merged are detail.

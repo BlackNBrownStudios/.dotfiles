@@ -21,6 +21,23 @@ setup() {
   assert_output ''
 }
 
+@test "a write pushes the holds at once with store-sync --now --bg, a read pushes nothing (ar-8390)" {
+  printf '#!/usr/bin/env bash\necho "store-sync $* hook=$AGENT_STORE_HOOK" >> "%s"\n' "$SANDBOX/sync.log" > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+  "$HOLD" set arc-pod-docker --kind resource --by fleet-dispatch "pod docker"
+  # The hook's own sync runs with AGENT_STORE_HOOK set, so a write it makes starts no second sync.
+  assert_equal "$(cat "$SANDBOX/sync.log")" "store-sync --now --bg hook=1"
+  "$HOLD" check arc-pod-docker || true
+  "$HOLD" list >/dev/null
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 1
+  "$HOLD" release arc-pod-docker --by fleet-dispatch
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
+  # Under the hook's own sync, and for holds outside the store, a write starts none.
+  AGENT_STORE_HOOK=1 "$HOLD" set a --by x "r"
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" set b --by x "r"
+  assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
+}
+
 @test "set then check reports the hold and exits 1" {
   run "$HOLD" set unity-tests --by coordinator "96 C, too many editors"
   assert_success
@@ -74,41 +91,21 @@ setup() {
   assert_output ''
 }
 
-@test "aged leaves out an agent-ask chore hold while its sheet row is open, and names it once the row closes (ar-4665)" {
+@test "aged names an agent-ask hold like any resource hold, whether or not a sheet row is open: no reader joins the human- hold (ar-8574)" {
   back() { sed -i "s/^since: .*/since: $(date -d "-$2 days" +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/$1"; }
   local sheet="$HOME/.notes/lab/projects/current/demo/README.md"
   mkdir -p "${sheet%/*}"
   "$HOLD" set human-Ab12 --kind resource --by agent-ask "the human must: plug in the drive? (agent-ask Ab12, a row on the demo sheet); release when done"
   back human-Ab12 2
+  # NEGATIVE CONTROL: before ar-8574 an open row naming the hold left it out of aged
   printf '%s\n' '- [ ] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
-  run "$HOLD" aged
-  assert_success
-  assert_output ''
-  # a started row is still open
-  sed -i 's/- \[ \]/- [\/]/' "$sheet"
-  run "$HOLD" aged
-  assert_success
-  # negative control: the row closed, so the hold is work over and left on
-  sed -i 's/- \[\/\]/- [x]/' "$sheet"
   run "$HOLD" aged
   assert_failure 1
   assert_line --index 0 --partial 'human-Ab12: held 2d'
-  # a doc quoting the open row is no record of it; a row still in the outbox is
-  grep -h 'dm-1' "$sheet" | sed 's/- \[x\]/- [ ]/' > "${sheet%/*}/improvements.md"
+  printf '%s\n' '- [x] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
   run "$HOLD" aged
   assert_failure 1
-  grep -h 'dm-1' "${sheet%/*}/improvements.md" > "$HOME/.notes/outbox.md"
-  run "$HOLD" aged
-  assert_success
-  rm "$HOME/.notes/outbox.md"
-  # negative control: another setter's hold named on an open row still pages
-  sed -i 's/- \[x\]/- [ ]/' "$sheet"
-  "$HOLD" release human-Ab12
-  "$HOLD" set human-Ab12 --kind resource --by coordinator "lockdown"
-  back human-Ab12 2
-  run "$HOLD" aged
-  assert_failure 1
-  assert_line --index 0 --partial 'by coordinator: lockdown'
+  assert_line --index 0 --partial 'human-Ab12: held 2d'
 }
 
 @test "set --by human needs --until at most 24h; past it check and list read it released and list --expired names it (ar-6059)" {
@@ -1157,36 +1154,20 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_output ''
 }
 
-@test "set --ask names the routed ask the hold stands for; release answers it through agent-ask released, and a hold without one answers nothing (ar-8190)" {
-  cat > "$SANDBOX/bin/agent-ask" <<STUB
-#!/usr/bin/env bash
-echo "\$*" >> "$SANDBOX/ask.log"
-[ "\$1" != released ] || [ ! -e "$SANDBOX/ask.fail" ] || { echo "Ab12Cd is answered, not a routed ask waiting on its hold" >&2; exit 1; }
-STUB
+@test "set takes no --ask, and a hold an older set --ask wrote releases answering no ask (ar-8575)" {
+  run --separate-stderr "$HOLD" set x --ask y "reason"
+  assert_failure 2
+  [[ "$stderr" == *'unknown flag --ask'* ]]
+  [ ! -e "$AGENT_HOLD_DIR/x" ]
+  # A hold an older set --ask wrote still releases, and answers no ask.
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\n' "$SANDBOX" > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   export AGENT_ASK="$SANDBOX/bin/agent-ask"
-  run "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "the human must: plug in the drive"
-  assert_success
-  grep -qx 'ask: Ab12Cd' "$AGENT_HOLD_DIR/human-Ab12Cd"
+  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask "the human must: plug in the drive"
+  echo 'ask: Ab12Cd' >> "$AGENT_HOLD_DIR/human-Ab12Cd"
   run "$HOLD" release human-Ab12Cd
   assert_success
   assert_line 'released: human-Ab12Cd'
-  assert_line 'answered ask Ab12Cd: done'
-  run grep -c '^released Ab12Cd human-Ab12Cd$' "$SANDBOX/ask.log"
-  assert_output 1
-  # A failed answer leaves the hold released and names the command that answers it by hand.
-  touch "$SANDBOX/ask.fail"
-  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "again"
-  run --separate-stderr "$HOLD" release human-Ab12Cd
-  assert_success
   [ ! -e "$AGENT_HOLD_DIR/human-Ab12Cd" ]
-  [[ "$stderr" == *'ask Ab12Cd was not answered: Ab12Cd is answered'*'agent-ask released Ab12Cd human-Ab12Cd'* ]]
-  # negative control: a hold set without --ask answers no ask on release
-  : > "$SANDBOX/ask.log"
-  "$HOLD" set human-Xy34Zw --kind resource --by agent-ask "the human must: plug in the drive"
-  refute grep -q '^ask:' "$AGENT_HOLD_DIR/human-Xy34Zw"
-  run "$HOLD" release human-Xy34Zw
-  assert_success
-  refute_output --partial 'answered ask'
   refute grep -q '^released' "$SANDBOX/ask.log"
 }

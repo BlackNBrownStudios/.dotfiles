@@ -60,6 +60,7 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
         unlinked: p.unlinked.clone(),
         errors: p.errors.clone(),
         board_open: p.board_open,
+        board_backlog: p.board_backlog,
         board_running: p.board_running,
         board_queued: p.board_queued,
         board_waiting: p.board_waiting,
@@ -215,6 +216,10 @@ async fn read_page(name: String) -> Read {
         }
         let cov = rt.block_on(coverage).ok();
         p.with_department_needs(cov.as_ref().and_then(|c| c.product(&name)));
+        // Today's day record, the one the Log tab reads: the page holds this project's row of it.
+        let today = chrono::Local::now().date_naive().to_string();
+        let day = hub_core::boards::record(&hub_core::boards::daylog_dir(), Some(&today));
+        p.with_merges_today(day.as_ref(), &chrono::Local);
         Ok::<_, String>(p)
     })
     .await
@@ -242,7 +247,7 @@ mod tests {
         Projects {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
             unlinked: vec!["dotfiles: tidy".into()],
-            errors: vec!["notes projects failed".into()],
+            errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board_open: Some(7),
             board_running: Some(2),
             board_queued: Some(1),
@@ -342,7 +347,7 @@ mod tests {
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["table"]["shown"], 1);
         assert_eq!(got["unlinked"][0], "dotfiles: tidy");
-        assert_eq!(got["errors"][0], "notes projects failed");
+        assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
         assert_eq!(got["board_open"].as_u64(), Some(7));

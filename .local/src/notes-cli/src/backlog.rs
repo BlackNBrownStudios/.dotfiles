@@ -6,8 +6,8 @@
 //! back to Focus at `#low` once it has sat there [`MAX_DAYS`], so a someday list cannot bury it.
 
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::{Local, NaiveDate};
 use std::collections::HashSet;
@@ -60,7 +60,7 @@ pub fn run(p: &Profile, log: &Logger, name: &str, add: bool, task: Option<&str>)
     }
 
     let input = to_add(add, task)?;
-    let _lock = lock(p)?;
+    let _lock = p.lock(LOCK)?;
     let content = fs::read_to_string(file)?;
     let today = Local::now().date_naive();
     let mut updated = sweep(&content, today);
@@ -117,9 +117,7 @@ fn task_line(text: &str) -> Result<String> {
 
 /// The lock every read-modify-write of the backlog holds (`notes backlog`, `notes today`), so a
 /// `<leader>tb` filing and the daily rollover never each write over the other's change.
-pub(crate) fn lock(p: &Profile) -> Result<md::FileLock> {
-    md::lock_file(&p.state_dir.join("backlog.lock"))
-}
+pub(crate) const LOCK: &str = "backlog";
 
 /// `content` with the task blocks in `input` filed at the top of `## Active`, each task stamped
 /// with today's backlog tag, plus how many tasks went in. A block is a task and the lines indented

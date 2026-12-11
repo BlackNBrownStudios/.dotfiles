@@ -17,7 +17,7 @@ model). Denied: those four verbs on such a unit, naming `agentctl disable|stop|p
 The walker is forge-guard's, so `git -C`, `bash -c`, `sudo` and a chain are read as git and bash
 read them. Fail-open: walker-guards skips a guard that raises.
 """
-import os
+import hooklib
 
 STASH_SUBS = {"list", "show", "drop", "pop", "apply", "branch", "push", "save", "clear", "create", "store"}
 SYSTEMCTL_VERBS = {"stop", "kill", "disable", "mask"}
@@ -41,7 +41,7 @@ UNIT_MSG = (
 )
 
 
-FORGE = None  # forge-guard, set by walker-guards.py before decide
+FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
 
 
 def named(args):
@@ -120,10 +120,6 @@ def check(head, argv, env, cwd):
 # gate: hook-shared-state-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if "stash" not in cmd and "agentctl" not in cmd:
-        return None
-    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), check)
+    cmd = hooklib.bash_command(data, ("stash", "agentctl"))
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 

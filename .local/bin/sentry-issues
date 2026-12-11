@@ -15,9 +15,8 @@
 # docs/operations/store-reviews.md, "Sentry issues".
 set -uo pipefail
 
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/fmt.sh
@@ -60,16 +59,8 @@ for t in jq curl; do
   command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
 done
 
-MODE=json
-case "${1:-}" in
-  ""|--json) ;;
-  publish) MODE=publish ;;
-  -h|--help|help) usage 0 ;;
-  *) usage ;;
-esac
-
-TMP="$(mktemp -d)" || die "cannot make a scratch dir"
-trap 'rm -rf "$TMP"' EXIT
+prom_tool_mode "$@"
+prom_tool_scratch
 NOW="$(now_epoch)"
 
 # slugs -> one {project, sentry} per line: every product's Sentry project slugs, each pair once.
@@ -88,7 +79,7 @@ http_why() { local d; d="$(jq -r '.detail? // empty' "$2" 2>/dev/null)"; printf 
 # row <slug-json> <error> | row <slug-json> "" <counts-json>: a slug's record.
 row() {
   if [ -n "$2" ]; then jq -c --arg e "$2" '. + {error: $e}' <<<"$1"
-  else jq -c --argjson c "$3" '. + $c' <<<"$1"; fi
+  else jq -c --slurpfile c <(printf '%s\n' "$3") '. + $c[0]' <<<"$1"; fi
 }
 
 # count <project-id> <query> <statsPeriod> <tag> -> the number of issues the query matches on stdout, or
@@ -136,7 +127,8 @@ slug_row() {
   [ -n "$pid" ] || { row "$a" "project answer has no id"; return; }
   un="$(count "$pid" 'is:unresolved' "$UNRESOLVED_PERIOD" "u.$2")" || { row "$a" "$(cat "$TMP/why")"; return; }
   nw="$(count "$pid" "firstSeen:-${WINDOW_DAYS}d" "${WINDOW_DAYS}d" "n.$2")" || { row "$a" "$(cat "$TMP/why")"; return; }
-  row "$a" "" "$(jq -nc --argjson f "$first" --argjson u "$un" --argjson n "$nw" '{listed: true, first_event: $f, unresolved: $u, new: $n}')"
+  # bounded: a number, flag or timestamp
+  row "$a" "" "$(jq -nc --slurpfile f <(printf '%s\n' "$first") --slurpfile u <(printf '%s\n' "$un") --argjson n "$nw" '{listed: true, first_event: $f[0], unresolved: $u[0], new: $n}')"
 }
 
 SLUGS="$(slugs)" || die "could not read the Sentry projects from $(project_map_file)"
@@ -162,6 +154,7 @@ done <<<"$SLUGS"
 
 # A 404 on a project is "no such project" for one slug. Every slug answering 404 is a wrong org or a token
 # for another org, which Sentry words the same way, so it is the source being wrong, never "off".
+# bounded: a numeric setting
 doc="$(cat "$TMP"/row.* 2>/dev/null | jq -sc --argjson now "$NOW" --argjson w "$WINDOW_DAYS" --arg org "$SENTRY_ORG" \
   '{generated_epoch: $now, window_days: $w, org: $org, projects: sort_by(.project, .sentry)}
    | if (.projects | length) > 0 and all(.projects[]; .listed == false)

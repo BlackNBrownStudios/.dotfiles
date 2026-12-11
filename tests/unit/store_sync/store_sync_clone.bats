@@ -536,6 +536,34 @@ EOF
   assert_equal "$(show "$ORIGIN" bench/progress.jsonl)" '{"x":1}'
 }
 
+@test "a hold set and released on one machine reaches the other with each --now push, with no bulk pass (ar-8390)" {
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/holds"
+  printf 'by: fleet-dispatch\nreason: pod docker\n' > "$SANDBOX/a/holds/arc-pod-docker"
+  # A write in flight: agent-hold and fm_set write a temp beside the hold and rename it over.
+  echo 'by: half' > "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" holds/arc-pod-docker)" "$(printf 'by: fleet-dispatch\nreason: pod docker')"
+  run git -C "$ORIGIN" cat-file -e master:holds/.arc-pod-docker.Ab12Cd
+  assert_failure
+  rm "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  # b is the lease holder: its own next write hook pulls what a pushed.
+  echo 'state: queued' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ -f "$SANDBOX/b/holds/arc-pod-docker" ]
+  rm "$SANDBOX/a/holds/arc-pod-docker"
+  run on a --now
+  assert_success
+  run git -C "$ORIGIN" cat-file -e master:holds/arc-pod-docker
+  assert_failure
+  echo 'state: running' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ ! -e "$SANDBOX/b/holds/arc-pod-docker" ]
+}
+
 @test "the write hook does nothing when the coordination paths are clean" {
   peer a
   echo '{"x":1}' > "$SANDBOX/a/bench/progress.jsonl"
@@ -748,6 +776,54 @@ EOF
   assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
+@test "fresh with no slug: origin in HEAD costs a fetch, origin ahead merges it with the backup push left out, origin gone fails (ar-8263)" {
+  peer a
+  peer b
+  on a >/dev/null; on b >/dev/null
+  # Negative control: backup refuses every push, as GitHub did the 160 MB bundles (2026-12-08).
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  mkdir -p "$SANDBOX/a/queue/queued"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261208-100000-x.md"
+  on a >/dev/null
+  assert [ -f "$R/backup-tries" ]
+  local tries n; tries=$(wc -l < "$R/backup-tries")
+  # b is behind origin: the sync merges it, and never pushes to backup.
+  n=$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")
+  run on b fresh
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/queued/20261208-100000-x.md" ]
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  run grep 'COMPLETE.*backup left to the timer' "$SANDBOX/b/.sync/sync.log"
+  assert_success
+  assert [ ! -e "$SANDBOX/b/.sync/backup-failures" ]
+  # b now holds origin: the next one costs the fetch alone, no sync.
+  run on b fresh
+  assert_success
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  assert_equal "$(git -C "$SANDBOX/b" for-each-ref refs/store-sync | wc -l)" 0
+  # Origin gone: nothing says this clone is current.
+  mv "$ORIGIN" "$R/origin.down"
+  run on b fresh
+  assert_failure
+  mv "$R/origin.down" "$ORIGIN"
+}
+
+@test "fresh with no slug fails on a clone that never joined, and on the notes store pulls what origin holds (ar-8263)" {
+  git clone -q "$ORIGIN" "$SANDBOX/lone"
+  run on lone fresh
+  assert_failure
+  notes_clone n; notes_clone m
+  echo 'from m' > "$SANDBOX/m/today.md"
+  notes_on m >/dev/null
+  run notes_on n fresh
+  assert_success
+  assert_equal "$(cat "$SANDBOX/n/today.md")" "from m"
+  run notes_on n fresh slug
+  assert_failure
+}
+
 @test "agent-queue reads origin before a transition of the store's own items, never before a read it can answer (ar-3439)" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
@@ -862,6 +938,20 @@ EOF
   assert_equal "$(pages)" 1
 }
 
+@test "two hosts' renders of a generated status page merge with no conflict, keeping the local copy" {
+  notes_clone a; notes_clone b
+  mkdir -p "$SANDBOX/a/status" "$SANDBOX/b/status"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom a\n' > "$SANDBOX/a/status/inbox.md"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom b\n' > "$SANDBOX/b/status/inbox.md"
+  echo 'b note' > "$SANDBOX/b/today.md"
+  notes_on a >/dev/null
+  run notes_on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" today.md)" "b note"
+  grep -q 'from b' "$SANDBOX/b/status/inbox.md"
+  assert_equal "$(pages)" 0
+}
+
 @test "a dead backup pages once after an hour, not while offline, and once on recovery" {
   notes_clone n
   local fails="$SANDBOX/home-n/.local/state/notes-sync/backup-failures"
@@ -885,11 +975,32 @@ EOF
   assert_equal "$(pages)" 1
   grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
   rm "$BACKUP/hooks/pre-receive"
+  touch -d '-31 minutes' "${fails%/*}/backup-tried"
   run notes_on n
   assert_output --partial "backup at"
   assert_equal "$(pages)" 2
   grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
   [ ! -e "$fails" ]
+}
+
+@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
+  notes_clone n
+  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # The sync that starts the streak tries backup; the next one already waits.
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  echo 3 > "$SANDBOX/n/today.md"
+  run notes_on n
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min"
+  assert_equal "$(show "$ORIGIN" today.md)" "3"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # Past the half hour the next sync tries backup again.
+  touch -d '-31 minutes' "$tried"
+  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {

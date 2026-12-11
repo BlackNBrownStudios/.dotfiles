@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # agentctl-release-cut: the open sprint decides the cut (stages.md "Release windows", Cut). The
 # board, the stats and GitHub are stubs: `notes` serves fixture JSON, `gh` serves canned API
-# answers through the real jq (as gh --jq does) and logs each dispatch, so no test reaches GitHub.
+# answers through the real jq (as gh --jq does) and logs each dispatch, and a Forgejo case serves its API
+# through an SO_CURL stub, so no test reaches a forge.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -55,12 +56,13 @@ case "$*" in
   "workflow run"*) echo "$*" >> "$FX/dispatched"; echo https://github.com/acme/game/actions/runs/99; exit 0 ;;
   *contents/config/ci/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
   # The version's tag, then $FX/gametags (a JSON array of the cut's game refs, v1.2.10 too).
-  *matching-refs/tags/*) [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
+  # $FX/defer.<what>: the wrapper defers that read (exit 75), as it does once the App's budget is spent.
+  *matching-refs/tags/*) [ -e "$FX/defer.refs" ] && exit 75; [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
-  *compare/*) [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+  *compare/*) [ -e "$FX/defer.compare" ] && exit 75; [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
   "run list"*cut.yml*) j="$(cat "$FX/cutruns" 2>/dev/null || echo '[]')" ;;
-  "run list"*test.yml*) j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
+  "run list"*test.yml*) [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
   # Each tag's deployments, newest first: the version's beta (41) behind a newer non-beta one, and
   # the dodge2 game's beta ($FX/dodgeid, default 42; a game name that ends in a digit).
   *"deployments?ref=v1.2.0&"*) j='[{"id":40,"environment":"steam"},{"id":41,"environment":"game-steam-beta","payload":{"build":"777"}}]' ;;
@@ -77,9 +79,11 @@ EOF
   # The cut workflow's budget: 5 + 2 minutes, so a 21-minute (1260 s) wait on its run.
   echo '{"workflows":{"cut":{"jobs":{"cut":{"p90":5},"verify":{"p90":2}}}}}' > "$F/budgets"
   # gh-run-wait: logs the run it was asked to wait on, then exits with $FX/runend (default 0, a
-  # success, which pushes the tag as the cut workflow does unless $FX/notag exists).
+  # success, which pushes the tag as the cut workflow does unless $FX/notag exists). --started (the
+  # wait for a runner) logs to $FX/started and exits with $FX/queueend (default 0, the run started).
   cat > "$SANDBOX/bin/gh-run-wait" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != --started ] || { shift; echo "$GH_REPO $*" >> "$FX/started"; exit "$(cat "$FX/queueend" 2>/dev/null || echo 0)"; }
 echo "$GH_REPO $*" >> "$FX/waited"
 rc="$(cat "$FX/runend" 2>/dev/null || echo 0)"
 [ "$rc" != 0 ] || [ -e "$FX/notag" ] || echo 1 > "$FX/tag"
@@ -260,7 +264,7 @@ board() {
   echo 124 > "$F/runend"
   run "$BIN"
   assert_failure
-  assert_output --partial 'still runs after 21 min, 3 times its budget; the next pass waits on it'
+  assert_output --partial 'still runs 21 min after this pass saw it start, 3 times its budget; the next pass waits on it'
   run grep -c -- "-p high" "$F/paged"; assert_output 0
   # A green run that left no tag for this version is not a cut.
   rm -rf "$AGENTCTL_INBOX"
@@ -268,6 +272,66 @@ board() {
   run "$BIN"
   assert_failure
   assert_output --partial 'the cut.yml run 99 succeeded, but no v1.2.0 tag is on origin'
+}
+
+@test "the budget clock starts when the cut run leaves the queue: a long wait for a runner is no FAILED, a run past its budget once started is (ar-8613)" {
+  board - g-1:done
+  # timeout logs its bound and the gh-run-wait it wraps (not the store's lister), then runs the real one.
+  printf '#!/usr/bin/env bash\ncase "$*" in *gh-run-wait*) echo "$*" >> "$FX/bounds" ;; esac\nexec %q "$@"\n' "$(command -v timeout)" > "$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+  # Queued past the 1260 s cutwait, then done inside it: the queue wait is bounded by what
+  # STEP_TIMEOUT=3600 leaves after the 300 s headroom and the cutwait, the run itself by the cutwait.
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_success
+  refute_output --partial FAILED
+  assert_output --partial 'the cut.yml run 99 for game v1.2.0 succeeded; the roll follows its tag'
+  assert_equal "$(cat "$F/started")" 'acme/game 99 cut.yml game v1.2.0'
+  assert_equal "$(cat "$F/waited")" 'acme/game 99 cut.yml game v1.2.0'
+  run sed -E '1s/ [0-9]+ gh-run-wait/ N gh-run-wait/' "$F/bounds"
+  assert_output -- $'-k 30 N gh-run-wait --started 99 cut.yml game v1.2.0\n-k 30 1260 gh-run-wait 99 cut.yml game v1.2.0'
+  q="$(awk 'NR == 1 { print $3 }' "$F/bounds")"
+  assert [ "$q" -gt 1260 ]
+  assert [ "$q" -le 2040 ]
+  grep -q 'succeeded; the roll follows its tag' "$AGENTCTL_INBOX/activity.log"
+  # Still queued at that bound (timeout's 124): a plain line, no FAILED and no page, so no STALLED;
+  # the run itself is never waited on, and the next pass waits on it in flight.
+  rm -rf "$AGENTCTL_INBOX" "$F/started" "$F/waited" "$F/paged" "$F/dispatched"
+  echo 0 > "$F/tag"; echo 124 > "$F/queueend"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_success
+  refute_output --partial FAILED
+  assert_output --partial 'game v1.2.0: the cut.yml run 99 still queued after 0 min, waiting for a runner; the next pass waits on it'
+  [ ! -e "$F/waited" ]
+  run grep -c -- "-p high" "$F/paged"; assert_output 0
+  # The next pass finds the same run still queued: a dead runner pool reads FAILED (STALLED), not silence.
+  echo '[{"status":"queued","databaseId":99}]' > "$F/cutruns"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 is still queued, waiting for a runner, on 2 passes in a row'
+  # Once it starts, the count clears and the run is waited on as usual.
+  rm "$F/queueend"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_success
+  assert_output --partial 'the cut.yml run 99 for game v1.2.0 succeeded'
+  [ ! -e "$AGENTCTL_INBOX/queued/game@v1.2.0" ]
+  rm "$F/cutruns"
+  # STEP_TIMEOUT tight enough that the cutwait barely fits: the queue wait is QUEUE_FLOOR's one read.
+  rm -rf "$AGENTCTL_INBOX" "$F/bounds"; echo 0 > "$F/tag"
+  STEP_TIMEOUT=1600 run "$BIN"
+  assert_success
+  assert_equal "$(head -n 1 "$F/bounds")" '-k 30 60 gh-run-wait --started 99 cut.yml game v1.2.0'
+  # With no STEP_TIMEOUT the queue wait has no timeout of its own (gh-run-wait's guard bounds it).
+  rm -rf "$AGENTCTL_INBOX" "$F/bounds" "$F/started"; echo 0 > "$F/tag"
+  run "$BIN"
+  assert_success
+  assert_equal "$(cat "$F/bounds")" '-k 30 1260 gh-run-wait 99 cut.yml game v1.2.0'
+  assert_equal "$(cat "$F/started")" 'acme/game 99 cut.yml game v1.2.0'
+  # NEGATIVE CONTROL: started, then past the cutwait (124 from the run's own wait) still FAILs.
+  rm -rf "$AGENTCTL_INBOX"
+  echo 0 > "$F/tag"; echo 124 > "$F/runend"
+  STEP_TIMEOUT=3600 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 still runs 21 min after this pass saw it start'
 }
 
 @test "no budget row, or a wait past STEP_TIMEOUT, refuses the dispatch; a dry run names the missing row" {
@@ -390,6 +454,14 @@ board() {
   echo 1 > "$F/runend"
   run "$BIN"
   echo '[{"status":"completed","conclusion":"failure","headSha":"h1"}]' > "$F/cutruns"
+  # A compare gh deferred (exit 75, the App's budget spent) holds the pass: no FAILED, no cutfailed page.
+  touch "$F/defer.compare"; rm -f "$F/paged"
+  run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.2.0: cannot compare main since the failed cut.yml run'
+  refute_output --partial 'FAILED'
+  [ ! -s "$F/paged" ]
+  rm "$F/defer.compare"
   touch "$F/nocommit"
   run "$BIN"
   assert_failure
@@ -535,4 +607,108 @@ board() {
   run "$BIN"
   assert_success
   assert_output --partial 'filed game v1.2.0 promotion'
+}
+
+@test "a gh read the wrapper deferred (exit 75, the App's budget spent) holds the pass BLOCKED, exit 75, with no page and no FAILED (ar-7445)" {
+  board - g-1:done
+  run "$BIN"
+  mkdir -p "$AGENTCTL_INBOX/cuts" && printf 'ddd\t2026-11-27T22:00\n' > "$AGENTCTL_INBOX/cuts/game@v1.3.0"
+  echo '[{"state":"success"}]' > "$F/deploy"
+  touch "$F/defer.refs"
+  run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.3.0: cannot list its tags on acme/game'
+  refute_output --partial 'FAILED'
+  [ ! -e "$F/queued" ]
+  rm "$F/defer.refs"
+  # On time with no green run read: a deferred run list waits, and the nogreen page is not sent.
+  board 2026-11-20T21:59 g-1:done g-2:open
+  echo 0 > "$F/tag"; rm -f "$F/paged" "$F/dispatched"
+  touch "$F/defer.runs"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.2.0: no green Tests (all) run on main to cut at'
+  [ ! -e "$F/paged" ]
+  [ ! -e "$F/dispatched" ]
+  # A dispatched run gh-run-wait cannot read because gh deferred it: a hold, the run waited on next pass.
+  rm -f "$F/defer.runs" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
+  echo 75 > "$F/runend"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_equal "$status" 75
+  assert_output --partial 'DEFERRED game v1.2.0: cannot read the cut.yml run 99'
+  ! grep -qs cutfailed "$F/paged"
+  # NEGATIVE CONTROL: the green-run read failing outright (exit 1) is FAILED, exit 1, and pages.
+  rm -f "$F/runend" "$F/dispatched" "$AGENTCTL_INBOX/cuts/game@v1.2.0"
+  touch "$F/fail.runs"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure 1
+  assert_output --partial 'FAILED game v1.2.0: no green Tests (all) run on main to cut at'
+  grep -q 'nogreen-game@v1.2.0' "$F/paged"
+}
+
+@test "a project whose checkout lands on Forgejo is cut through its API: the green run, the dispatch's run_number, the wait to its tag, a re-send; promote is skipped (ar-8699)" {
+  git -C "$F/repo" remote set-url origin https://git.example.test/o/game.git
+  cat > "$F/conf.json" <<'JSON'
+{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "ci.yml", "tested": "head"},
+  "promote": {"deployment_suffix": "-steam-beta", "item": "promote {target} {tag} build {build}"}}}
+JSON
+  # The Forgejo API through SO_CURL: each URL is logged; a dispatch logs its body and answers its run.
+  cat > "$SANDBOX/bin/curl-fj" <<'SH'
+#!/usr/bin/env bash
+a=("$@"); url="${a[-1]}"; d=""
+for i in "${!a[@]}"; do [ "${a[$i]}" = -d ] && d="${a[$((i + 1))]}"; done
+echo "$url" >> "$FX/fj.urls"
+case "$url" in
+  */tags/v1.2.0) [ "$(cat "$FX/tag")" = 1 ] && { echo '{"name":"v1.2.0"}'; exit 0; }
+    echo '{"message":"The target couldn'"'"'t be found."}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
+  *"actions/runs?workflow_id=ci.yml&status=success&ref=refs/heads/main"*) echo '{"workflow_runs":[{"title":"CI","commit_sha":"fff","status":"success"}]}' ;;
+  *"actions/runs?workflow_id=cut.yml"*) cat "$FX/fjcutruns" 2>/dev/null || echo '{"workflow_runs":[]}' ;;
+  */compare/fff...main) cat "$FX/fjcompare" ;;
+  *"raw/config/ci/ci-budgets.json?ref=main") cat "$FX/budgets" ;;
+  */actions/workflows/cut.yml/dispatches) echo "$d" >> "$FX/fjdispatched"; echo '{"id":5,"run_number":12}' ;;
+  *) echo '{"message":"not found"}'; exit 22 ;;
+esac
+SH
+  printf '#!/usr/bin/env bash\necho sekret\n' > "$SANDBOX/bin/rbw-fj"
+  chmod +x "$SANDBOX/bin/curl-fj" "$SANDBOX/bin/rbw-fj"
+  export SO_CURL=curl-fj SO_RBW=rbw-fj SO_FORGEJO_HOSTS=git.example.test
+  board - g-1:done
+  # A failed run is sent again at the same commit once main changes .forgejo/workflows/cut.yml.
+  echo 1 > "$F/runend"
+  run "$BIN"
+  assert_failure
+  echo '{"workflow_runs":[{"workflow_id":"other.yml","status":"running","index_in_repo":13},{"workflow_id":"cut.yml","status":"failure","commit_sha":"fff","index_in_repo":12}]}' > "$F/fjcutruns"
+  # NEGATIVE CONTROL: the GitHub path of the same file is not what a Forgejo cut reads.
+  echo '{"total_commits":1,"files":[{"filename":".github/workflows/cut.yml","status":"modified"}]}' > "$F/fjcompare"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run dispatched at fff ended failure with no tag'
+  echo '{"total_commits":1,"files":[{"filename":".forgejo/workflows/cut.yml","status":"modified"}]}' > "$F/fjcompare"
+  echo 0 > "$F/runend"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'main changed .forgejo/workflows/cut.yml since that run, so the cut is sent again at fff'
+  assert_equal "$(sort -u "$F/fjdispatched")" '{"ref":"main","inputs":{"version":"1.2.0","sha":"fff"},"return_run_info":true}'
+  assert_equal "$(wc -l < "$F/fjdispatched")" 2
+  assert_equal "$(tail -n 1 "$F/waited")" 'git.example.test/o/game 12 cut.yml game v1.2.0'
+  assert_output --partial 'the cut.yml run 12 for game v1.2.0 succeeded; the roll follows its tag'
+  assert_output --partial 'game: Forgejo has no deployments API, so promote.deployment_suffix is skipped'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/tags/v1.2.0' "$F/fj.urls"
+  [ ! -e "$F/dispatched" ]
+  # A Forgejo project's tests must be head-tested: no tested-sha store is read there (negative control).
+  rm -rf "$AGENTCTL_INBOX" "$F/fjdispatched" && echo 0 > "$F/tag"
+  jq '.game.tests |= del(.tested)' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'a Forgejo repo has no tested-sha store, so its tests need "tested": "head"'
+  [ ! -e "$F/fjdispatched" ]
+  # A checkout that commits the mirror marker lands on Forgejo; with its host not in SO_FORGEJO_HOSTS
+  # it gets no token and no call.
+  rm -rf "$AGENTCTL_INBOX" "$F/fj.urls"
+  mkdir -p "$F/repo/.forgejo/workflows" && touch "$F/repo/.forgejo/workflows/mirror-to-github.yml"
+  export SO_FORGEJO_HOSTS=other.test
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'its checkout lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS'
+  [ ! -e "$F/fj.urls" ]
 }

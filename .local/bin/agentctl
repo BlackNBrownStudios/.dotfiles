@@ -380,7 +380,7 @@ status_get() {
 # Atomic because a reader polling this file must never catch it half-written; the tmp
 # file is created in the same directory so the mv is a rename, not a copy.
 status_write() {
-    local dir="$STATE_DIR/$1"; shift
+    local name="$1" dir="$STATE_DIR/$1"; shift
     local f="$dir/status" tmp kv k v
     mkdir -p "$dir" || die "cannot create $dir"
 
@@ -413,21 +413,20 @@ status_write() {
     done
     mv -f "$tmp" "$f"
 
-    # Mirror the change into Home Assistant. `report --lifecycle start` publishes in the
-    # background (STATUS_PUBLISH_ASYNC=1): ExecStartPost sits inside the user manager's 15s
-    # start timeout, and the publisher spent 5s of it on every start (14s unbounded at load 25).
-    # Under load the rest of the start phase went over: orphan-gc timed out at load 90 on
-    # 2026-11-21, and fleet-dispatch at load 83 on 2026-11-04 (ExecStartPost's `-` does not
-    # cover a timeout). The stop publish and the 5-min timer catch up on a run cut short. Every
-    # other call stays synchronous, since from ExecStopPost a backgrounded child is killed with
-    # the unit's cgroup. So the WHOLE run is bounded, not just its broker calls. A cut run loses
-    # nothing: the publisher caches each topic as it sends. A skipped start (STATUS_PUBLISH_ARGS) changes
-    # its runner's status alone, so it publishes only that entity: the whole snapshot cost about 9s of
-    # CPU on each lease-skipped tick of every singleton (ar-7541).
+    # Mirror the change into Home Assistant: this write changes one runner's status, so the
+    # publish sends that runner's entity alone (--runner, about 0.2s and 8M). The whole snapshot
+    # cost 15s, 23 CPU-s and up to 1G in the runner's cgroup, and was built before its first send,
+    # so the 5s cut below sent nothing; it was the 5s floor of a fleet-dispatch kick that starts
+    # nothing (ar-5068, ar-8477). The summaries ride the 5-min --full and 1-min --bar timers and
+    # sentinel. `report --lifecycle start` publishes in the background (STATUS_PUBLISH_ASYNC=1):
+    # ExecStartPost sits inside the user manager's 15s start timeout, and a timeout there is not
+    # covered by its `-` (orphan-gc at load 90 on 2026-11-21). Every other call stays synchronous,
+    # since from ExecStopPost a backgrounded child is killed with the unit's cgroup, so the WHOLE
+    # run is bounded, not just its broker calls; the --full timer catches up on a run cut short.
     if command -v agent-mqtt-publish >/dev/null 2>&1; then
         publish() {
             AGENT_MQTT_TIMEOUT=2 AGENT_MQTT_RETRIES=0 timeout -k 1 "${AGENTCTL_MQTT_BUDGET:-5}" \
-                agent-mqtt-publish --quiet ${STATUS_PUBLISH_ARGS[@]+"${STATUS_PUBLISH_ARGS[@]}"} </dev/null >/dev/null 2>&1
+                agent-mqtt-publish --quiet --runner "$name" </dev/null >/dev/null 2>&1
         }
         if [ "$STATUS_PUBLISH_ASYNC" = 1 ]; then
             publish </dev/null >/dev/null 2>&1 &
@@ -503,7 +502,7 @@ _ledger_stop() {
 cmd_report() {
     local name="${AGENTCTL_NAME:-}" lifecycle=""
     # Set by the lifecycles only, never read from the environment (see status_write).
-    STATUS_PUBLISH_ASYNC=0 STATUS_PUBLISH_ARGS=()
+    STATUS_PUBLISH_ASYNC=0
     local -a kvs=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -539,7 +538,7 @@ cmd_report() {
             # exec-condition is a skip: a runners hold, or a singleton on a machine that does
             # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
+                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
@@ -630,7 +629,7 @@ cmd_skill() {
 }
 
 # list --json: one object per runner with what it runs on, for the Costs tab's Consumers (hub-core
-# gateway.rs): name, enabled, role, priority, harness, model, the route it resolves (route.sh
+# gateway.rs): name, enabled (live: resolve_enabled), role, priority, harness, model, the route it resolves (route.sh
 # route_resolve) with that route's transport, model, key source and payer, and the claude-acct source
 # it spends from (SOURCE, else its harness's `source` in harnesses.json, else codex for the codex
 # harness). A conf that does not load is {name, invalid: true}. The role's pins (ROLE_MODEL,
@@ -650,6 +649,10 @@ cmd_list_json() {
             unset ROLE ROUTE MODEL HARNESS SOURCE PRIORITY ENABLED DESCRIPTION ROLE_MODEL ROLE_ROUTE
             # shellcheck disable=SC1090
             source "$CONFIG_DIR/$name.conf"
+            # enabled is the live switch, the one the unit starts on, not the conf's default line
+            # (the Intake panel read a runner as off while settings had it on). load_agent above
+            # already resolved it, so this cannot fail here.
+            resolve_enabled "$name"
             harness=${HARNESS:-claude}
             SELF_DIR="$lib/.."
             # shellcheck source=../src/agent-run/lib/route.sh
@@ -826,7 +829,7 @@ cmd_status() {
 }
 
 # start <name> [--no-block] [-- args...]: --no-block queues the start job and returns, for a caller that must not wait
-# out the run (agent-ask start_held); without it, start returns when the run ends. Arguments are this run's
+# out the run (agent-ask deliver start_held, fleet ask/deliver.rs); without it, start returns when the run ends. Arguments are this run's
 # own (a queued job item's, fleet-dispatch start_job): they go in $STATE_DIR/<name>/args, one a line, which the
 # runner reads with proof_start_args and `report --lifecycle stop` removes. A runner holds one run at a time, so a
 # start with arguments is refused while the unit runs or while a start's arguments are less than ARGS_PENDING_S
@@ -1081,7 +1084,7 @@ cmd_liveness() {
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
-            # FAILED is a pass that ran and failed (game-build, playground-night, trader-research-sync).
+            # FAILED is a pass that ran and failed (game-build, playground-night).
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.

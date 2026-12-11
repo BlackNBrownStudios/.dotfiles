@@ -17,6 +17,17 @@
 #
 # The caller sets PROBE_TIMEOUT (seconds, the guard on every external call; default 20).
 
+# The store APIs the tools read, and the scope a Play token asks for to read the first.
+PLAY_API=https://androidpublisher.googleapis.com/androidpublisher/v3
+PLAY_SCOPE=https://www.googleapis.com/auth/androidpublisher
+ASC_API=https://api.appstoreconnect.apple.com/v1
+# The read-only app keys: release-state probes with them, and store-reviews reads reviews with them
+# (reviews are app information, not sales; store-sales keeps its own sales keys). One rbw entry per
+# store, never the release keys the upload workflows use. Formats: docs/operations/release-state.md,
+# "Store credentials".
+RBW_APP_PLAY=release_state_play
+RBW_APP_ASC=release_state_asc
+
 STORE_TOKEN="" STORE_WHY="" STORE_RAW=""
 PLAY_TOKEN="" PLAY_WHY="" PLAY_RAW="" ASC_TOKEN="" ASC_WHY="" ASC_RAW=""
 
@@ -103,6 +114,7 @@ store_google_token() {
   pem="$(secret_field "$raw" private_key)"
   [ -n "$email" ] && [ -n "$pem" ] || { STORE_WHY="rbw entry $entry is not a service account"; return 1; }
   now="$(now_epoch)"
+  # bounded: a number, flag or timestamp
   claims="$(jq -nc --arg iss "$email" --arg scope "$scope" --argjson now "$now" \
     '{iss: $iss, scope: $scope, aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 600)}')"
   assertion="$(jwt RS256 '{"alg":"RS256","typ":"JWT"}' "$claims" "$pem")"
@@ -123,6 +135,7 @@ store_asc_jwt() {
   pem="$(secret_field "$raw" p8 | base64 -d 2>/dev/null)"
   [ -n "$kid" ] && [ -n "$iss" ] && [ -n "$pem" ] || { STORE_WHY="rbw entry $entry needs key_id, issuer_id and p8"; return 1; }
   now="$(now_epoch)"
+  # bounded: a number, flag or timestamp
   STORE_TOKEN="$(jwt ES256 "$(jq -nc --arg k "$kid" '{alg: "ES256", kid: $k, typ: "JWT"}')" \
     "$(jq -nc --arg i "$iss" --argjson now "$now" '{iss: $i, iat: $now, exp: ($now + 900), aud: "appstoreconnect-v1"}')" "$pem")"
   [ -n "$STORE_TOKEN" ] || { STORE_WHY="cannot sign with rbw entry $entry"; return 1; }

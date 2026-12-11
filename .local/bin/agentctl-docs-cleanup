@@ -87,6 +87,10 @@ snap dups --dups --check --json
 # that was deleted (ebay-lister) failed every night's scan (ar-7544). A scan that cannot run (a failed fetch,
 # an empty list, exit 2 such as a baseline not deployed yet, 124 the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
+# fleet-bench reads the result on every machine while the fleet lease moves between them, so it is published whole to the synced
+# bench store as stock.last, as the night's counts are (ar-7919): read from this host's inbox, a night run on razer-laptop left the
+# KPI on a three-day-old night here. A scan that could not run removes stock.last, so the KPI reads ?; its `# scanned <epoch>` line
+# lets fleet-bench read ? for a scan past BENCH_STOCK_MAX_AGE_H too, which covers a night that failed before this step or never ran.
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
 STOCK_MIRRORS="${COPY_STOCK_MIRRORS:-$HOME/.cache/agentctl/copy-stock}"
 STOCK_REF=refs/stock/tip
@@ -108,8 +112,16 @@ stock_scan() {
     [ ${#mirrors[@]} -gt 0 ] || { echo "$STOCK_REPOS names no repo"; return 2; }
     timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
 }
+publish_stock() {
+    local d
+    d="$(store_dir bench --write)" && mkdir -p "$d" || return 1
+    [ -r "$dir/stock.txt" ] || { rm -f "$d/stock.last" && return 0; return 1; }
+    { printf '# scanned %s night %s on %s\n' "$(date +%s)" "$stamp" "$(uname -n)"; cat "$dir/stock.txt"; } > "$d/stock.last.tmp" \
+        && mv -f "$d/stock.last.tmp" "$d/stock.last"
+}
 stock_scan > "$dir/stock.err" 2>&1
 [ $? -le 1 ] || rm -f "$dir/stock.txt"
+[ "$DRY" = 1 ] || publish_stock || echo "agentctl-docs-cleanup: could not publish the copy stock to the bench store" >&2
 # A chain whose target is still in the file is archived by script (the corrector stays, its marker goes),
 # so the chains below are the ones a session has to read: a dangling marker.
 sup=; [ "$DRY" = 1 ] && sup=--dry-run
@@ -159,11 +171,6 @@ declare -A said=()
 [ "$chains_n" = 0 ] || said[chains]="correction chains $chains_n, lessons ${lessons_kb} KB"
 [ "$knowledge_n" = 0 ] || said[knowledge]="knowledge $knowledge_n"
 AREAS="skills docs dups chains knowledge"
-# The reason a pass's row carries for the board's intake gate (QUEUE.md "Admission"), which keeps a runner's row with no
-# #why/ as an improvement, never a row: ar-7919, the knowledge pass sat in improvements.md every night from 12-02. A
-# knowledge page that names a retired host or command as live is a second, stale copy of a fact, which is what `sot`
-# admits. The other areas name none: they stay gated, as the human set it, until someone says what their reason is.
-declare -A why=([knowledge]=sot)
 
 if [ "${#said[@]}" = 0 ]; then
     report NOOP "no drift ($summary)"
@@ -210,7 +217,7 @@ esac
 # The skill is the one this runner's conf names, so a rename is one edit in the conf.
 skill="$(agentctl skill "$NAME" 2>/dev/null)" && [ -n "$skill" ] || fail "no SKILL= in the $NAME conf (agentctl skill $NAME)"
 # What each area came to: filed (a new pass), open (a pass still waiting or working), held (the
-# board's daily cap refused its row, so the next night files it again), gated (the board's intake gate refused it: policy, no fault) or bad (a starved pass or a
+# board's own intake refused its row, a pause, so the next night files it again), gated (the board's intake gate refused it: policy, no fault) or bad (a starved pass or a
 # failed add). A bad area does not stop the others, and the night reads FAILED.
 filed=() open=() held=() gated=() bad=()
 for a in $AREAS; do
@@ -257,7 +264,7 @@ for a in $AREAS; do
     # pulled run (a dispatch caller), queued under $slug. High plus `cleanup` is where the queue orders
     # the fleet's own housekeeping (agent-queue ORDER); a row the add files keeps the priority, not the
     # tag, and an open twin row it lands on takes both, with this brief (agent-queue file_story).
-    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup ${why[$a]:+--why "${why[$a]}"} "$task" 2>&1)"
+    out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup "$task" 2>&1)"
     rc=$?
     printf '%s\n' "$out" >&2
     case "$rc" in
@@ -273,16 +280,15 @@ for a in $AREAS; do
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;
-        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"), each matched on its
-        # notes-cli gate.rs wording. The cap names the setting intake.daily_cap: the pass is held and filed
-        # again next night, and a cap full for STARVED_DAYS in a row reads FAILED (#3686). The gate says the
-        # board takes a session's row only as an evidenced fault: that is the human's standing policy since
-        # 11-29 ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it
-        # is no fault of this runner (ar-5131: FAILED every night since the outbox door closed). Such a night
-        # is NOOP and the drift stays in the baseline and the KPIs. Any other exit 6 text is unknown: bad.
-        6) if grep -qF intake.daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
-           elif grep -qF "takes a session's row only as an evidenced fault" <<<"$out"; then gated+=("$slug refused by the board's intake gate, not filed")
-           else bad+=("the board refused pass $slug with an exit 6 that names neither the cap nor the intake gate"); fi ;;
+        # Exit 6 is the board's intake gate or the board's own refusal (QUEUE.md "Admission"), told apart by
+        # the gate's notes-cli gate.rs wording. The gate says the board takes a session's row only as an
+        # evidenced fault: that is the human's standing policy since 11-29 ("docs-cleanup passes included"),
+        # which a pass with no #why/ reason can never clear, so it is no fault of this runner (ar-5131: FAILED
+        # every night since the outbox door closed). Such a night is NOOP and the drift stays in the baseline
+        # and the KPIs. Any other exit 6 is the board's own (a paused board): the pass is held and filed
+        # again next night, and a board held for STARVED_DAYS in a row reads FAILED (#3686).
+        6) if grep -qF "takes a session's row only as an evidenced fault" <<<"$out"; then gated+=("$slug refused by the board's intake gate, not filed")
+           else held+=("$slug held by the board's intake, filed again next night"); fi ;;
         *) bad+=("could not file pass $slug") ;;
     esac
 done
@@ -294,14 +300,14 @@ if [ "$DRY" != 1 ]; then
 fi
 # join <part...> -> the parts as one "; "-separated line, for the outcome.
 join() { local s; s="$(printf '%s; ' "$@")"; printf '%s' "${s%; }"; }
-# HELDF holds the epoch of the first night in a row the cap held a pass: a cap full every night
+# HELDF holds the epoch of the first night in a row the board held a pass: a board held every night
 # for STARVED_DAYS is a starved pass too, so the drift does not hide behind NOOP nights.
 HELDF="$INBOX/held"
 if [ "${#held[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
     [ -s "$HELDF" ] || date +%s > "$HELDF"
     held_s="$(cat "$HELDF")"
     [ $(( $(date +%s) - held_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
-        bad+=("passes held by the board's daily cap every night since $(date -d "@$held_s" +%F)")
+        bad+=("passes held by the board's intake every night since $(date -d "@$held_s" +%F)")
 elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 # A FAILED night still names the passes it filed or held, which the verdict would otherwise hide.
 [ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")}${gated[0]:+; also $(join "${gated[@]}")} ($summary)"
