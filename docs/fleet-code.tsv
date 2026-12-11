@@ -1198,7 +1198,6 @@ fleet-bench	kpi_live	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	no_stderr	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	pool_reads	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_go	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	churn_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_reads	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_json	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_trend	.local/src/fleet-bench/lib/kpi.sh
@@ -1231,7 +1230,6 @@ fleet-bench	sizes_tables	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_sizes	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	kpi_past	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_kpi	.local/src/fleet-bench/lib/kpi.sh
-fleet-bench	inflow_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_inflow	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_board	.local/src/fleet-bench/lib/board.sh
 fleet-bench	board_reads	.local/src/fleet-bench/lib/board.sh

@@ -648,7 +648,7 @@ def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
 def human_writer: (.by // "") | IN("", "human");
 # the number at the end of a row id (ar-12 -> 12), null when it has none
 def id_num: (capture("-(?<n>[0-9]+)$") | .n | tonumber) // null;
-# the source of a board row, the one rule inflow, landed and prio-defaults count by: given its first added or filed
+# the source of a board row, the one rule landed and prio-defaults count by (inflow now counts by row_source in src/fleet/src/bench/events.rs; this def leaves with its last jq reader): given its first added or filed
 # ingest event ($first, null when the record never saw the row), the ingest origin; else the #from/ its
 # triage carried in (from its text, else $text, the text of the row); else self-check, the why a hand session row carried before ar-7422 removed that path; else
 # the human, a session (an 8-hex session id) or the writer. A row the record never saw is pre-log when
