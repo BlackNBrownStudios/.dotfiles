@@ -615,15 +615,28 @@ PROM
   assert_failure
   assert_output --partial 'the fleet-lease holder writes it'
   # The holder's synced copy stands as it came, and json and snapshot read it.
-  echo '{"schema":2,"date":"2026-10-28","gathered_at":"holder","merged":[1,2,3]}' > "$rec"
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[1,2,3]}' > "$rec"
   run --separate-stderr "$SUBJECT" snapshot
   assert_success
   assert_output "$rec"
   run --separate-stderr "$SUBJECT" json
   assert_success
   assert_output "$(cat "$rec")"
-  [ "$(jq -r .gathered_at "$rec")" = holder ]
+  [[ "$stderr" != *"min ago"* ]]
+  [ "$(jq -r .gathered_at "$rec")" = 2026-10-28T15:55:00-0700 ]
   [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
+  # A copy past DAYLOG_STALE_S is still read, and says how old it is.
+  jq '.gathered_at = "2026-10-28T13:00:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  [[ "$stderr" == *"gathered 180 min ago"* ]]
+}
+
+@test "a fleet-lease that fails past its own exit codes writes no record of today and says why" {
+  FLEET_LEASE_STUB_RC=127 run "$SUBJECT" snapshot
+  assert_failure
+  assert_output --partial 'fleet-lease held exit 127'
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
 }
 
 @test "a snapshot of a past day does not overwrite today's metrics" {

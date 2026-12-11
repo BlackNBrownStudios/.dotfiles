@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-# A snapshot of today also publishes it to Prometheus (day_log.prom).
+# A snapshot of today on the fleet-lease holder also publishes it to Prometheus (day_log.prom).
 # shellcheck source=/dev/null
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$HERE/../lib/prom-textfile.sh"
@@ -49,6 +49,7 @@ DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 
 : "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_shipped, done_checks)
 DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
+: "${DAYLOG_STALE_S:=900}"   # a synced copy of today older than this says so (the holder writes every 5 min)
 : "${DAYLOG_OPEN_DAYS:=7}"    # an open PR untouched longer than this is counted, not listed
                               # (the hub Log tab keeps its own OPEN_DAYS = 7)
 : "${DAYLOG_QUEUE_CMD:=agent-queue}"
@@ -272,15 +273,19 @@ snapshot() {
   # Today's record has one writer, the fleet-lease holder (ar-9016): every host's day-log.timer wrote
   # its own gather into the synced store, so Done today's PRs merged read whichever host wrote last
   # (workstation 88 at 04:30, razer 95 at 04:36). A machine another holds the lease on reads the
-  # holder's synced copy; one that cannot tell (no holder known, no peer clone) writes, as merge-lease
-  # keeps its own copy then.
+  # holder's synced copy; one that cannot tell (held exit 2: no holder known, no peer clone) writes, as
+  # merge-lease keeps its own copy then. held is this machine's last read of the lease, so a handover can
+  # leave two writers for up to one renew (a minute), as it does for every merge=lease file.
   if [ "$day" = "$(today)" ]; then
     why="$(fleet-lease held 2>&1)" || lease=$?
-    if [ "$lease" = 1 ]; then
-      say "today's record is the lease holder's to write (${why#fleet-lease: }), so this machine reads its synced copy"
-      [ ! -s "$out" ] || printf '%s\n' "$out"
-      return 0
-    fi
+    case "$lease" in
+      0 | 2) ;;
+      1) say "today's record is the lease holder's to write (${why#fleet-lease: }), so this machine reads its synced copy"
+         [ ! -s "$out" ] || printf '%s\n' "$out"
+         return 0 ;;
+      # A missing or broken fleet-lease must not make every machine a writer again.
+      *) say "could not read the fleet lease (fleet-lease held exit $lease: ${why:0:200}), so today's record is not written"; return 1 ;;
+    esac
   fi
   # Per-process, so the failure rm below never removes a waiter's file once the lock is released. The
   # store ignores daylog/*.tmp and *.err: store-sync's `git add -A` once committed the in-flight file,
@@ -315,12 +320,23 @@ day_prom() {
       (.usage // [])[] | select(.project != "TOTAL") | [{project}, .cost_usd])' "$1"
 }
 
+# stale_note <record>: a synced copy of today's record gathered more than DAYLOG_STALE_S ago says so on
+# stderr: an old one means the holder's timer or this machine's store-sync stopped.
+stale_note() {
+  local at age
+  at="$(jq -r '.gathered_at // empty' "$1" 2>/dev/null)"
+  at="$(date -d "$at" +%s 2>/dev/null)" || return 0
+  age=$(( $(now) - at ))
+  [ "$age" -le "$DAYLOG_STALE_S" ] || say "today's record was gathered $((age / 60)) min ago ($1): check day-log.timer on the fleet-lease holder and store-sync here"
+}
+
 # record <day> -> path of the day's record: today is gathered fresh (on the lease holder; elsewhere the synced copy), a past day is read.
 record() {
   local day="$1" f; f="$(record_of "$day")"
   if [ "$day" = "$(today)" ]; then
     snapshot "$day" >/dev/null || return 1
     [ -s "$f" ] || { say "no record for today yet: the fleet-lease holder writes it, and store-sync brings it here"; return 1; }
+    stale_note "$f"
   elif [ ! -s "$f" ]; then say "no record for $day (day-log snapshot --date $day gathers it)"; return 1; fi
   printf '%s\n' "$f"
 }
@@ -443,7 +459,7 @@ markdown() {
 # finalize [day]: re-gather a finished day and file it as that day's notes ref.
 finalize() {
   local day="$1" f out
-  f="$(snapshot "$day")" || return 1
+  f="$(snapshot "$day")" && [ -s "$f" ] || { say "no record for $day to finalize"; return 1; }
   out="$DAYLOG_REFS_DIR/$day/shipped.md"
   # `generated: true` classes it as a digest for `notes report` and keeps it out of the knowledge engine's sources.
   mkdir -p "${out%/*}" && { printf -- '---\ngenerated: true\n---\n\n'; markdown "$f"; } > "$out.tmp" && mv "$out.tmp" "$out" || { say "could not write $out"; return 1; }
