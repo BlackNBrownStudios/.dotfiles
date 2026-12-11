@@ -718,30 +718,31 @@ repose_ask() {
   return 0
 }
 
-# reconcile_plans files, every pass and with no daily cap, each orphan approved since PLAN_CUTOVER_EPOCH, the newest
-# first. plan-approved.sh files a chain at approval, so what reaches this is a plan whose epic: new proposal held that
-# add, a plan's loose rows, and a plan approved in a session the hook could not file from. A plan approved before the
-# cutover files only by hand (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then. Why: the
-# switch and the day cap (DISPATCH_PLAN_RECONCILE, DISPATCH_PLAN_RECONCILE_DAY) only rationed the backlog of old plans
-# whose first pass on 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration
-# (merry-wondering-gizmo P9).
+# reconcile_plans files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
+# every plan approved since PLAN_CUTOVER_EPOCH that no session holds (plans_unheld), the newest first. plan-approved.sh
+# files a chain at approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a
+# plan approved in a session the hook could not file from. A plan approved before the cutover files only by hand
+# (agent-queue add --plan), and fleet-bench's plans_unqueued counts it until then. Why: the switch and the day cap
+# (DISPATCH_PLAN_RECONCILE, DISPATCH_PLAN_RECONCILE_DAY) only rationed the backlog of old plans whose first pass on
+# 2026-11-30 filed 53 phases from 24 plans (ar-7060); filing at approval leaves no backlog to ration (merry-wondering-gizmo P9).
 reconcile_plans() {
-  local orphans c plan project out rc board rows open loose
-  orphans=$(plans_orphaned) || return 0
-  orphans=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$orphans") || return 0   # bounded: one epoch integer
+  local unheld orphans c plan project out rc board rows open loose_filed=""
+  unheld=$(plans_unheld) || return 0
+  unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") || return 0   # bounded: one epoch integer
+  [ -n "$unheld" ] || return 0
+  # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
+  # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
+  orphans=$(plans_orphaned <(printf '%s\n' "$unheld")) || orphans=""
+  reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
-    loose=$(jq -c '.loose[]?' <<<"$c")
-    # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
-    if [ -n "$loose" ]; then plan_file_loose "$plan" "$project" "$loose"; continue; fi
+    grep -qxF -- "$plan" <<<"$loose_filed" && continue
     plan_carried "$plan" "$rows" && continue
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
-    # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
-    [ -n "$open" ] || continue
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       plan_filed_mark "$plan" "$open"
@@ -759,6 +760,29 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
+}
+
+# reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to
+# plan_file_loose, an open plan or a finished one, its chain in flight or not, the newest plan first: a row a plan's
+# epic or items found is that plan's work until a phase takes it (2026-12-11: 12 loose rows, all under plans with an
+# open phase, which only a finished plan's rows ever reached, ar-9122). A plan file gone since its approval, or one
+# with no `## Phases` section, is left to the KPI (plan_rows_loose), not retried every pass: plan_phase_append has
+# no checklist to add to. Loose rows that cannot be read file nothing. Each plan handed on is added to the caller's
+# loose_filed, one path a line.
+reconcile_loose() {
+  local loose plan project rows
+  loose=$(plans_loose 2>/dev/null) && [ -n "$loose" ] || return 0
+  # three lines for each plan with loose rows: its path, its project, its rows as one JSON array (@tsv would escape
+  # the backslashes in a title), so a plan with none costs no fork
+  while IFS= read -r plan && IFS= read -r project && IFS= read -r rows; do
+    [ -f "$plan" ] && grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
+    plan_file_loose "$plan" "$project" "$(jq -c '.[]' <<<"$rows")"
+    loose_filed+="$plan"$'\n'
+  done < <(jq -rn --slurpfile u <(printf '%s\n' "$1") --slurpfile l <(printf '%s\n' "$loose") '
+    ($l | group_by(.plan | split("/") | last)
+      | map({key: (.[0].plan | split("/") | last), value: map({row, project, title})}) | from_entries) as $by
+    | $u | sort_by(-(.epoch // 0))[] | ($by[.plan | split("/") | last] // empty) as $rows
+    | (.plan, (.project // ""), ($rows | tojson))')
 }
 
 # plan_filed_mark <plan> <open phases> -- add reconcile_plans' filing record (PLANS_FILED): "<plan><TAB><n,n>", the

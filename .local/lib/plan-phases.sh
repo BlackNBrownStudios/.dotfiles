@@ -561,8 +561,10 @@ plan_phase_append() {
   [ -f "$1" ] || return 1
   local tmp
   tmp="$(mktemp "${1}.XXXXXX")" || return 1
-  # the text by environment: awk -v reads a backslash in it as an escape
-  if ADD="- [ ] $2" awk '
+  # The read and the write hold a lock on the plan file itself, as agent-land's phase tick does: a box ticked between
+  # them would be written back open (ar-9122). The text goes by environment: awk -v reads a backslash in it as an escape.
+  if ( flock -w 10 9 || exit 1
+    ADD="- [ ] $2" awk '
     { line[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (line[i] ~ /^## Phases([[:space:]]|$)/) { s = i; break }
@@ -572,9 +574,10 @@ plan_phase_append() {
       at = s
       for (i = s + 1; i < e; i++) if (line[i] !~ /^[[:space:]]*$/) at = i
       for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print ENVIRON["ADD"] }
-    }' "$1" > "$tmp"; then
-    # cat, not mv: the plan may be a link, and a link stays a link
-    cat "$tmp" > "$1"; rm -f "$tmp"
+    }' "$1" > "$tmp" &&
+    # cat, not mv: the plan may be a link, and a link stays a link; the lock is on the inode cat keeps
+    cat "$tmp" > "$1" ) 9<"$1"; then
+    rm -f "$tmp"
   else
     rm -f "$tmp"; return 1
   fi
@@ -828,53 +831,48 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
 : "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 
-# plans_orphaned -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links
-# one file, and a live session of any of its approvals holds it), its newest approval, that still has an
-# open phase (a superseded plan has none, plan_phases) while no active queue item names it and its session
-# is neither running nor recently written to. A plan with no open phase is returned too when it has loose rows
-# (plans_loose: the rows its items filed), its line then carrying them as `loose`: an approved plan is unfinished
-# while found work no phase takes is open. Fails when the sessions or the queue cannot be read: a blind pass acts on nothing. Loose rows
-# that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
-# `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
-plans_orphaned() {
+# plans_unheld -> one ledger line for each approved plan (by file name: every ~/.claude*/plans/ copy links one file,
+# and a live session of any of its approvals holds it), its newest approval within PLAN_LEDGER_DAYS, whose session
+# is neither running nor recently written to (a transcript written inside PLAN_QUIET_MIN). The one session test of
+# the plans reconcile_plans may write to: the orphans (plans_orphaned) and the plans whose loose rows it takes
+# (reconcile_loose). A plan its session holds is that session's, and an add --plan on it would queue its phases a
+# second time. Fails when the sessions cannot be read: a blind pass acts on nothing.
+plans_unheld() {
   plan_store_ready || return 2
-  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f loose="" read_loose=0 mine
-  local -A recent=()
+  local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live
   [ -s "$ledger" ] || return 0
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
+  # The transcripts written to inside PLAN_QUIET_MIN, read in one walk: a find per plan walked every
+  # project dir again, 106 times and 18 s of a reap (ar-6530).
+  # bounded: arithmetic, one number
+  jq -sc --arg live "$live" --rawfile recent <(find "$HOME"/.claude*/projects -maxdepth 2 -name '*.jsonl' -mmin "-$PLAN_QUIET_MIN" -printf '%f\n' 2>/dev/null) \
+    --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" '
+    ($live | split("\n")) as $live | ($recent | split("\n") | map(select(. != ""))) as $recent
+    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last)
+    | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
+    | select((.plan // "") != "" and (((.session // "") + ".jsonl") | IN($recent[]) | not))' "$ledger"
+}
+
+# plans_orphaned [<plans_unheld lines file>] -> each plans_unheld line (read from the file when given, so a pass reads
+# the sessions once) whose plan still has an open phase (a superseded plan has none, plan_phases) while no active queue
+# item names it: an approved plan its session left with work nothing carries. Its loose rows are not its business:
+# reconcile_loose takes those for an open plan and a finished one alike. Fails when the sessions or the queue cannot
+# be read: a blind pass acts on nothing.
+plans_orphaned() {
+  plan_store_ready || return 2
+  local unheld items plan line
+  if [ $# -gt 0 ]; then unheld=$(<"$1") || return 1; else unheld=$(plans_unheld) || return $?; fi
+  [ -n "$unheld" ] || return 0
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
   items=$(mktemp) || return 1
   if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
-  # The transcripts written to inside PLAN_QUIET_MIN, read in one walk: a find per plan walked every
-  # project dir again, 106 times and 18 s of a reap (ar-6530).
-  while IFS= read -r f; do recent[$f]=1; done < <(find "$HOME"/.claude*/projects -maxdepth 2 -name '*.jsonl' -mmin "-$PLAN_QUIET_MIN" -printf '%f\n' 2>/dev/null)
-  while IFS= read -r line; do
-    plan=; sid=; { IFS= read -r plan; IFS= read -r sid; } < <(jq -r '.plan, .session' <<<"$line")
-    [ -n "$plan" ] || continue
-    [ -z "${recent[$sid.jsonl]-}" ] || continue
-    mine=""
-    if ! plan_has_open_phase "$plan"; then
-      # no open phase: a plan file gone since its approval has no checklist to take loose rows, and the grep
-      # below would write its "No such file" into every probe's evidence
-      [ -f "$plan" ] || continue
-      # read the loose rows once, on the first plan that needs them
-      if [ "$read_loose" = 0 ]; then loose="$(plans_loose 2>/dev/null)" || loose=""; read_loose=1; fi
-      [ -n "$loose" ] || continue
-      # plan_phase_append has no section to add to: left to the KPI (plan_rows_loose), not retried every pass
-      grep -Eq '^## Phases([[:space:]]|$)' "$plan" || continue
-      mine="$(jq -sc --arg b "${plan##*/}" 'map(select((.plan | split("/") | last) == $b) | {row, project, title})' <<<"$loose")"
-      [ "$mine" != "[]" ] || continue
-    fi
-    if [ -n "$mine" ]; then jq -c --slurpfile l <(printf '%s\n' "$mine") '. + {loose: $l[0]}' <<<"$line"; else printf '%s\n' "$line"; fi
-  # bounded: arithmetic, one number
-  done < <(jq -sc --arg live "$live" --slurpfile items "$items" \
-    --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" "$PLAN_ITEMS_JQ"'
-    ($live | split("\n")) as $live
-    | map(select(.epoch >= $since)) | group_by(.plan | split("/") | last)
-    | map(select(any(.[]; .session as $s | $live | index($s)) | not) | max_by(.epoch))[]
-    | . as $l | select($items | any(.[]; names_plan($l.plan)) | not)' "$ledger")
+  # two lines a plan, its path raw and its ledger line compact: @tsv would escape the line's backslashes
+  while IFS= read -r plan && IFS= read -r line; do
+    plan_has_open_phase "$plan" && printf '%s\n' "$line"
+  done < <(jq -rc --slurpfile items "$items" "$PLAN_ITEMS_JQ"'
+    . as $l | select($items | any(.[]; names_plan($l.plan)) | not) | (.plan, .)' <<<"$unheld")
   rm -f "$items"
 }
 
