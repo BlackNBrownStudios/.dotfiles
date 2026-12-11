@@ -329,6 +329,48 @@ pin_gate() {
   fail pin "${why}merged, the PR would undo submodule work $base landed. Nothing merged: pin each one at or past $base's commit (git -C <path> checkout <commit>; git add <path>), push and re-run; to undo submodule work on purpose, revert it inside the submodule and pin that commit"
 }
 
+# The repo's quarantine reader and list (unity-core-playground), as schedules-sync's QUARANTINE_FILES names them.
+QUARANTINE_READER=scripts/test/quarantine.py QUARANTINE_LIST=config/ci/quarantine.txt
+
+# quarantine_rows: the rows this landing closes, one a line: the item's own row and the rows it takes.
+quarantine_rows() {
+  local own
+  own=$(jq -r '.row // ""' <<<"$it")
+  [ -z "$own" ] || echo "${own#*:}"
+  item_taken_rows
+}
+
+# quarantine_gate: a full landing whose head's quarantine list still names a row it closes stops, since a closed
+# owner row trips quarantine-expiry (5 trips; ucp-4132 closed on #3782 with 7 entries left for ucp-4542, ar-8975).
+# The PR re-points each line's owner to the open row that carries the work, or deletes the line (a lift), and re-runs.
+# The entries are read by the repo's own reader at HEAD's list (report --json, as schedules-sync reads it), so the
+# line format has one parser. A --partial landing or another PR of a done item closes no row, so is not checked, nor
+# a repo without both files. A list it cannot read stops too. Before the checks and on the head that merges.
+# gate: al-quarantine-gate
+quarantine_gate() {
+  [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
+  local rows have top tmp out hits
+  rows=$(quarantine_rows | sort -u)
+  [ -n "$rows" ] || return 0
+  have=$(git ls-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST") ||
+    fail quarantine "git ls-tree HEAD could not list $QUARANTINE_LIST. Nothing merged: re-run"
+  [ "$(grep -c . <<<"$have")" -eq 2 ] || return 0
+  top=$(git rev-parse --show-toplevel) || fail quarantine "no checkout to read $QUARANTINE_LIST in. Nothing merged: re-run"
+  tmp=$(mktemp)
+  git show "HEAD:$QUARANTINE_LIST" >"$tmp" && out=$(cd "$top" && python3 -E -s "$QUARANTINE_READER" report --json --file "$tmp" 2>&1) &&
+    jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
+    rm -f "$tmp"
+    fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${out:-git show failed}")). Nothing merged: fix the list, push and re-run"
+  }
+  rm -f "$tmp"
+  # shellcheck disable=SC2086  # one row a word
+  out=$(jq -r '.tests[] | select(.row as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
+  [ -n "$out" ] || return 0
+  hits=$(awk -F'\t' '{ n[$1]++; if (n[$1] <= 3) t[$1] = t[$1] (n[$1] > 1 ? ", " : "") $2 }
+    END { for (r in n) printf "%s owns %d (%s%s); ", r, n[r], t[r], (n[r] > 3 ? ", ..." : "") }' <<<"$out")
+  fail quarantine "$QUARANTINE_LIST still names row(s) this landing closes: ${hits}closed, they trip quarantine-expiry. Nothing merged: in this PR re-point each line's owner to the open row that carries the work, or delete the line to lift it, then push and re-run"
+}
+
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from

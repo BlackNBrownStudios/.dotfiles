@@ -15,6 +15,7 @@
 # review: a tier-3 item's body has a "Review:" line (review_gate).
 # loose: a plan phase's item files no open agent row its plan does not take (loose_gate).
 # pin: each submodule pin the PR moves contains its base's pin (pin_gate).
+# quarantine: a full landing's head names no row it closes (its own and the rows it takes) as owner in config/ci/quarantine.txt, read by the repo's own scripts/test/quarantine.py (quarantine_gate).
 # shape: no function or file over its cap grows and no copy is added (shape-grow, run by CI where a workflow names it, else here); each "Dup:" escape line names an open or started row covering it (shape_gate).
 # checks: the PR's checks pass (pr-ci.sh). A cancelled check is no pass; a failed or cancelled one waits while a newer run of its workflow goes on. A green watch waits while a required check is unlisted (required_unlisted) or an open run has no check yet (rerun_pending), and holds after a timed-out watch (green_held). A re-run GitHub took but never started stops at checks after RERUN_START_BUDGET (rerun_stuck). A first run with a job queued past RERUN_START_BUDGET, whose workflow (or one it calls) the base changed after the run was created, is cancelled and the base merged up, so a new run reads the fix (stale_workflow_run). A tier-3 item, or --ran-checks, needs checks that ran. A red names each job whose runner GitHub lost (ci-lost-runner). No checks during a GitHub Actions or Webhooks incident: wait OUTAGE_WAIT, then re-trigger CI (outage_wait).
 # overlay: a public dotfiles PR red against private main in no queue doc suite it is green in at <base> waits for the private PR it needs (overlay_gate, lib/overlay.sh).
@@ -412,6 +413,8 @@ if [ "$dry" -eq 1 ]; then
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
   [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows waits on a second agent's review, as validate below)"
   echo "pin: git diff --raw origin/<base>...HEAD  (each submodule pin the PR moves must contain origin/<base>'s pin at that path, read in the submodule's checkout after a git fetch there; one behind it, beside it or not comparable stops here, before the checks, and again on the head that merges; a diff it cannot read, no merge base, stops too)"
+  [ "$partial" -eq 1 ] || [ -z "$(quarantine_rows)" ] || [ "$(git ls-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST" 2>/dev/null | grep -c .)" -ne 2 ] ||
+    echo "quarantine: python3 $QUARANTINE_READER report --json --file <HEAD:$QUARANTINE_LIST>  (an entry whose row is $(quarantine_rows | sort -u | paste -sd' '), the rows this landing closes, stops it before the checks and again on the head that merges: re-point or lift it in the PR)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo}, every ${CHECKS_PENDING_POLL}s while one is pending  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none on such a land while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"
   [ "$outage" -eq 0 ] || echo "outage: instead of checks: provider-status --json GitHub (an open incident on $(jq -r 'join(" or ")' <<<"$OUTAGE_COMPONENTS")), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote ${OUTAGE_QUIET}s or more (git reflog), tests/pick.sh unit|integ|rust|notes|ui (no whole tier, nothing past integ); then on the first of ${AGENT_LAND_OUTAGE_WORKERS:-the roster peers but the workstation} whose docker answers and that has a checkout (outage-run --probe): fleet_host_run <worker> timeout $OUTAGE_RUN_TIMEOUT bash -c \"\$(outage_script)\" outage-run <owner>/<repo> $pr <head> <base sha> \"<picked files>\" <its checkouts>  (the merge commit, tests/docker.sh lint and secret-scan, test-files), then git fetch: a moved base refuses; before the merge the body gets \"Outage-land: GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-$pr-<repo> --tags at:<+${OUTAGE_RECHECK}s> runs tests.yml on <base> once Actions is back"
@@ -502,6 +505,7 @@ else
   # After the catch-up, so a lander sent to a conflicting PR merges its base in before the human's merge.
   workflow_gate
   pin_gate
+  quarantine_gate
   shape_gate
   if [ "$outage" -eq 1 ]; then
     outage_run
@@ -517,6 +521,7 @@ else
   head=$(git rev-parse HEAD)
   hold_gate
   pin_gate
+  quarantine_gate
   overlay_gate
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
