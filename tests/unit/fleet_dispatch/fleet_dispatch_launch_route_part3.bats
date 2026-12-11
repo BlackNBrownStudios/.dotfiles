@@ -47,6 +47,24 @@ load 'main'
   assert_equal "$(row_item_tags tier3 '- [ ] fix(x): see check(alert): Y firing <!-- id:gm-2 -->')" tier3
 }
 
+@test "row_task: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
+  local c='{"text":"- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->"}'
+  run row_task "$c"
+  assert_output 'check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
+  # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
+  [[ "$output" == 'check(alert): '* ]]
+  source "$REPO_ROOT/.local/bin/fleet-triage"
+  run red_family "$(row_task "$c")" c1
+  assert_output HomelabCronJobFailed
+  run triage_kind "$(row_task "$c")"
+  assert_output ' alert'
+  # Negative control: only the leading tags go; a tag later in the words, and a row with none, stay as written.
+  run row_task '{"text":"- [ ] fix(x): see #from/y check(alert): Y firing"}'
+  assert_output 'fix(x): see #from/y check(alert): Y firing'
+  run row_task '{"text":"- [ ] check(alert): Y firing"}'
+  assert_output 'check(alert): Y firing'
+}
+
 @test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
   local items
   items=$(printf '%s\n' '{"slug":"r1","tags":"red"}' '{"slug":"h1","priority":"urgent"}' '{"slug":"s1","short":true}' \
