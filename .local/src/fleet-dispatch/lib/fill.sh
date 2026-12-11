@@ -425,12 +425,15 @@ promote_refused() {
   say "could not queue $project row, un-started: $id ($out)"
 }
 
-# row_item_tags <tags> <row line> -> the tags with the item tag of each row hashtag that carries one, each
+# row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
 # (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
 # with the cluster login and rbw. A `check(alert): ` row is a `red alert` item whichever path promotes it, as
 # triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
-# alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873).
+# alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
+# words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
+# workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why): ar-9120 started on
+# hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too (stamp_workflow_scope).
 row_item_tags() {
   local tags=$1 words=${2%%<!--*} pair t key
   for pair in requested:requested needs/cluster:needs:cluster; do
@@ -443,6 +446,7 @@ row_item_tags() {
   if [[ "$key" == 'check(alert): '* ]]; then
     for t in red alert; do [[ " $tags " == *" $t "* ]] || tags="${tags:+$tags }$t"; done
   fi
+  [[ "${3:-}" != *".github/workflows"* || " $tags " == *" needs:workflow-scope "* ]] || tags="${tags:+$tags }needs:workflow-scope"
   printf '%s\n' "$tags"
 }
 
@@ -523,11 +527,6 @@ promote() {
     say "skip $project: row has no id and start gave it none (no code in project-map.json?), un-started: $key"
     return 1
   fi
-  tags=$(row_item_tags "$tags" "$line")
-  ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
-  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
-  sprint_rows_ready
-  [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
   # The row's words are the item's title: no checkbox, id comment or #tags.
   local title board brief rest=''
   title=$(sed -E 's/^- \[.\] //; s/<!--[^>]*-->//g; s/(^| )#[A-Za-z0-9_/:.-]+//g; s/ +$//' <<<"$line")
@@ -536,6 +535,15 @@ promote() {
   board=$(promote_feed) || say "promote $id: notes board --json failed, so the item has no brief from its row"
   brief=$(jq -r --arg p "$project" --arg k "$id" \
     'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' <<<"$board" 2>/dev/null)
+  if [ -n "$brief" ] && [[ "$task" != *"$brief"* ]]; then
+    [[ "$task" != *$'\n'* ]] || rest=$'\n'"${task#*$'\n'}"
+    task="${task%%$'\n'*}"$'\n'"$brief$rest"
+  fi
+  tags=$(row_item_tags "$tags" "$line" "$task")
+  ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
+  # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
+  sprint_rows_ready
+  [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
   # A #requested row's created date rides as `asked:`, what a fresh ask is measured from (ASK_JQ).
   # And whose words its #requested is rides as `asker:` (asker_map), which human_ask reads.
   local asked='' asker=''
@@ -544,14 +552,6 @@ promote() {
       'first(.rows[]? | select(.project == $p and .id == $k) | .since // empty) // empty' <<<"$board" 2>/dev/null)
     asker_map; asker=$(row_asker "$id")   # the map read here, so the subshell inherits it
   fi
-  if [ -n "$brief" ] && [[ "$task" != *"$brief"* ]]; then
-    [[ "$task" != *$'\n'* ]] || rest=$'\n'"${task#*$'\n'}"
-    task="${task%%$'\n'*}"$'\n'"$brief$rest"
-  fi
-  # A task whose words or brief name .github/workflows may push a workflow change, which GitHub refuses from a gh
-  # token with no workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why):
-  # ar-9120 started on hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too.
-  [[ "$task" != *".github/workflows"* || " $tags " == *" needs:workflow-scope "* ]] || tags="${tags:+$tags }needs:workflow-scope"
   # A plan row (agent-queue add --plan from a session that may not queue; its brief names the plan,
   # plan_row_plan) is queued as the plan's chain, one session a phase, never one session for all of
   # them: the row goes on the plan's rows: line and stays started until agent-land closes it with
