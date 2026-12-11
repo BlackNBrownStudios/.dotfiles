@@ -119,6 +119,7 @@ push_plan() {
   cat >"$SANDBOX/bin/docker" <<'STUB'
 #!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
+[ "$1" = push ] || exit 0
 n=$(grep -c '^push ' "$DOCKER_LOG")
 case $(sed -n "${n}p" "$PUSH_PLAN") in
   ok) echo pushed; exit 0 ;;
@@ -129,15 +130,22 @@ STUB
   chmod +x "$SANDBOX/bin/docker"
 }
 
-@test "the image push sends the sha tag before latest and retries a registry 503 (ar-8852)" {
+# push_step -- the image job's Push step's run block, dedented: the test drives the step main runs.
+push_step() {
+  awk '/^ *- name: Push$/ { f = 1; next } f && /^ *run: \|$/ { r = 1; next } r && /^ *- name: / { exit } r { sub(/^ {10}/, ""); print }' \
+    "$REPO_ROOT/.github/workflows/fleet-agent.yml"
+}
+
+@test "the image job's push sends the sha tag before latest and retries a registry 503 (ar-8852)" {
   push_plan 503 ok ok
-  PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/push.sh" img:abc img:latest
+  step=$(push_step)
+  [ -n "$step" ]
+  cd "$REPO_ROOT"
+  IMAGE=img GITHUB_SHA=abc GH_TOKEN=t ACTOR=a PUSH_RETRY_DELAY=0 run bash -e -c "$step"
   assert_success
   assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
-  run cat "$DOCKER_LOG"
+  run grep '^push ' "$DOCKER_LOG"
   assert_output $'push img:abc\npush img:abc\npush img:latest'
-  run grep -c 'containers/fleet-agent/push.sh "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"' "$REPO_ROOT/.github/workflows/fleet-agent.yml"
-  assert_output 1
 }
 
 @test "the image push fails at once on a denied push and never moves latest" {
