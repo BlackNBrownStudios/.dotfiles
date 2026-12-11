@@ -135,7 +135,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(workflow_scope_item "$it" && echo workflow) $HOST_AGENT_IS"
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(workflow_scope_item "$it" && echo workflow) $(dispatch_lease_item "$it" && echo lease) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
