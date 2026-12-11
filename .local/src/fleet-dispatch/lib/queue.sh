@@ -149,7 +149,8 @@ start_items() {
 # pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). An item pinned to a
 # harness routes as before, and a short item (short_item) too unless the class floor is already open (SHORT_PASS),
 # as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
-# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor.
+# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
+# is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
   local only drop sel sp k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
@@ -797,7 +798,8 @@ start_item_prep() {
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || route "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
-    [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"
+    # The trainee floor's route reads only the floor's harness (claude_only_cands), so it leaves the flag as it is.
+    [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
     # A broken router is not a fact about the item: the next pass asks again.
