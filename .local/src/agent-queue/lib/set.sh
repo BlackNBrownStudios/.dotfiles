@@ -382,12 +382,15 @@ cmd_rehome() {
 # unstart_row <row> <profile> <lane> [<why>] -- un-start that board row through notes, the rows' one
 # writer (the agent lane's flag and the profile as mark_row gives them); given a why, drop it
 # undelivered instead (return --drop). Fails when notes does, with the command to run by hand in
-# UNSTART_HINT. The caller has let the queue lock go.
+# UNSTART_HINT. The caller has let the queue lock go. The row a shaped-in-place return hands back (AQ_SHAPED_ROW,
+# cmd_return) is cleaned first (clear_shaping_row), and one that cannot be stays started, so no pass reads it open with
+# "Change no code" on it (ar-8899).
 unstart_row() {
   local row=$1 prof=$2 flag=() verb=unstart why=()
   case "$3" in '' | agent) flag=(--agent) ;; esac
   [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
+  [ "$row" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$row" "$prof" "$3" || return 1
   command -v notes >/dev/null &&
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
 }
