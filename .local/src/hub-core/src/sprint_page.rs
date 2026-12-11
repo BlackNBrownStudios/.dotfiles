@@ -123,7 +123,7 @@ pub struct Page {
     pub next: Option<Link>,
     /// What could not be read: the groups file, or the neighbouring versions.
     #[serde(skip_deserializing)]
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// A sprint's page: `<profile>/<project>/<version>`.
@@ -204,7 +204,7 @@ pub struct Across {
     pub heads: Vec<AcrossHead>,
     pub lines: Vec<AcrossLine>,
     /// What could not be read: the history, the groups file, or a window.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The table over `pages`, already in version order, grouped and rolled up by `build`; the
@@ -281,7 +281,9 @@ pub fn read_across(
 ) -> Across {
     if !crate::projects::safe_name(profile) || !crate::projects::safe_name(project) {
         return Across {
-            errors: vec![format!("refusing {profile}/{project}")],
+            errors: vec![crate::display::Shown::note(&format!(
+                "refusing {profile}/{project}"
+            ))],
             ..Default::default()
         };
     }
@@ -320,7 +322,7 @@ pub fn read_across(
         .filter_map(|r| r.map_err(|e| errors.push(e)).ok())
         .collect();
     let mut out = across(&pages, profile, project);
-    out.errors = errors;
+    out.errors = crate::display::Shown::notes(errors);
     out
 }
 
@@ -463,7 +465,7 @@ pub fn read(
     let known = known(runner, project, windows, &mut errors);
     let groups = groups_or_none(areas, &mut errors);
     let mut p = build(&out, &groups, profile, project, known)?;
-    p.errors = errors;
+    p.errors = crate::display::Shown::notes(errors);
     Ok(p)
 }
 

@@ -517,12 +517,12 @@ pub fn queue(
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
-        Some(Err(e)) => Some(format!("pipeline: {e}")),
+        Some(Err(e)) => Some(Shown::note(&format!("pipeline: {e}"))),
         _ => None,
     };
     let errors: Vec<_> = q.errors.iter().cloned().chain(pipe_err).collect();
     if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
+        c.error = Some(Shown::joined(&errors, "; "));
     }
     c
 }
@@ -1015,7 +1015,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     c.unit = "apps tracked".into();
     c.counted = format!("release-state show: {}", r.summary.full());
     if !r.errors.is_empty() {
-        c.error = Some(r.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&r.errors, "; "));
     }
     let hue = |l: R| match l {
         R::Bad => Level::Red,
@@ -1051,10 +1051,10 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     c.counted = s.summary.full().to_string();
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
-    let (reds, own): (Vec<&String>, Vec<&String>) = s
+    let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
         .errors
         .iter()
-        .partition(|e| e.starts_with(crate::reds::SOURCE));
+        .partition(|e| e.full().starts_with(crate::reds::SOURCE));
     if !reds.is_empty() {
         c = c.part_to(
             "Reds not read",
@@ -1064,12 +1064,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         );
     }
     if !own.is_empty() {
-        c.error = Some(
-            own.iter()
-                .map(|e| e.as_str())
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+        c.error = Some(own.iter().map(|e| e.full()).collect::<Vec<_>>().join("; "));
     }
     // The rows come ranked failing, stale, never, then no purpose (schedules::rank); the last are
     // not listed.
@@ -1124,7 +1119,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     c.big = cards.len().to_string();
     c.unit = "lab projects".into();
     if !p.errors.is_empty() {
-        c.error = Some(p.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&p.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

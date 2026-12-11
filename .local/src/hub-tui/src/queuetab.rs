@@ -708,7 +708,7 @@ pub fn page(
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let mut out = rail(flow, v, p, w);
     for e in &q.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }
     // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
     out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));

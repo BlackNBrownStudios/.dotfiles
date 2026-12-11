@@ -685,7 +685,7 @@ fn a_run_marked_as_having_no_artifacts_says_why_and_a_bad_report_is_named() {
     .unwrap();
     let got = load(&cache, &pick(), &Never).unwrap();
     assert_eq!(got.errors.len(), 1);
-    assert!(got.errors[0].starts_with("junit-integ-0: "));
+    assert!(got.errors[0].full().starts_with("junit-integ-0: "));
     let _ = std::fs::remove_dir_all(&cache);
 }
 

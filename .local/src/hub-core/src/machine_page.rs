@@ -186,7 +186,7 @@ pub struct MachinePage {
     pub recent: Vec<RecentJob>,
     pub alerts: Vec<Alert>,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The machine `host` names, as the Machines table has it, through `Infra::aliases`.
@@ -323,7 +323,7 @@ pub fn build(
         live,
         recent: recent_jobs,
         alerts,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -1046,7 +1046,7 @@ mod tests {
             "{}",
             part.text
         );
-        assert!(p.errors.contains(&"pods at boot: 503".to_string()));
+        assert!(p.errors.iter().any(|e| e.full() == "pods at boot: 503"));
         // A machine that did not reboot has no such part.
         assert!(rebooted_part(&page(&infra(), "workstation", &text, &[])).is_none());
     }
