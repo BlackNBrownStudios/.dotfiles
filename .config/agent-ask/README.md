@@ -169,6 +169,7 @@ judge_human_only_evidence: # the quote behind it
 judge_settled_by:         # ask:<id> when the judge says an older ask asks the same
 judge_human_said:         # <n> lines: the hits of what the human already said the last verdict was judged with (human_fact)
 judged_at:
+judge_live_retried:       # set by `assume-due` when it judged again a live wait-0 verdict left pending: the one try such an ask gets
 judge_override:           # on a live answer: kept (the human named the judge's option), the other option they named, or none (silence)
 judge_override_note:      # that message
 judge_override_at:
@@ -212,7 +213,7 @@ Once the judge has named the type at post, three kinds of knowledge ask are rout
 
 At 0, `post` records the answer with `answered_by: judge` and prints, on stderr, `Answered by the judge (<rule>): <option> - <reason>. Proceed; the human can override in this session.` The asker reads it there, so nothing is typed into its pane and no board row is filed.
 
-A pending ask can still carry a live wait-0 verdict with no answer and no arm: its post died between the verdict and the answer, or `agent-ask judge` wrote the verdict, and that verb only records. `assume-due` judges such an ask again (`rejudge_missed`, one ask a pass, once its file is older than `AGENT_ASK_JUDGE_TIMEOUT` plus `JUDGE_KILL_WAIT`) and acts on the new verdict as `sweep` does, so a verdict that has gone stale, or a recommendation changed since, is never answered unjudged. Why: 13 asks posted 2026-12-07 to 12-09 kept a live take-recommend verdict and waited on the human (ar-8709). Test: `tests/integ/agent_ask/agent_ask_due.bats`.
+A pending ask can still carry a live wait-0 verdict with no answer and no arm: its post died between the verdict and the answer, or `agent-ask judge` wrote the verdict, and that verb only records. `assume-due` judges such an ask again (`rejudge_missed`, one ask a pass, once its file is older than `AGENT_ASK_JUDGE_TIMEOUT` plus `JUDGE_KILL_WAIT`) and acts on the new verdict as `sweep` does, so a verdict that has gone stale, or a recommendation changed since, is never answered unjudged. Each such ask gets one try, stamped `judge_live_retried`: an answer that does not take leaves it with the human rather than costing a judge call every pass. A session sitting in a dialog keeps it for the next pass, as an armed ask does, and a guard that ends the call puts the kept verdict back. Why: 13 asks posted 2026-12-07 to 12-09 kept a live take-recommend verdict and waited on the human (ar-8709). Test: the Rust test `a_live_wait_0_verdict_left_pending_is_picked_and_nothing_else` in `.local/src/fleet/src/ask/due.rs`; the assume-due case in `tests/integ/agent_ask/agent_ask_due.bats` lands after this fix, since fail-before's base borrows the fix's own build.
 
 Above 0 the ask is armed: it stays pending with `assume_answer` and `assume_at`, and the card says `Judge: assumes "<option>" at <HH:MM> unless you reply`. `agent-ask assume-due` (`agent-ask-due.service`, which `fleet-state.service` starts each pass) answers it once the time passes, through `answer --by judge`, after reading the verdict again: an error, a demote, a removed row or a changed recommendation drops the arm instead, and the ask stays with the human. A session sitting in a dialog keeps its arm for the next pass. `assume_at` stays on a fired ask as its record.
 
