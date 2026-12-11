@@ -288,6 +288,7 @@ own_parked_pr() {
     return 0
   fi
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
+    [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
@@ -310,6 +311,30 @@ own_parked_pr() {
   case "$where" in "not filed"*) agent-queue set "$slug" "fix_human=$human" >/dev/null ;; esac
   logline "queue item $slug: PR $pr $color at ${head:0:12} after $tries $verb tries, $where"
   echo "agent row for queue item $slug (PR $pr $color after $tries $verb tries, $where)"
+}
+
+# headless_land <slug> <item json> <pr> <head> -- a green parked PR is merged by agent-land from this pass,
+# with no lander session: 21 lander sessions on 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a
+# PR already green (ar-9032, ar-9102). Exit 0 landed it (agent-land closed the item); exit 5 parked it on its validate
+# item, whose session lands it; agent-land records the merge on the land stage. Fails (1) when the lander requeue should run as before: a Forgejo PR, a bare number or a
+# split item (agent-land clones only GitHub, and a split item's final landing is settle_partial's), or any other exit
+# (a tier-3 PR with no Review: line, a base that moved, a run past DISPATCH_HEADLESS_LAND_S), said in the log.
+# It runs from / so agent-land clones the PR, without the caller's session, so a hand-run pass claims nothing.
+headless_land() {
+  local slug=$1 it=$2 pr=$3 head=$4 rc=0 out plan=()
+  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
+  eval "plan=($(plan_land_args "$it"))"
+  out=$(cd / && env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID -u TMUX -u GIT_DIR -u GIT_WORK_TREE \
+    AGENT_LAND_CHECKS_WAIT_TIMEOUT="$DISPATCH_HEADLESS_LAND_S" timeout -k 30 "$((DISPATCH_HEADLESS_LAND_S + 60))" \
+    agent-land "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" 2>&1) || rc=$?
+  case $rc in
+  0)
+    logline "queue item $slug: PR $pr green at ${head:0:12}, landed headless by agent-land from the pass, no lander session"
+    echo "landed queue item $slug headless (PR $pr green at ${head:0:12})" ;;
+  5) logline "queue item $slug: PR $pr green at ${head:0:12} waits on its validate item, whose session lands it (headless agent-land exit 5)" ;;
+  *) logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} exited $rc ($(tail -n 1 <<<"$out")), so a lander session takes it"
+     return 1 ;;
+  esac
 }
 
 # adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).

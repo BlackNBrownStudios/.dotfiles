@@ -189,6 +189,7 @@ esac
 : "${DISPATCH_WORKFLOW_SCOPE_RETRY_S:=600}"   # mechanism: how soon after a failed gh call workflow_scope_held asks again
 : "${DISPATCH_WORKFLOW_SCOPE_GH_S:=20}"   # mechanism: how long workflow_scope_held waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
 : "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (bot_grants, one try); a forge that misses it skips the rest of the probe's reads
+: "${DISPATCH_HEADLESS_LAND_S:=300}"   # mechanism: how long a pass waits on the checks of a green parked PR it lands headless (headless_land); a longer wait falls through to a lander session
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
 : "${DISPATCH_CLUSTER_WORDS:=kubectl +--context|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
