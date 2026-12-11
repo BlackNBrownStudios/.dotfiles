@@ -389,11 +389,15 @@ if [ "$dry" -eq 1 ]; then
   # pr_ref stays empty for the steps below, as the real run's is before pr_view. canon_item_refs
   # first, as the real run does: a ref under a moved repo's old name is this repo, so a ref naming
   # another repo costs one gh repo view (30 s at most), and its notice line prints as it would (ar-8457).
+  # --supersedes drops the closed PR first, as supersedes_mine does, so an item still carrying it is
+  # not read as a second PR in the repo (ar-8808); the checks that tie it to the item are the head line's.
   it_pr=$(jq -r '.pr // ""' <<<"$it")
   if [ -n "$it_pr" ] || [ "$(jq -r .state <<<"$it")" = done ]; then
     dry_repo=${repo:-${fj:+$fj_repo}}
     [ -n "$dry_repo" ] || dry_repo=$(origin_repo .) || dry_repo=''
-    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; canon_item_refs; item_pr_gate >/dev/null) || exit $?
+    [ -z "$dry_repo" ] || (pr_ref="$dry_repo#$pr"; canon_item_refs
+      [ -z "$sup" ] || { sup_ref="$dry_repo#$sup"; it=$(drop_sup <<<"$it"); it_pr=$(jq -r '.pr // ""' <<<"$it"); }
+      item_pr_gate >/dev/null) || exit $?
   fi
   [ -z "$fj" ] || echo "forge: Forgejo $fj on remote $remote: each gh pr call below is that API (pulls/$pr, PATCH for the body, commits/<head>/statuses (paged) for the checks, POST pulls/$pr/merge {Do, head_commit_id}, pulls/$pr/files), and each git step reads $remote, not origin"
   echo "item-line: gh pr view $pr${repo:+ -R $repo} --json body, then gh pr edit $pr --body-file -  (unless it has \"Item: $item\")"
