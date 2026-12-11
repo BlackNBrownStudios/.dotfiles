@@ -164,7 +164,8 @@
 #                                clears, so reds_unfixed leaves it out), owned (red, but its route is
 #                                owned:<row> or a live quarantine taken after the merge covers it: that
 #                                owner holds it, and reds_unfixed leaves it out too), cancelled (closed cancelled
-#                                with no merge, as when handed to an owner), cleared (ok with no PR)
+#                                with no merge, as when handed to an owner), cleared (ok with no PR,
+#                                or with a merge an earlier run of the same item already recorded)
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under HOLD_HOURS old), held,
 #                                went red (a red now names it) or recovered (a red named it, now over).
