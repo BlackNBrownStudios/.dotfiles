@@ -34,8 +34,9 @@
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
-#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats, starved, headroom, hosts and row-state run on the holder (holder_hop)
-#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
+#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats (but --room), starved, headroom, hosts and row-state run on the holder (holder_hop)
+#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
+#                                    off the holder it reads the copy the holder's pass pushed (headroom_push), with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
@@ -299,6 +300,8 @@ HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
+HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
+HEADROOM_PUSHED="${XDG_STATE_HOME:-$HOME/.local/state}/$HEADROOM_PUSH"   # the copy the holder pushed here: off the holder stats --room reads it, never this machine's own HEADROOM
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
 PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute timer, a file of some 60 KB
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap

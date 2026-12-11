@@ -1006,6 +1006,22 @@ headroom_last() {
   printf '%s\n' "$hr"
 }
 
+# headroom_push -- every peer on the roster gets the HEADROOM this pass wrote, as HEADROOM_PUSH under its state root
+# (fleet_put, the one write path a push uses), all at once. Off the holder stats --room reads that copy: the hop
+# back to the holder it took before needs a login there, which hp-victus has not (ar-8965). A peer that does not
+# answer keeps its last copy, which ages past PASS_STALE_MIN into {}; the pass goes on either way.
+headroom_push() {
+  local h pids=()
+  fleet_hosts >/dev/null
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    fleet_put "$h" "$HEADROOM_PUSH" <"$HEADROOM" >/dev/null 2>&1 &
+    pids+=("$!")
+  done < <(fleet_peers 2>/dev/null)
+  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
+  return 0
+}
+
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
 # younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN). Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
@@ -1094,7 +1110,8 @@ starve_fresh() {
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
-# the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
+# the rest, which took 2.4s of its read (ar-1737). Off the holder main points HEADROOM at the copy the holder's
+# pass pushed (HEADROOM_PUSHED, headroom_push), so --room makes no hop. Any other argument is a usage error.
 dispatch_stats() {
   local now q aq flow started pass=null hr=null board held_since ev
   case "${1:-}" in
