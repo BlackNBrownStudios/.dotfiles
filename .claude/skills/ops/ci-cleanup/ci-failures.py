@@ -463,7 +463,7 @@ def main(argv):
     args = p.parse_args(argv[1:])
     try:
         pending = pending_steps()
-    except ValueError as e:  # ClassRules: a rule file that cannot be used
+    except (ValueError, OSError, ImportError) as e:  # ClassRules, a missing rule file or lib, or a python without tomllib
         print(f"ci-failures: {e}", file=sys.stderr)
         return 2
     until = parse_time(args.until) if args.until else datetime.datetime.now(datetime.timezone.utc)
