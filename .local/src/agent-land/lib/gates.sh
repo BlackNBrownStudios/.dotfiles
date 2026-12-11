@@ -199,8 +199,9 @@ validate_gate() {
 # (the validate item's session, or a lander or coordinator: other_session) leaves the item as it is.
 validate_wait() {
   local out
-  if [ "$(jq -r .state <<<"$it")" = running ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
-    out=$(aq_retry move "$item" review --if running 2>&1) || echo "validate: $item stays running ($(lastline "$out")); reap parks it in review on its open PR once this session ends" >&2
+  # --if running: an item another writer moved during the checks (or a done item taking another PR) stays where it is.
+  if [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
+    out=$(aq_retry move "$item" review --if running 2>&1) || echo "validate: $item not parked in review: $(lastline "$out")" >&2
   fi
   printf 'agent-land: %s\n' "$1" >&2
   exit "$VALIDATE_WAIT"
