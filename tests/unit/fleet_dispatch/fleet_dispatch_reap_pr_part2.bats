@@ -281,8 +281,9 @@ case "$*" in "api repos/o/game/pulls/12/files "*) echo .github/workflows/ci.yml;
   run cmd_reap
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert_output --partial 'queue item fix-crash: agent-queue set refused its tags ('
-  assert_output --partial 'so needs:workflow-scope is not stamped'
+  # logline goes to the journal (common.bash's logger stub), not stdout
+  grep -q 'queue item fix-crash: agent-queue set refused its tags (.*), so needs:workflow-scope is not stamped' "$FLEET_DISPATCH_JOURNAL" ||
+    fail "no refused-stamp log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .pr_owner] | join("|")')" "queued|1 $h1|land"
   [[ " $(agent-queue show fix-crash --json | jq -r .tags) " != *" needs:workflow-scope "* ]] || fail "the tag landed despite the refusal"
 }
