@@ -5,6 +5,8 @@
 # A background run is a process holding <tmp>/claude-<uid>/<cwd>/<sid>/tasks/<id>.output open; the
 # tests hold one from the test process itself, so nothing sleeps and nothing is left running.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -152,4 +154,28 @@ passes() {
   passes
   AGENT_QUEUE_BIN=/nonexistent run bash "$CHECK" <<<"$(stop_payload)"
   passes
+}
+
+# The post phase end to end: pre-stop-checks.sh runs a stop-post.d holding whichever *-item-open.sh this
+# tree has, so the case reads the block the model gets, and hook.item-open.MODE report turns it into a log line.
+@test "pre-stop-checks prints the block for a running item left open, and MODE report logs it instead" {
+  local hd="$SANDBOX/hooks" s
+  mkdir -p "$hd/stop-checks.d" "$hd/stop-post.d" "$HOME/.config/shared-hooks" "$HOME/.local/lib"
+  cp "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" "$hd/"
+  for s in "$REPO_ROOT"/.claude/hooks/stop-post.d/*-item-open.sh; do [ ! -e "$s" ] || ln -s "$s" "$hd/stop-post.d/"; done
+  # The hook sources these by their stowed $HOME paths.
+  cp "$REPO_ROOT/.config/shared-hooks/"{project-name.sh,stop-session-changes.py} "$HOME/.config/shared-hooks/"
+  cp "$REPO_ROOT/.local/lib/settings.sh" "$HOME/.local/lib/"
+  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
+  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+  cd "$SANDBOX"
+  run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
+  assert_success
+  [ "$(jq -r .decision <<<"$output")" = block ]
+  [[ "$(jq -r .reason <<<"$output")" == "item-open: your queue item item-1 still reads running"* ]]
+  printf 'hook.item-open.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
+  assert_success
+  assert_output ''
+  grep -q 'item-open' "$SETTINGS_HOOK_REPORT"
 }
