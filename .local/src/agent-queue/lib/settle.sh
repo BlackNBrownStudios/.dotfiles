@@ -271,6 +271,7 @@ shape_row_sig() {
 # is now, so a row with neither is no write; a row whose only detail was the paragraph gets an empty brief, which notes
 # writes as no detail lines. Fails when notes does, saying what stayed on the row.
 # Match: fleet-dispatch shape_brief starts its text "Shape agent row " (fleet_dispatch_row_state.bats pins the lead).
+# Called from unstart_row for the row a shaped-in-place return hands back.
 clear_shaping_row() {
   local row=$1 prof=$2 flag=() feed flags kept had_tag had_para rc=0 p=${1%%:*} k=${1#*:}
   case "$3" in '' | agent) flag=(--agent) ;; esac
@@ -292,15 +293,6 @@ clear_shaping_row() {
       { echo "agent-queue: row $k on $p kept its #shaping tag: notes ${prof:+--profile $prof }ptask $p ${flag[*]} tag --remove shaping $k" >&2; rc=1; }
   fi
   return "$rc"
-}
-
-# unstart_returned_row <row> <profile> <lane> [<why>] -- unstart_row, after clear_shaping_row for the row a shaped-in-place
-# return hands back (AQ_SHAPED_ROW, cmd_return). A row that could not be cleaned stays started, so no pass reads it open with
-# "Change no code" on it, and the hint says to clean it first (ar-8899).
-unstart_returned_row() {
-  [ "$1" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$1" "$2" "$3" || {
-    UNSTART_HINT="clean it as named above, then un-start it"; return 1; }
-  unstart_row "$@"
 }
 
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
@@ -431,7 +423,7 @@ return_chain() {
       echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
       rc=1; continue
     fi
-    unstart_returned_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
+    unstart_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
       { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $UNSTART_HINT" >&2; rc=1; }
   done
   return "$rc"
