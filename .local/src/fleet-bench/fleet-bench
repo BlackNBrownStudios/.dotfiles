@@ -122,7 +122,9 @@
 #                                idle counted from the last commit: stranded (no running, waiting or
 #                                queued item, idle past pr_idle_h_max), blocked (red, conflicting or
 #                                pending checks, idle past pr_blocked_h_max) and aged (a draft, or one
-#                                opened before pr_window_d, that no live item works), then the pushed
+#                                opened before pr_window_d, that no live item works); off and mirror (a
+#                                GitHub mirror PR of a Forgejo repo) show in the listing and --json only;
+#                                a Forgejo PR's ref names its host (host/owner/repo#N); then the pushed
 #                                branches no PR owns, salvage/* included (land, open a PR or delete);
 #                                --check exits 1 on any in that class, 2 unreadable (stranded and
 #                                blocked are the pr-stranded and pr-blocked watches)
@@ -795,7 +797,7 @@ PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   }
 }'
 
-# prs_line <pr> (jq def): one line naming the PR and why it is in its class
+# prs_line <pr> (jq def): one line naming the PR (a Forgejo ref carries its host) and why it is in its class
 PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
     (if .mergeable == "CONFLICTING" then "conflicts" else empty end)] | join(", ");
   def branch_line: "\(.repo) \(.branch) (\(.kind)) idle \(.idle_h)h";
