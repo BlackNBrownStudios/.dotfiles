@@ -16,18 +16,14 @@
 # 09:44 on 2026-12-09, ar-6525); an inbox-list split has no id and names none. pass: the start of the last priority pass (the nightly one in practice; any --priority run writes as inbox-triage, and as inbox-priority
 # before 2026-12-08), its first tag: a pass reads the board once and tags over minutes, so a row filed after its
 # first tag was never asked. Tags under gap seconds apart (PRIO_PASS_GAP, default an hour; passes run a day apart) are
-# one pass. null when no pass wrote a tag. The record read is the fleet lease holder's (holder_run), the one that holds
+# one pass. null when no pass wrote a tag. The record read is the fleet lease holder's (holder_ingest), the one that holds
 # every worker's lines: on 2026-12-11 hp-victus's own record (3022 lines to the holder's 111643) left 33 rows
 # unrecorded and its table read prio_default 39 beside the holder's 0 (ar-8982). rc 1 when the record cannot be read,
 # there or from here.
 prio_origins() {
-  # the grep runs where the record is, so only its matching lines cross; grep's 1 is no match, not a failed read. A
-  # record under this machine's home goes as a path under the holder's, which may differ (the mac-mini's /Users). A
-  # holder that does not answer fails the pipe only under fleet-bench's pipefail: jq alone reads no input as no pass.
-  # shellcheck disable=SC2016 # the holder's shell expands these
-  holder_run sh -c 'case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; grep -hE "$2" "$f"; [ $? -le 1 ]' \
-    prio-origins "${BENCH_INGEST#"$HOME"/}" \
-    '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' |
+  # grep's 1 is no match, not a failed read (holder_ingest). A holder that does not answer fails the pipe only under
+  # fleet-bench's pipefail: jq alone reads no input as no pass.
+  holder_ingest '"action":"(added|filed|rehomed|reopened|split)"|"by":"inbox-(priority|triage)"' |
     # bounded: the --argjson below is PRIO_PASS_GAP, a number of seconds
     jq -Rnc --argjson gap "${PRIO_PASS_GAP:-3600}" "$JQ_LIB"'
     reduce (inputs | fromjson? | objects) as $e ({ids: {}, tags: []};
