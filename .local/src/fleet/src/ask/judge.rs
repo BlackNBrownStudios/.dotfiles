@@ -622,18 +622,11 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         }
     }
     let (mut met, mut evidence) = (v("met"), v("evidence"));
-    if let Some(h) = (call != "human")
-        .then(|| person_hold(ask, &given, &met, &reason))
+    if let Some((r, h)) = (call != "human")
+        .then(|| guard_hold(ask, &given, &met, &reason))
         .flatten()
     {
-        (call, rule) = ("human".into(), "knowledge".into());
-        (met, evidence, reason) = h;
-    }
-    if let Some(h) = (call != "human")
-        .then(|| stale_wait(ask, &given, &met, &reason))
-        .flatten()
-    {
-        (call, rule) = ("human".into(), "grounded".into());
+        (call, rule) = ("human".into(), r.into());
         (met, evidence, reason) = h;
     }
     kv.extend([
@@ -665,6 +658,18 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         kind: v("type"),
         kv,
     }
+}
+
+/// The deterministic holds after the model's call: the rule each records and its (met, evidence, reason).
+fn guard_hold(
+    ask: &Ask,
+    given: &str,
+    met: &str,
+    reason: &str,
+) -> Option<(&'static str, (String, String, String))> {
+    person_hold(ask, given, met, reason)
+        .map(|h| ("knowledge", h))
+        .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
 }
 
 /// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
