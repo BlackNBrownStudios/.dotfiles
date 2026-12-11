@@ -204,6 +204,21 @@ stamp_workflow_scope() {
   into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
 }
 
+# set_with_stamp <slug> <key=value>... -- agent-queue set, where a tags= entry (stamp_workflow_scope's) is the one that may be refused:
+# set re-validates every tag the item already carries, so a stale ask: tag (its ask cancelled, or the record gone) fails the whole
+# write, and with it the requeue or the adoption (ar-9056). A refused write is logged with agent-queue's own error and retried
+# without the tags= entry, so the other keys still land; the item then lacks needs:workflow-scope, and the log says so. rc is the
+# last write's. agent-queue has no add-one-tag form that skips the re-validation, and its tag validation is not this layer's to change.
+set_with_stamp() {
+  local slug=$1 a err rest=()
+  shift
+  err=$(agent-queue set "$slug" "$@" 2>&1 >/dev/null) && return 0
+  for a in "$@"; do [[ "$a" == tags=* ]] || rest+=("$a"); done
+  [ "${#rest[@]}" -lt "$#" ] || return 1
+  logline "queue item $slug: agent-queue set refused (${err##*$'\n'}), so needs:workflow-scope is not stamped; the rest is written without it"
+  agent-queue set "$slug" "${rest[@]}" >/dev/null
+}
+
 # pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
 # merge between the pass's read of it and the escalation's filing: #5147 merged at 09:26:17Z and its row was filed at 09:30:37Z
 # (ar-8797). A PR no longer open at this head, or one gh cannot read, files nothing: the next pass settles the merge or
@@ -291,7 +306,7 @@ own_parked_pr() {
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
-    agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
+    set_with_stamp "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
     logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
@@ -381,7 +396,7 @@ cmd_adopt_prs() {
     as=()
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
     stamp_workflow_scope "$it" "$ref" as
-    AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
+    AQ_PR_PROVEN=1 set_with_stamp "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
       "note=PR $ref stranded with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
