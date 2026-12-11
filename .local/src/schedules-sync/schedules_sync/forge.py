@@ -46,9 +46,9 @@ def gh_fail(path, text, rc=None):
     return GhError(why, f"gh api {path}: {raw}")
 
 
-def gh_run(path, text=True):
+def gh_run(path, text=True, flags=()):
     try:
-        return subprocess.run([GH, "api", path], capture_output=True, text=text, timeout=GH_CALL_TIMEOUT_S)
+        return subprocess.run([GH, "api", path, *flags], capture_output=True, text=text, timeout=GH_CALL_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         raise GhError(f"gh api {path}: no answer in {GH_CALL_TIMEOUT_S}s")
 
@@ -94,12 +94,8 @@ def gh_page(path, etag=None, missing=None):
 def gh_graphql(query, **fields):
     """gh api graphql's `data` for `query`, each of `fields` passed as a string variable (-f). An answer
     with `errors` is an error, as a REST failure is."""
-    args = [a for k, v in fields.items() for a in ("-f", f"{k}={v}")]
-    try:
-        p = subprocess.run([GH, "api", "graphql", "-f", f"query={query}", *args], capture_output=True,
-                           text=True, timeout=GH_CALL_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise GhError(f"gh api graphql: no answer in {GH_CALL_TIMEOUT_S}s")
+    fields = {"query": query, **fields}
+    p = gh_run("graphql", flags=[a for k, v in fields.items() for a in ("-f", f"{k}={v}")])
     try:
         body = json.loads(p.stdout)
     except ValueError:
