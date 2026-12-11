@@ -380,21 +380,30 @@ shape_gate() {
 # release-coordinator), and the edit-time warning (context-budget-guard) is advisory and saw one file at a time
 # (ar-9115). skill-drift --dups reads each changed doc of this checkout in place of its stowed twin; a pair
 # stops the landing only when its line on this PR's side is one the PR added, so a pair main already has never
-# blocks an unrelated PR. A scorer that cannot run (no corpus, no homes file) refuses, never passes unchecked.
+# blocks an unrelated PR. A checkout skill-drift cannot swap in (a plain clone, not the stowed checkout or a
+# worktree of it) and a scorer that cannot run (no corpus, no homes file) refuse, never pass unchecked: from a
+# plain clone every changed doc reads as outside the corpus, so #5594 would have scored 0 pairs.
 DUPS_REPOS="${AGENT_LAND_DUPS_REPOS:-.dotfiles .dotfiles-private}"
 dups_gate() {
-  local me=${pr_ref%#*} mb top added out f rc=0 hits files=()
+  local me=${pr_ref%#*} mb top common added out f rc=0 hits files=() errf
   [[ " $DUPS_REPOS " == *" ${me##*/} "* ]] || return 0
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail dups "git merge-base HEAD $remote/$base: $(lastline "$mb")"
   top=$(git rev-parse --show-toplevel 2>&1) || fail dups "git rev-parse --show-toplevel: $(lastline "$top")"
-  # <abs path>:<line> for each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads).
-  added=$(git diff -U0 --no-renames --diff-filter=AM "$mb" HEAD -- '*.md' '*.role' | awk -v top="$top" '
-    /^\+\+\+ b\// { f = top "/" substr($0, 7); next }
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  [ -n "$common" ] && for f in "$PUB_STOWED" "$PRIV_STOWED"; do [ "$(git -C "$f" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common" ] && f=ok && break; done
+  [ "$f" = ok ] || fail dups "$top is neither $PUB_STOWED, $PRIV_STOWED nor a worktree of one, so skill-drift cannot read its docs in place of the stowed ones. Nothing merged: land it from such a checkout"
+  # <abs path>:<line> for each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads). A
+  # rename is followed, so a moved doc adds only the lines it changed; quotePath off and the tab git puts after
+  # a name with a space stripped, so the path is the file's own.
+  added=$(git -c core.quotePath=false diff -U0 -M --diff-filter=AMR "$mb" HEAD -- '*.md' '*.role' | awk -v top="$top" '
+    /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f); f = top "/" f; next }
     /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
   [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
   while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
-  out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>&1) || rc=$?
-  [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): $(lastline "$out"). Nothing merged: land it from a machine with both dotfiles checkouts stowed"
+  errf=$(mktemp)
+  out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>"$errf") || rc=$?
+  f=$(lastline "$(cat "$errf")"); rm -f "$errf"
+  [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): ${f:-$(lastline "$out")}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"
   hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
     | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
     | (if ($new | any(. == $s[0].at)) then $s elif ($new | any(. == $s[1].at)) then [$s[1], $s[0]] else empty end)

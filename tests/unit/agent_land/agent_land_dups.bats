@@ -26,6 +26,7 @@ setup() {
   cat >"$T/skill-drift" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$T/drift.calls"
+[ ! -f "$T/drift.err" ] || cat "$T/drift.err" >&2
 cat "$T/drift.json"
 exit "$(cat "$T/drift.rc")"
 EOF
@@ -33,9 +34,10 @@ EOF
 }
 
 # land [pr_ref]: dups_gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
+# The sandbox repo stands in for the stowed public checkout (STOWED overrides it).
 land() {
   cd "$T/pub"
-  T=$T SKILL_DRIFT=$T/skill-drift bash -c 'set -eo pipefail
+  T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=${STOWED-$T/pub} PRIV_STOWED=$T/none bash -c 'set -eo pipefail
     . "$0/core.sh"
     . "$0/gates.sh"
     dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
@@ -110,4 +112,50 @@ pair() {
   run land
   assert_failure 1
   assert_output --partial 'dups failed: skill-drift --dups could not score the change (exit 2)'
+}
+
+@test "a plain clone that is not the stowed checkout or a worktree of it refuses: its docs would read as unscored" {
+  printf 'a line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam line
+  STOWED=$T/elsewhere run land
+  assert_failure 1
+  assert_output --partial "dups failed: $TOP is neither $T/elsewhere, $T/none nor a worktree of one"
+  [ ! -e "$T/drift.calls" ]
+}
+
+@test "a worktree of the stowed checkout is scored" {
+  git -C "$T/pub" worktree add -q "$T/wt" -b wt-42 pr-42
+  printf 'a line\n' >>"$T/wt/skills/a/SKILL.md" && git -C "$T/wt" commit -qam line
+  WT=$(git -C "$T/wt" rev-parse --show-toplevel)
+  cd "$T/wt"
+  T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
+    . "$0/core.sh"; . "$0/gates.sh"
+    dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
+    dups_gate' "$REPO_ROOT/.local/src/agent-land/lib"
+  assert_success
+  run cat "$T/drift.calls"
+  assert_output "--dups --json --file $WT/skills/a/SKILL.md"
+}
+
+@test "a moved doc adds only the lines it changed, so a pair it carries from main does not block the move" {
+  git -C "$T/pub" mv skills/a/SKILL.md skills/b/moved.md && git -C "$T/pub" commit -qm move
+  pair "$TOP/skills/b/moved.md" 3 "$TOP/skills/b/SKILL.md" 1
+  run land
+  assert_success
+  assert_output 'dups: no doc line added'
+}
+
+@test "a doc whose name has a space is scored under its own path" {
+  printf '# n\nthe line\n' >"$T/pub/skills/my notes.md" && git -C "$T/pub" add -A && git -C "$T/pub" commit -qm spaced
+  pair "$TOP/skills/my notes.md" 2 "$TOP/skills/a/SKILL.md" 2
+  run land
+  assert_failure 1
+  assert_output --partial "dups failed: $TOP/skills/my notes.md:2 restates $TOP/skills/a/SKILL.md:2."
+}
+
+@test "a warning the scorer prints on stderr does not spoil its JSON" {
+  printf 'a line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam line
+  echo 'SyntaxWarning: something' >"$T/drift.err"
+  run land
+  assert_success
+  assert_output --partial 'dups: no added line restates another home'
 }
