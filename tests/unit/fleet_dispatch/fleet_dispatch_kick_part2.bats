@@ -127,8 +127,7 @@ exec claude-acct-room "$@"'
 
 # ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
 # launches waited the rest of the round and the next round's reads, p50 91 s. Launches 1 to 3 hold in wt new until
-# go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first: a finished launch is
-# counted twice beside the round, which leaves no room); the wake lands while they hold, and launch 4 runs (in.4)
+# go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first); the wake lands while they hold, and launch 4 runs (in.4)
 # before go.* are written, beside them, not after them.
 @test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
   five_items
@@ -169,6 +168,24 @@ echo \"game-agent-\$k\""
   assert_success
   refute_output --partial "during the round's launches"
   assert_equal "$(running_n)" 7
+}
+
+
+# ar-8909: a launch past its move to running is live in the queue read AND in the serve's LAUNCHING_N, so the serve
+# found no room (room 0: '3 launching, 1 of 4 live', PR 5511's fast tier). fresh_starts leaves the launching slugs out.
+@test "fresh_starts counts a running item once: one named as launching is left out (ar-8909)" {
+  fleet_state 0 1
+  local s
+  for s in l1 l2 f1; do
+    started_item "$s" "lab:$s"
+    sed -i "s/^started: .*/started: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem running "$s")"
+  done
+  run bash -c 'source "$1/.local/lib/exit-codes.sh" 2>/dev/null
+    eval "$(sed -n "/^fresh_starts() {/,/^}/p" "$1/.local/src/fleet-dispatch/lib/pass.sh")"
+    TOTAL_LIVE=0; fresh_starts; echo "all $TOTAL_LIVE"
+    TOTAL_LIVE=0; fresh_starts l1 l2; echo "left $TOTAL_LIVE"' _ "$REPO_ROOT"
+  assert_success
+  assert_output $'all 3\nleft 1'
 }
 
 
