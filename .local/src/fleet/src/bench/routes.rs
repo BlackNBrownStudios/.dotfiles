@@ -5,7 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
-use super::watch::red_lines;
+use super::watch::{is_stage_red, red_lines, Sed};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -399,6 +399,22 @@ impl Ctx {
             .collect()
     }
 
+    /// watch_red_sig: the failing signature of a watch that declares no `fault:`: each `RED` line of
+    /// its evidence as a quarantine compares it (Sed::red_key: every number an N, so a run id, date,
+    /// count or age is not part of it), joined by ` | `; empty when no line is a `RED` line, so a
+    /// probe that prints none keys its red on its name as before. Why: playground-nightly's stale
+    /// run, a quarantine and two budget failures were one cause, and the loop owner of the first
+    /// answered the last (ar-9099).
+    pub fn watch_red_sig(&self, watch: &str) -> String {
+        let key = Sed::red_key();
+        red_lines(&format!("{}/{watch}.out", self.state))
+            .iter()
+            .filter(|l| is_stage_red(l))
+            .map(|l| key.run(l))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
     /// watch_title: its red row's title up to the expected state: with a `row:`,
     /// `<row>: <watch> flipped red <day>` (also its key), else `check(watch): <watch> tripped since
     /// <day>`, the day `since` falls on in the local zone.
@@ -542,7 +558,7 @@ impl Ctx {
     /// match, or a route it does not know, is route `-` and cause `-`, or for a watch
     /// `check(watch):<name>` hashed. The cause is that line's ERE hashed, or with a capture group the
     /// row's kind plus the value, so one line names one cause per runner or watch; a watch's
-    /// `fault:` joins it.
+    /// `fault:`, else its failing signature (watch_red_sig), joins it.
     pub fn triage_route(&mut self, rows: &str) -> String {
         rows.strip_suffix('\n')
             .unwrap_or(rows)
@@ -556,14 +572,16 @@ impl Ctx {
         let f = tab_read(row, 3);
         let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
         let watch = self.key_watch(&key);
-        let fault = watch
-            .as_ref()
-            .map(|n| self.watch_fault(n))
-            .unwrap_or_default();
-        let with_fault = |s: String| match fault.as_str() {
-            "" => s,
-            f => format!("{s} fault:{f}"),
+        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
+        let sig = match watch.as_deref().map(|n| (self.watch_fault(n), n)) {
+            Some((f, _)) if !f.is_empty() => format!(" fault:{f}"),
+            Some((_, n)) => match self.watch_red_sig(n) {
+                r if r.is_empty() => String::new(),
+                r => format!(" red:{r}"),
+            },
+            None => String::new(),
         };
+        let with_fault = |s: String| s + &sig;
         let hit = self.triage_line(&text).and_then(|i| {
             let fix = self.line(i).fix.replace('#', "no.");
             self.route_note(i, &fix).map(|note| (i, fix, note))
@@ -1031,6 +1049,47 @@ mod tests {
             "'' is a quote; a space is an underscore"
         );
         assert_eq!(c.watch_fault("none"), "");
+        let out = c.triage_route("check(watch): q tripped since d\tt\t-");
+        assert!(
+            out.contains(&short_sha("check(watch):q fault:a_b")),
+            "a declared fault: wins over the RED line: {out}"
+        );
+    }
+
+    #[test]
+    fn a_watch_red_is_keyed_on_its_red_lines_less_their_numbers() {
+        let s = Scratch::new("routes-red-sig");
+        write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
+        routes(&s, &[]);
+        let mut c = ctx(&s);
+        let row = "check(watch): nightly tripped since d\tt\t-";
+        let cause = |c: &mut Ctx, out: &str| {
+            write(&s.0.join("state/nightly.out"), out);
+            tab_read(c.triage_route(row).trim_end_matches('\n'), 6)[4].clone()
+        };
+        let url = "https://github.com/o/r/actions/runs";
+        let failed = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 1 red since) {url}/48724962381\nOK  Soak (all) on main: green 9 h ago {url}/1\n"));
+        assert_eq!(
+            failed,
+            short_sha(&format!("check(watch):nightly red:RED Tests (all) on main: failure (last green N-N-N, N red since) {url}/N"))
+        );
+        let again = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 2 red since) {url}/48799999999\nOK  Soak (all) on main: green 1 h ago {url}/2\n"));
+        assert_eq!(failed, again, "a new run id, count or age is the same red");
+        let stale = cause(
+            &mut c,
+            &format!(
+                "TRIP exit 1 (want 0)\nRED Tests (all) on main: green 31 h ago {url}/46231564823\n"
+            ),
+        );
+        assert_ne!(failed, stale, "another RED line is another red");
+        let both = cause(&mut c, &format!("RED Tests (all) on main: green 31 h ago {url}/4\nRED Soak (all) on main: cancelled (3 red, no green in view) {url}/5\n"));
+        assert_ne!(both, stale, "a second RED stage is a new red");
+        let none = cause(&mut c, "TRIP exit 1 (want 0)\nprobe timed out\n");
+        assert_eq!(
+            none,
+            short_sha("check(watch):nightly"),
+            "evidence with no RED line keys on the name, as before"
+        );
     }
 
     #[test]

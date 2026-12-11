@@ -163,6 +163,13 @@ impl Sed {
     }
 }
 
+/// A `RED` line of a probe that prints one OK or RED line a stage: `RED` and a blank.
+pub fn is_stage_red(l: &str) -> bool {
+    l.strip_prefix("RED")
+        .and_then(|r| r.chars().next())
+        .is_some_and(is_space)
+}
+
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
 /// each `RED` line of a probe that prints one OK or RED line a stage; else, for a probe that prints
 /// a status row a vendor (`<name> OK|LOW|EXPIRED|NO_CREDS probe=<p> [detail=...]`), its worst rows
@@ -170,15 +177,7 @@ impl Sed {
 /// non-blank line, usually the error. None for a missing file.
 pub fn red_lines(path: &str) -> Vec<String> {
     let lines = lines_of(path);
-    let red: Vec<String> = lines
-        .iter()
-        .filter(|l| {
-            l.strip_prefix("RED")
-                .and_then(|r| r.chars().next())
-                .is_some_and(is_space)
-        })
-        .cloned()
-        .collect();
+    let red: Vec<String> = lines.iter().filter(|l| is_stage_red(l)).cloned().collect();
     if !red.is_empty() {
         return red;
     }
