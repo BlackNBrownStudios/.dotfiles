@@ -63,9 +63,13 @@ setup() {
   assert_output "$HOME/.local/state/agentctl/opencode-ocfree/run"
   run harness_run_dir "$MAP" nodir
   assert_output ''
+  run harness_run_dirs "$MAP"
+  assert_output "$HOME/.local/state/agentctl/opencode-ocfree/run"
   run harness_run_dbs "$MAP"
   assert_output "$HOME/.local/state/agentctl/opencode-ocfree/run/data/opencode/opencode.db"
   run harness_run_dbs "$BATS_TEST_TMPDIR/missing.json"
+  assert_output ''
+  run harness_run_dirs "$BATS_TEST_TMPDIR/missing.json"
   assert_output ''
 }
 
