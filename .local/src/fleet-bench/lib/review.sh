@@ -39,7 +39,7 @@ ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
 # runs). Exit 3: the ledger does not sync the repo. Exit 4: it has not synced past the merge yet.
 # Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
-# Red is failure, timed_out or startup_failure, and cancelled is superseded, not red. A Forgejo PR (repo host/owner/repo,
+# Red is failure, timed_out or startup_failure, and cancelled is superseded, not red; nor is a run the ledger stamps pending_only, red only on a step that waits for another run (run-classes.toml [pending], ci_pending on the row, ar-8879). A Forgejo PR (repo host/owner/repo,
 # session-outcomes.sh SO_PR_JQ) is read through that host's API, since gh speaks only to GitHub, and
 # keeps its outcomes name on the row; the ledger names it forgejo:owner/repo. A repo with sections
 # adds the PR's sections and its gate workflow's runs, the gate named by its file path, since a run's

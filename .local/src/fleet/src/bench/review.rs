@@ -139,7 +139,8 @@ fn merged_candidates(
 /// counts, by key. `stores` holds each sections repo's merged PRs from the PR store, `cfg` the
 /// sections config by repo, `ci` the pr-ci.jsonl rows. A PR is counted once: a row from before
 /// its repo had sections, or one no session claimed that a session claims now, counts again (and
-/// keep_newest drops the old one); a recount keeps the session an older row had.
+/// keep_newest drops the old one); a recount keeps the session an older row had. So does a row
+/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879).
 pub fn merged(
     since: i64,
     cfg: &Value,
@@ -151,7 +152,9 @@ pub fn merged(
     for row in ci {
         let k = key(row)?;
         let repo = row.at("repo").as_str().ok_or("a pr-ci row with no repo")?;
-        if *cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null {
+        let no_red = row.at("ci_red").as_f64().unwrap_or(0.0) == 0.0;
+        let pending_read = no_red || *row.at("ci_pending") != Value::Null;
+        if pending_read && (*cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null) {
             have.insert(k.clone(), row);
         }
         old.insert(k, row);
@@ -235,11 +238,17 @@ fn run_updated(r: &Value) -> &Value {
     r.or("ended_at", run_started(r))
 }
 
-fn red(r: &Value) -> bool {
+fn failed(r: &Value) -> bool {
     matches!(
         r.at("conclusion").as_str(),
         Some("failure" | "timed_out" | "startup_failure")
     )
+}
+
+/// A red run: failed, and not one the ledger stamps `pending_only`, red only on a step that waits
+/// for another run (run-classes.toml [pending], the list ci-failures.py's pending bucket reads).
+fn red(r: &Value) -> bool {
+    failed(r) && *r.at("pending_only") != Value::Bool(true)
 }
 
 /// pr_ci's `section`: the first root whose parts (`*` any) prefix the path's, cut to that root's
@@ -321,6 +330,12 @@ pub fn row(pr: &Value, runs: &Value, id: &RowIn) -> Result<Value, String> {
         ("ci_runs", n(r.len() as f64)),
         ("ci_red", n(r.iter().filter(|x| red(x)).count() as f64)),
     ];
+    // ci_pending only once every failed run carries pending_only: a row without it is recounted (merged)
+    let f: Vec<&&Value> = r.iter().filter(|x| failed(x)).collect();
+    if f.iter().all(|x| *x.at("pending_only") != Value::Null) {
+        let p = f.iter().filter(|x| !red(x)).count();
+        kv.push(("ci_pending", n(p as f64)));
+    }
     let s = id.cfg.at(id.repo);
     if *s != Value::Null {
         kv.extend(gate_part(s, &r, id.paths)?);
@@ -717,6 +732,29 @@ mod tests {
     }
 
     #[test]
+    fn merged_recounts_a_red_row_counted_before_pending_only() {
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":2}
+{"repo":"o/x","number":8,"session_id":"s\t2","merged_epoch":1764892800,"ci_red":1,"ci_pending":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let x: Vec<&str> = out.lines().filter(|l| l.starts_with("o/x")).collect();
+        assert_eq!(
+            x,
+            ["o/x\t7\t1796342400\ts1"],
+            "#7 has a red and no ci_pending; #8 has both"
+        );
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        assert!(
+            !out.contains("o/x\t7"),
+            "negative control: no red, nothing to recount: {out}"
+        );
+    }
+
+    #[test]
     fn keep_newest_keeps_the_last_line_per_pr_by_merge_time() {
         let s = Scratch::new("review-keep");
         let f = s.0.join("pr-ci.jsonl");
@@ -780,6 +818,41 @@ mod tests {
         assert!(
             row(&one(PR), &Value::Null, &id).is_err(),
             "no ledger rows is a failed read"
+        );
+    }
+
+    #[test]
+    fn a_run_red_only_on_a_pending_step_is_not_a_red() {
+        let plain = one("{}");
+        let id = RowIn {
+            repo: "o/r",
+            number: n(3.0),
+            session: "s1",
+            cfg: &plain,
+            paths: "",
+        };
+        let runs = r#"[{"conclusion":"failure","pending_only":true,"workflow":"Checks","path":"checks.yml","sha":"a1","created_at":"2026-12-01T09:10:00Z"},
+ {"conclusion":"failure","pending_only":false,"workflow":"Tests","path":"g.yml","sha":"a1","created_at":"2026-12-01T09:20:00Z"},
+ {"conclusion":"success","pending_only":false,"workflow":"Checks","path":"checks.yml","sha":"a2","created_at":"2026-12-01T11:10:00Z"}]"#;
+        let r = row(&one(PR), &one(runs), &id).unwrap();
+        // the Merge gate line wait counts 0, the PlayMode shard red 1
+        assert_eq!(
+            (r.at("ci_runs"), r.at("ci_red"), r.at("ci_pending")),
+            (&n(3.0), &n(1.0), &n(1.0))
+        );
+        let unstamped = runs.replacen(r#""pending_only":false,"#, "", 1);
+        let r = row(&one(PR), &one(&unstamped), &id).unwrap();
+        assert_eq!(*r.at("ci_red"), n(1.0));
+        assert_eq!(
+            *r.at("ci_pending"),
+            Value::Null,
+            "a failed run the ledger has not stamped: no ci_pending, so merged recounts it"
+        );
+        let r = row(&one(PR), &one(&runs.replace("true", "false")), &id).unwrap();
+        assert_eq!(
+            (r.at("ci_red"), r.at("ci_pending")),
+            (&n(2.0), &n(0.0)),
+            "negative control: the same run unstamped by [pending] is a red"
         );
     }
 
