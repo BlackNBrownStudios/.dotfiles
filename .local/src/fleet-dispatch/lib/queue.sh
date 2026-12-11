@@ -449,7 +449,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [[ $'\n'"$6" != *$'\n'scope$'\t'* ]] || lead='workflow scope'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -494,6 +494,8 @@ overlap_why() {
 pick_holds() {
   why=$(cluster_login_why "$1" "$host")
   [ -z "$why" ] || { cause='cluster login' kind=login; return; }
+  why=$(workflow_scope_why "$1" "$host")
+  [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
   if cluster_item "$1"; then
     [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }

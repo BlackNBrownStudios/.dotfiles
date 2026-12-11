@@ -159,6 +159,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue, copied (never linked: a test that restubs it must not write through).
   sandbox_split_tool agent-queue
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"

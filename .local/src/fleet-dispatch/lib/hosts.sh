@@ -105,7 +105,28 @@ cmd_kit() {
   command -v claude >/dev/null 2>&1 && "$HERE/fleet-node" ready claude >/dev/null 2>&1 && kit+=(claude)
   for t in codex opencode agy; do command -v "$t" >/dev/null 2>&1 && kit+=("$t"); done
   [ -n "$(sandbox_srt_refusal)" ] || kit+=(srt)
+  ! workflow_scope_held || kit+=(ghwf)
   echo "${kit[*]}"
+}
+
+# workflow_scope_held -- whether this machine's gh token holds the `workflow` scope (X-OAuth-Scopes of
+# `gh api -i user`), which a push of a branch that changes .github/workflows needs. A token that sends no
+# scope list (fine-grained, app) reads as none. One gh call is spent a DISPATCH_WORKFLOW_SCOPE_TTL_S, on the
+# human's REST budget (api-clients.md): the answer is kept in WORKFLOW_SCOPE_FILE as "<epoch> yes|no", and a
+# gh call that fails or outlasts DISPATCH_WORKFLOW_SCOPE_GH_S (no network, a spent budget) keeps the last one, or
+# none, and is tried again after DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
+workflow_scope_held() {
+  local f=${WORKFLOW_SCOPE_FILE:-${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/gh-workflow-scope} at='' held='' out scopes
+  { read -r at held <"$f"; } 2>/dev/null || :
+  if [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $EPOCHSECONDS - at )) -lt "$DISPATCH_WORKFLOW_SCOPE_TTL_S" ]; then [ "$held" = yes ]; return; fi
+  if out=$(timeout "$DISPATCH_WORKFLOW_SCOPE_GH_S" gh api -i user 2>/dev/null); then
+    scopes=$(tr -d '\r' <<<"$out" | grep -i -m1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || scopes=''
+    [[ ",$scopes," == *,workflow,* ]] && held=yes || held=no
+    at=$EPOCHSECONDS
+  else at=$(( $EPOCHSECONDS - DISPATCH_WORKFLOW_SCOPE_TTL_S + DISPATCH_WORKFLOW_SCOPE_RETRY_S ))   # a failed call is tried again in RETRY_S, not every call
+  fi
+  { mkdir -p "$(dirname "$f")" && echo "$at ${held:-no}" >"$f"; } 2>/dev/null || :
+  [ "$held" = yes ]
 }
 
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
@@ -430,7 +451,8 @@ host_why() {
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (.sync/conflict in its store), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
   [ "${notes:-1}" = 1 ] || { echo "$1 has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"; return; }
-  [ -n "${HOST_KIT[$1]// /}" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
+  # srt and ghwf are no harness: a kit of only those runs nothing.
+  [ -n "$(sed -E 's/\<(srt|ghwf)\>//g; s/ //g' <<<"${HOST_KIT[$1]:-}")" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
   read -r _ young _ n _ <<<"${HOST_ROOM[$1]:-0 0 0 -}"
   [ "$n" != - ] || { echo "$1 did not report its memory (fleet-dispatch mem there; an older fleet-dispatch has no mem verb: pull its ~/.dotfiles)"; return; }
   # tctl is empty from a probe older than this field and - with no sensor: neither holds. At the critical mark a
@@ -523,7 +545,7 @@ host_lacks_clone() {
 here_runs() {
   local dir
   dir=$(project_repo_path "$(jq -r .project <<<"$1")")
-  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
 # here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
@@ -575,6 +597,7 @@ host_takers() {
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
+    ! workflow_scope_item "$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
     echo "$name"
   # bounded: classes is at most ["canary","trainee"]
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --arg o "$only" 'map(select(.repos | index($d)) | select($o == "" or .name == $o)

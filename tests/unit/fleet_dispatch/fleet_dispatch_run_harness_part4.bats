@@ -87,6 +87,62 @@ load 'fleet_dispatch_run_harness'
 }
 
 
+# 2026-12-09: hp-victus took the lander of ar-8370 (PR 5194, which changes .github/workflows) and GitHub refused its merge-up push; tr-606 hit the same (ar-8572).
+@test "needs:workflow-scope: a row whose PR changes .github/workflows is skipped by a worker and this machine when no gh token there has the workflow scope" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item wf-pr'
+  [ -n "$(qitem queued wf-pr)" ] || fail "the item left the queue with no scoped host: $output"
+  assert_output --partial 'workflow scope: wf-pr (its PR changes .github/workflows (needs:workflow-scope)'
+  # Negative control: the same item untagged is placed (here, which has room).
+  agent-queue set wf-pr tags="size/s" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item wf-pr'
+}
+
+
+@test "needs:workflow-scope: a worker whose kit lists ghwf takes the row" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # this machine is over its pace, so a worker that takes the row gets it
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item wf-pr on razer-laptop'
+}
+
+
+@test "workflow_scope_held: the kit lists ghwf for a gh token whose scopes include workflow, keeps the answer, and a failed gh call keeps the last one" {
+  rm -f "$WORKFLOW_SCOPE_FILE"   # setup seeded a fresh "no"
+  stub claude 'exit 1'
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo, workflow\r\n\r\n{}\n"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Kept: a second read spends no gh call.
+  stub gh 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Past the TTL a failed gh call keeps the last answer and is not asked again until RETRY_S; a token that lists no scopes reads as none.
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  stub gh 'printf "HTTP/2.0 200 OK\r\n\r\n{}\n"'
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf   # inside the retry wait, so gh is not asked
+  echo "1 yes" > "$WORKFLOW_SCOPE_FILE"   # the retry wait over
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  refute_output --partial ghwf
+}
+
+
 @test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {
   worker '2.0 16 1 50' true '[]' '[ocfree, Bad_Name]'
   # The probe runs for real here; the worker's fleet-dispatch predates harness-ready (its usage exit).

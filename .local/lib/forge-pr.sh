@@ -186,14 +186,36 @@ so_gh_pr_view() {
   return 1
 }
 
-# so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo, on any host, in any case.
-so_repo_here() {
+# so_repo_remote <checkout> <owner/repo> -> the name of the remote of <checkout> that is that repo, on any host, in any case; rc 1 for none.
+so_repo_remote() {
   local name
   [ -n "$1" ] || return 1
   for name in $(git -C "$1" remote 2>/dev/null); do
-    [ "$(url_repo "$(git -C "$1" remote get-url "$name" 2>/dev/null)" | tr '[:upper:]' '[:lower:]')" != "${2,,}" ] || return 0
+    [ "$(url_repo "$(git -C "$1" remote get-url "$name" 2>/dev/null)" | tr '[:upper:]' '[:lower:]')" != "${2,,}" ] || { echo "$name"; return 0; }
   done
   return 1
+}
+
+# so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
+so_repo_here() { so_repo_remote "$@" >/dev/null; }
+
+# so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
+# one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
+# diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
+# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, the API's error body on
+# stdout; a too-big diff with no checkout fails too. Why: a train carrying two rebuilt 1M-line scenes never
+# landed (unity-core-playground #3231, 2026-11-24), and a large workflows PR went unstamped (ar-8572).
+# Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
+so_gh_pr_files() {
+  local out oids base head
+  # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
+  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  [ -n "${3:-}" ] || return 1
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
+  read -r base head <<<"$oids"
+  (cd "$3" && git fetch -q "${4:-origin}" "$base" "$head" && git diff --name-status -M "$base...$head") | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
+  return "${PIPESTATUS[0]}"
 }
 
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo

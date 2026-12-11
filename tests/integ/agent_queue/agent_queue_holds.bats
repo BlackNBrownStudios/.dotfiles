@@ -415,6 +415,9 @@ load 'common'
   assert_success
   run "$AQ" set cl-a tags="needs:cpu"
   assert_failure; assert_output --partial 'a needs tag is needs:cluster'
+  # needs:workflow-scope (ar-8572): dispatch's mark for an item whose PR changes .github/workflows.
+  run "$AQ" set cl-a tags="size/s needs:workflow-scope"
+  assert_success
 }
 
 @test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {

@@ -433,6 +433,7 @@ start_fresh() {
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
   # Here or on a worker, a needs:cluster item starts only where the tools lease is (cluster_login_why).
   hwhy=$(cluster_login_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
+  hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
   start_mark checks
   if [ "$harness" = claude ]; then start_claude_cmd || return; else start_other_cmd || return; fi
