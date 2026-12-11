@@ -241,7 +241,6 @@ POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unit
 # pass lists it from here.
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
 ASK_ROOT="$(ask_root)" || exit 2

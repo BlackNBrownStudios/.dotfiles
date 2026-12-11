@@ -99,7 +99,7 @@ pub struct Flow {
     /// release names (a Forgejo-only repo), else nothing in the window.
     pub release_empty: String,
     /// What the runs ledger and the releases snapshot could not read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The window `name` names, else the default: (its name, its length).
@@ -455,7 +455,7 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         format!("nothing tagged, built or deployed in {window}")
     };
     // Both reads carry the queue's error when the queue would not read: say it once.
-    let mut errors: Vec<String> = b.errors.iter().map(|e| e.full().to_string()).collect();
+    let mut errors = b.errors.clone();
     for e in &rel.errors {
         if !errors.contains(e) {
             errors.push(e.clone());

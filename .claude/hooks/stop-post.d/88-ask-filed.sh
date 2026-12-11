@@ -22,15 +22,11 @@ set -uo pipefail
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 command -v jq >/dev/null 2>&1 && command -v agent-panel >/dev/null 2>&1 || exit 0
 
-PAYLOAD=""
-[ ! -t 0 ] && PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || exit 0
-[ "$(jq -r '.stop_hook_active // false' <<<"$PAYLOAD" 2>/dev/null)" = true ] && exit 0
-case "$(jq -r '.permission_mode // empty' <<<"$PAYLOAD" 2>/dev/null)" in plan | default) exit 0 ;; esac
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
   { echo "88-ask-filed: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_payload || exit 0
 hook_context "$PAYLOAD"
-TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$PAYLOAD" 2>/dev/null)
+case "$(jq -r '.permission_mode // empty' <<<"$PAYLOAD" 2>/dev/null)" in plan | default) exit 0 ;; esac
 [ -n "$SID" ] && [ -f "$TRANSCRIPT" ] || exit 0
 
 agent-panel asks-human "$TRANSCRIPT" || exit 0

@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
 use crate::projtab::{wrapped, ProjView};
 use crate::tasktab::TaskView;
 
@@ -268,12 +268,7 @@ pub(crate) fn section(
     }
     out.append(&mut lines);
     let (before, after) = (top, n - top - seen);
-    if before + after > 0 {
-        out.push(Line::styled(
-            format!("  {before} above, {after} below"),
-            p.dim(),
-        ));
-    }
+    out.extend(rows_beyond(before, after, p));
 }
 
 /// A project's cells, the same words as agent-web's row: a check that could not run says so in

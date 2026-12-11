@@ -404,9 +404,9 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
         );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    assert_eq!((proj.epic_open, proj.epic_backlog), (2, 1));
+    assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
     let two = [proj, feed_for_dir("bnb", "demo", &dir, today).0];
-    let t = Totals::of(&rows, &two);
+    let t = totals_of(&rows, &two);
     assert_eq!(
         (t.epic_open, t.epic_backlog),
         (4, 2),
@@ -453,7 +453,7 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
         rows.iter().any(|r| r.parked),
         "the fixture has a parked row"
     );
-    let t = Totals::of(&rows, &[proj]);
+    let t = totals_of(&rows, &[proj]);
     assert_eq!(
         (t.human, t.agent),
         (2, 2),
@@ -502,7 +502,7 @@ fn the_feed_carries_the_sheet_stage() {
     );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("personal", "sketch", &dir, today);
-    assert_eq!(proj.stage.as_deref(), Some("draft"));
+    assert_eq!(proj.wire.stage.as_deref(), Some("draft"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -511,19 +511,22 @@ fn the_feed_carries_the_sheet_stage() {
 fn the_feed_reads_both_lanes_into_one_count() {
     let (dir, proj, rows) = demo_feed("feed-count");
     assert_eq!(
-        (proj.open, proj.agent_open),
+        (proj.wire.open, proj.wire.agent_open),
         (2, 1),
         "the later row and the closed row are not on the board"
     );
-    assert_eq!(proj.version.as_deref(), Some("v0.3.0"));
-    assert_eq!(proj.stage, None, "no stage tag on the sheet");
+    assert_eq!(proj.wire.version.as_deref(), Some("v0.3.0"));
+    assert_eq!(proj.wire.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
         lane: "focus",
         ..rows[0].clone()
     });
     assert_eq!(
-        Totals::of(&with_focus, std::slice::from_ref(&proj)).without_profiles(),
+        Totals {
+            profiles: vec![],
+            ..totals_of(&with_focus, std::slice::from_ref(&proj))
+        },
         Totals {
             open: 3,
             doing: 1,
@@ -1041,7 +1044,7 @@ fn a_project_with_no_sheet_is_still_in_the_feed_with_no_rows() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("personal", "bare", &dir, today);
     assert!(rows.is_empty());
-    assert_eq!((proj.version, proj.open), (None, 0));
+    assert_eq!((proj.wire.version, proj.wire.open), (None, 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -89,7 +89,7 @@ FJ_DONE = ("success", "failure", "cancelled", "skipped")
 # the next pass, ten minutes on, is the backoff.
 FJ_JOB_CALLS = int(os.environ.get("SCHEDULES_FJ_JOB_CALLS", "150"))
 # A plain-text 403 "Forbidden" comes from the proxy in front of Forgejo, whose own API errors are JSON:
-# the CrowdSec bouncer, as so_forgejo_get in lib/session-outcomes.sh says. fj() sends such a GET again,
+# the CrowdSec bouncer, as so_forgejo_get in lib/forge-pr.sh says. fj() sends such a GET again,
 # FJ_GATE_TRIES in all, waits doubling from FJ_GATE_WAIT seconds, the rule so_forgejo_get keeps. Once
 # one call runs out of tries the bouncer is still refusing, so FJ_GATED makes the rest of the pass try once.
 FJ_GATE_TRIES = 4

@@ -315,8 +315,8 @@ fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
     });
 }
 
-/// Narrows a stage's rows by `only`: running, on a PR and done to their stuck rows, running to its
-/// waiting part (`waits`). Answers the narrowing it applied.
+/// Narrows a stage's rows by `only`: running, on a PR, done and active to their stuck rows, running
+/// to its waiting part (`waits`). Answers the narrowing it applied.
 fn narrow<'a>(
     kept: &mut Vec<&'a Row>,
     waits: Option<Vec<&'a Row>>,
@@ -324,7 +324,7 @@ fn narrow<'a>(
     only: &str,
 ) -> &'static str {
     match only {
-        "stuck" if matches!(stage, "running" | "review" | "done") => {
+        "stuck" if matches!(stage, "running" | "review" | "done" | "active") => {
             kept.retain(|t| t.stuck.is_some());
             "stuck"
         }
@@ -403,6 +403,12 @@ async fn review_prs(
     read.await.map_err(|e| format!("the read died: {e}"))?
 }
 
+/// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
+/// lists those rows too; another stage never waits on the store.
+fn reads_prs(asked: &str) -> bool {
+    [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
+}
+
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
 /// apart from the Tasks tab's (query.js keys a read by its path). The backlog adds the snapshot's
 /// head facts, the inbox the triage panel's: its runner switch, the projects a line moves to, each
@@ -422,11 +428,10 @@ pub async fn stage(
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let items = recent.unwrap_or_default();
-    // Only the review stage's `ci` cell is a PR's, so another stage never waits on the store.
     let sel = q.get("sel").map(String::as_str);
     let review =
         (items.iter()).any(|i| i.state == hub_queue::State::Review && Some(i.slug.as_str()) == sel);
-    let prs = if review || asked == tasks::stage_of(hub_queue::State::Review) {
+    let prs = if review || reads_prs(&asked) {
         review_prs(&items).await
     } else {
         Ok(None)
@@ -722,6 +727,33 @@ mod tests {
         assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
         assert!(!items(&done).contains(&"old"), "{done}");
         assert_eq!(done["all"], listed, "the table's total is its rows");
+    }
+
+    #[test]
+    fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
+        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus
+        // running plus running's waiting part plus on a PR, and the backlog, inbox and done stay out.
+        let all = |v: &Value| v["all"].as_u64().unwrap();
+        let active = staged_answer("active", &[]);
+        let running = staged_answer("running", &[]);
+        let sum = all(&staged_answer("queued", &[]))
+            + all(&running)
+            + running["waiting"].as_u64().unwrap()
+            + all(&staged_answer("review", &[]));
+        assert_eq!((all(&active), sum), (4, 4), "{active}");
+        let mut got = items(&active);
+        got.sort_unstable();
+        assert_eq!(got, ["p1", "q1", "r1", "w1"]);
+        assert_eq!(
+            active["waiting"],
+            Value::Null,
+            "waiting is a row here, not a tile"
+        );
+        // The stuck tile narrows it as it does running's: r1 runs two hours with no session.
+        assert_eq!(
+            items(&staged_answer("active", &[("only", "stuck")])),
+            ["r1"]
+        );
     }
 
     #[test]

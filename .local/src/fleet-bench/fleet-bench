@@ -103,10 +103,9 @@
 #                                --check pools (the pool-wait watch) exits 1 when any pool's waited job-hours
 #                                over the window pass pool_wait_hours_max, naming each pool, 2 on no bound or
 #                                no pool series;
-#                                --check stalled exits 1 when the Sessions stalled hours over the window
-#                                pass stalled_session_hours_max (a session the human holds open is HELD,
-#                                a row a failed source fed is BLIND, neither stalled), naming the top
-#                                three, 2 on a stale sampler or no bound
+#                                --check stalled exits 1 when a session STALLED in the newest sample has
+#                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
+#                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
 #                                (the fleet-bottleneck watch)
 #   fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
@@ -295,7 +294,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (watch_off, prs_json)
+. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (reds_watch, prs_json)
 # The forecast names each open phase from its plan with the one checklist parser.
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/plan-phases.sh"
@@ -308,15 +307,15 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$BENCH_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/priority.sh
-. "$BENCH_BIN/../lib/priority.sh"   # prio_rank, PRIO_WORDS: the priority a red row takes from its watch level (reds.sh watch_pri)
+. "$BENCH_BIN/../lib/priority.sh"   # prio_rank, PRIO_WORDS: the words a red row's watch level ranks on (reds.sh reds_watch)
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
-. "$BENCH_BIN/../lib/triage-routes.sh"   # TRIAGE_ROUTES, triage_line, triage_queues: where a red goes and whether it is queued
+. "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
 # shellcheck source=../lib/fleet-state-doc.sh
 . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-state-doc.sh" || exit 1   # fleet_state_rows: sample's session rows
 # shellcheck source=../lib/sentinel-watch.sh
-. "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/sentinel-watch.sh" ||   # watch_severity, watch_is_stale: the rule every watch reader shares
+. "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/sentinel-watch.sh" ||   # watch_is_stale, watch_quarantined: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
 
 : "${BENCH_DEFAULT_PHASE_MIN:=60}"   # before anything is measured: today's observed pace
@@ -382,10 +381,16 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_IMPROVE_MAX:=3}"         # improve: live claims at which the pick and file go quiet (the WIP cap)
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
-: "${TRIAGE_WATCH_STATE:=$HOME/.local/state/watch-companion}"   # triage: Sentinel's <watch>.state and .since
+# The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
+# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check` and
+# rules skip them: CI runs those from a checkout with no fleet build (ledger.yml, gate-guard.yml), and neither reads one
+# (plain ledger does, through its chain counts).
+case "${BASH_SOURCE[0]}:${1-}:${2-}" in
+  "$0:ledger:--check" | "$0:rules:"*) ;;
+  *) triage_settings=$(bench_store triage-settings) || { echo "fleet-bench: the fleet build gave no triage settings; build it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 2; }
+     eval "$triage_settings"; unset triage_settings ;;
+esac
 TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
-: "${TRIAGE_SYSTEM_SKILLS:=6}"   # triage: skills of a watch's system named in its red item, at most
-: "${TRIAGE_ALERT_WATCH:=alertmanager-fleet}"   # triage: the aggregate watch whose evidence is one firing alert a line: each is its own row (triage_alerts)
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed}"   # triage: a stderr line that may be an error (case-blind)
 : "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
@@ -429,7 +434,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
 : "${BENCH_SOURCES_CMD:=claude-acct status --json}"   # sources: every source's row, the one writer's
 : "${BENCH_HOLDS_CMD:=timeout 30 fleet-dispatch provider-holds}"   # sources: {source: why} for each source a provider refusal holds (the ledger's one reader)
-: "${BENCH_NOTES_CMD:=notes}"
 : "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" || exit 2   # one row a night: trees by state (agentctl-worktree-gc is its writer)
@@ -453,7 +457,6 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done}"   # given --since <day>
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${BENCH_LANE_VOIDS:=${BENCH_LANE_LOG%/*}/voids.jsonl}"   # model-lane's voids beside it: runs to rate no more (`model-lane void`)
-: "${BENCH_SKILLS_DIR:=$HOME/.claude/skills}"   # skills: a slash command is a skill when <dir>/<name>/SKILL.md exists
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${PRIO_SAMPLE:=3}"   # row ids shown per origin in prio_default
 : "${INFLOW_DAYS:=14}"   # the window inflow counts arrivals over
@@ -533,7 +536,6 @@ FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 EPIC_BASELINES="$DIR/epic-baselines.jsonl"   # an open epic's ETA, frozen when first seen and on each scope change
 FINDINGS_PASS="$DIR/findings.last"   # epoch of the last evaluation: a healthy pass writes no findings row
 REVIEW_PASS="$DIR/review.last"   # review: the epoch before which every merge is counted or left out for good; the next window starts there
-STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"   # fleet-sessions --write
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
 SHEPHERD_PASSES="$SHEPHERD_STORE/passes.tsv"   # one scored pass a row, fleet-shepherd the writer

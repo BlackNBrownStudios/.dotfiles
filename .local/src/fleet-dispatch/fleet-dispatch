@@ -47,7 +47,7 @@
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
-#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the last pass's snapshot (HOSTS_SNAP) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
+#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
 #   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
@@ -297,7 +297,7 @@ ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved 
 STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
-HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
+HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (cmd_trainee_review, trainee_batch_start)
@@ -732,7 +732,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
-: "${WORKER_CALL_SECS:=50}"   # mechanism: the local end of each worker call of a record's fan-out when the caller set no FLEET_SSH_DEADLINE; fleet-state.service sets the same 50
+: "${WORKER_CALL_SECS:=50}"   # mechanism: the longest local end of each worker call of a record's fan-out (cmd_record); a tighter FLEET_SSH_DEADLINE wins
 
 RESTORE_BY='fleet-dispatch restore'
 RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again

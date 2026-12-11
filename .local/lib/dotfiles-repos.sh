@@ -13,6 +13,8 @@ PUB_STOWED="$HOME/.dotfiles"
 PRIV_STOWED="$HOME/.dotfiles-private"
 PUB="${DOTFILES:-$PUB_STOWED}"
 PRIV="${DOTFILES_PRIVATE:-$PRIV_STOWED}"
+# SKILLS is where the skills of both repos are linked into Claude (skill-deploy writes it, skill-drift reads it); CLAUDE_SKILLS moves it for a test.
+SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 
 # is_repo_root <dir> - is <dir> the root of a git working tree?
 #

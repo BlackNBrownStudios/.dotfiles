@@ -18,6 +18,18 @@
 # shellcheck disable=SC2034 # read by the bar that sourced this
 FLEET_STALE_AFTER_DEFAULT=180   # seconds a heartbeat stays fresh in both fleet bars; FLEET_STALE_AFTER in ~/.config/fleet-pulse/env overrides it
 
+# fleet_pulse_env: the machine-local ~/.config/fleet-pulse/env (the endpoint stays out of this public
+# repo), then GATUS_BASE and STALE_AFTER, the two settings both bars read. push.sh keeps its own
+# GATUS_BASE line: enroll.sh fetches it alone onto a host that has no checkout to source this from.
+fleet_pulse_env() {
+    # shellcheck disable=SC1091 # a machine's own file
+    [ -r "$HOME/.config/fleet-pulse/env" ] && . "$HOME/.config/fleet-pulse/env"
+    GATUS_BASE="${GATUS_BASE:-https://status.example.com}"
+    # shellcheck disable=SC2034 # read by the bar that sourced this
+    STALE_AFTER="${FLEET_STALE_AFTER:-$FLEET_STALE_AFTER_DEFAULT}"   # seconds a heartbeat stays "fresh"
+    return 0
+}
+
 fleet_pulse_roster_load() {
     local dir="${XDG_CACHE_HOME:-$HOME/.cache}/fleet-pulse" cache failed tmp
     cache="$dir/roster.json"

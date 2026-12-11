@@ -154,8 +154,8 @@ validate_gate() {
     [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
   fi
   # This session is the author's unless it is the validate item's: on the item now, so a later
-  # verdict from it reads as the author's (a hand start may not have claimed it yet).
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  # verdict from it reads as the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author (ar-8585).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi

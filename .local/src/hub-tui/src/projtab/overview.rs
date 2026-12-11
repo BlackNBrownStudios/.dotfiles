@@ -200,7 +200,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         w,
     )];
     for e in &t.errors {
-        out.extend(wrapped("  ", e, p.bad(), p, w));
+        out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
     out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
     for e in &t.elsewhere {
@@ -439,7 +439,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     for e in &s.errors {
-        out.extend(wrapped("  ", e, p.dim(), p, w));
+        out.extend(wrapped("  ", e.full(), p.dim(), p, w));
     }
     out
 }

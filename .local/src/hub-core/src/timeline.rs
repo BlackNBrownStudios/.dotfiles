@@ -71,7 +71,8 @@ pub struct Facts {
     pub runs: Vec<Run>,
     pub tags: Vec<Tag>,
     pub notes: Vec<String>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<crate::display::Shown>,
     #[serde(skip)]
     pub channels: Vec<Release>,
 }

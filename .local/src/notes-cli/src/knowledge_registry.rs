@@ -13,8 +13,8 @@
 
 use crate::config::Profile;
 use crate::knowledge_retired::List;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};

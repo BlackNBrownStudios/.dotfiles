@@ -244,7 +244,7 @@ pub struct Title {
 /// the word it stopped at, so no word is lost. A text that is only ids is titled by them.
 pub fn title(text: &str) -> Title {
     let c = clean(text);
-    let line = c.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = agent_core::lines::one_line(&c.text);
     let (head, mut rest) = clause(&line);
     if head.is_empty() {
         return Title {

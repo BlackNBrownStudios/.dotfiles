@@ -116,48 +116,32 @@ pub(crate) fn unmigrated(dir: &Path) -> usize {
     committed.count() + windows.count()
 }
 
-/// One scored window, as `notes projects --sprints` lists it: the numbers its `## Score` line
-/// holds, and the line itself.
-#[derive(Debug, PartialEq, serde::Serialize)]
-pub(crate) struct Past {
-    pub version: String,
-    pub opened: Option<String>,
-    /// The day the cut ran.
-    pub cut: Option<String>,
-    pub committed: usize,
-    pub delivered: usize,
-    pub carried: usize,
-    pub dropped: usize,
-    pub interrupted: usize,
-    /// `on time` or `late by N days` against the window's due day; `None` for a window with none.
-    pub timing: Option<String>,
-    pub line: String,
-}
+/// One scored window, as `notes projects --sprints` lists it: agent-core's shape, which hub-core reads.
+pub(crate) use agent_core::board_feed::Past;
 
-impl Past {
-    pub(super) fn parse(version: String, line: String) -> Self {
-        let n = |w: &str| count_of(&line, w).unwrap_or(0);
-        let after = |k: &str| {
-            let (_, rest) = line.split_once(k)?;
-            Some(rest.get(..10)?.to_string())
-        };
-        let timing = line
-            .split_once(", cut ")
-            .and_then(|(_, r)| r.split_once(" ("))
-            .and_then(|(_, r)| r.split_once(')'))
-            .map(|(t, _)| t.to_string());
-        Past {
-            version,
-            opened: after("opened "),
-            cut: after(", cut "),
-            committed: n("committed"),
-            delivered: n("delivered"),
-            carried: n("carried"),
-            dropped: n("dropped"),
-            interrupted: n("interrupted"),
-            timing,
-            line,
-        }
+/// The window a `## Score` line scores, its numbers read off the line.
+fn parse(version: String, line: String) -> Past {
+    let n = |w: &str| count_of(&line, w).unwrap_or(0);
+    let after = |k: &str| {
+        let (_, rest) = line.split_once(k)?;
+        Some(rest.get(..10)?.to_string())
+    };
+    let timing = line
+        .split_once(", cut ")
+        .and_then(|(_, r)| r.split_once(" ("))
+        .and_then(|(_, r)| r.split_once(')'))
+        .map(|(t, _)| t.to_string());
+    Past {
+        version,
+        opened: after("opened "),
+        cut: after(", cut "),
+        committed: n("committed"),
+        delivered: n("delivered"),
+        carried: n("carried"),
+        dropped: n("dropped"),
+        interrupted: n("interrupted"),
+        timing,
+        line,
     }
 }
 
@@ -171,7 +155,7 @@ pub(crate) fn history(dir: &Path) -> Vec<Past> {
             .filter_map(|(v, path)| {
                 let note = fs::read_to_string(path).ok()?;
                 let line = md::section_text(&note, SCORE)?.lines().next()?.to_string();
-                let past = Past::parse(projects::fmt_version(v), line);
+                let past = parse(projects::fmt_version(v), line);
                 Some((cut_day(&past.line), v, past))
             })
             .collect();

@@ -652,7 +652,9 @@ fn the_store_lister_is_a_path_inside_the_clone() {
         .unwrap();
     let a = artifacts(&env(&b, &p, &d, &both, Some(&reg)), &build_run(5, "green"));
     assert!(
-        a.errors[0].starts_with("store: artifactStore ../x.py"),
+        a.errors[0]
+            .full()
+            .starts_with("store: artifactStore ../x.py"),
         "{:?}",
         a.errors
     );
@@ -706,7 +708,9 @@ fn a_rerun_reads_its_own_list_an_empty_finished_list_is_asked_again_and_a_lister
     };
     let a = artifacts(&env(&b, &p, &d, &odd, Some(&reg)), &build_run(11, "green"));
     assert!(
-        a.errors[0].starts_with("store: 2 lines of the lister's answer"),
+        a.errors[0]
+            .full()
+            .starts_with("store: 2 lines of the lister's answer"),
         "{:?}",
         a.errors
     );

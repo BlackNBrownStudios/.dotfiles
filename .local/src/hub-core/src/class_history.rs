@@ -329,11 +329,11 @@ pub fn read(
         for run in newest_first.iter().rev() {
             match load(run) {
                 Err(e) => report.errors.note(format!("{workflow} {}: {e}", run.id)),
-                Ok(l) if !l.errors.is_empty() => {
-                    report
-                        .errors
-                        .note(format!("{workflow} {}: {}", run.id, l.errors.join("; ")))
-                }
+                Ok(l) if !l.errors.is_empty() => report.errors.note(format!(
+                    "{workflow} {}: {}",
+                    run.id,
+                    crate::display::Shown::joined(&l.errors, "; ")
+                )),
                 Ok(l) if l.suites.is_empty() => no_results.push(run.id),
                 Ok(l) => got.push((
                     Night {

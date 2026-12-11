@@ -206,8 +206,8 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
     // Newest close first across every project; equal days keep feed order.
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
-    feed.totals = Totals::of(&feed.rows, &feed.projects);
-    feed.tiers = feed.totals.tiers();
+    feed.totals = totals_of(&feed.rows, &feed.projects);
+    feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
@@ -229,10 +229,10 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
         }
     }
     for fp in projects {
-        let dir = std::path::Path::new(&fp.dir);
+        let dir = std::path::Path::new(&fp.wire.dir);
         for &lane in Lane::sheets(dir) {
             let lines = crate::waiting::sheet_lines(dir, lane);
-            w.add_sheet((&fp.profile, &fp.project), lane, lines);
+            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
         }
     }
     w

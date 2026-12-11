@@ -92,18 +92,52 @@ pub(crate) fn head(f: &str, key: &str) -> String {
     store::header(Path::new(f), key).unwrap_or_default()
 }
 
-/// fm_body: the lines after the header's `---`, trailing newlines cut.
+/// fm_body: the lines after the header's `---`, trailing newlines cut, its comment block too (task_body).
 pub fn body(f: &Path) -> String {
     let text = fs::read_to_string(f).unwrap_or_default();
     let mut lines = text.split('\n');
     if !lines.by_ref().any(|l| l == "---") {
         return String::new();
     }
-    lines
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim_end_matches('\n')
-        .to_string()
+    let all = lines.collect::<Vec<_>>().join("\n");
+    task_body(all.trim_end_matches('\n')).to_string()
+}
+
+/// task_body: an item body without its `## Comments` block (`agent-queue comment`), as agent-queue's
+/// COMMENTS_AWK cm_split reads it: the last `## Comments` line followed to the end only by comment lines
+/// (comment_line) and blank ones, one comment line at least; the lines before it, trailing newlines cut.
+/// A body with no block is itself.
+pub fn task_body(b: &str) -> &str {
+    if !b.contains("## Comments") {
+        return b;
+    }
+    let lines: Vec<&str> = b.split('\n').collect();
+    let mut i = lines.len();
+    while i > 0 && (lines[i - 1].is_empty() || comment_line(lines[i - 1])) {
+        i -= 1;
+    }
+    if i == 0 || lines[i - 1] != "## Comments" || lines[i..].iter().all(|l| l.is_empty()) {
+        return b;
+    }
+    let off: usize = lines[..i - 1].iter().map(|l| l.len() + 1).sum();
+    b[..off].trim_end_matches('\n')
+}
+
+/// comment_line: `<YYYY-MM-DDTHH:MM:SSZ> <author>: <text>`, the author one or more characters, none a space.
+fn comment_line(l: &str) -> bool {
+    const SHAPE: &[u8; 21] = b"0000-00-00T00:00:00Z ";
+    let b = l.as_bytes();
+    b.len() > SHAPE.len()
+        && b.iter().zip(SHAPE).all(|(c, s)| {
+            if *s == b'0' {
+                c.is_ascii_digit()
+            } else {
+                c == s
+            }
+        })
+        && l[SHAPE.len()..]
+            .find(": ")
+            .is_some_and(|k| k > 0 && !l[SHAPE.len()..SHAPE.len() + k].contains(' '))
 }
 
 /// `^|[[:space:]]` before byte `i` of `s`.
@@ -1129,5 +1163,30 @@ esac"#,
             "ar-1 ep-2 my-plan"
         );
         assert_eq!(grant_names("ar-1", "", "/p/q.md"), "ar-1 q");
+    }
+
+    #[test]
+    fn task_body_cuts_the_comment_block_and_nothing_else() {
+        let c = "2026-12-10T17:40:00Z human: keep the old flag";
+        let a = "2026-12-10T18:00:00Z item:x-p1: done";
+        assert_eq!(task_body("fix it"), "fix it");
+        assert_eq!(
+            task_body(&format!("fix it\n\n## Comments\n{c}\n{a}")),
+            "fix it"
+        );
+        assert_eq!(
+            task_body(&format!("fix it\n## Comments\n{c}\n\n")),
+            "fix it"
+        );
+        // A heading with no comment line under it, or a line that is no comment, is task text.
+        let plain = "fix it\n## Comments\nnone yet";
+        assert_eq!(task_body(plain), plain);
+        assert_eq!(task_body("fix it\n## Comments\n"), "fix it\n## Comments\n");
+        let spaced = "fix it\n## Comments\n2026-12-10T17:40:00Z the human: hi";
+        assert_eq!(task_body(spaced), spaced);
+        // Only the last block counts: an earlier one is task text.
+        let two = format!("a\n## Comments\n{c}\nb\n## Comments\n{a}");
+        assert_eq!(task_body(&two), format!("a\n## Comments\n{c}\nb"));
+        assert_eq!(task_body(&format!("## Comments\n{c}")), "");
     }
 }

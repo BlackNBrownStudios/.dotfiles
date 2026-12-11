@@ -107,7 +107,7 @@ pub struct TestsPart {
     /// What the comparison with main's last green run was: `new against #4412 (3 new)`, or why it was not made.
     pub compared: String,
     /// Reports that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -183,7 +183,7 @@ pub struct Artifacts {
     /// Live ones first, then expired, each by name.
     pub items: Vec<Artifact>,
     /// A source that could not be read (`GitHub: ...`, `store: ...`).
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -1036,7 +1036,7 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
         note: Shown::note(&note),
         says: Shown::note(&says),
         items,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

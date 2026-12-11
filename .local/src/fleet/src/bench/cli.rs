@@ -119,6 +119,8 @@ pub use crate::call::EX_USAGE;
 pub(super) enum Fail {
     Usage(String),
     Read(String),
+    /// A test op's false: exit 1, saying nothing (sentinel-watch.sh's predicates).
+    No,
 }
 
 impl From<String> for Fail {
@@ -137,7 +139,7 @@ pub(super) fn flags_only(c: &Call, known: &[&str]) -> Result<(), String> {
 }
 
 /// Refuses a flag outside `known`.
-fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
+pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     match c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
@@ -230,15 +232,12 @@ const ROUTE_FLAGS: [&str; 9] = [
 
 /// A routes op's settings and its words, exactly `n` of them (any number for `None`); `extra` are
 /// the op's own flags.
-fn routes_ctx<'a>(
+pub(super) fn routes_ctx<'a>(
     c: &'a Call,
     n: Option<usize>,
     extra: &[&str],
 ) -> Result<(routes::Ctx, &'a [String]), String> {
-    let known: Vec<&str> = ROUTE_FLAGS.iter().chain(extra).copied().collect();
-    if let Some((k, _)) = c.flags.iter().find(|(k, _)| !known.contains(&k.as_str())) {
-        return Err(format!("{}: no flag {k}", c.op));
-    }
+    known_flags(c, &[ROUTE_FLAGS.as_slice(), extra].concat())?;
     if let Some(n) = n.filter(|&n| n != c.words.len()) {
         return Err(format!("{} takes {n} words", c.op));
     }
@@ -265,11 +264,19 @@ fn line(text: &str) -> String {
     }
 }
 
-pub(super) fn print(text: &str) -> Result<(), Fail> {
+pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
     let mut out = std::io::stdout().lock();
-    out.write_all(text.as_bytes())
+    out.write_all(text.as_ref())
         .and_then(|()| out.flush())
         .map_err(|e| Fail::Read(format!("stdout: {e}")))
+}
+
+/// stdin's bytes, as awk and sed read a log that need not be UTF-8.
+pub(super) fn stdin_bytes() -> Result<Vec<u8>, Fail> {
+    let (mut b, mut stdin) = (Vec::new(), std::io::stdin());
+    let read = stdin.read_to_end(&mut b);
+    read.map(|_| b)
+        .map_err(|e| Fail::Read(format!("stdin: {e}")))
 }
 
 fn dispatch(c: &Call) -> Result<i32, Fail> {
@@ -380,16 +387,10 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
 
 /// The whole text of stdin, or of the file a flag names.
 /// A bad byte reads as U+FFFD, as jq reads it.
-fn text_of(path: Option<&str>) -> Result<String, Fail> {
+pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
     match path {
         Some(p) => outcomes::read(Path::new(p)).map_err(Fail::Read),
-        None => {
-            let mut b = Vec::new();
-            std::io::stdin()
-                .read_to_end(&mut b)
-                .map_err(|e| Fail::Read(format!("stdin: {e}")))?;
-            Ok(String::from_utf8_lossy(&b).into_owned())
-        }
+        None => Ok(String::from_utf8_lossy(&stdin_bytes()?).into_owned()),
     }
 }
 
@@ -1124,6 +1125,7 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("fleet-bench: store: {e}");
             1
         }
+        Err(Fail::No) => 1,
     }
 }
 

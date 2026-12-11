@@ -8,7 +8,7 @@ routes_store() {
   local op=$1; shift
   bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" \
     --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" \
-    --notes "${BENCH_NOTES_CMD:-notes}" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"
+    --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"
 }
 
 # watch_row <watch> -> its manifest's `row: <type>(<area>)` when `notes row parse` reads it back.
