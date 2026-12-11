@@ -86,7 +86,7 @@ watch_close_check() {
 # pr:, clears open_pr: and closes the item. Closed ok first, it is stamped no-pr and the verdict has
 # no item to land (ci-cleanup-dotfiles-p1, #5194 sat 18 h, ar-8576). Read from the queue, no gh call.
 pr_close_check() {
-  local f="$1" slug="$2" pr op vi vf=""
+  local f="$1" slug="$2" pr op vi rp vf=""
   pr="$(fm_get "$f" pr)"; op="$(fm_get "$f" open_pr)"; vi="$(fm_get "$f" validate)"
   if [ -n "$pr" ] && [ -z "$(fm_get "$f" merged)" ]; then
     die "$slug has pr:$pr and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
@@ -94,6 +94,9 @@ pr_close_check() {
   [ -z "$pr" ] && [ -n "$op" ] && [ -n "$vi" ] || return 0
   vf="$(find_item "$vi")" || return 0
   [ -n "$vf" ] || return 0
+  # A validate item that reviews another PR (a split item's other repo, an older PR) is not this PR's verdict.
+  rp="$(fm_get "$vf" review_pr)"; rp="${rp,,}"
+  [ -z "$rp" ] || case " ${op,,} " in *" $rp "* | *"#$rp "*) ;; *) return 0 ;; esac
   echo "agent-queue: $slug has open_pr:$op waiting on its validate item $vi ($(state_of "$vf")): done ok would stamp it no-pr and strand the PR. It lands through $vi's verdict (agent-land records the merge and closes $slug), so move it to review meanwhile (agent-queue move $slug review)" >&2
   # gate: aq-validate-close
   exit "$AQ_EX_VALIDATE_OPEN"

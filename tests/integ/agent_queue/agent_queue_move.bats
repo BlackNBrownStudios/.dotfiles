@@ -750,6 +750,7 @@ notes --profile bnb ptask game --agent run gm-9"
 @test "done ok refuses an item whose open_pr: waits on an active validate item, and closes once it is done or pr: is set (ar-8576)" {
   "$AQ" add --project game --running --slug p "p" >/dev/null
   "$AQ" add --project game --slug validate-p-abc12345 "review p" >/dev/null
+  "$AQ" set validate-p-abc12345 review_pr=O/game#9999 >/dev/null
   "$AQ" set p open_pr=o/game#9999 validate=validate-p-abc12345 >/dev/null
   run "$AQ" move p done --status ok
   assert_failure 7
@@ -773,6 +774,13 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_failure 7
   "$AQ" set q pr=o/game#9997 merged=abc123 >/dev/null
   run "$AQ" move q done --status ok
+  assert_success
+  # A validate item that reviews another PR is not this PR's verdict: it closes.
+  "$AQ" add --project game --running --slug r "r" >/dev/null
+  "$AQ" add --project game --slug validate-r-abc12345 "review r" >/dev/null
+  "$AQ" set validate-r-abc12345 review_pr=o/private#5 >/dev/null
+  "$AQ" set r open_pr=o/game#9996 validate=validate-r-abc12345 >/dev/null
+  run "$AQ" move r done --status ok
   assert_success
 }
 
