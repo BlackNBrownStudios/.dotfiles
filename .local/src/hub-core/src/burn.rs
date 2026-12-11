@@ -5,14 +5,19 @@
 //! textfile (`claude_account_*{kind}`, and the fleet sum `claude_fleet_*`); this reads them,
 //! divides for the OVER ratio and the sessions carried, and words them, so the hub TUI and
 //! agent-web print the same section and no second formula exists.
-//! The drip is the `started` lines of fleet-dispatch's `log.md`.
+//! The drip is dispatch's `started` events on the chain record (`fleet::dispatch_counts`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::prom::Series;
+use crate::table::Summary;
 use crate::vocab::Level;
+
+mod table;
 
 /// Where the dispatch hold is explained (the Sessions header), as `costs::spend_badge` names Costs.
 pub fn hold_badge() -> String {
@@ -22,7 +27,7 @@ pub fn hold_badge() -> String {
 /// claude-acct's published answer on an automatic start for one account (its `room` object in
 /// the textfile: `claude_account_room`, `_room_headroom_points`, `_room_reason`). The hub prints
 /// it and never re-derives it from used and gone.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Room {
     pub ok: bool,
     /// Every refusal that holds the account now (`unread`, `capped`, `reserve`, `pace`,
@@ -182,7 +187,7 @@ pub const SOURCE: &str = "claude-acct";
 pub const DEFAULT_KIND: &str = "claude";
 
 /// One source's row: a Claude account, the Codex plan, a gateway key or the Lazer pool.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     pub name: String,
     /// claude-acct's kind: `claude`, `codex`, `litellm-key` or `litellm-team`.
@@ -203,7 +208,7 @@ pub struct Account {
     pub used_text: String,
     /// `ok`, `unreadable` (claude-acct could not read its usage), `idle` (no usage yet) or
     /// `stale` (its textfile is not fresh).
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// claude-acct's verdict on an automatic start.
     pub room: Option<Room>,
     pub live: u32,
@@ -231,7 +236,8 @@ pub struct Account {
     pub is_over: bool,
     /// What a row with no figures says in place of them (`state` unreadable, stale or idle), with
     /// its hue; empty for a row with figures.
-    pub note: &'static str,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
     pub note_level: Level,
     /// When it is back on pace at this burn and if it spends nothing, as `back` words them.
     pub burn_back: Back,
@@ -240,9 +246,9 @@ pub struct Account {
 
 /// A back-on-pace cell: a word (`on pace`, `after reset`) or the time it gets there; empty for
 /// a dollar budget, which has no pace line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Back {
-    pub word: Option<&'static str>,
+    pub word: Option<Cow<'static, str>>,
     pub at: Option<i64>,
 }
 
@@ -253,7 +259,7 @@ impl Account {
         match at {
             _ if self.unpaced => Back::default(),
             Some(t) if t <= now => Back {
-                word: Some("on pace"),
+                word: Some("on pace".into()),
                 at: None,
             },
             Some(t) => Back {
@@ -261,7 +267,7 @@ impl Account {
                 at: Some(t),
             },
             None => Back {
-                word: Some("after reset"),
+                word: Some("after reset".into()),
                 at: None,
             },
         }
@@ -284,7 +290,7 @@ impl Account {
 }
 
 /// The accounts added up.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fleet {
     pub live: u32,
     pub burn: f64,
@@ -308,7 +314,7 @@ pub struct Fleet {
 
 /// The Burn table's total row: claude-acct's fleet sum (the headline's figures) and the rows'
 /// dollars; the share and pace columns have no sum, so the surfaces print a dash there.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Total {
     pub live: u32,
     pub burn: f64,
@@ -321,8 +327,8 @@ pub struct Total {
     pub cost_24h: Option<f64>,
 }
 
-/// Dispatch starts, counted from log.md.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+/// Dispatch starts, counted from the chain record.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Drip {
     pub hour: u32,
     pub day: u32,
@@ -331,7 +337,7 @@ pub struct Drip {
 }
 
 /// When the accounts ahead of their week are back on pace.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Pace {
     /// No account is ahead of its week.
     pub on_pace: bool,
@@ -343,7 +349,7 @@ pub struct Pace {
     pub idle_rest_after_reset: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Burn {
     pub at: i64,
     /// The headline and the drip, worded here so both surfaces print the same.
@@ -352,9 +358,9 @@ pub struct Burn {
     /// `bad` when the pooled accounts run into the reserve before the resets, `warn` when the
     /// fleet or one account burns over its line, no row has room or none can be read, `ok`, or
     /// `none` with no data.
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
     /// Set when the textfile is not fresh: every figure below is then old, and the surfaces say so.
-    pub stale: Option<&'static str>,
+    pub stale: Option<Cow<'static, str>>,
     /// What the section says with no source to show (`reading::no_data_from`).
     pub no_data: String,
     /// Every source, in reading order (`ordered`); the surfaces list the `nested` ones in the fold.
@@ -370,11 +376,14 @@ pub struct Burn {
     /// has read it, or when `settings` could not be run.
     pub allowance: Option<Allowance>,
     /// What each term on the section means, in the order the surfaces print it.
-    pub legend: &'static [(&'static str, &'static str)],
+    pub legend: Vec<(String, String)>,
+    /// The top-level rows' summary once a surface asks for a view (`view`): the web's Burn table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
 }
 
 /// The allowance in force on the headline: `400` and `default`, or `300` and `to Tue 22:00`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Allowance {
     pub pct: f64,
     pub source: String,
@@ -411,13 +420,13 @@ pub const LEGEND: &[(&str, &str)] = &[
 ];
 
 /// The keys inside a pool, which draw on its money and so are not sources beside it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Keys {
     /// `3 in lazer, 0 live, tightest reserve 96%`, worded here so both surfaces print the same.
     pub head: String,
     /// `warn` when a key's usage is unreadable or it refuses while its pool has room, which only
     /// the fold can show, so it starts open; `ok` otherwise.
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
 }
 
 /// The sources in reading order: Claude accounts, the Codex plan, the pools, by name inside each,
@@ -485,7 +494,7 @@ fn keys_fold(accounts: &[Account]) -> Option<Keys> {
             pools.into_iter().collect::<Vec<_>>().join(", "),
             keys.iter().map(|a| a.live).sum::<u32>()
         ),
-        level: if alone { "warn" } else { "ok" },
+        level: if alone { "warn".into() } else { "ok".into() },
     })
 }
 
@@ -534,7 +543,7 @@ fn account(name: &str, read: &Accounts, stale: bool) -> Account {
         parent: read.parents.get(name).map(|p| p.to_string()),
         nested: false,
         used_text: used_text(used, usd_used, usd_budget),
-        state,
+        state: state.into(),
         room,
         live: get("live_sessions").unwrap_or(0.0) as u32,
         used,
@@ -549,7 +558,7 @@ fn account(name: &str, read: &Accounts, stale: bool) -> Account {
         five_hour: get("five_hour_percent"),
         five_hour_resets: epoch("five_hour_resets_timestamp_seconds"),
         cost_24h: get("cost_24h_usd"),
-        note,
+        note: Shown::note(note),
         note_level,
         is_over: !unpaced && sustain.is_some_and(|s| burn > s),
         ..Default::default()
@@ -628,14 +637,14 @@ pub fn build(series: &[Series], drip: Drip, at: i64) -> Burn {
     let mut b = Burn {
         at,
         no_data: crate::reading::no_data_from(SOURCE),
-        stale: stale.then_some(STALE_NOTE),
-        level,
+        stale: stale.then_some(STALE_NOTE.into()),
+        level: level.into(),
         accounts,
         keys,
         fleet,
         total,
         drip,
-        legend: LEGEND,
+        legend: crate::table::legend_pairs(LEGEND),
         ..Burn::default()
     };
     b.head = b.head_text();
@@ -659,8 +668,8 @@ fn no_room(accounts: &[Account]) -> (usize, usize) {
 impl Burn {
     /// The headline: burn against what the weeks carry, and the sessions going.
     fn head_text(&self) -> String {
-        if let Some(note) = self.stale {
-            return note.into();
+        if let Some(note) = &self.stale {
+            return note.to_string();
         }
         let f = &self.fleet;
         let ratio = f.over.map_or(String::new(), |o| {
@@ -762,10 +771,10 @@ impl Burn {
     }
 }
 
-/// Dispatch starts in the last hour and day from log.md's text (`- YYYY-MM-DD HH:MM started ...`).
-pub fn drip(log: &str, at: i64, held: Option<String>) -> Drip {
+/// Dispatch starts in the last hour and day from the chain record's text (`ingest.jsonl` lines).
+pub fn drip(record: &str, at: i64, held: Option<String>) -> Drip {
     let started = |since: i64| {
-        crate::fleet::log_counts(log, &crate::fleet::local_minute(since))
+        crate::fleet::dispatch_counts(record, since)
             .get("started")
             .copied()
             .unwrap_or(0)
@@ -787,7 +796,7 @@ mod tests {
         assert_eq!(
             a.back(Some(NOW - 1), NOW),
             Back {
-                word: Some("on pace"),
+                word: Some("on pace".into()),
                 at: None
             }
         );
@@ -801,7 +810,7 @@ mod tests {
         assert_eq!(
             a.back(None, NOW),
             Back {
-                word: Some("after reset"),
+                word: Some("after reset".into()),
                 at: None
             }
         );
@@ -882,6 +891,7 @@ mod tests {
     #[test]
     fn the_fixture_sums_to_the_fleet_line_and_over_its_line_is_amber() {
         let b = build(&fixture(), quiet(), NOW);
+        crate::assert_reads_back(&b);
         assert_eq!(b.fleet.live, 39);
         assert!((b.fleet.burn - 4.52).abs() < 1e-9);
         assert!((b.fleet.sustain - 1.37).abs() < 1e-9);
@@ -1070,7 +1080,7 @@ mod tests {
         let roomy = with([1.0, 1.0, 1.0]);
         assert!(!roomy.head.contains("no room"), "{}", roomy.head);
         assert_eq!(roomy.level, "ok");
-        assert_eq!(roomy.legend, LEGEND);
+        assert_eq!(roomy.legend, crate::table::legend_pairs(LEGEND));
     }
 
     #[test]
@@ -1149,16 +1159,22 @@ mod tests {
     }
 
     #[test]
-    fn the_drip_counts_started_lines_in_the_last_hour_and_day() {
+    fn the_drip_counts_dispatch_starts_in_the_last_hour_and_day() {
         let at = 1_800_000_000;
-        let stamp = |ago: i64| crate::fleet::local_minute(at - ago);
-        let log = format!(
-            "- {} started a for x\n- {} reaped b\n- {} started c for y\n- {} started d for z\n",
-            stamp(600),
-            stamp(900),
-            stamp(7200),
-            stamp(3 * 86400)
-        );
+        let ev = |ago: i64, stage: &str, action: &str| {
+            let ts = chrono::DateTime::from_timestamp(at - ago, 0)
+                .unwrap()
+                .to_rfc3339();
+            format!(r#"{{"ts":"{ts}","action":"{action}","from":"x","stage":"{stage}"}}"#)
+        };
+        let log = [
+            ev(600, "dispatch", "started"),
+            ev(900, "dispatch", "reaped"),
+            ev(1000, "queue", "item-moved"),
+            ev(7200, "dispatch", "started"),
+            ev(3 * 86400, "dispatch", "started"),
+        ]
+        .join("\n");
         let d = drip(&log, at, None);
         assert_eq!((d.hour, d.day), (1, 2));
     }
@@ -1356,7 +1372,7 @@ mod tests {
     #[test]
     fn an_unreadable_key_opens_the_fold_even_with_its_pool_spent() {
         let unreadable = Account {
-            state: "unreadable",
+            state: "unreadable".into(),
             room: None,
             ..key("reserve", "lazer", 96.0, true)
         };
@@ -1364,7 +1380,7 @@ mod tests {
         assert_eq!(fold.unwrap().level, "warn");
         // negative control: the same key, read, with nothing wrong
         let read = Account {
-            state: "ok",
+            state: "ok".into(),
             ..unreadable
         };
         let fold = keys_fold(&ordered(vec![pool(false), read]));

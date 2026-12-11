@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use crate::artifact_store;
 use crate::builds::{Builds, Run};
+use crate::display::Notes;
 use crate::releases::Level;
 use crate::session_actions::Runner;
 use crate::table::{Row, Summary, Val, View};
@@ -179,6 +180,8 @@ fn pick_of(reg: &Registry, r: &Run, rank: usize) -> PickRun {
 fn finished<'a>(b: &'a Builds, reg: &Registry) -> Vec<(&'a Run, usize)> {
     let mut declared: HashMap<&str, Vec<String>> = HashMap::new();
     let mut best: Vec<(&Run, usize)> = vec![];
+    // each run's place in `best`, so a ledger of many rows is walked once, not once per run
+    let mut at: HashMap<(&str, u64), usize> = HashMap::new();
     for r in b
         .rows
         .iter()
@@ -190,13 +193,13 @@ fn finished<'a>(b: &'a Builds, reg: &Registry) -> Vec<(&'a Run, usize)> {
         let Some(rank) = workflows.iter().position(|w| *w == r.path) else {
             continue;
         };
-        match best
-            .iter_mut()
-            .find(|(o, _)| (&o.repo, o.id) == (&r.repo, r.id))
-        {
-            Some((o, _)) if o.attempt < r.attempt => *o = r,
+        match at.get(&(r.repo.as_str(), r.id)) {
+            Some(&i) if best[i].0.attempt < r.attempt => best[i].0 = r,
             Some(_) => {}
-            None => best.push((r, rank)),
+            None => {
+                at.insert((r.repo.as_str(), r.id), best.len());
+                best.push((r, rank));
+            }
         }
     }
     best
@@ -523,12 +526,17 @@ pub fn fold<'a>(view: &View, rows: Vec<&'a Suite>, t: &Totals) -> (Vec<&'a Suite
 pub struct Loaded {
     pub suites: Vec<Suite>,
     /// A report that could not be read; the rest still list.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// Why there is nothing to list when that is not a fault.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 impl Loaded {
+    /// The note's whole words, for a page that draws them as a plain line.
+    pub fn note_words(&self) -> Option<String> {
+        self.note.as_ref().map(|n| n.full().to_string())
+    }
+
     /// These results with each failure of a test in `held` (a quarantine's names) marked
     /// `quarantined`. Applied per read, so the cached results never go stale on a quarantine change.
     pub fn quarantined(&self, held: &HashSet<&str>) -> Loaded {
@@ -816,7 +824,7 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
     let globs = run.globs();
     let mut out = Loaded::default();
     if !fetch(&dir, run, runner)? {
-        out.note = Some(none_note(&globs, true));
+        out.note = Some(crate::display::Shown::note(&none_note(&globs, true)));
         return Ok(out);
     }
     let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -839,16 +847,18 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
                 .and_then(|x| parse(&x, &tier));
             match parsed {
                 Ok(s) => out.suites.extend(s),
-                Err(e) => out.errors.push(format!("{name}: {e}")),
+                Err(e) => out.errors.note(format!("{name}: {e}")),
             }
         }
     }
     if out.suites.is_empty() && out.errors.is_empty() {
-        out.note = Some(if dir.join(NONE_MARK).exists() {
-            none_note(&globs, false)
-        } else {
-            "the artifacts hold no test report".to_string()
-        });
+        out.note = Some(crate::display::Shown::note(
+            &if dir.join(NONE_MARK).exists() {
+                none_note(&globs, false)
+            } else {
+                "the artifacts hold no test report".to_string()
+            },
+        ));
     }
     out.suites = merged(out.suites);
     sort(&mut out.suites);

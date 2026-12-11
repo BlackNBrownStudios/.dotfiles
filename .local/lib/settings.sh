@@ -10,8 +10,10 @@
 # (a read-time expiry). The `settings` CLI sets and ends overrides; nothing else writes the file.
 # Usage and troubleshooting: .local/src/docs/settings.md.
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
+# The runner confs, one <name>.conf each: the one spelling of their dir, AGENTCTL_CONF_DIR for a test or a second roster.
+AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # settings_paths -> SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT set, or 2, naming why,
 # when the store registry cannot say where they live. Tried quietly at load, as _settings_ready is, and
 # again loudly by each reader and writer: a sourcer that touches no override (skill-drift --lint, from
@@ -19,12 +21,15 @@ SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 settings_paths() {
     local d
     [[ -n "${SETTINGS_OVERRIDES-}" ]] || { d=$(store_dir settings --write) || return 2; SETTINGS_OVERRIDES=$d/overrides; }
-    SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
-    SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$(dirname "$SETTINGS_OVERRIDES")/hook-report.jsonl}"
+    local dir=${SETTINGS_OVERRIDES%/*}
+    [[ $SETTINGS_OVERRIDES == */* ]] || dir=.
+    SETTINGS_HISTORY="${SETTINGS_HISTORY:-$dir/history.jsonl}"
+    SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$dir/hook-report.jsonl}"
 }
 settings_paths 2>/dev/null || true
 # a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
-SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
+_as_real "${BASH_SOURCE[0]}"
+SETTINGS_REPO="${SETTINGS_REPO:-${_AS_REAL%/*/*/*}}"
 # a standing override older than this many days is stale: it has outlived the reason it was set, and
 # is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
 # it. The one home of the number: `settings --json` carries it, so the hub reads it, never restates it.
@@ -79,7 +84,9 @@ _settings_ready() {
     return 1
 }
 
-_settings_ready 2>/dev/null || true
+# A sourcer that reads a setting in a few verbs only (agent-queue) sets _SETTINGS_LAZY first: the registry
+# is 120 KB and costs about 50 ms to read, and every reader calls _settings_ready itself.
+[[ -n ${_SETTINGS_LAZY-} ]] || _settings_ready 2>/dev/null || true
 
 # settings_keys [GROUP] -> every registry key (of GROUP, the part before the first dot), in its order
 settings_keys() {
@@ -97,6 +104,9 @@ settings_has() { [[ -n "${1:-}" ]] && _settings_ready 2>/dev/null && [[ -n "${_S
 # settings_locked KEY -> exit 0 when KEY's row is a locked one: a safety switch the registry shows with
 # its reason and file, which no one sets; it changes only by a PR to that file
 settings_locked() { settings_has "$1" && [[ "${_ST_TYPE[$1]}" == locked ]]; }
+
+# settings_who_human KEY -> exit 0 when KEY's row is who: human (settings_refusal's rule)
+settings_who_human() { settings_has "$1" && [[ "${_ST_WHO[$1]}" == human ]]; }
 
 # settings_locked_words KEY -> why KEY cannot be set, for a message
 settings_locked_words() {
@@ -185,8 +195,8 @@ settings_conf_path() {
 }
 
 # settings_conf_name KEY -> the name KEY's default has in its conf: the key after its group (after its
-# id, for a conf with a dir), behind the conf's `prefix` (dispatch.TARGET_PRESENT is the
-# DISPATCH_TARGET_PRESENT line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
+# id, for a conf with a dir), behind the conf's `prefix` (dispatch.MAX_LOAD is the
+# DISPATCH_MAX_LOAD line); for an `opts` conf, <name>.<opt> (source.codex.reserve is the reserve=
 # token on the line whose first word is codex, in claude-acct's sources); for a `json` or `yaml` conf, a dot path into the file (kinds.feat.enabled is
 # .feat.enabled), or the row's own `path` when it has one (classes.bug.share is the path classes.bug.share:
 # an array's element is named by its `name`, SETTINGS_JQ_PATH). Empty for a key whose default is its registry row.
@@ -418,6 +428,40 @@ settings_stale() {
         }' "$SETTINGS_OVERRIDES"
 }
 
+# settings_orphans [NOW] -> one key|value|from|until line for each override row not ended by NOW whose key
+# the registry no longer has: nothing reads it, so it is listed by `settings stale` until `settings end`
+# drops it. Nothing when none, or when the file is not there; exit 1 when the registry cannot be read.
+settings_orphans() {
+    local k v f u by
+    settings_paths || return 2
+    _settings_ready || return 1
+    [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
+    while IFS='|' read -r k v f u by; do
+        [[ -n "$k" ]] && ! settings_has "$k" && printf '%s|%s|%s|%s\n' "$k" "$v" "$f" "$u"
+    done < <(settings_live_rows "${1:-$(settings_now)}" < "$SETTINGS_OVERRIDES")
+    return 0
+}
+
+# settings_why KEY -> the reason KEY's default is what it is: the contiguous comment block directly above
+# its line in its conf, each line's leading `# ` dropped (an opts conf's line is the one whose first word
+# is the source). Exit 1, printing nothing, when there is none: no comment above the line, or a default
+# with no comment to hold it (a registry row's own, a json or yaml conf).
+settings_why() {
+    local file name opts=""
+    settings_has "$1" || return 1
+    file=$(settings_conf_file "$1"); name=$(settings_conf_name "$1")
+    [[ -n "$file" && -r "$file" ]] || return 1
+    case "${_SC_FORM[${_ST_CONF[$1]}]:-}" in
+        json|yaml) return 1 ;;
+        opts) opts=1 name=${name%.*} ;;
+    esac
+    awk -v n="$name" -v opts="$opts" '
+        /^[ \t]*#/ { sub(/^[ \t]*# ?/, ""); b = b $0 "\n"; next }
+        (opts ? $1 == n : index($0, n "=") == 1) { printf "%s", b; f = (b != ""); exit }
+        { b = "" }
+        END { exit !f }' "$file"
+}
+
 # settings_override KEY -> the value of the override or window in force for KEY, nothing when it runs
 # on its default; exit 1, naming the file, on a malformed row of KEY. For a reader that already holds
 # the default (agentctl has sourced the runner's conf) and takes only a live layer over it.
@@ -514,6 +558,7 @@ settings_write() {
 settings_log() {
     settings_paths || return 2
     mkdir -p "$(dirname "$SETTINGS_HISTORY")" || return 1
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg op "$1" --arg key "$2" --arg value "$3" \
         --arg from "$4" --arg until "$5" --arg by "$6" '
         def n: if . == "" then null else tonumber end;
@@ -539,6 +584,7 @@ hook_mode() {
 # mode, kept under the hook's name (a deny is counted from the transcript, which a report never reaches)
 hook_report() {
     settings_paths 2>/dev/null && mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
+    # bounded: a number, flag or timestamp
     jq -cn --argjson at "$(settings_now)" --arg hook "$1" --arg text "${2:0:500}" \
         --arg sid "${CLAUDE_CODE_SESSION_ID:-}" '{at: $at, hook: $hook, mode: "report", session: $sid, text: $text}' \
         >> "$SETTINGS_HOOK_REPORT" 2>/dev/null || true

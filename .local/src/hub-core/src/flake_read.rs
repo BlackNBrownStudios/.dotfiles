@@ -8,7 +8,7 @@
 //! |-----------------------------|---------------------------------------------------------------|
 //! | the file parses             | the repo's rows, worst first, and the gate false-red line     |
 //! | `generated_at` over 36 h    | a stale line: the score stopped (`FLAKE_STALE_SECS`)                |
-//! | no file                     | a missing line, a warning (a node that holds no fleet lease)  |
+//! | no file                     | a missing line, a warning (this machine never scored)         |
 //! | the file does not parse     | the parse error, red, with no rows                            |
 //!
 //! `patterns` are the cause table's static code patterns a case's class contains; the score does

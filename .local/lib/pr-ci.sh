@@ -26,6 +26,14 @@
 # needs (dotfiles `gate`, needs: all). One other red beside them is a code red. On 2026-11-25 #3516,
 # #3538 and #3576 read red with every job cancelled at ~617s on starved ARC runners, spent two fix-ci
 # tries each and sat escalated with nothing to fix (fleet-dispatch own_parked_pr reruns them now).
+# A FAILURE that carries stepCount 0 (pr_ci_steps adds it; the rollup itself has no steps) is a cut too:
+# GitHub failed the job having run no step, most often a runner lost before the job began (ar-8164); a
+# container or services image that cannot start looks the same and costs its head's one rerun first.
+# no_step is that reading, the one home of the rule; job_unstarted applies it to an Actions job's own facts
+# ({conclusion, steps}, as fleet-sessions' job_facts keeps them), which carry no rollup stepCount.
+# A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
+# PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
+# run 48233639630 spent fix-ci tries on it, ar-8724). pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
@@ -43,6 +51,10 @@ export REVIEW_CONTEXT=review
 # STALE) when main moved under a green gate, and train.py conduct re-gates such a stale green. Of the last 40
 # playground heads fleet-dispatch gave a fix-ci try, 21 were red on that line alone (#3227 spent 7, 2026-11-29, ar-6427).
 export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
+# PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
+# test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap.
+# Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^registry did not serve .* [(]cap [0-9]+ s[)]}"
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
@@ -64,6 +76,40 @@ pr_ci_regate() {
 pr_ci_failures() {
   (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
     [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')
+}
+# pr_ci_steps <owner/repo> -> the PR JSON on stdin, each FAILURE check that is a GitHub Actions job given
+# stepCount, the steps the jobs API lists for it, and pullCut: true when it ran steps and every failure
+# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), so CI_JQ infra can read one that ran none, or
+# stopped at the image pull, as a cut. A Forgejo status (its URL is no github.com job) and every other check
+# pass unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job, or cannot
+# read the annotations of a job whose pull verdict decides infra; one that decides nothing reads as no cut.
+# <owner/repo> may be gh's {owner}/{repo}.
+pr_ci_steps() {
+  local pr ids id n p out m='' unread=''
+  pr=$(cat)
+  ids=$(jq -r '.statusCheckRollup // [] | .[] | select(.conclusion == "FAILURE") | (.detailsUrl // "")
+    | capture("^https://github[.]com/[^/]+/[^/]+/actions/runs/[0-9]+/job/(?<j>[0-9]+)") | .j' <<<"$pr" 2>/dev/null) || return 1
+  for id in $ids; do
+    n=$(gh api "repos/$1/actions/jobs/$id" --jq '(.steps // []) | length' 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || return 1
+    p=false
+    if [ "$n" -gt 0 ] && [ -n "$PR_CI_PULL_CUT" ]; then
+      p=$(set -o pipefail; pr_ci_failures "$1" "$id" |
+        jq -r 'length > 0 and all((contains("\n") | not) and test($ENV.PR_CI_PULL_CUT))') || { p=unread unread=1; }
+    fi
+    m+="$id $n $p"$'\n'
+  done
+  out=$(jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: {n: (.[1] | tonumber), p: .[2]}}] | from_entries' <<<"$m") \
+    '$m[0] as $m | .statusCheckRollup |= (. // [] | map((first((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // null) as $j
+    | if .conclusion == "FAILURE" and $j != null and $m[$j] != null
+      then . + {stepCount: $m[$j].n} + ({"true": {pullCut: true}, "unread": {pullCut: "unread"}}[$m[$j].p] // {}) else . end))' <<<"$pr") || return 1
+  [ -n "$unread" ] || { printf '%s\n' "$out"; return 0; }
+  # An unread job decides the verdict when the red reads infra with it a pull cut and not without it (ar-8724 review:
+  # a lost runner's red beside its gate, whose annotations gh failed to read, must still read infra).
+  if ! jq -e "$CI_JQ"' infra' <<<"$out" >/dev/null &&
+    jq -e "$CI_JQ"' .statusCheckRollup |= map(if .pullCut == "unread" then .pullCut = true else . end) | infra' <<<"$out" >/dev/null; then
+    return 1
+  fi
+  jq -c '.statusCheckRollup |= map(if .pullCut == "unread" then del(.pullCut) else . end)' <<<"$out"
 }
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
@@ -89,10 +135,14 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def red: [checks | .[] | select((.conclusion // .state // "") | test(red_re))
             | ((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // "-"]
           | if length == 0 then "-" else join(",") end;
-  def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))] as $r
-    | ($r | map(select(._c | test("CANCEL|TIMED_OUT")))) as $cut
+  def no_step: (.conclusion // .state // "") == "FAILURE" and .stepCount == 0;
+  def job_unstarted: {conclusion: ((.conclusion // "") | ascii_upcase), stepCount: ((.steps // []) | length)} | no_step;
+  def pull_cut: (.conclusion // .state // "") == "FAILURE" and .pullCut == true;
+  def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))
+      | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or no_step or pull_cut)] as $r
+    | ($r | map(select(._cut))) as $cut
     | ($cut | length) > 0
-      and all($r[] | select(._c | test("CANCEL|TIMED_OUT") | not); . as $f
+      and all($r[] | select(._cut | not); . as $f
         | ($cut | map(select($f._run != null and ._run == $f._run))) as $mine
         | ($mine | length) > 0 and ($f.startedAt // "") >= ($mine | map(.completedAt // "~") | max)));
   def red_runs: [checks[] | select((.conclusion // .state // "") | test(red_re)) | run_of | select(. != null) | tostring]

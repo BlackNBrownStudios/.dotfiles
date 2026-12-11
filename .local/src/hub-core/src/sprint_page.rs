@@ -123,7 +123,7 @@ pub struct Page {
     pub next: Option<Link>,
     /// What could not be read: the groups file, or the neighbouring versions.
     #[serde(skip_deserializing)]
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// A sprint's page: `<profile>/<project>/<version>`.
@@ -204,7 +204,7 @@ pub struct Across {
     pub heads: Vec<AcrossHead>,
     pub lines: Vec<AcrossLine>,
     /// What could not be read: the history, the groups file, or a window.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The table over `pages`, already in version order, grouped and rolled up by `build`; the
@@ -281,7 +281,9 @@ pub fn read_across(
 ) -> Across {
     if !crate::projects::safe_name(profile) || !crate::projects::safe_name(project) {
         return Across {
-            errors: vec![format!("refusing {profile}/{project}")],
+            errors: vec![crate::display::Shown::note(&format!(
+                "refusing {profile}/{project}"
+            ))],
             ..Default::default()
         };
     }
@@ -320,7 +322,7 @@ pub fn read_across(
         .filter_map(|r| r.map_err(|e| errors.push(e)).ok())
         .collect();
     let mut out = across(&pages, profile, project);
-    out.errors = errors;
+    out.errors = crate::display::Shown::notes(errors);
     out
 }
 
@@ -353,9 +355,9 @@ fn head_lines(p: &Page) -> Vec<String> {
     if let Some(s) = p
         .score
         .as_ref()
-        .filter(|s| (s.delivered, s.dropped) != (p.delivered, p.dropped))
+        .filter(|s| (s.window.delivered, s.window.dropped) != (p.delivered, p.dropped))
     {
-        out.push(format!("score at the cut: {}", s.line));
+        out.push(format!("score at the cut: {}", s.window.line));
     }
     out
 }
@@ -428,7 +430,7 @@ fn known(
 ) -> Vec<String> {
     let mut all = windows.to_vec();
     match project_sprints::past(runner, project) {
-        Ok(h) => all.extend(h.into_iter().map(|p| p.version)),
+        Ok(h) => all.extend(h.into_iter().map(|p| p.window.version)),
         Err(e) => errors.push(e),
     }
     all
@@ -463,7 +465,7 @@ pub fn read(
     let known = known(runner, project, windows, &mut errors);
     let groups = groups_or_none(areas, &mut errors);
     let mut p = build(&out, &groups, profile, project, known)?;
-    p.errors = errors;
+    p.errors = crate::display::Shown::notes(errors);
     Ok(p)
 }
 
@@ -511,6 +513,59 @@ impl Row for SprintRow {
             "id" => self.id.as_ref().map(|i| Link::to(Kind::Row, i.clone())),
             _ => None,
         }
+    }
+}
+
+/// The By area table on a window's page: one line per group, the biggest by points first until
+/// a header click sorts it; PTS sorts by the points delivered.
+impl Row for AreaLine {
+    const COLUMNS: &'static [&'static str] =
+        &["group", "rows", "delivered", "pending", "dropped", "pts"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+    const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
+
+    fn val(&self, col: &str) -> Val {
+        let n = |v: usize| Val::Num(v as f64);
+        match col {
+            "group" => Val::word(&self.group),
+            "rows" => n(self.rows),
+            "delivered" => n(self.delivered),
+            "pending" => n(self.pending),
+            "dropped" => n(self.dropped),
+            "pts" => Val::word(&self.pts),
+            _ => Val::None,
+        }
+    }
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "pts" => Val::Num(f64::from(self.pts_done)),
+            _ => self.val(col),
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// The By area across sprints table. Its window columns differ per project, and a [`Row`]'s
+/// columns are fixed, so the table's one column is the group: the search and the sort are on it,
+/// and each surface draws a window's cells (`cells`, in `Across::heads` order) after it.
+impl Row for AcrossLine {
+    const COLUMNS: &'static [&'static str] = &["group"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "group" => Val::word(&self.group),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
     }
 }
 
@@ -654,6 +709,32 @@ mod tests {
         assert_eq!(table.total, 5, "the count is the whole window's");
         let (kept, _) = View::new::<SprintRow>("", "dropped", "", "").summary(&p.rows);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn the_by_area_table_finds_a_group_and_sorts_pts_by_points_delivered() {
+        let p = built();
+        let (kept, table) = View::new::<AreaLine>("engine", "", "", "").summary(&p.by_area);
+        let groups: Vec<&str> = kept.iter().map(|a| a.group.as_str()).collect();
+        assert_eq!(groups, ["Engine"], "a bare word finds a group");
+        assert_eq!(table.total, p.by_area.len());
+        let (kept, _) = View::new::<AreaLine>("", "", "pts", "desc").summary(&p.by_area);
+        assert_eq!(kept[0].pts_done, 3, "Tests delivered 3 points, the most");
+    }
+
+    #[test]
+    fn the_across_table_finds_a_group_and_keeps_its_cells() {
+        let mut a = built();
+        a.version = "v0.5.4".into();
+        let pages = [a, built()];
+        let t = across(&pages, "bnb", "unity");
+        let (kept, table) = View::new::<AcrossLine>("group:Engine", "", "", "").summary(&t.lines);
+        assert_eq!(kept.len(), 1, "a group term keeps only that group");
+        assert_eq!(kept[0].cells.len(), 2, "one cell per window");
+        assert_eq!(table.total, t.lines.len());
+        let (kept, _) = View::new::<AcrossLine>("unsorted", "", "", "").summary(&t.lines);
+        let groups: Vec<&str> = kept.iter().map(|l| l.group.as_str()).collect();
+        assert_eq!(groups, ["Unsorted"], "a bare word finds a group");
     }
 
     #[test]

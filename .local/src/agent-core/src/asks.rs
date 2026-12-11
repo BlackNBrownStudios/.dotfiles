@@ -5,6 +5,10 @@
 //! `claude_session: <id>` line. Only the asking session owns an ask; the tmux
 //! session name is not a fallback. A parked ask (`parked_until` still ahead) is not pending,
 //! the test of `agent-ask:is_parked` (fleet-states.md Owners, "Whether an ask is pending").
+//!
+//! [`Ask`] is the one reader of an ask file: `agent-ask`'s native verbs (the fleet crate), the
+//! bash libs through its `store` ops and every view here read a file through it, so no reader
+//! parses the frontmatter its own way.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -18,69 +22,303 @@ pub fn root() -> PathBuf {
 
 /// The `question:` line of ask `id` under `root()`; empty when there is no such ask.
 pub fn question(id: &str) -> String {
-    let Ok(projects) = fs::read_dir(root()) else {
-        return String::new();
-    };
-    projects
-        .flatten()
-        .find_map(|p| fs::read_to_string(p.path().join(format!("{id}.md"))).ok())
-        .and_then(|t| {
-            t.lines()
-                .find_map(|l| l.strip_prefix("question: ").map(str::to_string))
-        })
-        .unwrap_or_default()
+    find(&root(), id)
+        .and_then(|p| Ask::read(&p))
+        .map_or_else(String::new, |a| a.get("question").to_string())
 }
 
-/// A pending ask is parked while its `parked_until` (UTC, `agent-ask`'s format) is after `now`
-/// (epoch seconds). `agent-ask park` writes only that exact `YYYY-MM-DDTHH:MM:SSZ` form; unlike
-/// the shell's string compare, a hand-edited value in another shape reads as not parked.
-fn parked(text: &str, now: u64) -> bool {
-    text.lines()
-        .find_map(|l| l.strip_prefix("parked_until: "))
-        .and_then(crate::transcript::iso_epoch)
-        .is_some_and(|until| until > now)
+/// One ask file: its flat `key: value` lines in file order. A line is a field when it holds `": "`
+/// after a non-empty key (the key is the text before the first one). [`Ask::get`] reads a key's
+/// first line, as `load_ask` and `agent-ask list` always did; [`Ask::all`] reads every line of
+/// it (a joined ask has one `claude_session:` a session). Any other line (a body line) is none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ask {
+    fields: Vec<(String, String)>,
 }
 
-/// Every pending, unparked ask under `root` as (its id, the Claude sessions it names): the `id:` line,
-/// else the file name.
-fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
-    let now = crate::now_secs();
-    let mut out = Vec::new();
-    let Ok(projects) = fs::read_dir(root) else {
-        return out;
-    };
-    for project in projects.flatten() {
-        let Ok(files) = fs::read_dir(project.path()) else {
-            continue;
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            if !crate::paths::has_suffix(&path, crate::paths::MD) {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(&path) else {
+impl Ask {
+    pub fn parse(text: &str) -> Ask {
+        let mut fields: Vec<(String, String)> = Vec::new();
+        // Not `lines()`: it would also take a `\r` off a value that ends with one.
+        for line in text.split('\n') {
+            let Some((k, v)) = line.split_once(": ") else {
                 continue;
             };
-            if !text.lines().any(|l| l == "status: pending") || parked(&text, now) {
-                continue;
+            if !k.is_empty() {
+                fields.push((k.to_string(), v.to_string()));
             }
-            let id = text
-                .lines()
-                .find_map(|l| l.strip_prefix("id: "))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
-                .unwrap_or_default();
-            let sessions = text
-                .lines()
-                .filter_map(|l| l.strip_prefix("claude_session: "))
+        }
+        Ask { fields }
+    }
+
+    /// The ask in the file at `path`; None when it cannot be read.
+    pub fn read(path: &Path) -> Option<Ask> {
+        // Bytes, lossily: an ask with a torn character is still an ask the human owes an answer.
+        fs::read(path)
+            .ok()
+            .map(|b| Ask::parse(&String::from_utf8_lossy(&b)))
+    }
+
+    /// The value of `key`, empty when the ask has no such line.
+    pub fn get(&self, key: &str) -> &str {
+        self.fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or("", |(_, v)| v.as_str())
+    }
+
+    /// The value of every line of `key`, in file order.
+    pub fn all(&self, key: &str) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
+
+    /// `options:` as `a|b|c` splits for a reader, as `read -ra` with `IFS='|'` splits it: a final
+    /// empty field is not one.
+    pub fn options(&self) -> Vec<&str> {
+        pipe_fields(self.get("options"))
+    }
+
+    /// `option_notes:`, pipe-aligned with `options:`.
+    pub fn notes(&self) -> Vec<&str> {
+        pipe_fields(self.get("option_notes"))
+    }
+
+    /// `parked_until` (UTC, `agent-ask`'s format) is after `now` (epoch seconds), whatever the
+    /// status: callers of the bash `is_parked` asked it of pending asks. A hand-edited value in
+    /// another shape reads as not parked.
+    pub fn parked(&self, now: u64) -> bool {
+        crate::transcript::iso_epoch(self.get("parked_until")).is_some_and(|until| until > now)
+    }
+
+    /// Routed to the human's sheet (agent-ask `route_physical`, the bash `is_routed`): cancelled,
+    /// with the sheet row it stands for named (`routed_row:`, the id of the ask whose id the row
+    /// carries). The row's close answers it (ask::answer in the fleet crate).
+    pub fn routed(&self) -> bool {
+        self.get("status") == "cancelled" && !self.get("routed_row").is_empty()
+    }
+
+    /// The ask's `id:`, else the file name's stem.
+    pub fn id_or<'a>(&'a self, path: &'a Path) -> &'a str {
+        let id = self.get("id");
+        if id.is_empty() {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+        } else {
+            id
+        }
+    }
+
+    /// What the human's answer `said` means as one line for the brief of the item it released:
+    /// the question, the answer and the note of the option its first word picks (the last option
+    /// that word spells, any case, after one trailing `. , ; : !`).
+    pub fn decision_line(&self, said: &str) -> String {
+        let first = said.split(' ').next().unwrap_or_default();
+        let pick = first
+            .strip_suffix(['.', ',', ';', ':', '!'])
+            .unwrap_or(first);
+        let notes = self.notes();
+        let mut meaning = "";
+        for (i, opt) in self.options().iter().enumerate() {
+            if opt.to_lowercase() == pick.to_lowercase() {
+                meaning = notes.get(i).copied().unwrap_or("");
+            }
+        }
+        let tail = if meaning.is_empty() {
+            String::new()
+        } else {
+            format!(" ({meaning})")
+        };
+        format!("{} Answer: {said}{tail}", self.get("question"))
+    }
+}
+
+/// The fields of a `|` list, as bash `IFS='|' read -ra` splits it: none for an empty one, a trailing
+/// `|` adds no empty field, and an empty field inside stays (an option's note keeps its place).
+pub fn pipe_fields(s: &str) -> Vec<&str> {
+    if s.is_empty() {
+        return Vec::new();
+    }
+    let mut v: Vec<&str> = s.split('|').collect();
+    if v.last() == Some(&"") {
+        v.pop();
+    }
+    v
+}
+
+/// Which asks a listing covers.
+pub enum Scope<'a> {
+    /// Every project's.
+    All,
+    /// One project's directory under the root.
+    Project(&'a str),
+}
+
+/// The ask files in `scope` under `root` (`<root>/<project>/<id>.md`, nothing deeper, no
+/// `.lock` or temp file), in the order the directory lists them.
+pub fn files(root: &Path, scope: Scope) -> Vec<PathBuf> {
+    let md = |dir: &Path| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| crate::paths::has_suffix(p, crate::paths::MD) && p.is_file())
+            .collect()
+    };
+    match scope {
+        Scope::Project(p) => md(&root.join(p)),
+        Scope::All => fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .flat_map(|d| md(&d))
+            .collect(),
+    }
+}
+
+/// The path of ask `id` under `root`, whichever project holds it; None when there is none. Two
+/// projects holding the id resolve as the shell glob `<root>/*/<id>.md` of `ask_file` did: the
+/// first project directory by name, dot directories skipped.
+pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
+    if id.is_empty() || id.contains('/') {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|e| !e.file_name().as_encoded_bytes().starts_with(b"."))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .map(|d| d.join(format!("{id}.md")))
+        .find(|p| p.is_file())
+}
+
+/// Each option of `options` (`a|b|c`) that `text` names, in option order, lower-case compared;
+/// none when it names none. The text that is exactly an option names it alone. Else an option
+/// counts as a whole word, and one seen only inside a longer named one does not count:
+/// approve-with-edits names one option, not approve as well. A one-letter option counts only as a
+/// token of its own, followed by punctuation, the end, or a list word ("a", "b: ...", "a (note)",
+/// "go with b", "a or b"), never by a word: "a new problem" is the article, which read "in
+/// session: New problem found: a ..." as option a (2026-11-07, ar-65). The port of the bash
+/// `named_options_into`, its tests' cases kept.
+pub fn named_options(options: &str, text: &str) -> Vec<String> {
+    let t: Vec<char> = text.to_lowercase().trim().chars().collect();
+    let opts = pipe_fields(options);
+    let want: String = t.iter().collect();
+    for opt in &opts {
+        if !opt.is_empty() && opt.to_lowercase() == want {
+            return vec![opt.to_string()];
+        }
+    }
+    let whole: Vec<char> = text.to_lowercase().chars().collect();
+    let mut hits: Vec<&str> = Vec::new();
+    for opt in &opts {
+        let o: Vec<char> = opt.to_lowercase().chars().collect();
+        let named = if o.len() == 1 && o[0].is_alphanumeric() {
+            token_named(&t, o[0])
+        } else {
+            !opt.is_empty() && word_in(&o, &whole)
+        };
+        if named {
+            hits.push(opt);
+        }
+    }
+    hits.iter()
+        .filter(|opt| {
+            !hits
+                .iter()
+                .any(|other| other != *opt && other.to_lowercase().contains(&opt.to_lowercase()))
+        })
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// `word` occurs in `hay` as a whole word, as `grep -wF` reads it: at some occurrence the
+/// character on each side is not a letter, digit or underscore.
+pub fn word_in(word: &[char], hay: &[char]) -> bool {
+    word_at(word, hay).is_some()
+}
+
+/// The offset in `hay` of the first whole-word occurrence of `word` ([`word_in`]).
+pub fn word_at(word: &[char], hay: &[char]) -> Option<usize> {
+    if word.is_empty() || hay.len() < word.len() {
+        return None;
+    }
+    let word_char = |c: char| c.is_alphanumeric() || c == '_';
+    (0..=hay.len() - word.len()).find(|&i| {
+        hay[i..i + word.len()] == *word
+            && (i == 0 || !word_char(hay[i - 1]))
+            && hay.get(i + word.len()).is_none_or(|c| !word_char(*c))
+    })
+}
+
+const LIST_WORDS: [&str; 4] = ["or", "and", "vs", "nor"];
+
+/// A one-letter option `o` named in the trimmed lower-case `t`: as a token after a non-alphanumeric
+/// (or the start) that is followed by the end, a punctuation mark, or white space and then
+/// the end, a punctuation mark or a list word; or after a list word and white space.
+fn token_named(t: &[char], o: char) -> bool {
+    let before_ok = |i: usize| i == 0 || !t[i - 1].is_alphanumeric();
+    let punct = |c: char| !c.is_alphanumeric() && !c.is_whitespace();
+    // The length of the list word at `i`, when one stands there as a word of its own.
+    let list_word = |i: usize| -> Option<usize> {
+        LIST_WORDS.iter().find_map(|w| {
+            let n = w.chars().count();
+            let hit = t.len() >= i + n && t[i..i + n].iter().copied().eq(w.chars());
+            (hit && t.get(i + n).is_none_or(|c| !c.is_alphanumeric())).then_some(n)
+        })
+    };
+    let tail_ok = |from: usize| match t.get(from) {
+        None => true,
+        Some(&c) if punct(c) => true,
+        Some(c) if c.is_whitespace() => {
+            let at = from + t[from..].iter().take_while(|c| c.is_whitespace()).count();
+            t.get(at).is_none_or(|&c| punct(c)) || list_word(at).is_some()
+        }
+        Some(_) => false,
+    };
+    let after_list_word = |i: usize| match list_word(i) {
+        Some(n) => {
+            let ws = t[i + n..].iter().take_while(|c| c.is_whitespace()).count();
+            ws > 0
+                && t.get(i + n + ws) == Some(&o)
+                && t.get(i + n + ws + 1).is_none_or(|c| !c.is_alphanumeric())
+        }
+        None => false,
+    };
+    (0..t.len()).any(|i| before_ok(i) && ((t[i] == o && tail_ok(i + 1)) || after_list_word(i)))
+}
+
+/// Every pending, unparked ask under `root` as (its id, the Claude session it names): the `id:`
+/// line, else the file name. A pending ask is parked while its `parked_until` is ahead
+/// ([`Ask::parked`]).
+fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
+    let now = crate::now_secs();
+    files(root, Scope::All)
+        .into_iter()
+        .filter_map(|path| {
+            let ask = Ask::read(&path)?;
+            if ask.get("status") != "pending" || ask.parked(now) {
+                return None;
+            }
+            let sessions = ask
+                .all("claude_session")
+                .into_iter()
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect();
-            out.push((id, sessions));
-        }
-    }
-    out
+            Some((ask.id_or(&path).to_string(), sessions))
+        })
+        .collect()
 }
 
 /// Claude session id -> the id of a pending ask it owns under `root`. A session with several
@@ -166,6 +404,157 @@ mod tests {
         assert_eq!((none_live, a1_live), (3, 2));
     }
 
+    fn named(options: &str, text: &str) -> Vec<String> {
+        named_options(options, text)
+    }
+
+    #[test]
+    fn an_exact_option_alone_whole_words_and_a_longer_option_hides_the_one_inside_it() {
+        assert_eq!(
+            named(
+                "approve|approve-with-edits|reject",
+                "approve-with-edits, fix the title"
+            ),
+            ["approve-with-edits"]
+        );
+        assert_eq!(named("yes|no", "YES"), ["yes"]);
+        assert_eq!(named("go|stop", "ago we said stop"), ["stop"]);
+        assert_eq!(named("go|stop", "go, then stop"), ["go", "stop"]);
+        // An option that is a glob is read literally.
+        assert_eq!(named("*|keep", "*"), ["*"]);
+        assert!(named("a|b", "").is_empty());
+        assert!(named("", "yes").is_empty());
+    }
+
+    #[test]
+    fn a_one_letter_option_counts_only_as_a_token_of_its_own() {
+        // The article is not option a (ar-65).
+        assert!(named("a|b|c", "a new problem found").is_empty());
+        for t in [
+            "b",
+            "b: the second",
+            "go with b",
+            "b (keeps the cache)",
+            "b, please",
+        ] {
+            assert_eq!(named("a|b|c", t), ["b"], "{t}");
+        }
+        assert_eq!(named("a|b|c", "a or b"), ["a", "b"]);
+        assert_eq!(named("a|b|c", "a and  c."), ["a", "c"]);
+        assert_eq!(named("a|b|c", "  A \n"), ["a"]);
+        assert!(named("a|b|c", "ab").is_empty());
+        assert!(
+            named("a|b|c", "the b-side").len() == 1,
+            "punctuation after a token names it"
+        );
+        assert!(named("a|b|c", "forb").is_empty());
+    }
+
+    #[test]
+    fn word_in_reads_a_whole_word_anywhere() {
+        let w = |w: &str, h: &str| {
+            word_in(
+                &w.chars().collect::<Vec<_>>(),
+                &h.chars().collect::<Vec<_>>(),
+            )
+        };
+        assert!(w("go", "go"));
+        assert!(w("go", "let's go."));
+        assert!(w("go", "ago, then go"));
+        assert!(w("go-on", "x go-on y"));
+        assert!(!w("go", "ago"));
+        assert!(!w("go", "go_on"));
+        assert!(!w("go", "goal 2go"));
+        assert!(!w("", "anything"));
+        let at = |w: &str, h: &str| {
+            word_at(
+                &w.chars().collect::<Vec<_>>(),
+                &h.chars().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(at("go", "ago, then go"), Some(10));
+        assert_eq!(at("go", "ago"), None);
+    }
+
+    #[test]
+    fn an_ask_reads_the_first_line_of_a_key_whole_past_its_first_separator() {
+        let a = Ask::parse(
+            "id: A2\nquestion: pick one: a or b\noptions: a|b|\noptions: later\na body line\n: no key\nlast: no newline",
+        );
+        assert_eq!(a.get("id"), "A2");
+        assert_eq!(a.get("question"), "pick one: a or b");
+        assert_eq!(a.get("options"), "a|b|");
+        assert_eq!(a.options(), ["a", "b"]);
+        assert_eq!(a.get("last"), "no newline");
+        assert_eq!(a.get("absent"), "");
+        assert_eq!(a.all("options"), ["a|b|", "later"]);
+        assert!(Ask::parse("options: |a||").options() == ["", "a", ""]);
+    }
+
+    #[test]
+    fn parked_is_a_date_ahead_in_the_exact_form_and_nothing_else() {
+        let now = 1_800_000_000;
+        let at = |v: &str| Ask::parse(&format!("parked_until: {v}")).parked(now);
+        assert!(at("2999-01-01T00:00:00Z"));
+        assert!(!at("2000-01-01T00:00:00Z"));
+        assert!(!at("tomorrow"));
+        assert!(!Ask::parse("id: x").parked(now));
+    }
+
+    #[test]
+    fn the_decision_line_names_what_the_picked_option_means() {
+        let a = Ask::parse(
+            "question: Ship it?\noptions: yes|no|Hold\noption_notes: go ahead|stop|wait",
+        );
+        assert_eq!(
+            a.decision_line("yes, today"),
+            "Ship it? Answer: yes, today (go ahead)"
+        );
+        assert_eq!(a.decision_line("HOLD."), "Ship it? Answer: HOLD. (wait)");
+        assert_eq!(a.decision_line("maybe"), "Ship it? Answer: maybe");
+        assert_eq!(a.decision_line(""), "Ship it? Answer: ");
+    }
+
+    #[test]
+    fn files_and_find_see_ask_files_only_one_level_down() {
+        let root =
+            std::env::temp_dir().join(format!("agent-core-ask-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        ask(&root, "demo", "P1", "pending", "s");
+        ask(&root, "other", "O1", "answered", "s");
+        fs::write(root.join("other").join("O1.md.tmp"), "").unwrap();
+        fs::write(root.join("demo").join(".lock"), "").unwrap();
+        fs::create_dir_all(root.join("demo").join("deeper")).unwrap();
+        fs::write(root.join("demo").join("deeper").join("D1.md"), "").unwrap();
+        let mut all = files(&root, Scope::All);
+        all.sort();
+        let one = files(&root, Scope::Project("demo"));
+        let got = (
+            find(&root, "O1"),
+            find(&root, "nope"),
+            find(&root, "../x"),
+            find(&root, ""),
+        );
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(all, [root.join("demo/P1.md"), root.join("other/O1.md")]);
+        assert_eq!(one, [root.join("demo/P1.md")]);
+        assert_eq!(got, (Some(root.join("other/O1.md")), None, None, None));
+    }
+
+    #[test]
+    fn find_takes_the_first_project_by_name_and_skips_dot_dirs() {
+        let root = std::env::temp_dir().join(format!("agent-core-ask-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for d in ["b", "a", ".hidden"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(root.join(d).join("X1.md"), d).unwrap();
+        }
+        fs::write(root.join(".hidden").join("H1.md"), "h").unwrap();
+        let got = (find(&root, "X1"), find(&root, "H1"));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(got, (Some(root.join("a/X1.md")), None));
+    }
+
     #[test]
     fn missing_root_is_empty() {
         assert!(pending_sessions(Path::new("/nonexistent/agent-panel-asks")).is_empty());
@@ -173,5 +562,29 @@ mod tests {
             without_live_owner(Path::new("/nonexistent/agent-panel-asks"), &HashSet::new()),
             0
         );
+    }
+
+    #[test]
+    fn a_joined_ask_marks_every_session_and_a_torn_file_still_reads() {
+        let root = std::env::temp_dir().join(format!("agent-asks-join-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("p")).unwrap();
+        fs::write(
+            root.join("p").join("j1.md"),
+            "id: j1\nstatus: pending\nclaude_session: s1\nclaude_session: s2\n",
+        )
+        .unwrap();
+        // A question cut mid-character: still an ask, with the bytes replaced.
+        fs::write(
+            root.join("p").join("t1.md"),
+            b"id: t1\nstatus: pending\nquestion: caf\xc3\n",
+        )
+        .unwrap();
+        let got = pending_sessions(&root);
+        let torn = Ask::read(&root.join("p").join("t1.md")).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(got.get("s1").map(String::as_str), Some("j1"));
+        assert_eq!(got.get("s2").map(String::as_str), Some("j1"));
+        assert_eq!(torn.get("status"), "pending");
     }
 }

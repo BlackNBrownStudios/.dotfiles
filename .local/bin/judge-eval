@@ -45,8 +45,8 @@ set -uo pipefail
 
 # agent-ask's helpers (ask root) and AGENT_ASK_LIVE_BAR, the scored rows a
 # lane's score needs; judge.sh comes with it (judge_ask_docs, the calls.jsonl path).
-# shellcheck source=agent-ask
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-ask"
+# shellcheck source=../src/agent-ask/agent-ask
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-ask/agent-ask"
 # shellcheck source=../lib/end-reasons.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
 # shellcheck source=../lib/prompt-render.sh
@@ -58,7 +58,8 @@ FLEET_DISPATCH_DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 : "${JUDGE_EVAL_QUEUE_CMD:=agent-queue list --json --state all}"
 # The notes ingest record: what became of each row a runner wrote (its 7 days are all it keeps, KEEP_DAYS in notes-cli ingest.rs).
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
-CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
 # One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
@@ -95,7 +96,7 @@ LEVELS_JSON="$(jq -cn --arg l "$JUDGE_LEVELS" '$l | split(" ")')"
 lane_shas() {
   local prompt p
   local -a files
-  prompt="$( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
+  prompt="$( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
   IFS=: read -ra files <<<"$prompt"
   for p in "${files[@]+"${files[@]}"}"; do prompt_sha "$p" 2>/dev/null || true; done
 }
@@ -104,7 +105,7 @@ lane_shas() {
 # findings record, scored review-fixed (a conf of the same name wins).
 # SCORES is {lane: its conf's SCORE, the truth source it is scored by (judges.md)}.
 SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
-  for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
     [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done; } |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
@@ -145,6 +146,7 @@ eval_jq() {
   local d="$1" want="$2" any="$3" days="$4" prog="$5" src
   shift 5
   src="$(jq -c --arg a "$AGENTS" '. as $m | $a | split(" ") | map({(.): ($m[.] // "")}) | add // {}' <<<"$SCORES")"
+  # bounded: harness names, one per harness; arithmetic, one number; the live policy rules, one line per rule in the policy doc; a number, flag or timestamp; an epoch second or a count; a numeric setting; the unrated end reasons, a handful; the judge levels, a few words
   jq -n --slurpfile A "$d/asks" --slurpfile C "$d/calls" --slurpfile V "$d/verdicts" \
     --slurpfile Q "$d/queue" --slurpfile P "$d/picks" --slurpfile S "$d/shas" \
     --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
@@ -199,7 +201,7 @@ JQ_EVAL="$JQ_EPOCH"'
   # human, reason, evidence, at, call}. The human label of an ask with options is the option its
   # answer names (answer_picks); a free-text ask keeps its answer unless a session typed it.
   # An ask a standing order answered (`standing_order:`) is the human word itself, not a verdict.
-  | [$asks[] | select((.standing_order // "") == "" and (.judge_rule != "gate" or (.judge_call // "") != ""))
+  | [$asks[] | select((.standing_order // "") == "" and (.kind // "") != "approval" and (.judge_rule != "gate" or (.judge_call // "") != ""))
     | . as $a | ($a.judge | if . == "human" then "defer" elif . == "error" then "error" else "answer" end) as $kind
     | (if $a.judge == "take-recommend" then $a.recommend // "" else ($a.judge | ltrimstr("answer:")) end) as $want
     | ($picks[$a.id] // (if ($a.options // "") != "" or (($a.answer // "") | startswith("in session:")) then null else $a.answer end)) as $human
@@ -242,12 +244,21 @@ JQ_EVAL="$JQ_EPOCH"'
    | ($verdicts | map(select(.verdict == "failed"))
       | map({key: "\(.project)\u0000\(.key)", verdict, e: (.at | epoch)}) | group_by(.key)
       | map(last | {(.key): .e}) | add // {}) as $failed
+   # A row can have two items: a shaping item (tag `shaping`, cancelled `shaped in place` when the row was
+   # kept) and the work item queued after it. The verdict is labelled by the first non-shaping item queued
+   # at or after it (item_for); with none, the newest non-shaping item. A shaping item never ran the work, so a
+   # row with only shaping items has no label yet and its verdict is pending.
    | ($queue | map(select((.from // "") | startswith("board:")))
-      | map({key: (.from | ltrimstr("board:")),
+      | map({key: (.from | ltrimstr("board:")), q: ((.queued // "") | epoch),
+             shaping: ((.tags // "") | split(" ") | index("shaping") != null),
              value: (.state + "/" + (if .status != "ok" and ((.end_reason // "") | IN($unrated[])) then "unrated" else .status // "" end))})
-      | from_entries) as $item
+      | bykey(.key)) as $items
+   | def item_for($row; $at):
+       ($items[$row] // []) as $l
+       | ([$l[] | select(.shaping | not) | select(.q != null and .q >= $at)] | sort_by(.q) | first
+         // ([$l[] | select(.shaping | not)] | last)).value // "";
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
-   | ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
+   ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
    # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
@@ -262,13 +273,13 @@ JQ_EVAL="$JQ_EPOCH"'
             ((.why // "") | capture("(^|\\s)\\+#of/(?<p>[A-Za-z0-9_-]+)").p)] | first) as $p
         | select($p != null) | {p: $p, id, e})
       | bykey(.p)) as $kids
-   # A re-tag that only changes the priority is a call of the priority pass, scored on its own lane,
+   # A re-tag that only changes the priority is a call of the priority pass, which is not scored,
    # so it touches nothing the triager or planner wrote.
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
    # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at or nightly words (#pts/N from inbox-size,
-   # #why/<x> filled in with the priority by inbox-priority, #plan #go from dispatch, a hold, an ordering, or dispatch
+   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
    # removing or swapping one changes what the row was filed with.
@@ -278,32 +289,9 @@ JQ_EVAL="$JQ_EPOCH"'
        | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
-   # Priority: each priority the priority pass set (`by` inbox-priority, or inbox-triage on a
-   # priority-only re-tag from before the pass named itself), right when nobody else changes the
-   # priority of the row for the settle window. A later pass on the row inside the window supersedes
-   # it, unless someone changed the priority before that pass ran. Pending for the whole window from
-   # the tag, even once superseded: a superseded miss resolved at the next pass filled a young window
-   # with misses alone (runner_score_inbox_priority 0 on an 81% lane, 2026-11-24).
-   # $end only bounds the search for a change; the verdict time is always the tag plus the window.
-   | def prio_pass: .action == "tagged" and ((.by // "") == "inbox-priority" or ((.by // "") == "inbox-triage" and prio_only));
-   ($ev | map(select(.action == "tagged" and (prios | length > 0))) | bykey(.id)) as $prioev
-   | [$ev[] | select(prio_pass) | . as $s
-      | ([prios[] | select(startswith("+")) | ltrimstr("+#")] | last) as $set
-      | select($set != null)
-      | ($prioev[$s.id] // []) as $later
-      | ([$later[] | select(.e > $s.e and prio_pass) | .e] | min) as $next
-      | (if $next != null and $next <= ($s.e + $settle) then $next else $s.e + $settle end) as $end
-      | ([$later[] | select(.e > $s.e and .e <= $end and (prio_pass | not)
-           and (prios | any(. == "-#\($set)" or (startswith("+") and . != "+#\($set)"))))] | first) as $t
-      | select($t != null or $end == $s.e + $settle)
-      | {agent: $by["priority-kept"], id: $s.id, project: (if ($s.to // "") == "" then $s.from else $s.to end),
-         question: ($s.text // ""), rule: $set, kind: "answer", want: $set,
-         human: (if $t == null then "" else ($t.why // "") + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end),
-         reason: "", at: $s.ts, answered_at: (if $t == null then null else $t.ts end), judge_call: "",
-         outcome: (if ($now - $s.e) < $settle then "pending" elif $t != null then "fp" else "tp" end)}] as $priorows
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
    # window, writes by the planner aside; untouched($src) makes the verdict for the lane scored by $src.
-   # Each settle-window verdict here (and the priority and defer ones) stays pending until its window
+   # Each settle-window verdict here (and the defer ones) stays pending until its window
    # ends, wrong or right: a miss known early would fill a young window (a fix watermark) with misses
    # alone, since a right answer needs the whole window (runner-score at 21% on an 87% lane, 2026-11-22).
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
@@ -320,12 +308,15 @@ JQ_EVAL="$JQ_EPOCH"'
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
          answered_at: (if $t == null then null else $t.ts end), judge_call: "",
          outcome: (if ($now - $f.e) < $settle then "pending" elif $t != null then "fp" else "tp" end)};
-   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
-   # the record named the runner).
-   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage"))) | untouched("triage-untouched")] as $triagerows
    # Ask sweep: each row its model filed, known by the quote it carries (SWEEP_ROW_RE), whoever ran
    # it. Its plan rows carry none, since no model wrote them, and the planner wrote a row split from one.
-   | [$ev[] | select(.action == "added" and ((.text // "") | test($sweepre) and (contains("#of/") | not))) | untouched("sweep-untouched")] as $sweeprows
+   # A row it sends to the outbox comes back as a filed event by inbox-triage (file_row rc 4); the quote
+   # marks it a sweep row, never a triage row (3 of 7 sweep rows in the 28 days to 2026-12-08).
+   def sweep_row: (.text // "") | test($sweepre) and (contains("#of/") | not);
+   # Triage: each row the triager filed (`by` its runner name, or no writer on events from before
+   # the record named the runner).
+   [$ev[] | select(.action == "filed" and ((.by // "human") | IN("", "human", "inbox-triage")) and (sweep_row | not)) | untouched("triage-untouched")] as $triagerows
+   | [$ev[] | select((.action == "added" or .action == "filed") and sweep_row) | untouched("sweep-untouched")] as $sweeprows
    # Plan: each row the planner planned, right when it (or a row split from it in the same run)
    # starts before any re-split: a later plan, or a row split from it by someone else after it.
    | [$plans[] | min_by(.e) as $p
@@ -343,7 +334,7 @@ JQ_EVAL="$JQ_EPOCH"'
           # A skip is a false defer when the row is started by hand after its run of skips began.
           ($verdicts | map(select(.verdict == "dispatch" or .verdict == "skip"))
            | group_by([.project, .key]) | map(sort_by(.at | epoch // 0))[]
-           | . as $r | last as $v | "\($v.project):\($v.key)" as $row | ($item[$row] // "") as $st
+           | . as $r | last as $v | "\($v.project):\($v.key)" as $row | item_for($row; $v.at | epoch // 0) as $st
            | (($failed["\($v.project)\u0000\($v.key)"] // -1) >= ($v.at | epoch // 0)) as $fail
            | ((([$r | to_entries[] | select(.value.verdict != "skip") | .key] | max) // -1) + 1) as $i
            | ($r[$i].at | epoch // 0) as $skip0
@@ -355,7 +346,7 @@ JQ_EVAL="$JQ_EPOCH"'
               outcome: (if $v.verdict == "skip" then
                   (if ($now - $skip0) < $settle then "pending" elif $hand != null then "fn" else "tn" end)
                 elif $fail or ($st | test("^done/(failed|cancelled)")) then "fp"
-                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $priorows + $sweeprows + $R[0])
+                elif $st == "done/ok" then "tp" else "pending" end)})] + $triagerows + $planrows + $sweeprows + $R[0])
   | map(select(.agent != null) | . + {e: (.at | epoch)}) as $all | ($all | bykey(.agent)) as $lane
 
   | ($all | map(select(.judge_call != "")) | group_by(.judge_call) | map({(.[0].judge_call): length}) | add // {}) as $share
@@ -406,7 +397,7 @@ JQ_EVAL="$JQ_EPOCH"'
   | def inscope($agent): .e as $e
       | ($since == null or ($e != null and $e >= $since))
         and ($any == 1 or current($agent; ($call[.judge_call // ""] // {}).prompt_sha // "")
-             or ((.judge_call // "") == "" and (($src[$agent] // "") | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
+             or ((.judge_call // "") == "" and (($src[$agent] // "") | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
                  and $since_sha[$agent] != null and $e != null and $e >= $since_sha[$agent])
              # A reviewer has no prompt of ours to cut at: every finding counts.
              or ($src[$agent] // "") == "review-fixed");
@@ -419,7 +410,7 @@ JQ_EVAL="$JQ_EPOCH"'
      | (if $sc == "ask-answers" then $live elif $sc == "dispatch-queue" then ["*"] else [] end) as $lv
      # The word a score cell puts after its percent; a lane with no counted outcome has none.
      | ({"ask-answers": "agree", "dispatch-queue": "merged", "triage-untouched": "untouched",
-         "plan-dispatched": "dispatched", "priority-kept": "kept", "sweep-untouched": "untouched",
+         "plan-dispatched": "dispatched", "sweep-untouched": "untouched",
          "review-fixed": "fixed"}[$sc]) as $lb
      | {agent: $ag, prompt_sha: ($shas[$ag] // [] | join(" ")), score: $sc,
         truth: ({"ask-answers": "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)",
@@ -427,7 +418,6 @@ JQ_EVAL="$JQ_EPOCH"'
                  "triage-untouched": "the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
                  "plan-dispatched": "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it",
                  "sweep-untouched": "the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
-                 "priority-kept": "the chain event log: a priority the pass set is right when nobody else changes the priority of the row for \($settle / 3600)h",
                  "review-fixed": "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss",
                  "unrecorded": "not recorded: the lane leaves no counted outcome, so only its calls show"}[$sc]
                // "unknown SCORE \($sc | tojson): judges.md lists the truth sources"),
@@ -512,6 +502,7 @@ kpi_json() {
   local tmp rc=0
   tmp="$(mktemp -d)" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
+  # bounded: one label per KPI; a numeric setting
   eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
   rm -rf "$tmp"
   return "$rc"
@@ -542,7 +533,7 @@ JQ_KPI='
             | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else null end),
                review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else null end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
-         + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "priority-kept", "sweep-untouched"))
+         + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
              | {("runner_score_" + (.agent | gsub("-"; "_"))): (if (.total.tp + .total.fp) >= $need then .total.precision else null end)}]
             | add // {});
   (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): {"7d": $x[.], "28d": $y[.]}}) | add'
@@ -562,6 +553,7 @@ log() {
     esac
   done
   # Filtered before the limit, so the whole list is read rather than the dashboards' slice.
+  # bounded: a number, flag or timestamp
   out="$(VERDICTS=1000000 eval_json ask-judge 1 "$days" | jq -c --arg f "$said" --arg l "$level" --argjson ho "$ho" --argjson n "$limit" '
     .agents[0].verdicts | map(select($f == "" or (if $f == "wrong" then .score == "wrong"
       else .said == ($f | sub("-"; " ")) end)) | select($l == "" or .level == $l) | select(($ho | not) or .human_only)) | .[0:$n]')" || { say "could not read the sources"; return 1; }
@@ -611,25 +603,26 @@ promote_json() {
   for l in $JUDGE_LEVELS; do
     settings_has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
     v="$(settings_require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
-    bars="$(jq -c --arg l "$l" --argjson v "$v" '. + {($l): $v}' <<<"$bars")"
+    bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
-  ask_cells "$1" "" | jq -c --argjson bars "$bars" --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
+  # bounded: the judge levels, a few words
+  ask_cells "$1" "" | jq -c --slurpfile bars <(printf '%s\n' "$bars") --arg hard "$JUDGE_HARD_STOPS" --argjson levels "$LEVELS_JSON" \
     --arg demoted " $(comm -12 <(cut -f1 "$AGENT_ASK_DEMOTED" 2>/dev/null | sort -u) <(AGENT_ASK_DEMOTED=/dev/null live_rules 2>/dev/null | sort -u) | tr '\n' ' ') " '
     [.[] | select(.type != "" and .level != "")] as $cells
     | ($cells | map({("\(.type)@\(.level)"): .}) | add // {}) as $by
     # A cell under its bar: no bar for its level, no right or wrong answer yet, or a low bound under it.
-    | def under: ($bars[.level]) as $b | $b == null or (.tp + .fp) == 0 or (.precision_lo // 0) < $b;
+    | def under: ($bars[0][.level]) as $b | $b == null or (.tp + .fp) == 0 or (.precision_lo // 0) < $b;
     [$cells[] | select(.live | not) | . as $c
       | ($levels | index($c.level)) as $i
       | [$levels[0:$i][] | $by["\($c.type)@\(.)"] // empty | select((.live | not) and (.tp + .fp) > 0 and under)] as $narrow
-      | {type, level, tp, fp, precision, precision_lo, precision_hi, bar: $bars[.level],
+      | {type, level, tp, fp, precision, precision_lo, precision_hi, bar: $bars[0][.level],
          demoted: ($demoted | contains(" \($c.type)@\($c.level) "))}
       | . + (if ($hard | split(" ") | index($c.type)) then {status: "held", why: "a hard stop: the human answers it by rule"}
              elif .bar == null then {status: "held", why: "no bar for \(.level): only the human promotes it"}
              elif ($c | under) then {status: "below", why: (if .tp + .fp == 0 then "no scored answers yet"
                else "low bound \(.precision_lo)% under the \(.bar)% bar" end)}
-             elif ($narrow | length) > 0 then {status: "held", why: "the row would also open \($narrow | map(if $bars[.level] == null then "\(.level) (no bar)" else "\(.level) (low bound \(.precision_lo)%)" end) | join(", ")), under its bar"}
+             elif ($narrow | length) > 0 then {status: "held", why: "the row would also open \($narrow | map(if $bars[0][.level] == null then "\(.level) (no bar)" else "\(.level) (low bound \(.precision_lo)%)" end) | join(", ")), under its bar"}
              else {status: "candidate", why: "low bound \(.precision_lo)% past the \(.bar)% bar over \(.tp + .fp) scored"} end)]'
 }
 
@@ -645,7 +638,7 @@ promote_ask() {
   fi
   ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
-    cmd_post --project agent-runtime --agent judge-eval --kind approval \
+    ask_store post -- --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \
       --options "approve=$approve|hold=the cell stays shadow, asked again in $PROMOTE_QUIET_DAYS days if it still meets the bar" \
       --recommend approve --why "its would-be answers have a $lo% Wilson low bound over $n scored, past the $bar% bar for $level" \
@@ -668,6 +661,7 @@ promote() {
   out="$(promote_json "$any")" || { say "could not read the sources or a bar"; return 1; }
   if [ "$ask" = 1 ]; then
     # The cells already asked: a promotion ask pending, or answered or closed inside the quiet window.
+    # bounded: arithmetic, one number
     asked="$(judge_ask_docs "$ASKS_ROOT" | jq -r --argjson since "$(( $(date +%s) - PROMOTE_QUIET_DAYS * 86400 ))" "$JQ_EPOCH"'
       select((.task // "") | startswith("promote ask-judge cell "))
       | select(.status == "pending" or (([.answered_at, .closed_at] | map(epoch) | max) // 0) >= $since)
@@ -694,7 +688,7 @@ promote() {
 }
 
 # conf_var <lane> <VAR>: one variable of a lane's conf.
-conf_var() { ( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
+conf_var() { ( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
 # lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
 # over its conf line; exit 1 naming it when it cannot be read), else the conf line as the conf sets it.
 lane_var() { if settings_has "runner.$1.$2"; then settings_require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
@@ -717,7 +711,7 @@ BIN_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # defines it, the rule hub-core's Conf::instructed also reads.
 prompt_lanes() {
   local c a
-  for c in "$CONF_DIR"/*.conf; do
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$c" ] || continue
     a="$(basename "$c" .conf)"
     [ -n "$(conf_var "$a" SCORE)$(conf_var "$a" PROMPT)" ] && printf '%s\n' "$a"
@@ -726,7 +720,7 @@ prompt_lanes() {
 
 # prompt_lane <lane>: the lane's full instruction set on stdout, its problems on stderr; 1 when any.
 prompt_lane() {
-  local a="$1" conf="$CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
+  local a="$1" conf="$AGENTCTL_CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
   local -a files
   prompt="$(conf_var "$a" PROMPT)"; schema="$(conf_var "$a" SCHEMA)"; caller="$(conf_var "$a" CALLER)"
   printf '=== %s ===\n' "$a"
@@ -756,11 +750,11 @@ prompt_lane() {
   done
   [ -n "$(conf_var "$a" DELAY_RULES)" ] && gates+="${gates:+$'\n'}JUDGE_HARD_STOPS=\"$JUDGE_HARD_STOPS\""
   printf '\n--- gates in %s.conf ---\n%s\n' "$a" "${gates:-none}"
-  if [ -n "$caller" ] && [ ! -f "$CONF_DIR/$caller.conf" ]; then
+  if [ -n "$caller" ] && [ ! -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
     printf '\n--- gates in %s.conf (its caller) ---\nno conf named %s (it is a script)\n' "$caller" "$caller"
   fi
-  if [ -n "$caller" ] && [ -f "$CONF_DIR/$caller.conf" ]; then
-    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$CONF_DIR/$caller.conf" | while IFS= read -r l; do
+  if [ -n "$caller" ] && [ -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
+    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$AGENTCTL_CONF_DIR/$caller.conf" | while IFS= read -r l; do
       k="${l%%=*}"; [[ "$RUNNER_KEYS" == *[[:space:]]"$k"[[:space:]]* ]] || printf '%s\n' "$l"; done)"
     printf '\n--- gates in %s.conf (its caller) ---\n%s\n' "$caller" "${cc:-none}"
   fi
@@ -796,7 +790,7 @@ prompts() {
   local lanes a rc=0
   local -a want=()
   lanes="$(prompt_lanes)"
-  [ -n "$lanes" ] || { say "no runner conf in $CONF_DIR names a SCORE or a PROMPT"; return 1; }
+  [ -n "$lanes" ] || { say "no runner conf in $AGENTCTL_CONF_DIR names a SCORE or a PROMPT"; return 1; }
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) shift ;;

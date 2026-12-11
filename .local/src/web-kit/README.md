@@ -77,7 +77,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | `pageHead(id, title, n, action, level)` | a page's head (ui.md rule 7): `.kb-phead`, the `secHead` title on the left and its one action (html) on the right |
 | `dialog(id, title, body, {submit})` | the one create or edit form (ui.md rule 7): a native `<dialog class="kb-dlg">` holding `#<id>-form`, fields (html) in `#<id>-body`, `#<id>-msg` and Cancel and submit in the foot; a centred panel at desktop width, a bottom sheet at phone width. Body classes: a `label` over its field, `.kb-dlg-row` for fields side by side (stacked at phone width), `<fieldset class="kb-dlg-checks">` for a set of checkboxes |
 | `dialogButton(id, label, kind)` | the head's button that opens dialog `id` (`data-dlgopen`); `data-dlgclose` or a backdrop click closes it, with no wiring |
-| `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg, busy, busyLabel)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with its `[autofocus]` field focused, else its first field; close; say a message and set the submit button busy |
+| `dialogMount(id, title, body, o)`, `dialogOpen(id)`, `dialogClose(id)`, `dialogSay(id, msg)` | mount once at the end of `<body>`, outside every repainted element, so a re-read never wipes a draft; open with its `[autofocus]` field focused, else its first field; close; say a message. The submit carries `data-pending="<id>"`, so the site's write layer (agent-web's mutate, `pending: id`) marks it busy while the write runs |
 | `errPanel(msg, {card, tag, id, cls})` | `.err`, the error hue; an empty `msg` keeps a line's height as a live region |
 | `fold(cls, summary, inner, {k, id, open, attrs, sum})` | the one `<details>`; class `cfold` takes `ui.css`'s quiet summary |
 | `tblRec(rows, cls)` | a record list as `table.rec`: each row its cells (html), or `{cells, cls}`; cells are drawn as sent |
@@ -122,7 +122,7 @@ A tile's `.tl`, `.tv` and `.ts1` are defined only inside `.kb-tile`, so a site m
 A pinned site's `kit.lock` is JSON: `repo`, `commit`, `path` (this directory) and `files`, a sha256 per kit file it serves. Its image build fetches `fetch-kit.py` at the pinned commit and runs it, so a file whose hash is not the lock's fails the build before any file is written:
 
 ```dockerfile
-ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/Kblack0610/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
+ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
 RUN python3 /tmp/fetch-kit.py web/kit.lock web/static/kit
 ```
 

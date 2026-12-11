@@ -103,7 +103,14 @@ impl BuildsView {
         }
         if !s.errors.is_empty() {
             out.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
+                format!(
+                    "unread: {}",
+                    s.errors
+                        .iter()
+                        .map(hub_core::display::Shown::text)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
                 p.warn(),
             ));
         }
@@ -395,7 +402,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         row(out, t.compared.clone(), p.dim(), w);
     }
     for e in &t.errors {
-        row(out, e.clone(), p.warn(), w);
+        row(out, e.full().to_string(), p.warn(), w);
     }
 }
 
@@ -455,7 +462,7 @@ fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usiz
         );
     }
     for e in &a.errors {
-        row(out, e.clone(), p.warn(), w);
+        row(out, e.full().to_string(), p.warn(), w);
     }
 }
 

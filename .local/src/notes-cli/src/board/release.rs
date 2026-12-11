@@ -1,6 +1,7 @@
 //! release views and version rows
 
 use super::*;
+use std::collections::HashSet;
 
 /// The rows of one sheet that belong to the release `want`, open and closed, when the sheet's
 /// open version is `cur`. The same rule `notes projects --release` gates on and freezes by: a
@@ -53,12 +54,19 @@ pub(super) type LaneRows = Vec<(Lane, String)>;
 pub(super) fn release_view(dir: &std::path::Path, want: V) -> (LaneRows, LaneRows) {
     let ver = crate::projects::fmt_version(want);
     let (mut open, mut closed) = (Vec::new(), Vec::new());
+    // On one sheet a row's lane is its owner ([`crate::agent_sheet::row_lane`]).
+    let one = crate::agent_sheet::one_sheet(dir);
+    let tag = |lane: Lane| move |l: String| (crate::agent_sheet::row_lane(&l, lane, one), l);
     for lane in [Lane::Human, Lane::Agent] {
         let ldir = lane.dir(dir);
-        if let Some(c) = project_tasks::task_sheet(&ldir).and_then(|s| fs::read_to_string(s).ok()) {
+        let live = lane == Lane::Human || !one;
+        if let Some(c) = project_tasks::task_sheet(&ldir)
+            .filter(|_| live)
+            .and_then(|s| fs::read_to_string(s).ok())
+        {
             let (o, d) = release_rows(&c, project_tasks::open_version_for(&ldir), want);
-            open.extend(o.into_iter().map(|l| (lane, l)));
-            closed.extend(d.into_iter().map(|l| (lane, l)));
+            open.extend(o.into_iter().map(tag(lane)));
+            closed.extend(d.into_iter().map(tag(lane)));
         }
         // The agent note holds both lanes' rolled-off rows, each under its own section.
         let agent_note = crate::projects::agent_note_path(dir, &ver);
@@ -70,7 +78,7 @@ pub(super) fn release_view(dir: &std::path::Path, want: V) -> (LaneRows, LaneRow
             }
             Lane::Agent => note_rows(&agent_note, |sheet| !sheet),
         };
-        closed.extend(rows.into_iter().map(|l| (lane, l)));
+        closed.extend(rows.into_iter().map(tag(lane)));
     }
     (open, closed)
 }
@@ -156,7 +164,7 @@ impl VersionProject {
     }
 }
 
-/// One agent-sheet row as `notes board --weigh` prints it: its project (the directory the sheet
+/// One agent row as `notes board --weigh` prints it: its project (the directory the sheet
 /// sits in), id, state and weight by the one rule every rollup uses ([`crate::projects::size_weight`]).
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Weighed {
@@ -167,18 +175,56 @@ pub struct Weighed {
     pub weight: u32,
 }
 
-/// One `git grep` line of an agent sheet or a version note it rolled rows into,
-/// `[<rev>:]<dir>/<project>/agent/README.md:<line>` or `.../agent/versions/<v>.md:<line>`, as a
-/// [`Weighed`]; None for a line that is not a row with an id. A version note's rows carry no
-/// checkbox and are all closed, so a row done and rolled off in one day still reads done.
-pub fn weigh(entry: &str) -> Option<Weighed> {
-    // The path ends at the first sheet or version-note suffix: a project dir named `agent`, or
-    // `/agent/` in the row text, must not move it.
-    let at = ["/agent/README.md:", "/agent/versions/"]
+/// Where one `git grep` line of a project's sheet or a version note it rolled rows into sits,
+/// `[<rev>:]<dir>/<project>/[agent/]README.md:<line>` or `.../[agent/]versions/<v>.md:<line>`:
+/// the project dir (rev included), the lane of the file, and the rest from `README.md:` or
+/// `versions/` on. The path ends at the first such suffix, so `/README.md:` or `/versions/` in
+/// the row text does not move it; an `agent` dir right before it is the agent sheet's unless it
+/// is the project dir itself (`projects/current/agent`).
+fn place(entry: &str) -> Option<(&str, Lane, &str)> {
+    let at = ["/README.md:", "/versions/"]
         .iter()
         .filter_map(|s| entry.find(s))
         .min()?;
-    let rest = &entry[at + "/agent/".len()..];
+    let (dir, file) = match entry[..at]
+        .strip_suffix("/agent")
+        .filter(|d| !d.ends_with("/projects/current"))
+    {
+        Some(dir) => (dir, Lane::Agent),
+        None => (&entry[..at], Lane::Human),
+    };
+    Some((dir, file, &entry[at + 1..]))
+}
+
+/// The project dirs of `input` (lines as [`weigh`] takes them) on one sheet, as
+/// [`crate::agent_sheet::one_sheet`] reads a project: its sheet carries the
+/// [`crate::agent_sheet::ONE_SHEET`] line (the grep must match it too) and no agent sheet row is
+/// in the input.
+pub fn one_sheet_dirs(input: &str) -> HashSet<&str> {
+    let (mut marked, mut two) = (HashSet::new(), HashSet::new());
+    for (dir, file, rest) in input.lines().filter_map(place) {
+        match (file, rest.strip_prefix("README.md:")) {
+            (Lane::Human, Some(l)) if l.trim() == crate::agent_sheet::ONE_SHEET => {
+                marked.insert(dir);
+            }
+            (Lane::Agent, Some(_)) => {
+                two.insert(dir);
+            }
+            _ => {}
+        }
+    }
+    marked.retain(|d| !two.contains(d));
+    marked
+}
+
+/// One line as [`place`] reads it, as a [`Weighed`] when the row is the agent's by the lane rule
+/// `notes board --json` reads ([`crate::agent_sheet::row_lane`]): the file's lane, or on a
+/// project in `one` (from [`one_sheet_dirs`]) its `#owner/`, so a row the one-sheet move carried
+/// into `README.md` stays on the agent board. None for a line that is not a row with an id, or the
+/// human's. A version note's rows carry no checkbox and are all closed, so a row done and rolled
+/// off in one day still reads done.
+pub fn weigh(entry: &str, one: &HashSet<&str>) -> Option<Weighed> {
+    let (dir, file, rest) = place(entry)?;
     let (closed, line) = if let Some(line) = rest.strip_prefix("README.md:") {
         if !md::is_task(line) {
             return None;
@@ -191,7 +237,10 @@ pub fn weigh(entry: &str) -> Option<Weighed> {
         }
         (true, line)
     };
-    let project = entry[..at].rsplit(['/', ':']).next()?.to_string();
+    if crate::agent_sheet::row_lane(line, file, one.contains(dir)) != Lane::Agent {
+        return None;
+    }
+    let project = dir.rsplit(['/', ':']).next()?.to_string();
     let state = match (closed, md::is_dropped(line)) {
         (false, _) => "open",
         (true, false) => "done",
@@ -205,10 +254,11 @@ pub fn weigh(entry: &str) -> Option<Weighed> {
     })
 }
 
-/// `notes board --weigh`: `git grep` lines of agent sheets on stdin (any commit, so a reader of
-/// the notes history weighs rows as notes does), one [`Weighed`] JSON object per row on stdout.
+/// `notes board --weigh`: `git grep` lines of project sheets on stdin (any commit, so a reader of
+/// the notes history weighs rows as notes does), one [`Weighed`] JSON object per agent row on stdout.
 pub fn print_weigh(input: &str) -> Result<()> {
-    for w in input.lines().filter_map(weigh) {
+    let one = one_sheet_dirs(input);
+    for w in input.lines().filter_map(|l| weigh(l, &one)) {
         println!("{}", serde_json::to_string(&w)?);
     }
     Ok(())
@@ -226,40 +276,28 @@ pub fn print_version(version: &str, projects: &[String], json: bool) -> Result<i
     let want = crate::projects::parse_version(version.trim())
         .ok_or_else(|| anyhow::anyhow!("--version wants vX.Y.Z, got '{version}'"))?;
     let ver = crate::projects::fmt_version(want);
-    let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
     let mut feed: Vec<VersionProject> = Vec::new();
     let mut out = String::new();
     let (mut n_open, mut n_closed) = (0, 0);
-    for name in config::all_profile_names()? {
-        let Ok(p) = config::resolve(Some(&name)) else {
+    for (name, proj, dir) in project_dirs(projects)? {
+        if json {
+            feed.extend(VersionProject::of(&proj, &dir, want));
             continue;
-        };
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            if !wanted.is_empty() && !wanted.contains(&proj.to_lowercase()) {
-                continue;
-            }
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            if json {
-                feed.extend(VersionProject::of(&proj, dir, want));
-                continue;
-            }
-            let (open, closed) = release_view(dir, want);
-            if open.is_empty() && closed.is_empty() {
-                continue;
-            }
-            n_open += open.len();
-            n_closed += closed.len();
-            out.push_str(&format!(
-                "\n## {name}/{proj} - {} open, {} closed\n",
-                open.len(),
-                closed.len()
-            ));
-            for (lane, l) in open.iter().chain(&closed) {
-                out.push_str(&release_line(*lane, l));
-                out.push('\n');
-            }
+        }
+        let (open, closed) = release_view(&dir, want);
+        if open.is_empty() && closed.is_empty() {
+            continue;
+        }
+        n_open += open.len();
+        n_closed += closed.len();
+        out.push_str(&format!(
+            "\n## {name}/{proj} - {} open, {} closed\n",
+            open.len(),
+            closed.len()
+        ));
+        for (lane, l) in open.iter().chain(&closed) {
+            out.push_str(&release_line(*lane, l));
+            out.push('\n');
         }
     }
     if json {

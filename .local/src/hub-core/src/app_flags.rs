@@ -11,6 +11,7 @@
 //! channel whose pin is `apps/<dir>/...` in the flags' repo (`pinned.repo` and `pinned.path`)
 //! makes `apps/<dir>/flags.properties` its app's. A flag directory no channel pins (mem0) shows only on Releases > Flags.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -141,35 +142,38 @@ pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
 }
 
 /// One flag as the page draws it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub name: String,
     pub value: String,
     /// The value as a switch, when it is true or false: None is shown read-only.
     pub on: Option<bool>,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub gates: Shown,
     /// The flip asks to be confirmed (auth, compliance).
     pub confirm: bool,
 }
 
 /// One app's flags and where they stand.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct App {
     pub app: String,
     pub path: String,
     /// `applied`, `pending` or `unread`.
     pub rollout: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub rollout_text: Shown,
     /// `ok`, `warn` or `muted`, for the pill.
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
     /// The commit that last changed the file: `cbfce520c, kblack0610, 2026-11-30`.
     pub commit_text: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub commit_what: Shown,
     pub items: Vec<Item>,
 }
 
 /// What the Apps group draws; `error` says so when `app-flags` could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub error: Option<String>,
     pub repo: String,
@@ -211,7 +215,7 @@ pub fn page(raw: Result<Raw, String>) -> Page {
                 path: a.path.clone(),
                 rollout: a.rollout.clone(),
                 rollout_text,
-                level,
+                level: level.into(),
                 commit_text: [c.sha.as_str(), c.by.as_str(), c.at.get(..10).unwrap_or("")]
                     .iter()
                     .filter(|s| !s.is_empty())
@@ -297,7 +301,9 @@ impl Page {
 pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Option<Page>, String> {
     match rel.apps.iter().find(|a| a.project == app) {
         Some(a) => Ok(Some(p.of(a))),
-        None if rel.apps.is_empty() && !rel.errors.is_empty() => Err(rel.errors.join("; ")),
+        None if rel.apps.is_empty() && !rel.errors.is_empty() => {
+            Err(crate::display::Shown::joined(&rel.errors, "; "))
+        }
         None => Ok(None),
     }
 }
@@ -429,8 +435,9 @@ mod tests {
     #[test]
     fn the_page_words_rollout_commit_and_switches() {
         let p = page(Ok(raw()));
+        crate::assert_reads_back(&p);
         let a = &p.apps[0];
-        assert_eq!((a.rollout.as_str(), a.level), ("pending", "warn"));
+        assert_eq!((a.rollout.as_str(), &*a.level), ("pending", "warn"));
         assert_eq!(a.commit_text, "abc123def, me, 2026-11-30");
         assert_eq!(
             a.items.iter().map(|i| i.on).collect::<Vec<_>>(),
@@ -496,7 +503,7 @@ mod tests {
         assert_eq!(pmp.links[0].url, "https://x.test");
         assert!(matches!(of_app(&p, &r, "nope"), Ok(None)));
         let unread = Releases {
-            errors: vec!["release-state show: gone".into()],
+            errors: vec![crate::display::Shown::note("release-state show: gone")],
             ..Default::default()
         };
         assert_eq!(
@@ -534,6 +541,7 @@ mod tests {
     #[test]
     fn an_unread_cli_is_an_error_page_not_an_empty_one() {
         let p = page(Err("no token".into()));
+        crate::assert_reads_back(&p);
         assert_eq!(p.error.as_deref(), Some("no token"));
         assert!(p.apps.is_empty());
     }

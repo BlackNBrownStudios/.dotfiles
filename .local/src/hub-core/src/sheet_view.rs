@@ -8,6 +8,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::display::Notes;
 use crate::projects::{self, Card, Stats};
 use crate::tasks::{self, Feed, Row};
 
@@ -143,16 +144,25 @@ fn joined(
     runner: &dyn crate::session_actions::Runner,
     queue: &crate::queue::Queue,
 ) -> Result<(Feed, Vec<Stats>), String> {
-    let mut feed = tasks::feed(runner)?;
+    let feed = tasks::feed(runner)?;
+    let stats = projects::stats(runner);
+    let feed = join(feed, stats.as_deref().map_err(String::as_str), queue);
+    Ok((feed, stats.unwrap_or_default()))
+}
+
+/// `feed` with each open row's `forecast` from `stats` and `queue` word from `queue`, reads made
+/// elsewhere (agent-web keeps each one): a failed stats read and the queue's errors are named in
+/// `feed.errors`, their words left off.
+pub fn join(mut feed: Feed, stats: Result<&[Stats], &str>, queue: &crate::queue::Queue) -> Feed {
     feed.errors.extend(queue.errors.iter().cloned());
-    let stats = projects::stats(runner).unwrap_or_else(|e| {
-        feed.errors.push(e);
-        Vec::new()
+    let stats = stats.unwrap_or_else(|e| {
+        feed.errors.note(e);
+        &[]
     });
     let today = today_of(&feed);
-    projects::forecast(&mut feed, &stats, today);
+    projects::forecast(&mut feed, stats, today);
     feed.queue_states(&queue.items);
-    Ok((feed, stats))
+    feed
 }
 
 /// What the hub's board reads: the task feed with its forecasts and queue states, so it draws
@@ -161,8 +171,8 @@ pub fn feed(runner: &dyn crate::session_actions::Runner) -> Result<Feed, String>
     read(runner).map(|(f, _, _)| f)
 }
 
-/// `feed` over a queue the caller already keeps (agent-web's), so only `notes` is asked:
-/// `agent-queue list` and `stats` take seconds apiece on a loaded machine.
+/// `feed` over a queue the caller already keeps (the hub's `--tab projects`), so only `notes` is
+/// asked: `agent-queue list` and `stats` take seconds apiece on a loaded machine.
 pub fn feed_with(
     runner: &dyn crate::session_actions::Runner,
     queue: &crate::queue::Queue,
@@ -240,6 +250,27 @@ mod tests {
             .borrow()
             .iter()
             .any(|c| c.starts_with("agent-queue")));
+    }
+
+    #[test]
+    fn join_takes_the_queue_words_from_the_queue_given_and_names_a_failed_stats_read() {
+        let calls = Calls(Default::default());
+        let queue = crate::queue::Queue {
+            items: vec![crate::queue::Item {
+                slug: "a".into(),
+                state: crate::queue::State::Running,
+                row: Some("db:db-2".into()),
+                ..Default::default()
+            }],
+            errors: vec![crate::display::Shown::note("queue: stale")],
+            ..Default::default()
+        };
+        let feed = tasks::feed(&calls).unwrap();
+        let f = join(feed.clone(), Ok(&[]), &queue);
+        assert_eq!(f.rows[0].queue.as_deref(), Some("running"));
+        assert_eq!(f.errors, ["queue: stale"]);
+        let f = join(feed, Err("notes projects: down"), &queue);
+        assert_eq!(f.errors, ["queue: stale", "notes projects: down"]);
     }
 
     fn day(s: &str) -> chrono::NaiveDate {

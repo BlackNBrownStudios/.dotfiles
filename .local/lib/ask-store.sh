@@ -10,12 +10,12 @@
 #                       always 0, since an empty list and a missing file just mean none open
 #
 # Pending for the human (the Needs you count, `agent-ask list --pending`) is open and not parked:
-# agent-ask is_parked. A reader asking only whether an ask is still filed (a session's own ask, a
+# agent-ask `store parked` (asks.rs `Ask::parked`). A reader asking only whether an ask is still filed (a session's own ask, a
 # reopen on its answer) wants ask_open, since a parked ask is still filed and still gets an answer.
 # agent-core asks.rs `root` is the Rust twin of ask_root.
 
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 # Resolved once a process, since ask_file runs per lookup; rc 2 and no path when the registry cannot say.
 _ASK_STORE="$(store_dir asks)"
 ask_root() { local r="${AGENT_ASK_ROOT:-$_ASK_STORE}"; [ -n "$r" ] || return 2; printf '%s\n' "$r"; }

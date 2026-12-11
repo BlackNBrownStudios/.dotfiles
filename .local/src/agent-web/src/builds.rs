@@ -4,27 +4,33 @@
 //! only draws, a page at a time. Its view keys carry a `b` prefix (`bq`, `bs`, `bsort`, `bdir`,
 //! `bpg`) because the table
 //! beside it on either tab keeps the plain ones. A new ledger line pushes the `builds` event; a
-//! run's log and its detail (jobs and steps) are read when it is opened.
+//! run's log and its detail (jobs and steps) are read when it is opened. The drawn view is kept
+//! for the read it was drawn from (`SHOWN`), so a reload or a second tab on the same view is not drawn again. It is
+//! one slot: two views asked in turn draw each time, as before.
 
 use hub_core::builds::{self, Builds, Paths, Run, RunKey, Scope, STALE_SECS};
 use hub_core::jobs::{self, now};
 use hub_core::layout;
 use hub_core::queue::Item;
-use hub_core::run_detail::RunDetail;
 use hub_core::session_actions::System;
 use hub_core::table::{self, Summary, View};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, ReadCache, Same, ViewCache, KEPT_VIEW_SECS};
 
 /// Quick reloads and each keystroke in the search share one read of a 7 MB ledger.
 const CACHE_SECS: u64 = 5;
-static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds");
+pub(crate) static READ: ReadCache<Builds, CACHE_SECS> = ReadCache::new("builds");
+
+/// The view drawn from one read of the ledger, for the view keys that asked for it (`ViewCache`):
+/// filtering, sorting and serializing 30 days of runs is most of a request.
+type Shown = ViewCache<String, KEPT_VIEW_SECS, (Same<Builds>, Query)>;
+static SHOWN: Shown = ViewCache::new("builds-view");
 
 /// The table view, under the section's own key prefix.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Query {
     pub bq: String,
@@ -38,13 +44,13 @@ pub struct Query {
 
 /// The read with the view applied: the page of rows drawn and the controls.
 #[derive(Serialize)]
-struct Shown<'a> {
+struct Drawn<'a> {
     at: i64,
     stale_after: i64,
     rows: Vec<&'a Run>,
     /// The scope's counts, whatever the view: Runners' `failed 24h` is `recent_red`.
     counts: &'a builds::Counts,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// What each class of run cost over 24 hours and the window; none for the release scope, whose
     /// runs are a slice of them.
     class_totals: &'a [builds::ClassTotal],
@@ -60,7 +66,7 @@ fn render(b: &Builds, q: &Query) -> String {
     let (mut rows, mut table) = view.summary(&s.rows);
     let page = q.bpg.parse().unwrap_or(1);
     table::page(&mut rows, &mut table, page, layout::page_rows("runs"));
-    let out = Shown {
+    let out = Drawn {
         at: b.at,
         stale_after: STALE_SECS,
         rows: rows.into_iter().copied().collect(),
@@ -89,7 +95,8 @@ pub async fn current(
                 items: &items,
             };
             let mut b = builds::read(&Paths::from_env(), Some(join), now());
-            b.errors.extend(queue_error);
+            b.errors
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             b
         })
         .await
@@ -99,14 +106,21 @@ pub async fn current(
 
 /// The view `q` asks for.
 pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
-    current(items)
-        .await
-        .map_or_else(|e| failed(&["rows"], e), |b| render(&b, &q))
+    match current(items).await {
+        Ok(b) => shown(&SHOWN, b, q, render).await,
+        Err(e) => failed(&["rows"], e),
+    }
 }
 
-/// A ledger append: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    READ.outdate();
+/// `draw` of read `b` for `q`, kept in `cache` while the ledger read is the same one.
+async fn shown(
+    cache: &Shown,
+    b: Arc<Builds>,
+    q: Query,
+    draw: impl FnOnce(&Builds, &Query) -> String + Send + 'static,
+) -> String {
+    let key = (Same::of(&b), q.clone());
+    cache.body(key, &["rows"], move || draw(&b, &q)).await
 }
 
 /// The log tail of the run `key` names. The outer error is a request that names no run; the
@@ -119,7 +133,8 @@ pub async fn log(key: RunKey) -> Result<String, String> {
 
 /// The run `key` names, opened: header, jobs and steps from the ledger and the job archive, and
 /// its page's sections. A GitHub run the archive has not finished is read once from GitHub
-/// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own.
+/// (kept 30 s), and its Changes read the repo's clone; the joined read is the table's own. Its jobs
+/// are cut to `view`: `jobs` is the page of rows, `jobs_table` the controls that drew them.
 pub async fn detail(
     key: RunKey,
     view: View,
@@ -132,22 +147,11 @@ pub async fn detail(
         builds::open_detail(&b, &Paths::from_env(), &cache, &key, now())
     })
     .await??;
-    detail_view(&d, &view, page)
+    table::detail_json(&d, &d.jobs, "jobs", &view, page, layout::page_rows("jobs"))
 }
 
 /// The view keys' prefix of an opened run's Jobs table (`jq`, `js`, `jsort`, `jdir`, `jpg`).
 pub const JOBS_PRE: &str = "j";
-
-/// The opened run with its jobs cut to `view`: `jobs` is the page of rows, `jobs_table` the
-/// controls that drew them.
-fn detail_view(d: &RunDetail, view: &View, page: usize) -> Result<String, String> {
-    let (mut rows, mut t) = view.summary(&d.jobs);
-    table::page(&mut rows, &mut t, page, layout::page_rows("jobs"));
-    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
-    v["jobs"] = serde_json::json!(rows);
-    v["jobs_table"] = serde_json::json!(t);
-    serde_json::to_string(&v).map_err(|e| e.to_string())
-}
 
 /// The log of job `id` of the run `key` names, once the job has ended.
 pub async fn job_log(
@@ -313,7 +317,7 @@ mod tests {
             conclusion: "success".into(),
             ..Default::default()
         };
-        let d = RunDetail {
+        let d = hub_core::run_detail::RunDetail {
             jobs: vec![
                 job("lint", "light"),
                 job("unit", "pool"),
@@ -329,7 +333,15 @@ mod tests {
                 .unwrap();
         let k = table::Keys::of(&q, JOBS_PRE);
         let v: serde_json::Value = serde_json::from_str(
-            &detail_view(&d, &k.view::<hub_core::run_detail::JobRow>(), k.page()).unwrap(),
+            &table::detail_json(
+                &d,
+                &d.jobs,
+                "jobs",
+                &k.view::<hub_core::run_detail::JobRow>(),
+                k.page(),
+                layout::page_rows("jobs"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let names: Vec<&str> = v["jobs"]
@@ -345,5 +357,38 @@ mod tests {
         );
         assert_eq!(v["jobs_table"]["total"], 3);
         assert_eq!(v["jobs_table"]["shown"], 2);
+    }
+
+    /// A draw that counts itself: how many times `shown` drew.
+    fn counted(n: &Arc<std::sync::atomic::AtomicUsize>) -> impl FnOnce(&Builds, &Query) -> String {
+        let n = n.clone();
+        move |b: &Builds, q: &Query| {
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            render(b, q)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_request_on_the_same_read_is_not_drawn_again_and_a_new_read_is() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache: Shown = ViewCache::new("test");
+        let drawn = Arc::new(AtomicUsize::new(0));
+        let (b, q) = (Arc::new(sample()), Query::default());
+        let first = shown(&cache, b.clone(), q.clone(), counted(&drawn)).await;
+        let again = shown(&cache, b.clone(), q.clone(), counted(&drawn)).await;
+        assert_eq!(first, again);
+        assert_eq!(drawn.load(SeqCst), 1, "the same read and view draw once");
+        // negative controls: a refreshed read and another view are each drawn.
+        let fresh = Arc::new(sample());
+        shown(&cache, fresh.clone(), q.clone(), counted(&drawn)).await;
+        assert_eq!(drawn.load(SeqCst), 2, "a new read is a new key");
+        let red = Query {
+            bs: "red".into(),
+            ..Default::default()
+        };
+        let body = shown(&cache, fresh, red, counted(&drawn)).await;
+        assert_eq!(drawn.load(SeqCst), 3, "another view is a new key");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["rows"].as_array().unwrap().len(), 1);
     }
 }

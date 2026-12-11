@@ -30,6 +30,7 @@ mod improve;
 mod inbox;
 mod index;
 mod ingest;
+mod intake_ledger;
 mod knowledge;
 mod knowledge_gate;
 mod knowledge_hubs;
@@ -40,9 +41,9 @@ mod knowledge_repo;
 mod knowledge_retired;
 mod lab_refresh;
 mod live_plans;
-mod logging;
 mod md;
 mod meeting;
+mod one_sheet;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -195,7 +196,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`
+        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
+        /// words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
@@ -248,10 +250,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
-        /// Read `git grep` lines of agent sheets on stdin (`[<rev>:]<path>/agent/README.md:<line>`)
-        /// and print one JSON object per task row with an id: project, id, state (open, done,
-        /// dropped) and weight by the rule every rollup uses. READ-ONLY: day-log weighs the board
-        /// at a past notes commit through this, so the points rule has one home
+        /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
+        /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
+        /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
+        /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
+        /// points rule has one home
         #[arg(long, conflicts_with_all = ["json", "agent", "version", "done_days"])]
         weigh: bool,
     },
@@ -587,7 +590,8 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
     /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
-    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// (only the person's own --want, an urgent fault and work already on the board pass), --set
+    /// open takes it back. Dispatch
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
@@ -595,8 +599,9 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows (they stay
-    /// with the human), --set on puts it back
+    /// Print `on`, `core`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set core only its core rows (the rest wait parked), --set backfill takes them only once no other board has a row
+    /// that qualifies, --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
     /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
@@ -604,7 +609,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off`, `core` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -796,9 +801,9 @@ enum PtaskCmd {
         want: Option<String>,
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin, and a plan's
-        /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
+        /// phase or a story row passes the gate and the pause by it. It files nothing directly: any
         /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
-        /// while inbox-triage is off, files itself under triage's gate and cap
+        /// while inbox-triage is off, files itself under triage's gate and the pause
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
@@ -868,7 +873,7 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause does not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
         to: agent_sheet::Lane,
@@ -887,6 +892,16 @@ enum PtaskCmd {
         id: String,
         /// Who does it
         who: agent_sheet::Lane,
+    },
+    /// Move the project's agent board into its own sheet: each open row gets its `#owner/`,
+    /// each agent row lands under its parent, the agent inbox joins this one, and the head gets
+    /// `Sheet: one`. Prints what it would do; --apply writes the sheet and removes
+    /// `agent/README.md` (`agent/versions/` stays). Exit 1 when the agent sheet has lines with
+    /// no place on one sheet. Ignores `--agent`
+    OneSheet {
+        /// Write the merged sheet and remove the agent board
+        #[arg(long)]
+        apply: bool,
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
@@ -1009,7 +1024,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and the intake hold and cap pass them (`notes-cap-split`)
+    /// each must pass the ready check, and a paused board passes them (`notes-pause-split`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
@@ -1084,18 +1099,6 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
-    /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
-    /// the cap refused, oldest first and today last
-    /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
-    /// fleet-bench's churn KPIs use
-    Cap {
-        /// How many local days, today included
-        #[arg(long, default_value_t = 7)]
-        days: i64,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 /// `notes ingest record`: one chain event a shell writer made, appended to the record.
@@ -1134,36 +1137,17 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
     0
 }
 
-/// `notes ingest <sub>`: the record, import, page and cap commands.
+/// `notes ingest <sub>`: the record, import and page commands.
 fn ingest_sub(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     sub: IngestCmd,
 ) -> anyhow::Result<i32> {
     Ok(match sub {
         IngestCmd::Record(r) => ingest_record(prof, *r),
         IngestCmd::Import => ingest_import(prof)?,
         IngestCmd::Page => daily::publish_inbox_page(prof, log)?,
-        IngestCmd::Cap { days, json } => ingest_cap(prof, days, json)?,
     })
-}
-
-/// `notes ingest cap`: the cap's admitted and refused rows a day ([`gate::cap_days`]).
-fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i32> {
-    if days < 1 {
-        anyhow::bail!("--days is a whole number of days, at least 1");
-    }
-    for d in gate::cap_days(prof, days)? {
-        if json {
-            println!("{}", serde_json::to_string(&d)?);
-        } else {
-            println!(
-                "{} {}: {} admitted, {} refused (cap {})",
-                d.date, d.project, d.admitted, d.refused, d.cap
-            );
-        }
-    }
-    Ok(0)
 }
 
 /// `notes ingest import`: a worker's record on stdin; prints where its next read starts.
@@ -1368,18 +1352,6 @@ enum MeetingCmd {
     },
 }
 
-/// Restore default SIGPIPE handling so piping into `head`/`less` exits quietly
-/// (like `cat`) instead of panicking with "Broken pipe". Rust ignores SIGPIPE
-/// by default, which turns a closed pipe into a panic.
-#[cfg(unix)]
-fn reset_sigpipe() {
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-}
-#[cfg(not(unix))]
-fn reset_sigpipe() {}
-
 fn read_stdin() -> Result<String> {
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
@@ -1390,7 +1362,7 @@ fn read_stdin() -> Result<String> {
 /// Both run, so a day with no note to summarize still archives.
 fn summarize_nightly(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     date: Option<&str>,
     force: bool,
 ) -> Result<()> {
@@ -1401,13 +1373,13 @@ fn summarize_nightly(
 }
 
 fn main() -> Result<()> {
-    reset_sigpipe();
+    agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }
     let prof = config::resolve(cli.profile.as_deref())?;
-    let log = logging::Logger::new(prof.log_file.clone(), cli.verbose);
+    let log = agent_core::cli::Logger::new(prof.log_file.clone(), cli.verbose);
 
     let code = dispatch::cmd_dispatch(&prof, &log, cli.cmd)?;
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, cleanup holds (lib/reds.sh hold_*): the merge blamed when main goes red, fleet-liveness holds, and the hold rows triage keeps.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 22 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -87,6 +87,42 @@ cleanup() {
   sed -i 's|\[ "$1 $3 $4" = "runs --branch main" \]|[ "$1 $2 $3 $4" = "runs forgejo:o/r --branch master" ]|' "$SS_FIXTURE/ss.script"
   cleanup hit -7200 5 aaa11111 .local/bin/tool
   ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'is not in the run ledger'
+  assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+}
+
+@test "hold: a merge recorded under a moved repo's old slug is held against the main the ledger lists" {
+  hold_setup
+  echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
+  # the ledger reads only the new slug; GitHub answers the old one with it, and its commits are read there
+  sed -i 's|^\[ "$1 $3 $4" = "runs --branch main" \]|[ "$2" = n/r ] \|\| exit 3\n&|' "$SS_FIXTURE/ss.script"
+  sed -i 's|^case "\$\*" in$|&\n  "api repos/o/r --jq .full_name") echo n/r ;;\n  *repos/n/r/commits/*) s=$*; s=${s##*commits/}; cat "$D/files.${s%%\\?*}" ;;|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  # both stubs took the patch, so a fixture change fails here and not as a misleading hold line
+  grep -q '= n/r ]' "$SS_FIXTURE/ss.script"
+  grep -q 'repos/o/r --jq .full_name' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  cleanup hit -7200 5 aaa11111 .local/bin/tool
+  ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  echo 'lint failed' > "$GHD/log.2"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'is not in the run ledger'
+  assert_output --partial 'fix(hold): ci-aaa11111-shell-tests went red after cleanup merge hit'
+}
+
+@test "hold: a repo that moved twice is followed through the kept answer of its first move to the main the ledger lists" {
+  hold_setup
+  echo '[{"forge":"github","repo":"n/r","base":"main","host":null,"clone":null}]' > "$GHD/repos"
+  # o/r's first move was kept as m/r (repo_moved); m/r has since moved to n/r, the slug the ledger lists
+  mkdir -p "$XDG_CACHE_HOME/repo-moved"; echo m/r > "$XDG_CACHE_HOME/repo-moved/o_r"
+  sed -i 's|^\[ "$1 $3 $4" = "runs --branch main" \]|[ "$2" = n/r ] \|\| exit 3\n&|' "$SS_FIXTURE/ss.script"
+  sed -i 's|^case "\$\*" in$|&\n  "api repos/m/r --jq .full_name") echo n/r ;;\n  *repos/n/r/commits/*) s=$*; s=${s##*commits/}; cat "$D/files.${s%%\\?*}" ;;|' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  grep -q '= n/r ]' "$SS_FIXTURE/ss.script"
+  grep -q 'repos/m/r --jq .full_name' "${GH_FIXTURE:-$NOTES_FIXTURE}/gh.script"
+  cleanup hit -7200 5 aaa11111 .local/bin/tool
+  ci 1 success zzz00000 -7300; ci 2 failure aaa11111 -7201
+  echo 'lint failed' > "$GHD/log.2"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'is not in the run ledger'
@@ -417,4 +453,50 @@ liveness_runner() {
   run "$SUBJECT" reds --json
   run jq -rs 'map("\(.slug) \(.red) \(.outcome)") | .[]' <<<"$output"
   assert_output "$(printf '%s\n' "fixit hold liveness-$((T0 - 3600)) still red" 'a cleanup chore(x): a went red')"
+}
+
+@test "hold: a ci red files one row, and once its fix landed no pass files or reopens one, and an open twin closes (ar-8889)" {
+  # NEGATIVE CONTROL: the red stays in hold_reds until main's next run of its workflow, so every pass
+  # after the fix landed reopened or filed its row again: eight rows for ci-b943549e-fleet-agent-image.
+  hold_setup
+  cleanup a -7200 5 b943549e .local/bin/tool
+  CI_NAME='fleet-agent image' ci 1 success zzz00000 -7300
+  CI_NAME='fleet-agent image' ci 2 failure b943549e -7000
+  echo 'denied: installation not allowed to write' > "$GHD/log.2"
+  key='fix(hold): ci-b943549e-fleet-agent-image went red'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "--agent add $key after cleanup merge a (PR 5 at b943549e)" "$NLOG"
+  assert_output 1
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 1
+  # the fix lands: its item is done with a PR, and agent-land closes its row
+  id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
+  [ -n "$id" ]
+  grep -vF -- "$key" "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
+  red_item "$id" done "$key after cleanup merge a (PR 5 at" -3000 -600 o/r#9 eee55555 ok "red cause:x"
+  : > "$NLOG"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial "triage: $key has a landed fix: no row"
+  run grep -cF -- "--agent add $key" "$NLOG"
+  assert_output 0
+  # and with the closed row in the board feed, a pass does not reopen it either
+  closed_feed "personal agent-runtime $id 2026-12-09 $key after cleanup merge a (PR 5 at b943549e): x"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "$key" "$NLOG"
+  assert_output 0
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 0
+  # a twin a pass filed before the fix landed is closed, not kept
+  board_row ' ' "$key after cleanup merge a (PR 5 at b943549e): x"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -cF -- "--agent done $key" "$NLOG"
+  assert_output 1
+  run grep -cF -- "$key" "$BOARD"
+  assert_output 0
 }

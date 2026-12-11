@@ -14,19 +14,12 @@ use hub_core::table::{links, Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{off, ReadCache};
+// Projects by stage takes the same `l` view keys as Pipelines.
+use crate::pipelines::Query as LadderQuery;
 
 /// A strip click and the two tables' reads share one run of `project-stage-check --requirements`.
 const CACHE_SECS: u64 = 10;
-static READ: ReadCache<Ladder, CACHE_SECS> = ReadCache::new("stages");
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct LadderQuery {
-    lq: String,
-    ls: String,
-    lsort: String,
-    ldir: String,
-}
+pub(crate) static READ: ReadCache<Ladder, CACHE_SECS> = ReadCache::new("stages");
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -116,17 +109,12 @@ async fn current() -> Arc<Ladder> {
     })
 }
 
-pub async fn get(Query(q): Query<LadderQuery>) -> Json<serde_json::Value> {
+pub async fn get_projects(Query(q): Query<LadderQuery>) -> Json<serde_json::Value> {
     Json(projects(&*current().await, &q))
 }
 
 pub async fn get_requirements(Query(q): Query<ReqQuery>) -> Json<serde_json::Value> {
     Json(requirements(&*current().await, &q))
-}
-
-/// A new stages.json: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    READ.outdate();
 }
 
 #[cfg(test)]
@@ -137,14 +125,14 @@ mod tests {
         let p = |name: &str, state: &'static str| Project {
             name: name.into(),
             profile: "bnb".into(),
-            state,
+            state: state.into(),
             ..Default::default()
         };
         Ladder {
             projects: vec![p("busy", "failing"), p("calm", "met")],
             requirements: vec![Requirement {
                 stage: "dev".into(),
-                says: "test",
+                check_kind: "test".into(),
                 ..Default::default()
             }],
             gate_says: "report only".into(),

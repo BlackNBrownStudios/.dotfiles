@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
 /// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
-/// parse. iso_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
+/// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
 pub(super) fn epoch(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
@@ -24,7 +24,7 @@ pub(super) fn epoch(s: &str) -> Option<i64> {
         return None;
     }
     let rest: Vec<char> = s.chars().skip(19).collect();
-    Some(clock::iso_epoch(&head)? - offset(&rest))
+    Some(clock::jq_epoch(&head)? - offset(&rest))
 }
 
 /// `capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")` on `r`, as seconds east; 0 with no match.
@@ -219,6 +219,7 @@ pub struct Inputs {
     pub starts: Vec<Value>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
+    pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
     pub parity: Vec<Value>,
@@ -250,9 +251,12 @@ pub fn report(i: &Inputs, t: i64) -> Value {
             .map(|c| sandbox(c, t))
             .unwrap_or_default(),
         i.pool.as_deref().map(pool).unwrap_or_default(),
-        churn::live(i.churn.as_ref(), t),
     ];
     for (k, v) in parts.into_iter().flatten() {
+        put(&mut o, &k, v);
+    }
+    merge(&mut o, &i.close, false);
+    for (k, v) in churn::live(i.churn.as_ref(), t) {
         put(&mut o, &k, v);
     }
     merge(&mut o, &i.owners, true);
@@ -337,6 +341,7 @@ mod tests {
             starts: vec![],
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
+            close: Vec::new(),
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
             parity: vec![obj(r#"{"comms_x":3}"#)],

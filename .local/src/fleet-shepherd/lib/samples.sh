@@ -29,9 +29,10 @@ budget_sample() {
   while IFS=$'\t' read -r target bucket slug sids; do
     item="$(agent-queue show "$slug" --json 2>/dev/null)" || continue
     read -r size cap < <(item_budget "$item")
-    read -r usd n < <(jq -r --argjson c "$costs" --arg sids "$sids" --argjson cap "$cap" '
+    # bounded: a number, flag or timestamp
+    read -r usd n < <(jq -r --slurpfile c <(printf '%s\n' "$costs") --arg sids "$sids" --argjson cap "$cap" '
       ([(.sessions // "" | split(" ")[]), ($sids | split(" ")[])] | map(select(. != "")) | unique
-       | map($c[.] // 0) | add // 0) as $u | "\($u * 100 | round / 100) \($u / $cap | floor)"' <<<"$item")
+       | map($c[0][.] // 0) | add // 0) as $u | "\($u * 100 | round / 100) \($u / $cap | floor)"' <<<"$item")
     read -r had st < <(awk -F'\t' -v k="$slug" '$1 == k { n = $2; s = $3 } END { print n + 0, (s == "" ? "-" : s) }' "$BUDGETS")
     why="$slug spent \$$usd, ${n}x its \$$cap $size budget"
     if [ "$st" != pending ]; then
@@ -83,6 +84,7 @@ pr_park_sample() {
     else
       [ "$st" = left ] || pr_park_mark "$sid" "$ref" left "pr park: could not park $target on $ref ($slug): ${out##*: }"
     fi
+  # bounded: a numeric setting
   done < <(jq -r --argjson idle "$FLEET_IDLE_CLOSE_MIN" "$KEPT_JQ$PR_PARK_JQ" "$STATE_FILE" 2>/dev/null)
 }
 
@@ -99,8 +101,8 @@ pr_park_mark() {
 # (own_parked_pr, takeover_branch); the shepherd starts nothing. Only a pane at an empty idle prompt is
 # closed, so a draft is left. A row it cannot hand over, a close that fails, or a branch already taken over
 # FLEET_SHEPHERD_TAKEOVER_TRIES times pages once per fact: since a STALLED row no longer escalates, that
-# page is the only one it gets. The tries are counted on the branch in $TAKEOVERS, since a taker is a
-# new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
+# page is the only one it gets until the session works again (takeover_unpage). The tries are counted on
+# the branch in $TAKEOVERS, since a taker is a new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
 # by its own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
 # neither closed nor paged, and the next check tries again.
 # A canary eval's row (its item's `canary` in the state doc: a canary item still running for the session, in a lane
@@ -126,11 +128,38 @@ takeover_blocker() {
   [ "$n" -lt "$FLEET_SHEPHERD_TAKEOVER_TRIES" ] || echo "branch $branch was taken over $n times and stalled again"
 }
 
+# takeover_unpage: drop each page line whose session worked again since its page (ar-8341): the state
+# document shows it on another fact, or active after the page (generated_epoch minus idle_min later than the
+# line's epoch). Without it a session back on the same STALLED fact was never paged again, and its
+# takeover_paged kept freeing its pace slot (ar-8000). A session the document does not show, a blind row,
+# a row with no idle_min, and a line with no epoch (written before ar-8341) are kept: no fact read is no move.
+takeover_unpage() {
+  local keep
+  grep -q '^page' "$TAKEOVERS" 2>/dev/null || return 0
+  # The fact goes through the same @tsv the loop below reads it from, so a backslash in it matches the line.
+  keep="$(jq -r --rawfile ledger "$TAKEOVERS" '
+    (.generated_epoch // null) as $gen
+    | (reduce (.sessions // [])[] as $r ({};
+        if ($r.session_id | type) == "string" and (($r.blind // false) | not) then .[$r.session_id] = $r else . end)) as $rows
+    | $ledger | split("\n")[] | select(length > 0) | . as $line | split("\t") as $f
+    | if $f[0] != "page" or $rows[$f[1] // ""] == null then $line
+      else $rows[$f[1]] as $r
+      | if ([($r.fact // "-") | tostring | gsub("[\t\n]"; " ") | if . == "" then "-" else . end] | @tsv) != $f[2] then empty
+        elif $gen != null and ($r.idle_min | type) == "number" and (($f[3] // "") | test("^[0-9]+$"))
+             and $gen - ($r.idle_min * 60) > ($f[3] | tonumber) then empty
+        else $line end
+      end' "$STATE_FILE")" || { echo "fleet-shepherd: takeover_unpage could not read $STATE_FILE or $TAKEOVERS: no page line expires this check" >&2; return 0; }
+  [ "$keep" != "$(cat "$TAKEOVERS")" ] || return 0
+  { { [ -z "$keep" ] || printf '%s\n' "$keep"; } > "$TAKEOVERS.tmp" && mv "$TAKEOVERS.tmp" "$TAKEOVERS"; } ||
+    { rm -f "$TAKEOVERS.tmp"; echo "fleet-shepherd: takeover_unpage could not rewrite $TAKEOVERS" >&2; }
+}
+
 takeover_sample() {
   local sid target pane fact idle branch cwd dirty item canary at when now why rc n srv host wdc acted=""
   local wd="${FLEET_WIND_DOWN:-$SHEPHERD_BIN/../src/tmux/wind-down.sh}"
   now="$(date +%s)"
   touch "$TAKEOVERS" 2>/dev/null || return 0
+  takeover_unpage
   while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item canary; do
     case "$sid" in ''|*/*|.|..) continue ;; esac
     srv="$(pane_server "$target")"; [ -n "$srv" ] && [[ "$pane" == %* ]] || continue
@@ -164,7 +193,7 @@ takeover_sample() {
     # A page agent-notify refused is not recorded, so the next check tries it again.
     agent-notify -p high -k decision -t "$target: stalled and not taken over" -r "tmux:$target" \
       "$target has sat STALLED ${idle}m past its nudge and no fresh agent can take it over: $why. Finish or close it by hand." >/dev/null 2>&1 || continue
-    printf 'page\t%s\t%s\n' "$sid" "$fact" >> "$TAKEOVERS"
+    printf 'page\t%s\t%s\t%s\n' "$sid" "$fact" "$EPOCHSECONDS" >> "$TAKEOVERS"
     cmd_log "takeover-failed: $target: paged, $why" >/dev/null
   done < <(jq -r "$FIN_JQ$CLOSE_NUDGE_JQ$CLOSE_REFUSED_JQ$TAKEOVER_JQ"'(.sessions // [])[] | select(takeover_row)
     | select(all(.session_id, .target, .pane; type == "string" and . != "" and (test("[\t\n]") | not)))
@@ -184,9 +213,10 @@ takeover_sample() {
 # (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
 # item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
 # (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
-# item once the watch reads OK (ar-7901).
+# item once the watch reads OK (ar-7901). An item whose open PR waits on its validate item's verdict is refused
+# with exit 7 (AQ_EX_VALIDATE_OPEN) and parked in review the same way; the verdict's agent-land closes it (ar-8576).
 close_items_sample() {
-  local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
+  local sid target slug out rc why acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
   while IFS=$'\t' read -r sid target slug; do
     case "$sid.$slug" in */*|*..*|.*|*.) continue ;; esac
@@ -197,15 +227,18 @@ close_items_sample() {
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
-      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+      6 | 7) why="its watch still trips; reap closes it once the watch reads OK"
+         [ "$rc" = 6 ] || why="its PR waits on its validate item's verdict, whose landing closes it"
+         rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
          case "$rc" in
-           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, $why" >/dev/null ;;
            3) ;;   # the item left running meanwhile: nothing to park
-           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug could not be parked in review ($why); the nudge carries it" >/dev/null ;;
          esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
     esac
+  # bounded: a numeric setting
   done < <(jq -r --argjson idle "$FLEET_IDLE_CLOSE_MIN" '(.sessions // [])[]
     | select(.host == null and ((.close.items // []) | length) > 0 and .wake == null
         and ((if .bucket == "PARKED" then (.idle_min // 0) else ([.idle_min // 0, .age_min // 0] | min) end) >= $idle)
@@ -471,7 +504,9 @@ working_footer() {
 
 # idle_prompt <screen> -> exit 0 only on Claude's input box (the lines between the screen's last two
 # rules, the top one may carry the session's name) holding nothing but the prompt glyph, with no turn
-# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail.
+# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail. The one text Claude Code itself puts in
+# the box after an API Error, "Resend your message to try again", is a hint, not a draft: the box holding only it is idle, so the
+# nudge types over it (ar-8599). A draft that merely contains the words is still a draft.
 idle_prompt() {
   working_footer "$1" && return 1
   awk -v nb=$'\xc2\xa0' '
@@ -480,6 +515,8 @@ idle_prompt() {
     END {
       if (!r2 || r1 - r2 < 2) exit 1
       for (i = r2 + 1; i < r1; i++) { s = l[i]; gsub(/❯/, "", s); gsub(nb, " ", s); out = out s }
+      sub(/^[ \t]+/, "", out); sub(/[ \t]+$/, "", out)
+      if (out == "Resend your message to try again") out = ""
       exit (out ~ /[^ \t]/)
     }' <<<"$1"
 }
@@ -493,6 +530,7 @@ shared_quarantine() {
 
 # shared_owners <test>: what owns it, from the items in $active and the entries in $quarantine.
 shared_owners() {
+  # bounded: a number or flag with a null or zero default
   jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
 }
 
@@ -545,6 +583,7 @@ shared_class_owner() {
   o="$(shared_class_owners "$c" | awk 'NR==1')"
   [ -z "$o" ] || { echo "$o"; return; }
   [ -n "$board" ] || return 0
+  # bounded: the rows of the active sessions, a few dozen
   jq -r --arg c "$c" --arg p "$FLEET_SHARED_RED_PROJECT" --argjson worked "$(jq -sc '[.[].row // empty]' <<<"$active" 2>/dev/null || echo '[]')" \
     "$SHARED_CLASS_ROW_JQ" <<<"$board" 2>/dev/null | awk 'NR==1'
 }

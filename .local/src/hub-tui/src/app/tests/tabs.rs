@@ -797,7 +797,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
+        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -1076,7 +1076,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1154,6 +1154,53 @@ fn only_a_run_starting_or_ending_wakes_the_jobs_page() {
     assert!(is_job_file(&a.paths, &st.join("dream/run")));
     assert!(!is_job_file(&a.paths, &st.join("dream.stdout.log")));
     assert!(is_job_file(&a.paths, &a.paths.unity_runs));
+}
+
+/// agentctl's dir and each job dir are watched flat: a job's own tree (an opencode lane's
+/// sandbox) took one inotify watch per dir in it (ar-8903). A job dir made later is watched too.
+#[test]
+fn the_jobs_watch_stops_at_each_job_dir() {
+    use notify::event::{CreateKind, EventKind};
+    let mut a = app(Tab::Infra);
+    let st = std::env::temp_dir().join(format!("hub-tui-jobdirs-{}", std::process::id()));
+    std::fs::create_dir_all(st.join("opencode-nim/run/tmp/bats-run-x")).unwrap();
+    std::fs::write(st.join("runs.jsonl"), "").unwrap();
+    a.paths.agentctl = st.clone();
+    let w = a.watched();
+    let _ = std::fs::remove_dir_all(&st);
+    assert!(w.contains(&(st.clone(), false)));
+    assert!(w.contains(&(st.join("opencode-nim"), false)));
+    assert!(w
+        .iter()
+        .all(|(p, _)| !p.starts_with(st.join("opencode-nim/run"))));
+    assert!(
+        !w.contains(&(st.join("runs.jsonl"), false)),
+        "a file is no job dir"
+    );
+    let made = |kind, p: PathBuf| notify::Event::new(kind).add_path(p);
+    let folder = EventKind::Create(CreateKind::Folder);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("dream"))),
+        Some(st.join("dream"))
+    );
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))),
+        None
+    );
+    let job = |e: &notify::Event| job_msg(&a.paths, e);
+    assert!(matches!(
+        job(&made(folder, st.join("dream"))),
+        Some(Msg::JobDir(_))
+    ));
+    assert!(matches!(
+        job(&made(folder, st.join("dream/run"))),
+        Some(Msg::Files)
+    ));
+    let file = EventKind::Create(CreateKind::File);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))),
+        None
+    );
 }
 
 #[test]
@@ -1244,7 +1291,7 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
 }
 
 /// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
-/// Projects, Tab opens Agents; from Alerts, Shift-Tab opens Ops.
+/// Projects, Tab opens Agents; from Alerts, Tab opens Ops.
 #[test]
 fn tab_reaches_the_off_bar_site_roots() {
     let mut a = app(Tab::Projects);
@@ -1254,6 +1301,10 @@ fn tab_reaches_the_off_bar_site_roots() {
     assert_eq!(a.tab, Tab::Flow);
     let mut a = app(Tab::Alerts);
     a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Alerts);
+    a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Ops);
     assert!(a.boards_shown(), "a root draws cards over the boards read");
 }

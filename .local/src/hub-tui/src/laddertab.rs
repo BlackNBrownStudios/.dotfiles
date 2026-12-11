@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
 use crate::projtab::{wrapped, ProjView};
 use crate::tasktab::TaskView;
 
@@ -268,12 +268,7 @@ pub(crate) fn section(
     }
     out.append(&mut lines);
     let (before, after) = (top, n - top - seen);
-    if before + after > 0 {
-        out.push(Line::styled(
-            format!("  {before} above, {after} below"),
-            p.dim(),
-        ));
-    }
+    out.extend(rows_beyond(before, after, p));
 }
 
 /// A project's cells, the same words as agent-web's row: a check that could not run says so in
@@ -303,7 +298,7 @@ fn prow(r: &Project, p: Palette) -> Vec<Cell> {
 
 /// A requirement's cells: its check kind as the doc's word, a human one amber, a not-yet one dim.
 fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
-    let style = match r.says {
+    let style = match &*r.check_kind {
         HUMAN => p.warn(),
         hub_core::stages::NOT_YET => p.dim(),
         _ => Style::default(),
@@ -312,7 +307,7 @@ fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
         r.stage.clone().into(),
         r.applies.join(" ").into(),
         r.requirement.clone().into(),
-        cell(r.says, style),
+        cell(&*r.check_kind, style),
         dash(r.skills.join(" ")).into(),
     ]
 }
@@ -330,7 +325,7 @@ mod tests {
             fail,
             todo: 2,
             error: error.map(Into::into),
-            state,
+            state: state.into(),
             met_says: "3/5".into(),
             filed_says: "2/1".into(),
             ..Default::default()
@@ -345,7 +340,7 @@ mod tests {
                 applies: vec!["game".into(), "store".into()],
                 requirement: "Store page signed off, with every listing field, screenshot, rating and price filled in".into(),
                 check: "human".into(),
-                says: HUMAN,
+                check_kind: HUMAN.into(),
                 ..Default::default()
             }],
             gate_says: "report only until 2026-11-19 (in 6 days)".into(),

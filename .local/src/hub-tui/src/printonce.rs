@@ -118,6 +118,10 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
             &hub_core::session_actions::System,
         ));
     }
+    // Home's CHAIN strip and Flow's rail join the queue to the stage registry.
+    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
+        a.line.stages = hub_core::stage_switch::Stages::read();
+    }
 }
 
 /// The tabs that print alone, after Home's and Queue's sources are read. None for any other.
@@ -157,7 +161,6 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_flow(a: &mut App, section: Option<String>) {
     a.tab = Tab::Flow;
     a.line.pipeline = Some(hub_core::pipeline::read());
-    a.line.stages = hub_core::stage_switch::Stages::read();
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.
@@ -199,7 +202,7 @@ fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let (items, queue_error) = hub_core::actions::queue_items();
     let b = read_runs(a, &items, now);
     let mut errors = b.errors.clone();
-    errors.extend(queue_error);
+    errors.extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     for l in
         a.ci.status("Runs", &b, a.p, now)
             .iter()

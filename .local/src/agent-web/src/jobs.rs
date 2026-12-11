@@ -9,7 +9,7 @@ use hub_core::releases::Level;
 use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, Keep, ReadCache};
 
 /// The default list folds concurrent tabs, quick reloads and every keystroke in the search
 /// into one collection; a one-job history (`name=`) is asked for by a click and is always fresh.
@@ -40,7 +40,7 @@ struct Shown<'a> {
     at: i64,
     window_secs: i64,
     jobs: Vec<&'a Job>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// The CI runs as one line that links to Infra's Runs inner tab, which owns them.
     ci: Option<CiLine>,
     table: Summary,
@@ -97,6 +97,11 @@ fn render(js: &Jobs, q: &JobsQuery) -> String {
 }
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     /// The view `q` asks for. The plain collection (no name, window or source) is shared for
     /// `CACHE_SECS`, and every view is applied to it outside the lock.
     pub async fn get(&self, q: JobsQuery) -> String {

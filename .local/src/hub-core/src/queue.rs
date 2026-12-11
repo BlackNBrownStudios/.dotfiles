@@ -19,10 +19,13 @@ use agent_core::fmt::usd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::Notes;
 use crate::links::{Kind, Link};
 use crate::release_graph::pr_ref;
 use crate::session_actions::{argv, Runner};
 use crate::text::{cap, headline, TITLE_MAX};
+
+pub mod pr_live;
 
 mod sessions;
 use sessions::session_name;
@@ -38,6 +41,7 @@ pub use write::*;
 
 mod candidates;
 pub use candidates::*;
+
 pub use sessions::{sessions, Health};
 
 /// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
@@ -110,14 +114,16 @@ pub fn section_chip(section: &str) -> Option<&'static str> {
 pub struct Item {
     pub slug: String,
     pub state: State,
-    /// The `title:` header as agent-queue prints it, empty when the item has none; read, never
-    /// sent: `parse` words `title` from it.
-    #[serde(default, rename = "title", skip_serializing)]
+    /// The `title:` header as agent-queue prints it (its `title` key, which `parse` reads in as
+    /// `header`), empty when the item has none: `parse` words `title` from it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub header: String,
     /// What the item is, in a few words: the `title:` header when it has one, else the task's
-    /// (`title()`), so every view shows the same words; set by `parse`.
+    /// (`title()`), so every view shows the same words; set by `parse`, and read back from what
+    /// an item wrote (agent-web keeps its list across a restart).
     #[serde(
-        skip_deserializing,
+        default,
+        deserialize_with = "crate::display::read::name",
         skip_serializing_if = "crate::display::Shown::is_empty"
     )]
     pub title: crate::display::Shown,
@@ -168,8 +174,12 @@ pub struct Item {
     /// `yes` while an item that landed one PR still has its final landing to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub note: Option<crate::display::Shown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -660,7 +670,7 @@ impl Item {
             State::Review => Wait::Merge,
             State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
             State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if said(&self.note).is_some() => Wait::Parked,
+            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
             State::Waiting => Wait::Question,
             _ => return None,
         })
@@ -690,9 +700,9 @@ impl Item {
     /// The priority one step up (`up`) or down, or None at the end of the scale or for a
     /// priority agent-queue does not know.
     pub fn bumped(&self, up: bool) -> Option<&'static str> {
-        let i = crate::priority::rank(&self.priority)?;
+        let i = agent_core::priority::rank(&self.priority)?;
         let j = if up { i.checked_sub(1)? } else { i + 1 };
-        crate::priority::words().get(j).copied()
+        agent_core::priority::words().get(j).copied()
     }
 }
 
@@ -889,7 +899,7 @@ pub enum Closed {
 /// The items closed since a local midnight, one count per slug: a slug that shipped once is
 /// shipped however many runs it took. `agent-queue stats` .recent `shipped_today` and
 /// `checks_today` count by the same rule, for the waybar chip.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DoneToday {
     pub shipped: usize,
     pub checks: usize,
@@ -1012,7 +1022,8 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
     let home = crate::plans::home();
     jsonl
         .lines()
-        .filter_map(|l| serde_json::from_str::<Item>(l).ok())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| serde_json::from_value::<Item>(as_header(v)).ok())
         .map(|mut i| {
             let head = i.header.trim().is_empty().then(|| headline(&i.task).0);
             let title = head.as_deref().unwrap_or(i.header.trim());
@@ -1027,6 +1038,14 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
             i
         })
         .collect()
+}
+
+/// agent-queue's `title` key is the item's `header`: `title` is the words `parse` makes of it.
+fn as_header(mut v: Value) -> Value {
+    if let Some(head) = v.as_object_mut().and_then(|o| o.remove("title")) {
+        v["header"] = head;
+    }
+    v
 }
 
 /// `own` [`crate::text::clean`] and capped at `TITLE_MAX` chars, else the task's first sentence
@@ -1049,16 +1068,17 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
-/// comes from the runner's `Memo` when it has one.
+/// comes from the runner's `Memo` when it has one; an active state reads only its `today` half,
+/// which holds every active item, so a cold read does not wait on the earlier days' (ar-8853).
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
             "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
-            "active" => return memo.items(runner).map(|a| active(&a)),
-            "waiting" => return memo.items(runner).map(|a| in_state(&a, State::Waiting)),
-            "running" => return memo.items(runner).map(|a| in_state(&a, State::Running)),
-            "review" => return memo.items(runner).map(|a| in_state(&a, State::Review)),
-            "queued" => return memo.items(runner).map(|a| in_state(&a, State::Queued)),
+            "active" => return memo.today(runner).map(|a| active(&a)),
+            "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
+            "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),
+            "review" => return memo.today(runner).map(|a| in_state(&a, State::Review)),
+            "queued" => return memo.today(runner).map(|a| in_state(&a, State::Queued)),
             _ => {}
         }
     }
@@ -1201,10 +1221,13 @@ pub struct Queue {
     pub items: Vec<Item>,
     pub stats: Option<Stats>,
     pub verdict: Option<crate::queue_verdict::Verdict>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// Each item's own session as fleet-sessions last saw it (`sessions`), None when that state
     /// was not read fresh, so a running row then says only `running`.
     pub sessions: Option<HashMap<String, Health>>,
+    /// The PR store's answer for the review items' PRs (`pr_live::kept`), None when it was not
+    /// read or failed (the failure is in `errors`), so a review row then says only its session's CI.
+    pub prs: Option<std::sync::Arc<pr_live::Prs>>,
 }
 
 /// How long a running item may have no session in the fleet state before its row says so: an
@@ -1219,7 +1242,10 @@ pub(crate) const LIST_FAILED: &str = "agent-queue list";
 impl Queue {
     /// False when `agent-queue list` failed, so `items` is empty for want of a read, not for want of items.
     pub fn list_read(&self) -> bool {
-        !self.errors.iter().any(|e| e.starts_with(LIST_FAILED))
+        !self
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with(LIST_FAILED))
     }
 
     /// The items shipped and the checks closed since local midnight at `now` (epoch seconds), over
@@ -1239,7 +1265,8 @@ impl Queue {
         // The verdict is a Prometheus call, so it runs beside agent-queue's two reads.
         std::thread::scope(|s| {
             let verdict = s.spawn(|| crate::queue_verdict::Verdict::read(now));
-            let q = Queue::from_reads(list(runner, "all"), stats(runner));
+            let mut q = Queue::from_reads(list(runner, "all"), stats(runner));
+            q.read_prs(runner);
             Queue {
                 verdict: Some(
                     verdict
@@ -1258,13 +1285,23 @@ impl Queue {
         let mut q = Queue::default();
         match items {
             Ok(items) => q.items = items,
-            Err(e) => q.errors.push(format!("{LIST_FAILED}: {e}")),
+            Err(e) => q.errors.note(format!("{LIST_FAILED}: {e}")),
         }
         match stats {
             Ok(s) => q.stats = Some(s),
-            Err(e) => q.errors.push(e),
+            Err(e) => q.errors.note(e),
         }
         q
+    }
+
+    /// Reads its review items' PRs from the PR store into `prs` (`pr_live::kept`, a minute old at
+    /// most), a failed read named in `errors`. Nothing runs when no review item names a PR.
+    pub fn read_prs(&mut self, runner: &dyn Runner) {
+        match pr_live::kept(runner, &self.items) {
+            Some(Ok(p)) => self.prs = Some(p),
+            Some(Err(e)) => self.errors.note(format!("PR store: {e}")),
+            None => {}
+        }
     }
 
     pub fn in_state(&self, s: State) -> impl Iterator<Item = &Item> {

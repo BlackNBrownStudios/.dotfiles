@@ -19,8 +19,9 @@
 
 use crate::config::{Profile, INBOX_DIR};
 use crate::knowledge_gate::body;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
+use agent_core::paths::subdirs;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use serde_json::{json, Value};
@@ -284,17 +285,6 @@ fn dated(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
             let name = e.file_name().to_string_lossy().into_owned();
             Some((NaiveDate::parse_from_str(&name, "%Y-%m-%d").ok()?, e.path()))
         })
-        .collect()
-}
-
-/// The subfolders of `dir`, any name (an archive's `YYYY` and `YYYY-MM` levels).
-fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
         .collect()
 }
 
@@ -598,9 +588,8 @@ pub fn inbox_lines(p: &Profile, today: NaiveDate) -> Vec<String> {
         .collect()
 }
 
-fn lock(p: &Profile) -> Result<md::FileLock> {
-    md::lock_file(&p.state_dir.join("report.lock"))
-}
+/// The lock every write to the reports (add, read, archive, migrate, an index rebuild) holds ([`Profile::lock`]).
+pub(crate) const LOCK: &str = "report";
 
 /// Rebuild refs `day`'s `_index.md` when its folder exists, writing only on a change, and return
 /// the day's entries (empty when there is no folder).
@@ -609,7 +598,7 @@ pub fn rebuild_index(p: &Profile, day: NaiveDate) -> Result<Vec<Entry>> {
     if !dir.is_dir() {
         return Ok(Vec::new());
     }
-    let _lock = lock(p)?;
+    let _lock = p.lock(LOCK)?;
     let all = refs_entries(day, &dir);
     let text = index_text(p, day, &all);
     let path = dir.join(format!("{INDEX}.md"));
@@ -753,7 +742,7 @@ pub fn add(
     let dir = inbox_day_dir(p, new.day);
     let path = dir.join(format!("{slug}.md"));
     {
-        let _lock = lock(p)?;
+        let _lock = p.lock(LOCK)?;
         let at = stamp(now);
         let created = match fs::read_to_string(&path) {
             Ok(old) => {
@@ -841,7 +830,7 @@ fn find(p: &Profile, id: &str) -> Result<Entry> {
 pub fn read(p: &Profile, log: &Logger, id: &str, now: DateTime<FixedOffset>) -> Result<PathBuf> {
     let e = find(p, id)?;
     if e.read.is_empty() {
-        let _lock = lock(p)?;
+        let _lock = p.lock(LOCK)?;
         let content = fs::read_to_string(&e.path)?;
         // Another reader may have marked it since `find`: the first read time stands.
         let still_unread = frontmatter(&content)
@@ -926,7 +915,7 @@ fn settle_day(log: &Logger, dir: &Path, to: &Path) -> bool {
 /// second run finds nothing live to move. `dry_run` only counts. Links to a moved day resolve
 /// through [`moved_targets`] and the readers walk the archive, so nothing else changes.
 pub fn archive_past(p: &Profile, log: &Logger, today: NaiveDate, dry_run: bool) -> Result<Moved> {
-    let _lock = lock(p)?;
+    let _lock = p.lock(LOCK)?;
     let mut moved = Moved::default();
     for (day, dir) in dated(&p.inbox()).into_iter().filter(|(d, _)| *d < today) {
         if dry_run || settle_day(log, &dir, &inbox_archived(p, day)) {
@@ -1003,7 +992,7 @@ pub fn migrate(p: &Profile, log: &Logger, today: NaiveDate) -> Result<Migrated> 
     let mut m = Migrated::default();
     let mut touched: Vec<(NaiveDate, PathBuf)> = Vec::new();
     {
-        let _lock = lock(p)?;
+        let _lock = p.lock(LOCK)?;
         for (day, dir) in days_in(&p.refs, 2) {
             for e in dir_entries(day, &dir)
                 .into_iter()

@@ -8,7 +8,7 @@
 
 use hub_core::alerts::{Alert, Alerts};
 use hub_core::home::{Chip, Level};
-use hub_core::layout::{self, Tab, FOLD_ROWS};
+use hub_core::layout::{self, FOLD_ROWS};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -48,11 +48,6 @@ pub fn row_id(a: &Alert) -> RowId {
     (a.source.clone(), a.what.full().to_string(), a.place.clone())
 }
 
-/// Alerts' layout entry: its sections and inner tabs.
-pub fn tab() -> &'static Tab {
-    layout::resolve("alerts").expect("alerts is a layout tab")
-}
-
 fn status(l: Level) -> Option<f64> {
     match l {
         Level::Ok => Some(0.0),
@@ -80,7 +75,7 @@ impl AlertsView {
 
     /// The inner tab shown.
     pub fn on(&self) -> &'static str {
-        layout::inner_tab(tab(), Some(self.inner)).map_or("", |i| i.id)
+        layout::inner_tab(innertabs::of("alerts"), Some(self.inner)).map_or("", |i| i.id)
     }
 
     /// The page as lines, and where each section starts: the strip, then the inner tab's
@@ -97,7 +92,8 @@ impl AlertsView {
         let word = hub_core::alerts::head_word(a.level);
         let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
-        let mut l = vec![innertabs::strip_of(tab().inner, self.on(), strip, p, w)];
+        let t = innertabs::of("alerts");
+        let mut l = vec![innertabs::strip_of(t.inner, self.on(), strip, p, w)];
         l.push(clip_line(
             Line::from(vec![
                 Span::styled("ALERTS  ", p.head()),
@@ -123,7 +119,6 @@ impl AlertsView {
             at.push((name, l.len()));
             l.extend(lines);
         };
-        let t = tab();
         let shown = layout::inner_tab(t, Some(self.on())).map_or(&[][..], |i| i.sections);
         let mut row = None;
         for &sec in t.sections {
@@ -443,7 +438,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Span::styled(format!("  {rest}"), style),
         ])
     };
-    if let Some(e) = a.errors.iter().find(|e| e.starts_with("fleet-bench reds:")) {
+    if let Some(e) = a.unread("fleet-bench reds:") {
         return vec![
             head("read failed".into(), p.bad()),
             clip_line(Line::styled(format!("  {e}"), p.bad()), w),
@@ -590,7 +585,7 @@ pub(crate) mod tests {
     /// a tripped watch whose fix is open, an error watch and an ok one.
     pub(crate) fn sample() -> Alerts {
         let fix = reds(&[
-            r#"{"slug":"ar-9","red":"watch playground-nightly","queued":"2025-11-03T10:00:00Z","outcome":"fixing","pr":"Kblack0610/.dotfiles#1170","pr_url":"https://github.com/Kblack0610/.dotfiles/pull/1170"}"#,
+            r#"{"slug":"ar-9","red":"watch playground-nightly","queued":"2025-11-03T10:00:00Z","outcome":"fixing","pr":"Kblack0610-lab/.dotfiles#1170","pr_url":"https://github.com/Kblack0610-lab/.dotfiles/pull/1170"}"#,
         ]);
         hub_core::alerts::join(
             &crate::board::tests::fixture(),
@@ -903,9 +898,9 @@ pub(crate) mod tests {
     fn fixes_shows_open_rows_worst_first_folds_settled_and_caps_at_fold_rows() {
         let mut a = sample();
         a.fixes = reds(&[
-            r#"{"slug":"ar-1","red":"watch a","queued":"2026-11-06T10:00:00Z","merged":"x","fix_min":34,"pr":"Kblack0610/.dotfiles#1185","outcome":"fixed"}"#,
+            r#"{"slug":"ar-1","red":"watch a","queued":"2026-11-06T10:00:00Z","merged":"x","fix_min":34,"pr":"Kblack0610-lab/.dotfiles#1185","outcome":"fixed"}"#,
             r#"{"slug":"red-x-1106","row":"ar-2","red":"watch playground-nightly","queued":"2026-11-06T11:00:00Z","outcome":"queued"}"#,
-            r#"{"slug":"ar-3","row":"ar-3","red":"runner dream","queued":"2026-11-05T12:00:00Z","merged":"y","fix_min":60,"pr":"Kblack0610/.dotfiles#1170","outcome":"came back"}"#,
+            r#"{"slug":"ar-3","row":"ar-3","red":"runner dream","queued":"2026-11-05T12:00:00Z","merged":"y","fix_min":60,"pr":"Kblack0610-lab/.dotfiles#1170","outcome":"came back"}"#,
             r#"{"slug":"ar-4","red":"watch b","queued":"2026-11-06T09:00:00Z","outcome":"cancelled"}"#,
         ]);
         let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")

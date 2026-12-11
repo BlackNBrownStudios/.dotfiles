@@ -125,3 +125,19 @@ label = "windows-*"
 [[kind]]
 kind = "hosted-linux"
 label = ["ubuntu-*"]
+
+# ---- a red that is only setup (ar-8046) ----
+# A failed run whose every failed step is named here says nothing about the code: schedules-sync stamps
+# it `setup_only`, and a reader of a branch's state (main-state.sh) passes over it as it does a
+# cancelled run, so it raises no NIGHTLY row and no "nightly red after PR" stall. `steps` is the
+# runner's and the checkout's work (a GnuTLS fetch on 2026-11-30, run 46504212196; a container-hook
+# TypeError in the post-checkout and artifact steps, run 46507473803; the bats-vendor composite step, whose
+# cache restore died on the runner's container hook, run 48238134664 job 148084186622, 2026-12-09, ar-8530; the job
+# record names the whole composite, so its clone reads setup too, and a PR with a broken bootstrap still fails its own gate);
+# at least one failed step must match it. `verdict` is a step that only restates other jobs' results, which fails with them. A failed
+# step neither list names, or a failed job with no failed step, keeps the run a real red. Globs as above.
+[setup]
+steps = ["set up job", "set up runner", "initialize containers", "run actions/checkout@*",
+         "post run actions/checkout@*", "run ./.github/actions/bats-vendor", "upload junit", "stop containers",
+         "complete job"]
+verdict = ["every gating job passed"]

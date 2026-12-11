@@ -10,11 +10,12 @@ import re
 import shlex
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
 from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
-from .classify import edit_tools, hook_module, session_kind, stats_repo, user_text
+from .classify import BODY_RE, edit_tools, hook_module, human_prompt, session_kind, stats_repo, user_text
 
 
 # --- tool-calls: what each call costs in responses ---------------------------
@@ -102,6 +103,9 @@ LOCATE_WINDOW = 8
 LOCATE_CONTEXT = 40  # the widest -C a pair is held to: one call printing 81 lines
 
 
+LOCATE_TEXT = 20000  # chars of a call's result kept to find its hits in
+
+
 LOCATE_HEADS = {"grep", "rg", "ugrep", "ag"}
 
 
@@ -141,6 +145,19 @@ VOLATILE = {"output", "data"}
 RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
                       r"/\.agent/lessons/|/agentctl/ARCHITECTURE\.md$|/\.(?:claude|agent)/plans/"
                       r"|/docs/planning\.md$|/shepherd/orders\.md$"))
+
+
+# The class of file a read cause is cut by, first match wins; a path none match falls to its extension's class.
+CAUSE_CLASS = (("skill", re.compile(r"/SKILL\.md$")), ("lesson", re.compile(r"/\.agent/lessons/")),
+               ("plan", re.compile(r"/\.(?:claude|agent)/plans/")))
+
+
+NO_SKILL = "(no skill)"  # the cause row for reads that ran in no skill's span
+
+
+# The measures the cause rows cut, and the dimensions each is cut by (a re-read has no locating call).
+CAUSE_DIMS = {"locate_then_read": ("located_by", "read_shape", "file_class", "skill"),
+              "reread_same_lines": ("read_shape", "file_class", "skill")}
 
 
 def norm_path(p, cwd):
@@ -200,6 +217,27 @@ def read_spans(name, inp, cwd):
     return []
 
 
+def read_shape(name, inp, p):
+    """Read, sed -n, head, tail, cat: the kind of call that read file p, from the first read
+    command whose words name p."""
+    if name == "Read":
+        return "Read"
+    for seg in SEGMENTS.split((inp.get("command") or "").strip()):
+        w = seg_words(seg)
+        head = os.path.basename(w[0]) if w else ""
+        if head in READ_HEADS and os.path.basename(p) in seg:  # a sed that prints a line range is the read, whatever else its flags say
+            return "sed -n" if head == "sed" and any(SED_RANGE.match(x) for x in w[1:]) else head
+    return "?"
+
+
+def file_class(p):
+    """skill (a SKILL.md), lesson, plan, else the extension's class: code, doc, config, log, data, other."""
+    for cls, rx in CAUSE_CLASS:
+        if rx.search(p):
+            return cls
+    return {"prose": "doc", "output": "log"}.get(path_class(p), path_class(p))
+
+
 def write_paths(name, inp, cwd):
     """The files a call wrote: edit-tool targets, sed -i files and shell redirects."""
     if name in edit_tools():
@@ -238,16 +276,17 @@ def shell_commands(line):
     return out
 
 
-def locate_paths(name, inp):
-    """The paths a grep call that prints line numbers names (None when it prints none). The Grep
-    tool's `path` in content mode; for a Bash grep or rg with -n, the words after the pattern,
-    read only up to a heredoc, whose body is text."""
+def locate_call(name, inp):
+    """(shape, paths) of a grep call that prints line numbers, (None, None) when it prints none. The
+    shape is "Grep tool" or "Bash rg" (the first numbered grep head); the paths are the Grep tool's
+    `path` in content mode, or for a Bash grep or rg with -n the words after the pattern, read only
+    up to a heredoc, whose body is text."""
     if name == "Grep":
         numbered = inp.get("output_mode") == "content" and inp.get("-n", True) is not False
-        return [inp.get("path") or ""] if numbered else None
+        return ("Grep tool", [inp.get("path") or ""]) if numbered else (None, None)
     if name != "Bash":
-        return None
-    cmd, paths, found = inp.get("command") or "", [], False
+        return None, None
+    cmd, paths, found, shape = inp.get("command") or "", [], False, None
     for line in cmd.splitlines():
         for words in shell_commands(line.strip()):
             w = seg_words(words)
@@ -266,11 +305,16 @@ def locate_paths(name, inp):
                 elif not REDIRECT.match(x):
                     pos.append(x)
             if numbered:
-                found = True
+                found, shape = True, shape or f"Bash {head}"
                 paths += pos if explicit else pos[1:]
         if HEREDOC_RE.search(line):
             break
-    return paths if found else None
+    return (shape, paths) if found else (None, None)
+
+
+def locate_paths(name, inp):
+    """The paths locate_call's grep named, None when the call prints no line numbers."""
+    return locate_call(name, inp)[1]
 
 
 def same_file(p, printed):
@@ -282,21 +326,55 @@ def same_file(p, printed):
 
 
 def located_by(p, lo, hi, recent, seg, i, since):
-    """True when a grep in an earlier response of this stretch, after the last write to p (index
+    """The shape of the call (locate_call's, "Bash rg") when a grep in an earlier response of this stretch, after the last write to p (index
     since), printed a numbered hit in p (a `path:N:` line, or an `N:` line from a grep that named
-    p as its one path) and the read's lines lo..hi all sit within LOCATE_CONTEXT of one hit."""
+    p as its one path) and the read's lines lo..hi all sit within LOCATE_CONTEXT of one hit; else None."""
     if hi is None:
-        return False
+        return None
     hit = re.compile(r"(?m)^(\S*?" + re.escape(os.path.basename(p)) + r")[:-](\d+)[:-]")
-    for s, ri, paths, text in recent:
+    for s, ri, paths, text, shape in recent:
         if s != seg or ri >= i or ri <= since or paths is None:
             continue
         lines = [int(n) for f, n in hit.findall(text) if same_file(p, f)]
         if len(paths) == 1 and same_file(p, paths[0]):
             lines += [int(n) for n in NUMBERED_LINE.findall(text)]
         if any(n - LOCATE_CONTEXT <= lo and hi <= n + LOCATE_CONTEXT for n in lines):
-            return True
-    return False
+            return shape
+    return None
+
+
+def _recent_entry(r, i, name, inp, text):
+    """What the read-discipline window keeps of one call: (seg, response index, the paths a numbered
+    grep named or None, its result's head, the grep's shape), the tuple located_by reads."""
+    shape, paths = locate_call(name, inp)
+    return r["seg"], i, paths, text[:LOCATE_TEXT], shape
+
+
+LOCATE_TAIL = 4 << 20  # transcript bytes locate_pair reads: LOCATE_WINDOW calls back, large results included
+
+
+def locate_pair(transcript, tool_use_id, name, inp, cwd):
+    """For locate-read-nudge.py while call tool_use_id runs: the path it reads that an earlier grep
+    located, by the rule `locate_then_read` counts (located_by over the same LOCATE_WINDOW calls and
+    writes), or None. Reads only the transcript's last LOCATE_TAIL bytes, so a pair older than that is missed."""
+    spans = [s for s in read_spans(name, inp, cwd) if s[2] is not None]
+    if not spans or not tool_use_id:
+        return None
+    with open(transcript, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - LOCATE_TAIL))
+        lines = f.read().decode(errors="replace").split("\n")[1 if size > LOCATE_TAIL else 0:]  # \n only, as a file reads
+    resps, results = _scan_transcript(Path(transcript), set(), lines)[:2]
+    recent, written = deque(maxlen=LOCATE_WINDOW), {}
+    for i, r in enumerate(resps):
+        for tid, n, x in r["calls"]:
+            if tid == tool_use_id:
+                return next((p for p, lo, hi in spans
+                             if located_by(p, lo, hi, recent, r["seg"], i, written.get(p, -1))), None)
+            for p in write_paths(n, x, r["cwd"]):
+                written[p] = i
+            recent.append(_recent_entry(r, i, n, x, results.get(tid, ("", False))[0]))
+    return None
 
 
 def _task_notice(line, seg, n_resps, notified, noticed, reports):
@@ -320,8 +398,9 @@ def _take_results(msg, results):
             results[b.get("tool_use_id")] = (result_text(b), bool(b.get("is_error")))
 
 
-def _take_response(rec, msg, seg, seen_msgs, by_mid, resps):
-    """Add an assistant line to its response in resps (streamed chunks share a message id)."""
+def _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill):
+    """Add an assistant line to its response in resps (streamed chunks share a message id); the
+    response carries the skill that was active when it began."""
     mid = msg.get("id")
     if not mid or (mid in seen_msgs and mid not in by_mid):
         return
@@ -330,19 +409,22 @@ def _take_response(rec, msg, seg, seen_msgs, by_mid, resps):
         seen_msgs.add(mid)
         u = msg.get("usage") or {}
         r = by_mid[mid] = {"ts": str(rec.get("timestamp") or ""), "seg": seg, "calls": [], "cwd": rec.get("cwd"),
-                           "ctx": sum(int(u.get(f) or 0) for f in USAGE_FIELDS[:3])}
+                           "ctx": sum(int(u.get(f) or 0) for f in USAGE_FIELDS[:3]), "skill": skill}
         resps.append(r)
     for b in msg.get("content") or []:
         if isinstance(b, dict) and b.get("type") == "tool_use":
             r["calls"].append((b.get("id"), b.get("name") or "?", b.get("input") or {}))
 
 
-def _scan_transcript(path, seen_msgs):
-    """Read one transcript -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
+def _scan_transcript(path, seen_msgs, lines=None):
+    """Read one transcript, or lines of it -> (resps, results, entry, prompt, project, notified, noticed, reports)."""
     resps, results, seg, entry, prompt, project = [], {}, 0, None, None, None
+    skill = None  # the skill span open: a Skill call or a loaded body opens one, a typed prompt closes it
+    opened = {}  # Skill tool_use id -> the span it replaced, restored when the call fails
+    spans = lines is None  # locate_pair (the nudge hook) needs no skill, and must not load the prompt classifier
     by_mid, notified, noticed = {}, {}, {}  # noticed: task id -> index of the first response after its notice
     reports = []  # (index of the first response after it, seg, text): a background Agent's report
-    for line in path.open(errors="replace"):
+    for line in path.open(errors="replace") if lines is None else lines:
         if '"compact_boundary"' in line:
             seg += 1
             continue
@@ -361,8 +443,24 @@ def _scan_transcript(path, seen_msgs):
             if prompt is None and not rec.get("isMeta"):
                 entry, prompt = rec.get("entrypoint"), user_text(rec) or None
             _take_results(msg, results)
+            for tid, prev in list(opened.items()):
+                if tid in results:
+                    del opened[tid]
+                    skill = prev if results[tid][1] else skill
+            text = user_text(rec) if spans else None
+            if text is not None:
+                body = BODY_RE.match(text)
+                if body:
+                    skill = body.group(1).rstrip("/").rsplit("/", 1)[-1]
+                elif "subagents" not in path.parts and human_prompt(rec, text):
+                    skill = None
         elif rec.get("type") == "assistant":
-            _take_response(rec, msg, seg, seen_msgs, by_mid, resps)
+            _take_response(rec, msg, seg, seen_msgs, by_mid, resps, skill)
+            for b in msg.get("content") or [] if spans else []:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill" \
+                        and (b.get("input") or {}).get("skill"):
+                    opened[b.get("id")] = skill
+                    skill = str(b["input"]["skill"]).lstrip("/").rsplit(":", 1)[-1]
     return resps, results, entry, prompt, project, notified, noticed, reports
 
 
@@ -381,6 +479,15 @@ def _repeat_prior(w, r, name, inp):
     return prior
 
 
+def _emit_causes(w, r, measure, ctx, p, name, inp, located):
+    """One cause row per dimension of a located read or a re-read: what located it, what read it,
+    the file's class, the skill active then."""
+    keys = {"located_by": located, "read_shape": read_shape(name, inp, p), "file_class": file_class(p),
+            "skill": r.get("skill") or NO_SKILL}
+    for dim in CAUSE_DIMS[measure]:
+        w.emit("cause", w.project, measure, dim, keys[dim], ctx)
+
+
 def _walk_reads(w, r, i, win, name, inp, nctx, err):
     """Track the spans a call read and, in the window, emit the read-discipline counts they price."""
     emit, kind, project = w.emit, w.kind, w.project
@@ -396,8 +503,10 @@ def _walk_reads(w, r, i, win, name, inp, nctx, err):
             emit("n", kind, project, "reads", 1, nctx)
             if found:  # priced as the read's own response, the one a single call would have saved
                 emit("n", kind, project, "locate_then_read", 1, r["ctx"])
+                _emit_causes(w, r, "locate_then_read", r["ctx"], p, name, inp, found)
             if again:
                 emit("n", kind, project, "reread_same_lines", 1, nctx)
+                _emit_causes(w, r, "reread_same_lines", nctx, p, name, inp, None)
             if fresh and any(s < r["seg"] for s in segs):
                 emit("n", kind, project, "read_after_compaction", 1, nctx)
             if fresh and any(s == r["seg"] and tail in t for s, t in w.agent_texts):
@@ -468,6 +577,9 @@ def _emit_call(w, r, i, nxt, later, call, ro, prior, nctx):
         fc = fail_class(text)
         emit("n", kind, project, "failed", 1, nctx)
         emit("group", "fail", fc, 1, len(text) * later, nctx)
+        deny = GUARD_DENY.match(text)
+        if deny:
+            emit("guard", kind, project, deny.group(1) or "an unnamed guard", w.sid, nctx)
         emit("group", "fail_tool", "__".join(name.split("__")[:2]) if name.startswith("mcp__") else name, 1, len(text) * later, nctx)
         masked = re.sub(r"\d+", "N", re.sub(r"^Exit code \d+\s*", "", text)[:56]).replace("\n", " ")
         emit("group", "fail_text", f"{fc}: {head}: {masked}", 1, 0, nctx)
@@ -497,7 +609,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
         for p in [p for p in w.spans if path_class(p) != "code"]:
             del w.spans[p]
     _walk_reads(w, r, i, win, name, inp, nctx, err)
-    w.recent.append((r["seg"], i, locate_paths(name, inp), text[:20000]))
+    w.recent.append(_recent_entry(r, i, name, inp, text))
     if name == "Agent" and text:
         w.agent_texts.append((r["seg"], text[:50000]))
     if win:
@@ -529,7 +641,7 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
     project = project or "?"
     emit("session", kind, project)
     w = SimpleNamespace(
-        emit=emit, kind=kind, project=project, resps=resps, results=results, notified=notified, noticed=noticed,
+        emit=emit, kind=kind, project=project, sid=str(path), resps=resps, results=results, notified=notified, noticed=noticed,
         seen_words=set(), repeats={}, edits=0,
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi)]
         written={},  # path -> the response index of its last write, older grep hits are stale
@@ -560,58 +672,44 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 
 
-def cmd_tool_calls(a):
-    since = window_bound(a.since or days_ago(a.days))
-    until = window_bound(a.until)[0] if a.until else "9999"
-    buckets, groups, tools, sessions = {}, {}, {}, {}
+def add_guard(guards, kind, guard, sid, ctx):
+    """Count one guard denial under its session kind and under all: calls, the sessions it denied in, ctx after."""
+    for k in (f"kind:{kind}", "all"):
+        g = guards.setdefault(k, {}).setdefault(guard, {"key": guard, "denials": 0, "sessions": set(), "ctx": 0})
+        g["denials"] += 1
+        g["sessions"].add(sid)
+        g["ctx"] += ctx
 
-    def emit(what, *v):
-        if what == "session":
-            if not a.project or a.project in v[1]:
-                for k in (f"kind:{v[0]}", f"project:{v[1]}", "all"):
-                    sessions[k] = sessions.get(k, 0) + 1
-        elif what == "n":
-            kind, project, field, n, ctx = v
-            if a.project and a.project not in project:
-                return
-            for k in (f"kind:{kind}", f"project:{project}", "all"):
-                b = buckets.setdefault(k, {})
-                b[field] = b.get(field, 0) + n
-                b[field + "_ctx"] = b.get(field + "_ctx", 0) + ctx
-        elif what == "tool":
-            name, chars, carried, nctx = v
-            t = tools.setdefault(name, {"key": name, "calls": 0, "chars": 0, "carried": 0, "next_ctx": 0})
-            t["calls"] += 1
-            t["chars"] += chars
-            t["carried"] += carried
-            t["next_ctx"] += nctx
-        else:
-            group, key, n, carried, ctx = v
-            g = groups.setdefault(group, {}).setdefault(key, {"key": key, "calls": 0, "carried": 0, "ctx": 0})
-            g["calls"] += n
-            g["carried"] += carried
-            g["ctx"] += ctx
 
-    seen, seen_msgs = set(), set()
-    for f in iter_files():
-        try:
-            real = f.resolve()
-            if real in seen or real.stat().st_mtime < since[1]:
-                continue
-        except OSError:
-            continue
-        seen.add(real)
-        tool_calls_file(real, since[0], until, seen_msgs, emit)
-    out = {"since": since[0], "until": a.until and until, "sessions": sessions, "buckets": buckets,
-           "tools": sorted(tools.values(), key=lambda t: -t["next_ctx"])[:a.top or None],
-           "groups": {g: sorted(v.values(), key=lambda r: -r["ctx"])[:a.top or None]
-                      for g, v in groups.items()}}
-    if a.json:
-        print(json.dumps(out, indent=1))
-        return 0
+def guard_report(guards, top):
+    """Each kind's denials, distinct sessions and per-guard rows (most denials first) -> the JSON `guards` block."""
+    return {k: {"denials": sum(g["denials"] for g in v.values()),
+                "sessions": len(set().union(*(g["sessions"] for g in v.values()))),
+                "rows": sorted(({**g, "sessions": len(g["sessions"])} for g in v.values()),
+                               key=lambda g: (-g["denials"], g["key"]))[:top or None]}
+            for k, v in guards.items()}
+
+
+def cause_report(causes, top):
+    """Each measure's total and, per dimension, the rows most calls first, each with its share of
+    the total (calls) and of its ctx -> the JSON `causes` block."""
+    out = {}
+    for measure, dims in causes.items():
+        total = {d: sum(r["calls"] for r in rows.values()) for d, rows in dims.items()}
+        tctx = {d: sum(r["ctx"] for r in rows.values()) for d, rows in dims.items()}
+        out[measure] = {"total": max(total.values()), "by": {
+            d: [{**r, "share": round(r["calls"] / total[d], 3), "ctx_share": round(r["ctx"] / max(tctx[d], 1), 3)}
+                for r in sorted(rows.values(), key=lambda r: (-r["calls"], -r["ctx"], r["key"]))[:top or None]]
+            for d, rows in dims.items()}}
+    return out
+
+
+def print_tool_calls(a, out):
+    """Print the text report of `tool-calls` from its JSON result -> exit code."""
+    buckets, sessions = out["buckets"], out["sessions"]
     al = buckets.get("all", {})
     resp, ctx = al.get("responses", 0), al.get("responses_ctx", 0)
-    print(c(BOLD, f"since {since[0]}: {sessions.get('all', 0):,} sessions, {resp:,} responses, "
+    print(c(BOLD, f"since {out['since']}: {sessions.get('all', 0):,} sessions, {resp:,} responses, "
                   f"{al.get('calls', 0):,} tool calls"))
     print(f"  {ctx // max(resp, 1):,} context tokens per response, {ctx:,} in all; "
           f"{100 * al.get('parallel_responses', 0) / max(al.get('tool_responses', 0), 1):.1f}% of "
@@ -650,4 +748,77 @@ def cmd_tool_calls(a):
             print(c(DIM, f"\n  {'calls':>8} {'ctx tokens':>14} {'carried~tok':>12}  {title}"))
             for r in out["groups"][g]:
                 print(f"  {r['calls']:>8,} {r['ctx']:>14,} {r['carried'] // 4:>12,}  {r['key']}")
+    for measure, title in (("locate_then_read", "located reads"), ("reread_same_lines", "re-reads")):
+        for dim, rows in out["causes"].get(measure, {}).get("by", {}).items():
+            print(c(DIM, f"\n  {'calls':>8} {'share':>6} {'ctx tokens':>14}  {title} of {out['causes'][measure]['total']:,}, by {dim.replace('_', ' ')}"))
+            for r in rows:
+                print(f"  {r['calls']:>8,} {100 * r['share']:>5.1f}% {r['ctx']:>14,}  {r['key']}")
+    gd = out["guards"].get("kind:hand")
+    if gd:
+        print(c(DIM, f"\n  {'denials':>8} {'sessions':>8} {'ctx tokens':>14}  hook denials in hand sessions: "
+                     f"{gd['denials']:,} in {gd['sessions']:,} sessions, by guard"))
+        for g in gd["rows"]:
+            print(f"  {g['denials']:>8,} {g['sessions']:>8,} {g['ctx']:>14,}  {g['key']}")
     return 0
+
+
+def cmd_tool_calls(a):
+    since = window_bound(a.since or days_ago(a.days))
+    until = window_bound(a.until)[0] if a.until else "9999"
+    buckets, groups, tools, sessions, guards, causes = {}, {}, {}, {}, {}, {}
+
+    def emit(what, *v):
+        if what == "session":
+            if not a.project or a.project in v[1]:
+                for k in (f"kind:{v[0]}", f"project:{v[1]}", "all"):
+                    sessions[k] = sessions.get(k, 0) + 1
+        elif what == "n":
+            kind, project, field, n, ctx = v
+            if a.project and a.project not in project:
+                return
+            for k in (f"kind:{kind}", f"project:{project}", "all"):
+                b = buckets.setdefault(k, {})
+                b[field] = b.get(field, 0) + n
+                b[field + "_ctx"] = b.get(field + "_ctx", 0) + ctx
+        elif what == "guard":
+            if not a.project or a.project in v[1]:
+                add_guard(guards, v[0], *v[2:])
+        elif what == "cause":
+            project, measure, dim, key, ctx = v
+            if not a.project or a.project in project:
+                row = causes.setdefault(measure, {}).setdefault(dim, {}).setdefault(key, {"key": key, "calls": 0, "ctx": 0})
+                row["calls"] += 1
+                row["ctx"] += ctx
+        elif what == "tool":
+            name, chars, carried, nctx = v
+            t = tools.setdefault(name, {"key": name, "calls": 0, "chars": 0, "carried": 0, "next_ctx": 0})
+            t["calls"] += 1
+            t["chars"] += chars
+            t["carried"] += carried
+            t["next_ctx"] += nctx
+        else:
+            group, key, n, carried, ctx = v
+            g = groups.setdefault(group, {}).setdefault(key, {"key": key, "calls": 0, "carried": 0, "ctx": 0})
+            g["calls"] += n
+            g["carried"] += carried
+            g["ctx"] += ctx
+
+    seen, seen_msgs = set(), set()
+    for f in iter_files():
+        try:
+            real = f.resolve()
+            if real in seen or real.stat().st_mtime < since[1]:
+                continue
+        except OSError:
+            continue
+        seen.add(real)
+        tool_calls_file(real, since[0], until, seen_msgs, emit)
+    out = {"since": since[0], "until": a.until and until, "sessions": sessions, "buckets": buckets, "guards": guard_report(guards, a.top),
+           "causes": cause_report(causes, a.top),
+           "tools": sorted(tools.values(), key=lambda t: -t["next_ctx"])[:a.top or None],
+           "groups": {g: sorted(v.values(), key=lambda r: -r["ctx"])[:a.top or None]
+                      for g, v in groups.items()}}
+    if a.json:
+        print(json.dumps(out, indent=1))
+        return 0
+    return print_tool_calls(a, out)

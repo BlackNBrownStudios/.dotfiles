@@ -80,20 +80,20 @@ case "$1 $2" in
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
 # files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout);
-# workflow.lines: what the workflow-patch query (its jq names .patch) prints (nothing when absent)
+# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
-  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
+  case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
 'pr list') q="$NOTES_FIXTURE/open.seq" r='[]'; case "$*" in *isDraft*) [ ! -s "$q" ] || { r=$(head -1 "$q"); sed -i 1d "$q"; }; [ "$r" != ERR ] || exit 1; echo "$r" ;; *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;; esac ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
-# search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
+# search.owner.<owner>.json: the same for that --owner alone; search.json: the open PRs a body search finds, as gh search prs --json prints them ([] when absent); search.fail: the call fails; search.noowner: the search says the owner cannot be searched (users.absent: and gh api users/<owner> finds none)
 'search prs') [ ! -f "$NOTES_FIXTURE/search.noowner" ] || { printf 'Invalid search query "( Item:\\" ship\\" ) in:body state:open type:pr user:o".\nThe listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.\n' >&2; exit 1; }; [ ! -f "$NOTES_FIXTURE/search.fail" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
-  cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
+  o="$*"; o=${o#*--owner }; o=${o%% *}
+  cat "$NOTES_FIXTURE/search.owner.$o.json" 2>/dev/null || cat "$NOTES_FIXTURE/search.json" 2>/dev/null || echo '[]' ;;
 # pr edit --body-file -: the new body becomes the body
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
@@ -128,9 +128,9 @@ case "$1 $2" in
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
     case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
-  # checks.seq: one watch result per call (green, or the output of a failed watch), popped as read; then checks.out
+  # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
-    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; [ "$r" = green ] || { echo "$r"; exit 1; }; exit 0; fi
+    if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; case "$r" in green) exit 0 ;; pending) printf 'Checks\tpending\t0\n'; exit 8 ;; *) echo "$r"; exit 1 ;; esac; fi
     [ ! -f "$NOTES_FIXTURE/checks.out" ] || { cat "$NOTES_FIXTURE/checks.out"; exit 1; } ;;
   esac ;;
 esac
@@ -172,10 +172,15 @@ rev-list)
 # no.checkout: run outside a checkout, where rev-parse --show-toplevel fails
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
 # (so_pr_dir's project checkout), which is its own toplevel, as real git answers
-rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
+# (agent-land's own clone, under a clones/ dir, is a checkout)
+rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || { echo 'fatal: not a git repository' >&2; exit 128; }
   if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
+# origin.of.<dir's basename>: `git -C <dir> config --get remote.origin.url` (nothing when absent)
+config) cat "$NOTES_FIXTURE/origin.of.$(basename "$dir")" 2>/dev/null || true ;;
+# clone.fail: git clone fails; otherwise it makes the destination, with a .git
+clone) [ ! -f "$NOTES_FIXTURE/clone.fail" ] || { echo 'fatal: repository not found' >&2; exit 128; }; mkdir -p "${*: -1}/.git" ;;
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
 # origin.url this checkout's origin (o/r over ssh by default)
 remote) case "$2" in
@@ -184,7 +189,9 @@ remote) case "$2" in
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
 # remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first
+# heads.of.<dir's basename>: the branches `git -C <dir> ls-remote --heads origin <item> '<item>-*'` lists, as printed
 ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] || { echo 'fatal: unable to access' >&2; exit 128; }
+  [ "$2" != --heads ] || { cat "$NOTES_FIXTURE/heads.of.$(basename "$dir")" 2>/dev/null || true; exit 0; }
   [ ! -f "$NOTES_FIXTURE/remote.tip" ] || printf 'ffffffffffffffff\trefs/heads/x/%s\n%s\t%s\n' "$3" "$(cat "$NOTES_FIXTURE/remote.tip")" "$3" ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
 worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
@@ -197,6 +204,8 @@ merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
+# push.fail: git push is refused, printing the file's text on stderr as a pre-push hook and git would
+push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&2; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
@@ -305,7 +314,7 @@ second_wait() {
   assert_success
   assert_line 'checks: waiting on them for the pushed head'
   assert_line 'landed #42'
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output 2
   [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
   [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
@@ -326,7 +335,7 @@ moved_again() {
   assert_line 'landed #42'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
   assert_output "$1"
-  run grep -c 'pr checks 42 --watch' "$LOG"
+  run grep -c 'pr checks 42$' "$LOG"
   assert_output "$2"
 }
 
@@ -352,6 +361,14 @@ EOS
 
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/sleep"
+}
+
+# clock_sleep: as fake_sleep, and each sleep moves the land's clock (AGENT_LAND_CLOCK, from 0) on by its seconds
+clock_sleep() {
+  echo 0 >"$NOTES_FIXTURE/clock"
+  export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
+  printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
 }
 
@@ -484,6 +501,12 @@ case "$method $path" in
 # fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
   cp "$F/merged.state" "$F/state" ;;
+# fj.mirror.refuse: a mirror-sync POST is refused, its JSON reason on stdout as --fail-with-body prints it
+'POST mirror-sync') [ ! -f "$F/fj.mirror.refuse" ] || { cat "$F/fj.mirror.refuse"; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; } ;;
+# fj.mirror.lacks: the mirror's next N reads of a commit find none (a 404); then it has it
+'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
+  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
+  echo '{}' ;;
 'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;

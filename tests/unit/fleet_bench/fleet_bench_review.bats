@@ -653,6 +653,23 @@ prs_fixture() {
   assert_output --partial 'unreadable:'
 }
 
+@test "prs --check: a Forgejo PR's line names its url, so a GitHub repo of the same name and number is not read for it (ar-8983)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  pr() { jq -cn --arg r "$1" --arg u "$2" --arg c "$(iso 100)" --arg k "$(iso 30)" \
+    '{ref: $r, title: "t", draft: false, created: $c, updated: $k, commit: $k, mergeable: "UNKNOWN", checks: "NONE", url: $u}'; }
+  { pr o/r#44 https://forge.example.test/o/r/pulls/44; pr o/r#45 https://github.com/o/r/pull/45
+    pr o/r#46 https://github.com.evil.test/o/r/pulls/46; pr o/r#47 ''; } > "$SANDBOX/prs.jsonl"
+  run "$SUBJECT" prs --check stranded
+  assert_failure 1
+  assert_line 'o/r#44 <https://forge.example.test/o/r/pulls/44> idle 30h, no item: t'
+  # NEGATIVE CONTROL: a GitHub PR's line stays as it was
+  assert_line 'o/r#45 idle 30h, no item: t'
+  # a host that only starts with github.com is another forge; a row with no url prints as it always did
+  assert_line 'o/r#46 <https://github.com.evil.test/o/r/pulls/46> idle 30h, no item: t'
+  assert_line 'o/r#47 idle 30h, no item: t'
+}
+
 @test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {
   prs_fixture
   iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }

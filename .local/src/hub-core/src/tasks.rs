@@ -18,56 +18,11 @@ use crate::table::Val;
 /// only how many are open, linking there.
 pub const LANES: [&str; 2] = ["human", "agent"];
 
-/// One project, listed even with no open rows so a board can offer `add` on it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Project {
-    pub profile: String,
-    pub project: String,
-    pub dir: String,
-    pub version: Option<String>,
-    /// Its maturity stage (notes-cli `projects::stage_of`); `None` with no stage tag, or from a
-    /// notes that predates it. A picker that files work leaves a `draft` out (stages.md).
-    pub stage: Option<String>,
-    pub open: usize,
-    /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
-    /// `board::FeedRow::on_agent_board`): the tiers line's Today.
-    pub agent_open: usize,
-    /// The human sheet's open feature epics aimed at a release (`#vX.Y.Z`), and the untagged
-    /// ones aimed at none; standing `<system> to standard` epics are in neither.
-    pub epic_open: usize,
-    pub epic_backlog: usize,
-    /// Lines waiting in the sheet's `## Inbox` for the triager.
-    pub inbox: usize,
-    /// The open version's release window (notes-cli `window::Sprint`), `None` with no window
-    /// recorded: then its agent board is the rolling Today tier alone.
-    pub sprint: Option<Sprint>,
-    /// Its window, agent board and feature epics in the CLI's words (notes-cli `board::tiers`),
-    /// so no surface formats them. `None` from a notes that predates it: then no line.
-    pub tiers: Option<String>,
-}
+/// The chip that lists each project's open rows as a tree, epic, story, subtask.
+pub const TREE: &str = "tree";
 
-/// A release window's rows still open of the rows it holds (its snapshot plus the interrupts
-/// that entered it): the tiers line's `Sprint O/C` and waybar's `S`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Sprint {
-    pub open: usize,
-    pub committed: usize,
-}
-
-impl Project {
-    /// Its window, agent board and feature epics, as the tiers line shows them.
-    pub fn agent_tiers(&self) -> Tiers {
-        Tiers {
-            sprint: self.sprint.unwrap_or_default(),
-            board: self.agent_open,
-            epics: self.epic_open,
-            epic_backlog: self.epic_backlog,
-            words: self.tiers.clone(),
-        }
-    }
-}
+/// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
+pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
 
 /// The rows under an epic: open ones and closed ones, counted over the whole feed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -90,7 +45,10 @@ pub struct Row {
     pub profile: String,
     /// None on a focus row.
     pub project: Option<String>,
+    /// The sheet it sits on (`human`, `agent`, `focus`), which a write names.
     pub lane: String,
+    /// Its `#owner/<human|agent>` tag, None with none: who does it is [`Row::who`].
+    pub owner: Option<String>,
     pub version: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
     pub r#type: Option<String>,
@@ -134,16 +92,20 @@ pub struct Row {
     /// The id its `#of/<id>` names.
     pub parent: Option<String>,
     /// What a board leads the row with, a few words (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: Shown,
     /// What the title leaves out of the text (`row_title`); set by [`feed`].
-    #[serde(skip_deserializing)]
+    #[serde(deserialize_with = "crate::display::read::sub")]
     pub summary: Shown,
     /// The title of the epic `parent` names, when that row is on the board; set by [`feed`].
     pub epic: Option<String>,
     /// What hangs under an epic row, from the rows' `parent` links; set by [`Feed::titles`].
     /// None on a row that is not an epic.
     pub children: Option<Children>,
+    /// How many rows it hangs under by `parent` links (0 at a root), and its place in the
+    /// project's tree (`tree_order`); set by [`Feed::titles`].
+    pub depth: usize,
+    pub tree: String,
     /// The `#size/` weight, 1 unsized.
     pub weight: u32,
     /// The day a closed row closed.
@@ -156,6 +118,65 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
+    /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
+    /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
+    /// the feed.
+    pub stage: String,
+    /// Who put it there: a queue item's `from:` word (`human`, `board`, `shepherd`), or an inbox
+    /// line's source (`red`, `follow-up`, `capture`, `human`); set by [`all`].
+    pub source: Option<String>,
+    /// The account the item ran on; set by [`all`].
+    pub account: Option<String>,
+    /// The slug of the queue item that works the task; set by [`all`].
+    pub item: Option<String>,
+    /// That item's session, PR and start stamp; set by [`all`].
+    pub session: Option<String>,
+    pub pr: Option<String>,
+    pub started: Option<String>,
+    /// A finished item's facts, the Log > Work table's: when it finished (local
+    /// `YYYY-MM-DDTHH:MM`), its plan and phase (`Item::plan_label`), its cost in dollars, its first
+    /// PR's page and label, and whether it finished ok with no PR and no report; set by [`all`].
+    #[serde(skip_deserializing)]
+    pub finished: Option<String>,
+    #[serde(skip_deserializing)]
+    pub plan: Option<String>,
+    #[serde(skip_deserializing)]
+    pub cost: Option<f64>,
+    #[serde(skip_deserializing)]
+    pub pr_url: Option<String>,
+    /// `repo#N` of its first PR, then `+N` for each other one.
+    #[serde(skip_deserializing)]
+    pub pr_label: Option<String>,
+    #[serde(skip_deserializing)]
+    pub unproven: bool,
+    /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
+    /// judge's verdict, and each reason no worker would start it; set by [`all`].
+    pub why: Option<String>,
+    pub verdict: Option<String>,
+    pub blocked: Vec<String>,
+    /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
+    /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
+    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
+    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    #[serde(skip_deserializing)]
+    pub order: Option<u64>,
+    #[serde(skip_deserializing)]
+    pub r#in: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub run: Option<i64>,
+    #[serde(skip_deserializing)]
+    pub hold: Option<String>,
+    #[serde(skip_deserializing)]
+    pub ci: Option<String>,
+    #[serde(skip_deserializing)]
+    pub stuck: Option<String>,
+    #[serde(skip_deserializing)]
+    pub status: Option<String>,
+    #[serde(skip_deserializing)]
+    pub start: Option<String>,
+    #[serde(skip_deserializing)]
+    pub answer: Option<String>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -221,12 +242,13 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
 pub const ACTION_DONE: &str = "done";
 pub const ACTION_DROP: &str = "drop";
 pub const ACTION_REOPEN: &str = "reopen";
+pub const ACTION_LANE: &str = "lane";
 
 impl Row {
     /// The actions a row takes. A closed row is the record: it takes only a reopen, by its id,
     /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
-    /// re-prioritised and re-tagged.
+    /// re-prioritised and re-tagged. An open human row with an id can be sent to the AI lane.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
             return if self.id.as_deref().is_some_and(is_row_id) {
@@ -241,6 +263,9 @@ impl Row {
         }
         a.push(ACTION_DONE);
         a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
+        if self.lane == "human" && self.id.as_deref().is_some_and(is_row_id) {
+            a.push(ACTION_LANE);
+        }
         a.push(ACTION_DROP);
         a
     }
@@ -275,8 +300,20 @@ impl Row {
         words.join("  ")
     }
 
+    /// Its place on the sheet: the section, then the feed's rank within it.
+    pub fn sheet_key(&self) -> (usize, u64) {
+        (section_order(self.section.as_deref()), self.rank)
+    }
+
+    /// Who does the row: its `#owner/` tag, else the sheet it sits on (notes-cli README, "The
+    /// task row", owner). The `mine` and `agents` chips and the OWNER column read this.
+    pub fn who(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.lane)
+    }
+
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
-    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// started, never an epic nor held, or an agent row on the agent board. By the sheet, as
+    /// notes counts it, not by [`Row::who`].
     /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.lane.as_str() {
@@ -308,6 +345,29 @@ impl Row {
         )
     }
 
+    /// The task's key, the one every view and its page open it by: the board row's id, else its
+    /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
+    /// waiting in two inboxes is two tasks).
+    pub fn key(&self) -> String {
+        match (self.id.as_deref(), self.item.as_deref()) {
+            (Some(id), _) if !id.is_empty() => id.to_string(),
+            (_, Some(item)) => item.to_string(),
+            _ => format!(
+                "{}:{}",
+                self.project.as_deref().unwrap_or("outbox"),
+                self.raw
+            ),
+        }
+    }
+
+    /// When a closed task finished: its item's local minute, else the day its row closed. None
+    /// for a task that is not done, or one no day is known for.
+    pub fn done_at(&self) -> Option<&str> {
+        (self.stage == "done" || self.state == "done")
+            .then(|| self.finished.as_deref().or(self.closed.as_deref()))
+            .flatten()
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -324,15 +384,19 @@ impl Row {
 /// are query keys, not drawn; `tag:` takes any of a row's tags.
 impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
-        "section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane",
-        "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
+        "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
+        "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
+        "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost",
+        "finished",
     ];
-    // Three boards first: the human's open tasks (the view Board opens on), the agent board, and
-    // the epics; then every lane's tasks, open and closed, and the slices of them.
+    // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
+    // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
     const STATES: &'static [&'static str] = &[
         "mine",
         "agents",
         "epics",
+        TREE,
         "all",
         "in progress",
         "held",
@@ -342,8 +406,10 @@ impl crate::table::Row for Row {
         "done",
     ];
     const FACETS: &'static [&'static str] = &[
-        "section", "type", "area", "epic", "project", "lane", "priority", "state",
+        "section", "type", "area", "epic", "project", "owner", "priority", "state", "stage",
+        "source",
     ];
+    const CHIP_ORDER: &'static [(&'static str, &'static str)] = &[(TREE, "tree")];
     // A row link (`links::Kind::Row`, `id:=<id>`) opens the row on the default chip, open epic or not.
     const PIN: &'static str = "id";
     const LEAD: &'static str = "title";
@@ -356,8 +422,11 @@ impl crate::table::Row for Row {
             "section" => some(self.section.as_deref()),
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
+            "owner" => text(self.who()),
             "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
+            // An open row the human parked is no more open work than a held one.
+            "state" if self.parked && self.state == "open" => text("parked"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
             "version" => some(self.version.as_deref()),
@@ -375,29 +444,58 @@ impl crate::table::Row for Row {
             "tag" if self.tags.is_empty() => Val::None,
             "tag" => Val::Text(self.tags.join(" ")),
             "rows" => self.children.map_or(Val::None, |c| Val::Text(c.words())),
+            "stage" if self.stage.is_empty() => Val::None,
+            "stage" => text(&self.stage),
+            "source" => some(self.source.as_deref()),
+            "worker" => some(self.worker.as_deref()),
+            "account" => some(self.account.as_deref()),
+            "order" => self.order.map_or(Val::None, |n| Val::Num(n as f64)),
+            "in" => self.r#in.map_or(Val::None, |m| Val::Num(m as f64)),
+            "run" => self.run.map_or(Val::None, |m| Val::Num(m as f64)),
+            "hold" => some(self.hold.as_deref()),
+            "pr" => some(self.pr.as_deref()),
+            "ci" => some(self.ci.as_deref()),
+            "stuck" => some(self.stuck.as_deref()),
+            "status" => some(self.status.as_deref()),
+            "start" => some(self.start.as_deref()),
+            "why" => some(self.why.as_deref()),
+            "blocked" if self.blocked.is_empty() => Val::None,
+            "blocked" => Val::Text(self.blocked.join(", ")),
+            "closed" => some(self.closed.as_deref()),
+            "answer" => some(self.answer.as_deref()),
+            "plan" => some(self.plan.as_deref()),
+            "cost" => self.cost.map_or(Val::None, Val::Num),
+            "finished" => some(self.finished.as_deref()),
             _ => Val::None,
         }
     }
 
-    /// `mine`, the view Board opens on: the human sheet's open tasks. Every chip but `epics` lists
-    /// tasks: an epic is a deliverable, listed on its own chip with what hangs under it. A held row
-    /// is not work that can start, so it lists on `held`. An `id:=` term still finds any row, epic,
-    /// held or agent's, on this chip (`PIN`).
+    /// `mine`, the view Board opens on: the open tasks the human owns. Every chip but `epics` and
+    /// `tree` lists tasks: an epic is a deliverable, listed on its own chip with what hangs under
+    /// it. A held row is not work that can start, so it lists on `held`. An `id:=` term still finds
+    /// any row, epic, held or agent's, on this chip (`PIN`).
     fn in_default(&self) -> bool {
-        self.lane == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
+        // A row `all` built is on the Tasks tab, whose default is every task at every stage: only
+        // an epic, a deliverable with its own chip, stays off it.
+        if !self.stage.is_empty() {
+            return !self.is_epic();
+        }
+        self.who() == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
-            // The agent board: what dispatch pulls from, open or started.
+            // The open tasks an agent owns, open or started.
             "agents" => {
-                self.lane == LANES[1]
+                self.who() == LANES[1]
                     && self.state != "done"
                     && !self.is_epic()
                     && !self.held()
                     && !self.parked
             }
             "epics" => self.is_epic(),
+            // Every open row, epics and held ones too, in `tree` order: epic, story, subtask.
+            TREE => self.state != "done",
             "all" => !self.is_epic() && !self.held(),
             "in progress" => self.doing() && !self.is_epic(),
             // Open rows dispatch holds until their `#at/` date: off the default chip, here.
@@ -415,7 +513,12 @@ impl crate::table::Row for Row {
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
-        format!("{}/{project}\n{}", self.profile, self.raw).to_lowercase()
+        let line = if self.raw.is_empty() {
+            &self.text
+        } else {
+            &self.raw
+        };
+        format!("{}/{project}\n{line}", self.profile).to_lowercase()
     }
 
     /// The epic cell opens the epic's row; an epic's rows cell opens the rows under it.
@@ -442,7 +545,8 @@ impl crate::table::Row for Row {
         match col {
             // The sheet's order: the section, then the feed's rank within it.
             "section" => {
-                Val::Num(section_order(self.section.as_deref()) as f64 * 1e15 + self.rank as f64)
+                let (section, rank) = self.sheet_key();
+                Val::Num(section as f64 * 1e15 + rank as f64)
             }
             "when" => self
                 .forecast
@@ -451,10 +555,10 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |d| Val::Text(d.to_string())),
             // Ascending sorts low first: the reverse of the priority rank, most urgent first. An
             // epic with no open row (`empty`) ranks as `low`, as the notes feed ranks it.
-            "priority" => crate::priority::rank(&self.priority)
-                .or((self.priority == "empty").then_some(crate::priority::words().len() - 1))
+            "priority" => agent_core::priority::rank(&self.priority)
+                .or((self.priority == "empty").then_some(agent_core::priority::words().len() - 1))
                 .map_or(Val::None, |i| {
-                    Val::Num((crate::priority::words().len() - 1 - i) as f64)
+                    Val::Num((agent_core::priority::words().len() - 1 - i) as f64)
                 }),
             // A sized row ranks by the weight the feed gives its size (notes-cli reads the tag),
             // so this keeps no size scale of its own; a row with no size ranks as none.
@@ -468,6 +572,7 @@ impl crate::table::Row for Row {
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
+            "tree" => Val::Text(self.tree.clone()),
             _ => self.val(col),
         }
     }
@@ -499,51 +604,12 @@ pub struct FocusOpen {
     pub open: usize,
 }
 
-/// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human and agent sheets, never a Focus, closed or held row, an epic, nor a parked agent row (an open
-/// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
-/// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
-/// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
-/// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
-/// counts for itself. `epic_open` and `epic_backlog` are every project's.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Totals {
-    pub open: usize,
-    pub doing: usize,
-    /// `doing` split by whether its marker carries `run:` (notes-cli `board/running.rs`):
-    /// `running + queued == doing`. Absent from a notes that predates the split, so 0.
-    pub running: usize,
-    pub queued: usize,
-    /// The same split over the agent board (`agent`); its rest is open rows waiting.
-    pub agent_running: usize,
-    pub agent_queued: usize,
-    pub human: usize,
-    pub agent: usize,
-    /// Agent rows no item has picked up (the Flow rail's backlog, via fleet-bench's snapshot).
-    pub backlog: usize,
-    pub epic_open: usize,
-    pub epic_backlog: usize,
-    pub sprint: Sprint,
-    /// `agent` and `human` per profile (org), in feed order. Empty from a notes that predates it.
-    pub profiles: Vec<ProfileTotal>,
-}
-
-/// One profile's share of [`Totals`]' `agent` and `human` (notes-cli `board::ProfileTotal`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProfileTotal {
-    pub profile: String,
-    pub agent: usize,
-    pub human: usize,
-}
-
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
 /// windows' Sprint, the board (Today), release epics (aimed at a release), and epics
 /// aimed at none (notes-cli `epics::strip_counts`). `words` is the one form every surface
 /// shows, `Sprint 12/71 | Today 75 | Release epics 4 | Epic backlog 12`, written by notes-cli's
 /// one formatter (`board::tiers`) into the feed; `None` from a notes that predates it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tiers {
     pub sprint: Sprint,
     pub board: usize,
@@ -552,192 +618,15 @@ pub struct Tiers {
     pub words: Option<String>,
 }
 
-/// One focus window as the feed carries it: its counts and cut for a reader that sorts or
-/// colours, and `line`, the words notes-cli's one formatter wrote and every surface shows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SprintLine {
-    pub profile: String,
-    pub project: String,
-    pub version: String,
-    pub done: usize,
-    pub committed: usize,
-    /// The window's due day, `YYYY-MM-DD`.
-    pub due: Option<String>,
-    /// The cut moment, `YYYY-MM-DDTHH:MM`: the cut row naming the project, else the sprint lock's cut.
-    pub cut: Option<String>,
-    /// `none`, `held`, `queued`, `building` or `built`.
-    pub build: String,
-    /// What the last cut carried into the window.
-    pub carried: Option<usize>,
-    pub line: String,
-    /// The day the window opened, `YYYY-MM-DD`.
-    pub opened: String,
-    /// When a sprint lock was taken, `YYYY-MM-DDTHH:MM`; absent for a window recorded at a cut.
-    pub locked: Option<String>,
-    /// The next version's sprint, locked while the open one runs: it has not started.
-    pub queued: bool,
-    /// When a queued sprint starts, `YYYY-MM-DDTHH:MM`: the cut of the window before it.
-    pub start: Option<String>,
-    /// The weight of the tasks still open or in progress.
-    pub remaining_weight: u32,
-    /// The project's shipped weight per hour over the last 7 days; 0.0 with no history.
-    pub rate_per_hour: f64,
-}
-
-/// A sprint row's times, in the words every surface shows ([`SprintLine::times`]).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct SprintTimes {
-    /// A queued sprint's start `MM-DD HH:MM`, else the lock moment, else the day it opened `MM-DD`.
-    pub started: String,
-    /// The cut `MM-DD HH:MM`, else the due day `MM-DD`, else `-`.
-    pub cut: String,
-    /// Until the cut: `49m`, `3h 20m`, `2d`, `over` once it passed, `-` with no cut; `queued`
-    /// for a sprint that has not started.
-    pub left: String,
-    /// When the open weight lands at the 7-day rate, from now or a queued sprint's start when
-    /// later: `~15:40` today, `~11-20 09:00` later, `done` with nothing open,
-    /// [`crate::reading::NO_DATA`] with no rate.
-    pub finish: String,
-    /// The projected finish falls after the cut.
-    pub late: bool,
-}
-
-/// One row of the Sprints table: a release window with its times worked out at one moment, its
-/// version linking to the window's page. Built by [`Feed::sprint_rows`]; both surfaces draw it as it is.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct SprintRow {
-    pub profile: String,
-    pub project: String,
-    pub version: String,
-    #[serde(flatten)]
-    pub times: SprintTimes,
-    /// `<done>/<committed>`.
-    pub done: String,
-    /// `none`, `held`, `queued`, `building` or `built`.
-    pub build: String,
-    /// The next version's sprint, locked while the open one runs: it has not started.
-    pub queued: bool,
-}
-
-impl crate::table::Row for SprintRow {
-    const COLUMNS: &'static [&'static str] = &[
-        "project", "version", "started", "cut", "left", "done", "finish", "build",
-    ];
-    const STATES: &'static [&'static str] = &["all", "late"];
-    const FACETS: &'static [&'static str] = &[];
-    const LEAD: &'static str = "project";
-    const GLANCE: &'static [&'static str] = &["left", "done", "finish"];
-
-    fn val(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        match col {
-            "project" => Val::Text(self.project.clone()),
-            "version" => Val::Text(self.version.clone()),
-            "started" => Val::Text(self.times.started.clone()),
-            "cut" => Val::Text(self.times.cut.clone()),
-            "left" => Val::Text(self.times.left.clone()),
-            "done" => Val::Text(self.done.clone()),
-            "finish" => Val::Text(self.times.finish.clone()),
-            "build" => Val::Text(self.build.clone()),
-            _ => Val::None,
-        }
-    }
-    fn in_state(&self, s: &str) -> bool {
-        s == "late" && self.times.late
-    }
-    /// The window opens on its own page, from either surface.
-    fn link(&self, col: &str) -> Option<crate::links::Link> {
-        use crate::links::{Kind, Link};
-        let key = format!("{}/{}", self.profile, self.project);
-        match col {
-            "version" => Some(Link::to(Kind::Sprint, format!("{key}/{}", self.version))),
-            "project" => Some(Link::to(Kind::Project, key)),
-            _ => None,
-        }
-    }
-}
-
-/// The Sprints table's column heads, the same words on both surfaces: FINISH names the rate it
-/// projects from (dashboards.md: an ETA names its window). The window is notes-cli
-/// `project_tasks::BUDGET_WINDOW_DAYS`; change this head with it.
-pub const SPRINT_HEADS: [(&str, &str); 8] = [
-    ("project", "PROJECT"),
-    ("version", "VERSION"),
-    ("started", "STARTED"),
-    ("cut", "CUT"),
-    ("left", "LEFT"),
-    ("done", "DONE"),
-    ("finish", "FINISH (7d rate)"),
-    ("build", "BUILD"),
-];
-
-/// `MM-DD HH:MM` of a `YYYY-MM-DDTHH:MM`.
-fn short_moment(m: &chrono::NaiveDateTime) -> String {
-    m.format("%m-%d %H:%M").to_string()
-}
-
-fn parse_moment(s: Option<&str>) -> Option<chrono::NaiveDateTime> {
-    chrono::NaiveDateTime::parse_from_str(s?, "%Y-%m-%dT%H:%M").ok()
-}
-
-impl SprintLine {
-    /// The moment the sprint ends: its cut, else the end of its due day.
-    fn end(&self) -> Option<chrono::NaiveDateTime> {
-        parse_moment(self.cut.as_deref()).or_else(|| {
-            let due = chrono::NaiveDate::parse_from_str(self.due.as_deref()?, "%Y-%m-%d").ok()?;
-            (due + chrono::Duration::days(1)).and_hms_opt(0, 0, 0)
-        })
-    }
-
-    /// Its start, cut, time left and projected finish at `now`: the one place either surface
-    /// reads them. The finish is an estimate: the open weight over the project's 7-day shipped
-    /// rate, and no estimate at all when that rate is 0.
-    pub fn times(&self, now: chrono::NaiveDateTime) -> SprintTimes {
-        let start = parse_moment(self.start.as_deref());
-        let started = start
-            .or_else(|| parse_moment(self.locked.as_deref()))
-            .map(|m| short_moment(&m))
-            .unwrap_or_else(|| match self.opened.as_str() {
-                "" => "-".to_string(),
-                d => crate::text::short_day(d).to_string(),
-            });
-        let end = self.end();
-        let cut = match (parse_moment(self.cut.as_deref()), self.due.as_deref()) {
-            (Some(c), _) => short_moment(&c),
-            (None, Some(d)) => crate::text::short_day(d).to_string(),
-            (None, None) => "-".to_string(),
-        };
-        let left = end.map_or_else(
-            || "-".to_string(),
-            |e| match (e - now).num_minutes() {
-                _ if self.queued => "queued".to_string(),
-                _ if e <= now => "over".to_string(),
-                0 => "<1m".to_string(),
-                m if m < 60 => format!("{m}m"),
-                m if m < 48 * 60 => format!("{}h {}m", m / 60, m % 60),
-                m => format!("{}d", m / (24 * 60)),
-            },
-        );
-        let finish_at = (self.remaining_weight > 0 && self.rate_per_hour > 0.0).then(|| {
-            let mins = (f64::from(self.remaining_weight) / self.rate_per_hour * 60.0).ceil();
-            let from = start.filter(|s| self.queued && *s > now).unwrap_or(now);
-            from + chrono::Duration::minutes(mins.min(1e7) as i64)
-        });
-        let finish = match finish_at {
-            // A feed from a notes that predates the weights reads 0 weight with rows still open:
-            // no data, never done.
-            _ if self.done >= self.committed => "done".to_string(),
-            None => crate::reading::NO_DATA.to_string(),
-            Some(f) if f.date() == now.date() => format!("~{}", f.format("%H:%M")),
-            Some(f) => format!("~{}", short_moment(&f)),
-        };
-        SprintTimes {
-            started,
-            cut,
-            left,
-            finish,
-            late: matches!((finish_at, end), (Some(f), Some(e)) if f > e),
+impl Tiers {
+    /// A project's window, agent board and feature epics, as the tiers line shows them.
+    pub fn of(p: &Project) -> Tiers {
+        Tiers {
+            sprint: p.sprint.unwrap_or_default(),
+            board: p.agent_open,
+            epics: p.epic_open,
+            epic_backlog: p.epic_backlog,
+            words: p.tiers.clone(),
         }
     }
 }
@@ -762,7 +651,8 @@ pub struct Feed {
     pub focus: Vec<FocusOpen>,
     /// What a board read could not join on (`sheet_view::feed`: the stats, the queue), so a
     /// row with no forecast or queue state says why.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// One line per open release window and per sprint queued behind one (notes-cli
     /// `board::FeedSprint`), in the CLI's words:
     /// `<project> <version> <done>/<committed> cut <day time> build <state>`, so no surface
@@ -819,7 +709,7 @@ impl Feed {
             .iter()
             .filter(|r| r.state != "done" && in_scope(r, scope))
             .collect();
-        rows.sort_by_key(|r| (section_order(r.section.as_deref()), r.rank));
+        rows.sort_by_key(|r| r.sheet_key());
         rows
     }
 
@@ -879,67 +769,6 @@ impl Feed {
         rows
     }
 
-    /// Give every row its [`row_title`] (plan files under `home`), each row
-    /// under an epic that epic's title, and each epic its [`Children`], counted over the open
-    /// and the closed rows by their `of/<id>` tags (the closed count from `closed_of`, which no
-    /// window cuts).
-    pub fn titles(&mut self, home: &str) {
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            let (title, summary) = row_title(home, &r.text);
-            (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
-        }
-        let by: std::collections::HashMap<(String, String), String> = self
-            .rows
-            .iter()
-            .chain(&self.done)
-            .filter_map(|r| {
-                Some((
-                    (r.project.clone()?.to_lowercase(), r.id.clone()?),
-                    r.title.full().to_string(),
-                ))
-            })
-            .collect();
-        // The rows link (`Kind::Children`) is the `of/<id>` tag filter, so the count reads the
-        // same tag: a row with a second `#of/` tag counts under each epic, and another project's
-        // row counts too. A sub-epic lists on the epics chip, not among the epic's rows, so it is
-        // not counted.
-        let mut kids: std::collections::HashMap<String, Children> =
-            std::collections::HashMap::new();
-        for (r, closed) in self
-            .rows
-            .iter()
-            .map(|r| (r, false))
-            .chain(self.done.iter().map(|r| (r, true)))
-            .filter(|(r, _)| !r.is_epic())
-        {
-            for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
-                let c = kids.entry(e.to_lowercase()).or_default();
-                if closed {
-                    c.done += 1;
-                } else {
-                    c.open += 1;
-                }
-            }
-        }
-        for r in self.rows.iter_mut().chain(&mut self.done) {
-            r.epic = match (r.project.as_deref(), r.parent.as_deref()) {
-                (Some(p), Some(e)) => by.get(&(p.to_lowercase(), e.to_string())).cloned(),
-                _ => None,
-            };
-            r.children = match (r.is_epic(), r.id.as_deref()) {
-                (true, Some(id)) => {
-                    let id = id.to_lowercase();
-                    let mut c = kids.get(&id).copied().unwrap_or_default();
-                    if let Some(closed) = &self.closed_of {
-                        c.done = closed.get(&id).copied().unwrap_or_default();
-                    }
-                    Some(c)
-                }
-                _ => None,
-            };
-        }
-    }
-
     /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
         let mut by: std::collections::HashMap<(&str, &str), &'static str> =
@@ -952,7 +781,7 @@ impl Feed {
                 crate::queue::State::Review => "review",
                 crate::queue::State::Done => continue,
             };
-            if let Some((p, id)) = i.row.as_deref().and_then(|r| r.split_once(':')) {
+            if let Some((p, id)) = i.board_row() {
                 by.insert((p, id), word);
             }
         }
@@ -1014,11 +843,11 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         return (words, summary);
     }
     let t = crate::text::title(text);
-    let title = match t.title.is_empty() {
+    let title = match t.head.is_empty() {
         true => text.trim().to_string(),
-        false => t.title,
+        false => t.head,
     };
-    (title, t.summary)
+    (title, t.rest)
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
@@ -1093,6 +922,10 @@ pub enum Verb {
     /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
     /// nothing.
     Reopen { id: String, why: String },
+    /// An open human-sheet row onto the agent board, keeping its id (`notes ptask lane agent`):
+    /// the AI lane's backlog takes it, and nothing is queued (Start queues it as well). Picked by
+    /// its id, as `notes` picks it; a row already on the agent board is refused here.
+    Lane { id: String },
     /// Tags added and removed, at least one of either. A row has one size, so adding a
     /// `size/<s>` replaces its old one; a release tag is `Move`'s.
     Tag {
@@ -1128,11 +961,27 @@ impl Verb {
 /// for the tag the row had. None when `level` is not a priority word.
 pub fn set_priority(raw: &str, level: &str) -> Option<Verb> {
     let level = level.trim().trim_start_matches('#');
-    crate::priority::is_word(level).then(|| Verb::Tag {
+    agent_core::priority::is_word(level).then(|| Verb::Tag {
         raw: raw.into(),
         add: vec![level.into()],
         remove: vec![],
     })
+}
+
+/// The row a tag write left, as `notes board` lists it (`raw`), or None for another write or an
+/// answer without it. `ptask tag` prints the rewritten line trimmed (`tagged <row>`, `unchanged
+/// <row>`) and keeps its indent, so the sent row's indent goes back on. A row's raw carries its
+/// tags, its priority's too: a page that acts on the row again before its re-read lands needs this.
+pub fn tagged_row(w: &Write, out: &str) -> Option<String> {
+    let Verb::Tag { raw, .. } = &w.verb else {
+        return None;
+    };
+    let row = out.lines().find_map(|l| {
+        l.strip_prefix("tagged ")
+            .or_else(|| l.strip_prefix("unchanged "))
+    })?;
+    let indent = &raw[..raw.len() - raw.trim_start().len()];
+    Some(format!("{indent}{}", row.trim()))
 }
 
 /// What a refused `set_priority` says.
@@ -1184,7 +1033,8 @@ pub(crate) fn is_version(s: &str) -> bool {
 fn with_priority(text: &str, priority: &str) -> String {
     let text = text.trim();
     let tag = format!("#{priority}");
-    if priority == crate::priority::row_default() || text.split_whitespace().any(|w| w == tag) {
+    if priority == agent_core::priority::row_default() || text.split_whitespace().any(|w| w == tag)
+    {
         text.to_string()
     } else {
         format!("{text} {tag}")
@@ -1288,6 +1138,45 @@ fn reopen_argv(mut a: Vec<String>, id: &str, why: &str) -> Result<Vec<String>, S
     Ok(a)
 }
 
+/// The Start of a row: `fleet-dispatch promote`, which moves a human row to the agent lane and
+/// queues it, not a `notes ptask` write.
+fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
+    if !is_row(raw) {
+        return Err("that is not a row's line".into());
+    }
+    let mut a: Vec<String> = [
+        "fleet-dispatch",
+        "promote",
+        "--project",
+        &w.project,
+        "--profile",
+        &w.profile,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if w.lane == "agent" {
+        a.push("--agent".into());
+    }
+    a.extend(["--raw".into(), raw.into()]);
+    Ok(a)
+}
+
+/// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
+/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
+/// would say nothing; a row the page read on the agent board is refused instead.
+fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
+    let id = id.trim();
+    if lane != "human" {
+        return Err("that row is on the AI lane already".into());
+    }
+    if !is_row_id(id) {
+        return Err("sending a row to the AI lane needs its id (ar-142)".into());
+    }
+    a.extend(["lane".into(), "agent".into(), "--".into(), id.into()]);
+    Ok(a)
+}
+
 /// The argv for one write, or why it is refused. Every free-text value goes after `--`, so a
 /// row's `- [ ]` and a text starting with `-` stay values; Start's is the value of `--raw`.
 pub fn argv(w: &Write) -> Result<Vec<String>, String> {
@@ -1309,7 +1198,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
-            if !crate::priority::is_word(priority.as_str()) {
+            if !agent_core::priority::is_word(priority.as_str()) {
                 return Err("priority is urgent, high, normal or low".into());
             }
             a.push("add".into());
@@ -1335,27 +1224,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             }
             raw.clone()
         }
-        Verb::Start { raw } => {
-            if !is_row(raw) {
-                return Err("that is not a row's line".into());
-            }
-            let mut a: Vec<String> = [
-                "fleet-dispatch",
-                "promote",
-                "--project",
-                &w.project,
-                "--profile",
-                &w.profile,
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect();
-            if w.lane == "agent" {
-                a.push("--agent".into());
-            }
-            a.extend(["--raw".into(), raw.clone()]);
-            return Ok(a);
-        }
+        Verb::Start { raw } => return start_argv(w, raw),
         Verb::Drop { raw, why, dup } => {
             let (why, dup) = (given(why), given(dup));
             a.extend(["--exact".into(), "drop".into()]);
@@ -1406,6 +1275,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             raw.clone()
         }
         Verb::Reopen { id, why } => return reopen_argv(a, id, why),
+        Verb::Lane { id } => return lane_argv(a, &w.lane, id),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());
@@ -1459,6 +1329,7 @@ impl Write {
                 json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
             ),
             Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
+            Verb::Lane { id } => ("lane", id.as_str(), json!({ "to": "agent" })),
             Verb::Tag { raw, add, remove } => {
                 ("tag", raw.as_str(), json!({"add": add, "remove": remove}))
             }
@@ -1480,6 +1351,24 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 }
 
 pub mod count;
+mod join;
+#[cfg(test)]
+mod one_type;
+pub use join::{
+    all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
+    PRESET_STAGES, SNAPSHOT_COUNTED,
+};
+mod sprints;
+pub use sprints::*;
+#[cfg(test)]
+mod active_tests;
+#[cfg(test)]
+mod lane_tests;
+#[cfg(test)]
+mod parked_tests;
+#[cfg(test)]
+mod tagged_tests;
 #[cfg(test)]
 mod tests;
+mod tree;
 pub mod waiting;

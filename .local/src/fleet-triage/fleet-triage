@@ -8,7 +8,7 @@
 #                                check and claims it, claim records a row or item that owns it (a
 #                                row may claim each KPI its lever moves; the cap holds pick and file)
 #   fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
-#                                regression files a revert row), and one agent-board row per lesson
+#                                regression files a find-the-cause row), and one agent-board row per lesson
 #                                that recurred in BENCH_GUARD_RECUR sessions or that dream found
 #                                again in BENCH_GUARD_SEEN sweeps (a guard row), and
 #                                retires earlier weeks' queued canaries and queues the week's canary run: the claude lane, then each lane in
@@ -27,9 +27,10 @@
 #                                queued by hand with them); --coverage lists each standing watch,
 #                                runner and the hold row no line resolves, each owned:<row> route
 #                                whose row is not open, and each runner whose SKILL names nothing; --backs prints a
-#                                cause's fixes merged in TRIAGE_FIX_DAYS before <epoch> (slug, PR,
-#                                finished), the earlier fixes a cause item's brief lists, then
-#                                the watch's probe output file when given its watch
+#                                cause's closes in TRIAGE_FIX_DAYS before <epoch> (slug, PR or -,
+#                                finished), the earlier closes a cause item's brief lists, then
+#                                the watch's probe output file when given its watch; given an
+#                                alert key, the closes of that alert on every host
 #   fleet-triage canary queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire
 #                                queue adds one canary item per task a week (retro runs it), retire cancels an earlier week's queued ones;
 #                                the rest of the canary set (list, verify, score, release, matrix) is fleet-bench canary

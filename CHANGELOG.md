@@ -11,6 +11,11 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Changed
 
+- `hub`, `agent-web`: Infra > Machines' Space names every machine without an owner split: a row with no node inventory reads `no data` in its free, class and other cells (no longer `-`, which reads as none) and `no split` on its second line, and a new line under the table names `no owner reading: <hosts>`, a machine with a split but no `cc:host_owner_cores` (mac-mini), whose other then names no process (ar-8516).
+- `schedules-sync`, `hub`, `agent-web`: a GitHub job cancelled or skipped before a runner took it (no runner, no step) prices at 0 minutes, so its queue wait no longer reads as runner-hours; dotfiles' cancelled shell-test hours on 2026-12-09 drop from 682 of 1,473 to 264 of 1,055 (ar-8357).
+- `agent-queue`: `add --plan <plan> --phase P<N>[,P<M>]` queues only the named phases, each after the phase above it, so a phase a running session splits off is an item in the same command instead of a line parked in the outbox; every `add --plan` keeps each open phase a live item holds under any slug (a promoted row, a re-queue, a hand add) and queues the rest, and the store's phase owner reads a promoted row's brief on any line of its task (ar-8003).
+- `schedules-sync`: `jobs <repo> --run ID` reads a moved GitHub repo's record archived under its old slug, once the run ledger lists the run under the new one (ar-8237).
+- `agent-web`, `hub`: a Tasks tab (work site, group Plan, `#tasks`) lists every task at every stage as one table from `GET /api/tasks`, filtered by the shared query (`stage:running project:dotfiles`), each opened row showing the actions `flow.json` allows at its stage; `hub tab tasks` opens Projects' Board (ar-8178).
 - `hub`, `agent-web`: Infra > Machines' Space is one table, a row per machine that reports its cores: free cores, a column per owner class from the series' `class` labels (busiest first, eight at most, the rest in other), free memory and disk of total and a runaway owner from `HostOwnerRunaway`; the head adds disk and other's share of the busy cores, amber over 10%; the fixed class list is gone (plan now-tah-twe-have-inherited-galaxy).
 - `notes board`, `hub`, waybar: a `doing` row with `run:` in its marker is running and one without it is queued; the feed totals split `doing` (and the agent board) that way, hub carries `board_running`, `board_queued`, `board_waiting` and `board_epics` beside `board_open`, and the bar reads `B:<waiting>/<total>` with the split in its hover (plan i-see-1289-board-harmonic-comet P6, ar-7227).
 - `tests.yml`: no run on a push to main; the daily schedule run is main's full suite and saves the caches and shard weights, and `tests/gated.sh` and the `gated` job are deleted (plan ar-7175 P2, ar-7177).
@@ -45,5 +50,6 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Security
 
+- A sandboxed claude lane in a plain clone keeps `.git/commondir` only while it runs, so git honours `core.bare` and `core.worktree` there again (ar-8869, #5564).
 - A sandboxed lane in a plain clone is denied `.git/commondir` (ar-2581, #2256).
 - A sandboxed codex lane can no longer write the git common dir's hooks and config (ar-2528, #2249).

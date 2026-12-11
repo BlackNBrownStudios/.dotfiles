@@ -275,7 +275,7 @@ pub struct Feed {
     /// Each session's cost so far, from the session registry.
     pub cost: HashMap<String, f64>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The state document's `sessions`, its bucket vocabulary and its `silent` lines, empty when it
@@ -448,7 +448,7 @@ pub fn feed_from(
         items,
         ended,
         cost,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -1056,7 +1056,8 @@ mod tests {
     fn the_chips_split_the_rows() {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
-        let n: Vec<(&str, usize)> = v.states(&r).iter().map(|c| (c.name, c.n)).collect();
+        let chips = v.states(&r);
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
         assert_eq!(
             n,
             [

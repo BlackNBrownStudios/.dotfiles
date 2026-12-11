@@ -1,13 +1,11 @@
 //! fleet-bench churn (lib/kpi.sh): agent-runtime's churn a local day from the chain event log's
-//! row events (inflow_events), the dotfiles merge dates and the board's daily cap counts, as the
+//! row events (inflow_events) and the dotfiles merge dates, as the
 //! churn KPIs (kpi, kpi --trend) and the churn verb's table. Each prints what the jq it replaced
 //! printed, byte for byte.
 //!
 //! filed: a row's first added or filed event, counted once; followups: those no runner or hand
 //! wrote, a session's own (its 8-hex id is the writer and no origin); closed: done, or settled
-//! with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
-//! admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and
-//! turned away, as `notes ingest cap` counts them.
+//! with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed.
 
 use super::kpi::{ratio, round_to, Obj};
 use super::live::windows;
@@ -16,22 +14,19 @@ use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-/// The record: its first day, whether the merges and the cap were read, and each day's counts.
+/// The record: its first day, whether the merges were read, and each day's counts.
 pub struct Churn {
     began: String,
     merges_known: bool,
-    cap_known: bool,
     days: BTreeMap<String, BTreeMap<String, Value>>,
 }
 
 /// The KPIs churn_kpis returns, in its order.
-const KPIS: [&str; 6] = [
+const KPIS: [&str; 4] = [
     "churn_merges_per_day",
     "churn_filed_per_closed",
     "churn_reopens_per_day",
     "churn_followups_per_pr",
-    "churn_admitted_per_day",
-    "churn_refused_per_day",
 ];
 
 /// `.ts[0:10]`: a string's first 10 codepoints, null's null; `Err` where jq fails (a number).
@@ -110,27 +105,6 @@ fn counted<'a>(
     Some(out)
 }
 
-/// The cap a day as `$BENCH_INTAKE_CMD` prints it, agent-runtime's lines as `{date: {admitted,
-/// refused}}`; `None` (cap unknown) for none, a text that is not JSON, or a date jq cannot key.
-pub fn cap(text: &str) -> Option<BTreeMap<String, Value>> {
-    let vals: Vec<Value> = json::stream(text)
-        .map(|r| r.map(|(v, _)| v))
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let mine = vals.iter().filter(|v| {
-        matches!(v, Value::Obj(_)) && v.at("project").as_str() == Some("agent-runtime")
-    });
-    let mut out = BTreeMap::new();
-    for v in mine {
-        let o = vec![
-            ("admitted".into(), v.at("admitted").clone()),
-            ("refused".into(), v.at("refused").clone()),
-        ];
-        out.insert(v.at("date").as_str()?.to_string(), Value::Obj(o));
-    }
-    (!out.is_empty()).then_some(out)
-}
-
 /// The merge dates `$BENCH_CHURN_MERGES_CMD` printed, its `YYYY-MM-DD` lines; `None` for none.
 pub fn merges(text: &str) -> Option<Vec<String>> {
     let date = |l: &&str| {
@@ -149,11 +123,7 @@ pub fn merges(text: &str) -> Option<Vec<String>> {
 }
 
 /// The day rows over the events; `None` where the jq this replaced failed.
-pub fn rows(
-    ev: &[Value],
-    merges: Option<Vec<String>>,
-    cap: Option<BTreeMap<String, Value>>,
-) -> Option<Churn> {
+pub fn rows(ev: &[Value], merges: Option<Vec<String>>) -> Option<Churn> {
     let mut began: Option<String> = None;
     let mut any_null = ev.is_empty();
     for e in ev {
@@ -171,14 +141,6 @@ pub fn rows(
             .or_insert(Value::Num(0.0));
         *slot = Value::Num(slot.as_f64().unwrap_or(0.0) + 1.0);
     }
-    for (d, c) in cap.iter().flatten() {
-        let slot = days.entry(d.clone()).or_default();
-        if let Value::Obj(kv) = c {
-            for (k, v) in kv {
-                slot.insert(k.clone(), v.clone());
-            }
-        }
-    }
     Some(Churn {
         began: if any_null {
             String::new()
@@ -186,7 +148,6 @@ pub fn rows(
             began.unwrap_or_default()
         },
         merges_known: merges.is_some(),
-        cap_known: cap.is_some(),
         days,
     })
 }
@@ -194,7 +155,7 @@ pub fn rows(
 /// The UTC epoch of local noon on `t`'s day (`strflocaltime("%Y-%m-%d") + "T12:00:00Z" |
 /// fromdateiso8601`), the day the churn dates count back from.
 fn noon(t: i64) -> i64 {
-    clock::iso_epoch(&format!("{}T12:00:00Z", clock::local_day(t))).unwrap_or(t)
+    clock::jq_epoch(&format!("{}T12:00:00Z", clock::local_day(t))).unwrap_or(t)
 }
 
 /// `strftime("%Y-%m-%d")` of `t`.
@@ -235,8 +196,6 @@ pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
         } else {
             Value::Null
         },
-        per_day(ch.cap_known, "admitted"),
-        per_day(ch.cap_known, "refused"),
     ];
     KPIS.iter().map(|k| k.to_string()).zip(vals).collect()
 }
@@ -273,8 +232,6 @@ pub fn table_rows(ch: &Churn, t: i64, n: i64) -> Vec<Value> {
                 ("dropped".into(), get("dropped")),
                 ("reopened".into(), get("reopened")),
                 ("followups".into(), get("followups")),
-                ("admitted".into(), known(ch.cap_known, "admitted")),
-                ("refused".into(), known(ch.cap_known, "refused")),
             ])
         })
         .collect()
@@ -311,7 +268,7 @@ pub fn check(rows: &[Value], k: usize) -> Option<String> {
 pub fn table(rows: &[Value]) -> String {
     let dash = |v: &Value| if v.truthy() { v.text() } else { "-".into() };
     let mut out = String::from(
-        "| date | merges | filed | closed | dropped | reopened | followups | admitted | refused |\n|---|---|---|---|---|---|---|---|---|\n",
+        "| date | merges | filed | closed | dropped | reopened | followups |\n|---|---|---|---|---|---|---|\n",
     );
     for r in rows {
         let so_far = if r.at("complete").truthy() {
@@ -324,12 +281,10 @@ pub fn table(rows: &[Value]) -> String {
             .map(|k| r.at(k).text())
             .collect();
         out.push_str(&format!(
-            "| {}{so_far} | {} | {} | {} | {} |\n",
+            "| {}{so_far} | {} | {} |\n",
             r.at("date").text(),
             dash(r.at("merges")),
             mid.join(" | "),
-            dash(r.at("admitted")),
-            dash(r.at("refused")),
         ));
     }
     out

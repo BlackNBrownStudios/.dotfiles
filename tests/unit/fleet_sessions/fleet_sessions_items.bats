@@ -310,6 +310,54 @@ load 'common'
   [ "$output" = - ]
 }
 
+@test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
+  # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q m='moved:db-527 moved on (cancelled)' h='handed:row:db-527 pr 9'
+  q="$(jq -nc '{slug: "db-527", state: "done", from: "board:dodginballs:db-527"}')"
+  board() {
+    jq -n --arg t "$1" --argjson g "$2" '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: $g, text: "feat(gameplay): dive", details: [$t]},
+      {project: "dodginballs", id: "db-9", state: "open", tags: ["after/x"], text: "follow-up from o/c#9"}]}' > "$CACHE/board.json"
+  }
+  board 'land the branch and C#9 once the gate clears' '["at/2026-12-04/0600"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
+  assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
+  session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
+  # a full name or a pull URL names it; an open item that names it outranks the row
+  board 'land o/c#9' '["hold/gpu"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  board 'see https://github.com/O/C/pull/9' '["ask/abc"]'
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output 'row:db-527'
+  run handed_item "$m" moved OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output 'handed:ucp-3413 pr 9'
+  # no new owner, so the PR stays the session's: a session with no item (another row naming the PR is no hand-back),
+  # an item with no row, or its row with no gate, gated on the PR itself, naming another repo or number, or closed
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-9
+  [ "$output" = - ]
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 -
+  assert_output "$m"
+  local t
+  for t in 'land o/c#9|["size/s"]' 'land o/c#9 #pr/o/c/9|["pr/o/c/9"]' 'land other/c#9, c-d#9 and c#90|["after/x"]'; do
+    board "${t%|*}" "${t#*|}"
+    run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
+    assert_output "$m"
+  done
+  board 'land o/c#9' '["after/x"]'; jq '.rows[0].state = "done"' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
+  run gated_row_owner dodginballs:db-527 o/c 9
+  assert_output ''
+  # handed back but with work outside the PR: still the session's
+  board 'land o/c#9' '["after/x"]'
+  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
+  assert_output "$m"
+}
+
 @test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
   local start=1000 t=$'\t'
   qi() { printf '%s\n' "$@"; }
@@ -854,4 +902,96 @@ load 'common'
     run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
     assert_output 'STALLED 2 dirty file(s), no PR'
   done
+}
+
+@test "close --self on a fleet worker: an item requeued here since the holder read it reads moved, not running here (ar-8986)" {
+  rm -f "$SANDBOX/lease-held"
+  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state" "$HOME/.agent/queue/running"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
+  worker_ssh
+  printf 'slug: hc-q\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-11T08:00:00Z\nstarted: 2026-12-11T08:10:00Z\nsession: lab:demo-agent-1\nsessions: sid-w\n---\nfix q\n' \
+    > "$HOME/.agent/queue/running/20261211-080000-hc-q.md"
+  # The holder read the item running here, before this worker's requeue reached its queue store (ar-8865).
+  jq -nc --argjson t "$now" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
+    bucket: "STALLED", pr: "-", blockers: ["its item hc-q is running here"]}]}' > "$f"
+  # NEGATIVE CONTROL: while the queue here still reads it running, the holder's blocker holds.
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-q is running here"
+  "$SANDBOX/bin/agent-queue" move hc-q queued >/dev/null
+  [ "$("$SANDBOX/bin/agent-queue" show hc-q --json | jq -r .state)" = queued ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  refute_output --partial "running here"
+  # So is the holder's "still open" wording for the same item (every phase done or queued).
+  jq -c '.sessions[0].blockers = ["its item hc-q is still open with every phase done or queued"]' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+}
+
+@test "close --self on a fleet worker: an item parked waiting here, or running on a peer host, is not running here (ar-8936)" {
+  # 2026-12-10: verify-tr-605-3-t2 on razer-laptop moved its item to waiting and close --self read
+  # "keep: work left here: its item verify-tr-605-3-t2 is running here" from the holder's older row.
+  rm -f "$SANDBOX/lease-held"
+  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state" "$HOME/.agent/queue/running"
+  local f="$SANDBOX/state/state.json" now item="$HOME/.agent/queue/running/20261211-080000-hc-w.md"; now="$(date +%s)"
+  worker_ssh
+  printf 'slug: hc-w\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-11T08:00:00Z\nstarted: 2026-12-11T08:10:00Z\nsession: lab:demo-agent-1\nsessions: sid-w\nhost: razer-laptop\n---\nfix w\n' > "$item"
+  jq -nc --argjson t "$now" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
+    bucket: "STALLED", pr: "-", blockers: ["no plan file and nothing merged", "its item hc-w is running here"]}]}' > "$f"
+  # NEGATIVE CONTROL: running here on this host, the holder's blocker holds.
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-w is running here"
+  "$SANDBOX/bin/agent-queue" move hc-w waiting >/dev/null
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r .state)" = waiting ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_line --index 0 "now: quiet 0m, nothing to land"
+  refute_output --partial "running here"
+  # Running again with a host: that names a peer while this session is still its newest claimant: a name that
+  # differs, never a hand-off, so the blocker holds (fail closed).
+  "$SANDBOX/bin/agent-queue" move hc-w running >/dev/null
+  local run_item; run_item="$(ls "$HOME/.agent/queue/running/"*-hc-w.md)"
+  sed -i 's/^host: .*/host: cachyos-x8664-main/' "$run_item"
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host) \(.sessions)"')" = "running cachyos-x8664-main sid-w" ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-w is running here"
+  # A newer session on that peer took it up: the peer holds it, not this session.
+  sed -i 's/^sessions: .*/sessions: sid-w sid-peer/' "$run_item"
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host) \(.sessions)"')" = "running cachyos-x8664-main sid-w sid-peer" ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_line --index 0 "now: quiet 0m, nothing to land"
+  refute_output --partial "running here"
+}
+
+@test "item_of: an item whose host: names another machine than the row's is never here (ar-8936)" {
+  local t=$'\t' start=1000
+  export FLEET_HOST=cachyos-x8664-main
+  # a worker's row joins its item on its own host, the holder's local row on FLEET_HOST
+  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 hp-victus@lab:s1 1 "$start"
+  assert_output 'own:a'
+  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}cachyos-x8664-main" sid-9 lab:s1 1 "$start"
+  assert_output 'own:a'
+  # a recycled tmux name on another machine, joined by the name alone, is no match, running or done
+  # (assert_output - reads its expected text from stdin, so the bare "-" answer is compared by hand)
+  run item_of "running${t}lab:s1${t}-${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 lab:s1 1 "$start"
+  [ "$output" = - ]
+  run item_of "done${t}lab:s1${t}-${t}a${t}1500${t}-${t}ok${t}hp-victus" sid-9 lab:s1 1 "$start"
+  [ "$output" = - ]
+  # joined by an older session id while a newer session on the peer holds it: moved on
+  run item_of "waiting${t}lab:s1${t}sid-9 sid-8${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
+  assert_output 'moved:a moved on (waiting in lab:s1)'
+  # still the newest claimant: a host: that differs is a name, not a hand-off
+  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
+  assert_output 'own:a'
+  # an item that records no host keeps the old join
+  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0" sid-9 lab:s1 1 "$start"
+  assert_output 'own:a'
 }

@@ -10,7 +10,7 @@ use hub_core::table::{Summary, View};
 use serde::{Deserialize, Serialize};
 
 use crate::alerts;
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, Keep, ReadCache};
 
 /// A read takes seconds (unit properties, Prometheus, CI state) and a schedule changes by the
 /// hour, so tabs, reloads and each keystroke of a search share one read for this long.
@@ -31,7 +31,7 @@ pub struct Query {
 struct Shown<'a> {
     at: i64,
     rows: Vec<&'a Schedule>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     table: Summary,
 }
 
@@ -56,6 +56,11 @@ fn render(s: &Schedules, q: &Query) -> String {
 }
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     /// The view `q` asks for, over the shared read and outside its lock.
     pub async fn get(&self, alerts: &alerts::Cache, q: Query) -> String {
         self.read(alerts)

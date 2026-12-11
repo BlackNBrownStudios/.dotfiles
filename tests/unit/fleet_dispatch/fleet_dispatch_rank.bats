@@ -112,6 +112,22 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
+  verdict game agent k dispatch S 1 wilds
+  started_item queued-work '' '' wilds '' queued
+  started_item requeued-pr '' '' combat '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  run busy_areas
+  assert_equal "$output" '["game/combat"]'
+  run picks "$(c_area k 1)" 1
+  assert_equal "$(jq -r .key <<<"$output")" k
+  agent-queue move queued-work running >/dev/null
+  run busy_areas
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
+  run picks "$(c_area k 1)" 1
+  assert_output ''
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -155,6 +171,29 @@ load 'main'
   verdict game agent theask dispatch S 1 wilds
   run picks "$cands" 2
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
+}
+
+@test "busy_areas: a red item reap holds in review for its watch, every PR merged, holds no area; any other still does (ar-8064)" {
+  # review_item <slug> <area> <pr> <merged> [partial] [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+  review_item() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
+    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+  }
+  local red='fix(red): PR o/game#12 merged but the watch of red item still trips after 72h'
+  review_item gone-merged watch 'o/game#12 o/core#3' 'aaa111 bbb222' '' "$red"
+  review_item gone-half combat 'o/game#13 o/core#4' 'ccc333' '' "$red"
+  review_item gone-partial tests 'o/game#14' 'ddd444' yes "$red"
+  review_item live-merged audio 'o/game#15' 'eee555'
+  review_item gone-nopr ui '' '' '' "$red"
+  review_item other-marker net 'o/game#16' 'fff666' '' 'chore(review): reap has not read agent-ask for 72h'
+  review_item running-red anim 'o/game#17' 'abc777' '' "$red" running
+  # A --repeat rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
+  review_item rerun-red perf 'o/game#18' 'abc888' '' "$red" review 2026-11-01
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/net","game/perf","game/tests","game/ui"]'
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
@@ -526,6 +565,39 @@ game low: fleet, #low, beta, 4d old"
   # Negative control: no ask tag, no such line.
   run item_brief "$(it '')"
   refute_output --partial 'already decided'
+}
+
+@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
+  agent-ask() { :; }
+  local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
+  it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
+  # Never run: every comment.
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T01:00:00Z human: old'
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Requeued after a run that started at 02:00: only the comment after it, in the cloud brief and the resume brief too.
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
+  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Negative control: no comment after the start, or none at all, prints no heading.
+  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  refute_output --partial 'Comments left'
+  run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
+  refute_output --partial 'Comments left'
+  # Cap: the last five of seven.
+  c=$(jq -cn '[range(1; 8) | {at: "2026-12-10T0\(.):00:00Z", by: "human", text: "n\(.)"}]')
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T07:00:00Z human: n7'
+  assert_line '  2026-12-10T03:00:00Z human: n3'
+  refute_output --partial 'human: n2'
 }
 
 @test "item_brief: a session starts on its kind's entry, by the item's type or its title's prefix; /one-shot otherwise" {

@@ -2,10 +2,15 @@
 
 use super::*;
 
-/// One sheet row (1-based line, text, details) as a feed row of `sheet`.
+/// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
+pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
+
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`, read from the lane
+/// `o.2`; with `one`, that sheet is the one sheet and the row's lane is its owner.
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
-    (n, line, details): (usize, &str, Vec<String>),
+    (n, line, details): Row,
+    one: bool,
     today: chrono::NaiveDate,
 ) -> FeedRow {
     let (profile, project, lane, version, sheet) = o;
@@ -18,7 +23,7 @@ pub(super) fn row_of(
         sheet_row: true,
         aim: None,
     };
-    feed_row(&o, (n, line), details, today)
+    feed_row(&o.owned(line, one), (n, line), details, today)
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
@@ -41,8 +46,10 @@ pub(super) fn rows_by_id(
             .collect()
     };
     let mut out = Vec::new();
-    for lane in [Lane::Human, Lane::Agent] {
-        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
+    let one = crate::agent_sheet::one_sheet(dir);
+    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, one, today);
+    for &sheet in Lane::sheets(dir) {
+        let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
             continue;
         };
         let lines: Vec<&str> = content.lines().collect();
@@ -56,7 +63,7 @@ pub(super) fn rows_by_id(
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
         for row in open.chain(done).collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            out.push(row_of((profile, project, lane, &v, &path), row, today));
+            out.push(feed((profile, project, sheet, &v, &path), row));
         }
     }
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
@@ -81,11 +88,7 @@ pub(super) fn rows_by_id(
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
                 let lane = if human { Lane::Human } else { Lane::Agent };
                 let row = (r.start + 1, lines[r.start], block(&lines, &r));
-                out.push(row_of(
-                    (profile, project, lane, &version, &note),
-                    row,
-                    today,
-                ));
+                out.push(feed((profile, project, lane, &version, &note), row));
             }
         }
     }
@@ -203,8 +206,8 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
     // Newest close first across every project; equal days keep feed order.
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
-    feed.totals = Totals::of(&feed.rows, &feed.projects);
-    feed.tiers = feed.totals.tiers();
+    feed.totals = totals_of(&feed.rows, &feed.projects);
+    feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
@@ -226,9 +229,10 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
         }
     }
     for fp in projects {
-        for lane in [Lane::Human, Lane::Agent] {
-            let lines = crate::waiting::sheet_lines(std::path::Path::new(&fp.dir), lane);
-            w.add_sheet((&fp.profile, &fp.project), lane, lines);
+        let dir = std::path::Path::new(&fp.wire.dir);
+        for &lane in Lane::sheets(dir) {
+            let lines = crate::waiting::sheet_lines(dir, lane);
+            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
         }
     }
     w

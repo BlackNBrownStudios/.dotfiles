@@ -11,6 +11,7 @@
 #   agentctl-session-outcomes rework DIR [--days N] [--until T] [--sample N]   rework over a repo's commits
 #   agentctl-session-outcomes lessons [--days N] [--json] [--cached]   did each lesson with a sig change behaviour
 #   agentctl-session-outcomes headless-rows                this machine's opencode, Codex and agy rows (what `run` reads of a worker)
+#   agentctl-session-outcomes transcript-reads             stdin: {session_id, transcript} lines; this machine's read of each (what `run` reads of the host that wrote it)
 #
 # run: every registry session (~/.agent/sessions/*/sessions.jsonl) that is new, was
 # resumed, or just turned SO_FINAL_DAYS old gets one line in ~/.agent/outcomes. Outcomes:
@@ -39,7 +40,9 @@
 # per run), a Forgejo PR (repo `host/owner/repo`, session-outcomes.sh SO_PR_JQ) as a GitHub one. A
 # transcript prints the public ROOT_URL host and the store keys the repo under the project map's
 # `forges.forgejo` host, so a claim's host is first mapped to the store's (so_canon_claims, aliases
-# SO_FORGEJO_HOSTS). A failed Forgejo read holds back the sessions naming that repo until a later run
+# SO_FORGEJO_HOSTS). A GitHub repo the store does not list that GitHub says moved has its claims and
+# clones put under the slug GitHub answers now (repo_moved, origin-repo.sh) before that slug is read.
+# A failed Forgejo read holds back the sessions naming that repo until a later run
 # reads it; a repo the store does not list has its claims dropped and named, unless the project map
 # lists that repo (so_mapped_repos): then the store's list has a gap, those sessions are held and the
 # run ends STALLED after writing the rest. The report says which.
@@ -86,13 +89,15 @@ AGY_DIR="${SO_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # the logs agent-agy
 HARNESSES="${SO_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"
 WORKERS="${SO_WORKERS:-fleet_peers}"   # prints the fleet workers whose headless rows `run` reads, one a line
 WORKER_RUN="${SO_WORKER_RUN:-fleet_host_run}"   # given <worker> <command...>: runs it there (fleet-hosts.sh)
-WORKER_SECS="${SO_WORKER_SECS:-300}"   # one worker's headless-rows read; past it, its rows wait for the next run
+WORKER_SECS="${SO_WORKER_SECS:-300}"   # one worker's headless-rows read, and one host's transcript-reads; past it, what is unread waits for the next run
 PROJECT_MAP="${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}"   # a PR's repo -> its clone and its apps
 TR_ROOTS="${SO_TRANSCRIPT_ROOTS:-}"   # colon-separated; unset: every ~/.claude*/projects, for the links local transcripts recorded
 # Money as `worst` and `card` print it.
 FMT_DEF='def usd: if . == null then "-" else "$\(. * 100 | round / 100)" end;'
 LF_URL="${SO_LF_URL:-}"   # set by the private runner conf; this repo is public
 LF_KEY_FILE="${SO_LF_KEY_FILE:-}"   # set by the private runner conf, as LF_URL
+# systemd's EnvironmentFile expands nothing, so the conf writes ~/...: expand that leading ~/ (agent-usage langfuse does too).
+LF_KEY_FILE="${LF_KEY_FILE/#\~\//"$HOME"/}"
 LF_TTL_DAYS=90    # Langfuse keeps traces 90 days; a score on a session older than that has nothing to point at
 SO_VERDICTS="${SO_VERDICTS:-$(store_dir dispatch)/verdicts.jsonl}" || exit 2  # the dispatch judge's
 NAME=session-outcomes
@@ -124,6 +129,7 @@ SO_ASKS="$(ask_root)" || exit 2  # the ask judge's verdicts
 # queue_index reads from: a session's item can close days before it ends, and a re-observation
 # (final, rework) comes weeks after. Unreadable: nothing, so the queue reads its default.
 queue_since() {
+  # bounded: a numeric setting
   jq -rs --argjson now "$NOW" '(map(.updated | numbers) | min // $now) - 7 * 86400 | strftime("%Y-%m-%d")' "$1" 2>/dev/null
 }
 
@@ -198,8 +204,9 @@ harness_map() { { [ -r "$HARNESSES" ] && jq -c . "$HARNESSES"; } 2>/dev/null || 
 # rework_settled and the prior class and harness. A session id on two lines (it moved project
 # mid-life) takes the newest Stop.
 due_rows() {
+  # bounded: a numeric setting
   jq -cnR --slurpfile seen "$1" --argjson now "$NOW" --argjson days "$FINAL_DAYS" \
-      --argjson vdays "$SO_REWORK_VERIFY_DAYS" --argjson all "$2" '
+      --argjson vdays "$SO_REWORK_VERIFY_DAYS" --slurpfile all <(printf '%s\n' "$2") '
       ($seen | map({key: .session_id, value: .}) | from_entries) as $s
       | [inputs | fromjson? | select(type == "object" and .session_id and .updated)]
       | group_by(.session_id) | map(max_by(.updated)) | .[]
@@ -207,7 +214,7 @@ due_rows() {
              rework_settled: (($now - .updated) >= $vdays * 86400),
              prior_class: ($s[.session_id].class // null), prior_system: ($s[.session_id].system // null), prior_harness: ($s[.session_id].harness // null)}
       | select(($s[.session_id] // null) as $p
-               | $all or $p == null
+               | $all[0] or $p == null
                  or $p.updated_epoch != .updated
                  or ($p.final == false and .final)
                  or (($p.prs_merged // 0) > 0 and ($p.rework_settled // false) == false and .rework_settled
@@ -306,8 +313,9 @@ forgejo_mapped() {
 # for a Forgejo PR too), so one in a repo MAPPED lists is keyed host/owner/repo, as the PR store holds it.
 # so_canon_init must have run first, for SO_CANON_STORE.
 queue_join() {
+  # bounded: one entry per harness
   jq -c --slurpfile q "$1" --slurpfile rm "$2" --argjson hm "$(harness_map)" \
-      --arg store "$SO_CANON_STORE" --argjson mapped "$3" "$HARNESS_DEF"'($q[0][.session_id] // {}) as $i
+      --arg store "$SO_CANON_STORE" --slurpfile mapped <(printf '%s\n' "$3") "$HARNESS_DEF"'($q[0][.session_id] // {}) as $i
       | .items = ($i.items // [])
       | .item_projects = ($i.iprojects // [])
       | .class = (([($i.refs // [])[] | ($rm[0][.row] // {}) as $r
@@ -317,7 +325,7 @@ queue_join() {
       | .harness = harness_of($i)
       | (if .harness | IN("opencode", "codex", "agy") then $i.pr // "" | tostring | split(" ") else [] end) as $brief
       | .prs = (((.prs // []) + [($brief + ($i.landed // []))[] | capture("^(?<repo>[^#]+/[^#]+)#(?<n>[0-9]+)$")
-            | {repo: (if $store != "" and (.repo | test("^[^/]+/[^/]+$")) and ("\($store)/\(.repo)" | ascii_downcase | IN($mapped[]))
+            | {repo: (if $store != "" and (.repo | test("^[^/]+/[^/]+$")) and ("\($store)/\(.repo)" | ascii_downcase | IN($mapped[0][]))
                       then "\($store)/\(.repo)" else .repo end), number: (.n | tonumber)}]) | unique)'
 }
 
@@ -344,31 +352,128 @@ cmd_run_join() {
     die_stalled "could not key the due sessions' Forgejo claims to the PR store's host"
 }
 
+# transcript_read WORK SID TRANSCRIPT SIGS - one transcript on this machine into WORK: its raw metrics
+# (so_session_metrics, null when the read fails) in raw.SID.json, time use in t.SID.json, session links in l.SID.json.
+transcript_read() {
+  local work="$1" sid="$2" tr="$3"
+  so_session_metrics "$tr" "$4" > "$work/raw.$sid.json" && [ -s "$work/raw.$sid.json" ] || printf 'null\n' > "$work/raw.$sid.json"
+  "${AGENT_PANEL:-agent-panel}" time-use "$tr" > "$work/t.$sid.json" 2>/dev/null < /dev/null || printf 'null\n' > "$work/t.$sid.json"
+  so_session_links "$tr" "${tr%.jsonl}/subagents" | jq -Rcn --arg s "$sid" '{($s): [inputs]}' > "$work/l.$sid.json"
+}
+
+# canon_metrics WORK SID - raw.SID.json, its claims put in the PR store's names (so_canon_claims), as m.SID.json and
+# its links added to links.jsonl. Canonised here, on the run's own machine, so a claim read on another host
+# is named by this host's project map like every other.
+canon_metrics() {
+  local work="$1" sid="$2"
+  if jq -e . "$work/raw.$sid.json" > /dev/null 2>&1; then
+    so_canon_claims "$PROJECT_MAP" < "$work/raw.$sid.json" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
+  else printf 'null\n' > "$work/m.$sid.json"; fi
+  [ ! -s "$work/l.$sid.json" ] || cat "$work/l.$sid.json" >> "$work/links.jsonl"
+}
+
 # cmd_run_metrics WORK - the transcript metrics and time use of each due session into WORK/m.SID.json and t.SID.json. Prints the count of due rows read.
+# A session's PRs include the ones its subagents made (so_session_metrics); nothing else of theirs is folded in.
 # Transcript metrics, one file per due session. A pruned transcript yields null
 # metrics rather than a skipped session: the registry row (cost, edits) still counts.
+# A transcript another fleet host wrote (the row's `host`) is read there (remote_reads), since the run's
+# own machine has no copy: 1,080 of about 3,960 Claude rows in 48h were transcript:false that way (ar-5419).
 # Lessons that carry a sig, read once: each transcript counts its hits (lesson_hits), and
 # fleet-triage retro turns a lesson recurring in two sessions into a guard row.
 cmd_run_metrics() {
-  local work="$1" row sid tr n=0 sigs
+  local work="$1" row sid tr host n=0 sigs
   sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
-  : > "$work/links.jsonl"
+  : > "$work/links.jsonl"; : > "$work/sid.held"; : > "$work/host.notes"; : > "$work/hosts.unread"
+  mkdir -p "$work/hosts"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"
     tr="$(jq -r '.transcript // ""' <<<"$row")"
+    host="$(jq -r '.host // ""' <<<"$row")"
     if [ -n "$tr" ] && [ -f "$tr" ]; then
-      so_transcript_metrics "$tr" "$sigs" | so_canon_claims "$PROJECT_MAP" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
-      "${AGENT_PANEL:-agent-panel}" time-use "$tr" > "$work/t.$sid.json" 2>/dev/null || printf 'null\n' > "$work/t.$sid.json"
-      so_session_links "$tr" "${tr%.jsonl}/subagents" | jq -Rcn --arg s "$sid" '{($s): [inputs]}' >> "$work/links.jsonl"
+      transcript_read "$work" "$sid" "$tr" "$sigs"
+      canon_metrics "$work" "$sid"
     elif jq -e '(.harness == "codex" or .harness == "agy") and .metrics' <<<"$row" >/dev/null 2>&1; then
       jq -c '.metrics' <<<"$row" | so_canon_claims "$PROJECT_MAP" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
       jq -c '.metrics.time_use' <<<"$row" > "$work/t.$sid.json"
+    elif [ -n "$tr" ] && [[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$host" != "$FLEET_HOST" ]; then
+      null_metrics "$work" "$sid"
+      jq -cn --arg s "$sid" --arg t "$tr" '{session_id: $s, transcript: $t}' >> "$work/hosts/$host.in"
     else
       null_metrics "$work" "$sid"
     fi
     n=$((n + 1))
   done < "$work/due.jsonl"
+  remote_reads "$work" "$sigs"
   echo "$n"
+}
+
+# remote_reads WORK SIGS - the transcripts of WORK/hosts/<host>.in, read on that host (`transcript-reads` there,
+# every host at once, WORKER_SECS each, SIGS sent as the first line) into WORK's m, t and links files. Each line a
+# host printed is kept, whatever its rc, so a backlog past WORKER_SECS drains over runs; a session it printed no
+# line for, on a host that failed or timed out, or with the roster unread, is held (WORK/sid.held, dropped by
+# cmd_run_hold) for the next run that reaches the host. A host a roster that did read does not list keeps
+# null metrics, as before. Each such host is named in WORK/host.notes and WORK/hosts.unread.
+remote_reads() {
+  local work="$1" sigs="$2" f h rc line sid roster rrc pids=()
+  compgen -G "$work/hosts/*.in" > /dev/null || return 0
+  roster=$($WORKERS 2> "$work/hosts/roster.err"); rrc=$?
+  for f in "$work"/hosts/*.in; do
+    h=$(basename "$f" .in)
+    if [ "$rrc" -ne 0 ] || [ -z "$roster" ]; then
+      jq -r .session_id "$f" >> "$work/sid.held"; echo "$h" >> "$work/hosts.unread"
+      printf '%s\n' "fleet roster unread ($(head -c 80 "$work/hosts/roster.err" | tr '\n' ' ')), $(wc -l < "$f") session(s) on $h held for the next run" >> "$work/host.notes"
+      continue
+    fi
+    if ! grep -qxF -- "$h" <<<"$roster"; then
+      echo "$h" >> "$work/hosts.unread"
+      printf '%s\n' "$(wc -l < "$f") transcript(s) on $h, a host the roster does not list, unread" >> "$work/host.notes"
+      continue
+    fi
+    { { jq -c '{sigs: .}' <<<"$sigs"; cat "$f"; } |
+        FLEET_SSH_STDIN=1 $WORKER_RUN "$h" timeout "$WORKER_SECS" agentctl-session-outcomes transcript-reads \
+        > "$work/hosts/$h.out" 2> "$work/hosts/$h.err"; echo $? > "$work/hosts/$h.rc"; } &
+    pids+=("$!")
+  done
+  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  for f in "$work"/hosts/*.rc; do
+    [ -f "$f" ] || continue
+    h=$(basename "$f" .rc); rc=$(cat "$f")
+    : > "$work/hosts/$h.done"
+    while IFS= read -r line; do
+      sid=$(jq -r '.session_id // ""' <<<"$line" 2>/dev/null) || continue   # a line cut off by the timeout
+      [ -n "$sid" ] && grep -qF "\"$sid\"" "$work/hosts/$h.in" || continue
+      jq -c '.m' <<<"$line" > "$work/raw.$sid.json"
+      jq -c '.t' <<<"$line" > "$work/t.$sid.json"
+      jq -c '{(.session_id): (.links // [])}' <<<"$line" > "$work/l.$sid.json"
+      canon_metrics "$work" "$sid"
+      echo "$sid" >> "$work/hosts/$h.done"
+    done < "$work/hosts/$h.out"
+    [ "$rc" != 0 ] || continue
+    jq -r .session_id "$work/hosts/$h.in" | grep -vxFf "$work/hosts/$h.done" >> "$work/hosts/$h.held"
+    cat "$work/hosts/$h.held" >> "$work/sid.held"; echo "$h" >> "$work/hosts.unread"
+    printf '%s\n' "$h transcripts unread (rc $rc): $(head -c 120 "$work/hosts/$h.err" | tr '\n' ' '), $(wc -l < "$work/hosts/$h.done") read, $(wc -l < "$work/hosts/$h.held") session(s) held for the next run" >> "$work/host.notes"
+  done
+}
+
+# transcript-reads: stdin {session_id, transcript} lines, after an optional {sigs} line (the lease holder's lesson
+# sigs, so a host with a stale lessons store counts the same hits); stdout one {session_id, m, t, links} line each,
+# this machine's transcript_read of it (m raw: the lease holder canonises it). A transcript gone here is m and t null.
+cmd_transcript_reads() {
+  local work row sid tr sigs
+  work="$(mktemp -d)" || return 1
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
+  cat > "$work/in.jsonl" || return 1
+  while IFS= read -r row; do
+    if jq -e 'has("sigs")' <<<"$row" > /dev/null 2>&1; then sigs=$(jq -c .sigs <<<"$row"); continue; fi
+    sid="$(jq -r '.session_id // ""' <<<"$row")"; tr="$(jq -r '.transcript // ""' <<<"$row")"
+    [ -n "$sid" ] || continue
+    if [ -n "$tr" ] && [ -f "$tr" ]; then transcript_read "$work" "$sid" "$tr" "$sigs"
+    else printf 'null\n' | tee "$work/raw.$sid.json" > "$work/t.$sid.json"; printf '{}\n' > "$work/l.$sid.json"; fi
+    jq -cn --arg s "$sid" --slurpfile m "$work/raw.$sid.json" --slurpfile t "$work/t.$sid.json" --slurpfile l "$work/l.$sid.json" \
+      '{session_id: $s, m: $m[0], t: $t[0], links: ($l[0][$s] // [])}'
+  done < "$work/in.jsonl"
 }
 
 # cmd_run_pr_repos WORK - the PR index of each repo to read. Sets the caller's forge_note and list_note (declared in cmd_run).
@@ -376,35 +481,82 @@ cmd_run_metrics() {
 # sessions' repos, plus every repo with a clone in the project map, where a PR that names a session
 # link may sit. A due session's GitHub repo the store cannot answer for stalls the run; a Forgejo
 # one (the home cluster) holds back only its own sessions; a clone's alone is skipped and reported.
-# A repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
+# A GitHub repo the store does not list that moved is read under its new slug (cmd_run_moved). Any other
+# repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
 # `schedules-sync repos` lacks) is skipped, its claims are dropped from every line, and the report names it.
 cmd_run_pr_repos() {
-  local work="$1" repo rc unlisted=0
+  local work="$1" repo to unlisted=0
   so_rework_repos "$PROJECT_MAP" > "$work/clones.tsv"
   { cat "$work"/m.*.json; jq -c '{prs: (.prs // [])}' "$work/due.jsonl"; } | jq -r 'select(. != null) | .prs[].repo' |
     sort -u > "$work/repos.due"
   sort -u "$work/repos.due" <(cut -f1 "$work/clones.tsv") > "$work/repos"
-  : > "$work/index.jsonl"; : > "$work/repos.gone"
+  : > "$work/index.jsonl"; : > "$work/repos.gone"; : > "$work/repos.moved"
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
-    rc=0; "$SCHEDULES" prs "$repo" > "$work/prs.json" 2>"$work/prs.err" || rc=$?
-    if [ "$rc" = 3 ]; then
-      printf '%s\n' "$repo" >> "$work/repos.gone"; continue
-    elif [ "$rc" != 0 ]; then
-      if [[ "$repo" == */*/* ]]; then
-        printf '%s\n' "$repo" >> "$work/fj.held"
-        forge_note="$forge_note; forgejo: $(head -c 160 "$work/prs.err")"
-      elif grep -qixF -- "$repo" "$work/repos.due"; then
-        die_stalled "PR store read of $repo failed: $(head -c 200 "$work/prs.err")"
-      else
-        unlisted=$((unlisted + 1)) list_note="; $((unlisted)) clone repo(s) unlisted, last $repo"
-      fi
-      continue
+    cmd_run_pr_read "$work" "$repo" && continue
+    # A GitHub repo the store does not list may have moved: its claims are read under the slug GitHub answers now.
+    if [[ "$repo" != */*/* ]] && to=$(repo_moved "$repo"); then
+      printf '%s\t%s\n' "$repo" "$to" >> "$work/repos.moved"
+    else
+      printf '%s\n' "$repo" >> "$work/repos.gone"
     fi
-    so_pr_index "$FINAL_DAYS" < "$work/prs.json" | jq -c --arg r "$repo" '{($r): .}' >> "$work/index.jsonl" \
-      || die_stalled "could not index PRs for $repo"
   done < "$work/repos"
+  [ ! -s "$work/repos.moved" ] || cmd_run_moved "$work"
   jq -cs 'add // {}' "$work/index.jsonl" > "$work/index.json" || die_stalled "could not merge the PR indexes"
+}
+
+# cmd_run_pr_read WORK REPO - one repo's PR index into WORK/index.jsonl; rc 3 when the store does not list
+# the repo. Any other failed read is handled here (a Forgejo repo held, a due GitHub repo stalls the run, a
+# clone's repo counted in the caller's unlisted and list_note) and is rc 0.
+cmd_run_pr_read() {
+  local work="$1" repo="$2" rc=0
+  "$SCHEDULES" prs "$repo" > "$work/prs.json" 2>"$work/prs.err" || rc=$?
+  [ "$rc" != 3 ] || return 3
+  if [ "$rc" != 0 ]; then
+    if [[ "$repo" == */*/* ]]; then
+      printf '%s\n' "$repo" >> "$work/fj.held"
+      forge_note="$forge_note; forgejo: $(head -c 160 "$work/prs.err")"
+    elif grep -qixF -- "$repo" "$work/repos.due"; then
+      die_stalled "PR store read of $repo failed: $(head -c 200 "$work/prs.err")"
+    else
+      unlisted=$((unlisted + 1)) list_note="; $((unlisted)) clone repo(s) unlisted, last $repo"
+    fi
+    return 0
+  fi
+  so_pr_index "$FINAL_DAYS" < "$work/prs.json" | jq -c --arg r "$repo" '{($r): .}' >> "$work/index.jsonl" \
+    || die_stalled "could not index PRs for $repo"
+}
+
+# cmd_run_moved WORK - each claim and clone under a moved repo's old slug (WORK/repos.moved, old<TAB>new from
+# repo_moved) put under the slug GitHub answers now, before that slug's store read, so no claim of a moved
+# repo is dropped (ar-8857). A new slug already read is not read again; one the store does not list either
+# is dropped under its new slug, as any unlisted repo is.
+cmd_run_moved() {
+  local work="$1" moves f repo
+  moves=$(jq -Rn '[inputs | split("\t") | {key: (.[0] | ascii_downcase), value: .[1]}] | from_entries' < "$work/repos.moved") ||
+    die_stalled "could not read the moved repos"
+  for f in "$work"/m.*.json "$work/due.jsonl"; do
+    [ -e "$f" ] || continue
+    # bounded: one old -> new pair per moved repo, a handful
+    jq -c --argjson mv "$moves" 'if type == "object" and (.prs | type) == "array"
+        then .prs |= map(if (.repo | type) == "string" then .repo |= ($mv[ascii_downcase] // .) else . end) else . end' \
+      "$f" > "$f.next" && mv "$f.next" "$f" || die_stalled "could not move the claims in $f"
+  done
+  awk -F'\t' -v OFS='\t' 'NR == FNR { mv[tolower($1)] = $2; next } tolower($1) in mv { $1 = mv[tolower($1)] } 1' \
+    "$work/repos.moved" "$work/clones.tsv" > "$work/clones.next" && mv "$work/clones.next" "$work/clones.tsv" ||
+    die_stalled "could not move the clone repos"
+  # bounded: the repos read this run, tens
+  for f in repos repos.due; do
+    awk -F'\t' 'NR == FNR { mv[tolower($1)] = $2; next } { print (tolower($0) in mv) ? mv[tolower($0)] : $0 }' \
+      "$work/repos.moved" "$work/$f" | sort -u > "$work/$f.next" && mv "$work/$f.next" "$work/$f" ||
+      die_stalled "could not move the repos in $f"
+  done
+  # bounded: one store read per new slug; not a pipeline, so the read's notes and die_stalled reach cmd_run
+  while IFS= read -r repo; do
+    jq -e --arg r "$repo" 'has($r)' <(jq -cs 'add // {}' "$work/index.jsonl") >/dev/null && continue
+    grep -qxF -- "$repo" "$work/repos.gone" && continue
+    cmd_run_pr_read "$work" "$repo" || printf '%s\n' "$repo" >> "$work/repos.gone"
+  done < <(cut -f2 "$work/repos.moved" | sort -u)
 }
 
 # cmd_run_unstored WORK - the repos the PR store lacks: held when the project map lists them, else dropped. Sets the caller's list_note (declared in cmd_run).
@@ -443,6 +595,8 @@ cmd_run_links() {
   jq -cs 'add // {}' "$work/links.jsonl" 2>/dev/null > "$work/links.json" || printf '{}' > "$work/links.json"
   if [ "${#roots[@]}" -eq 0 ]; then
     cloud_note="; no transcript root, cloud sessions unread"
+  elif [ -s "$work/hosts.unread" ]; then
+    cloud_note="; transcripts on $(sort -u "$work/hosts.unread" | paste -sd,) unread, cloud sessions unread"   # a link they hold would read as a cloud one
   elif so_session_links "${roots[@]}" > "$work/local.txt"; then
     { cat "$work/local.txt"; jq -r '.[][]' "$work/links.json"; } | jq -Rcs 'split("\n") | map(select(. != ""))' > "$work/local.json" ||
       die_stalled "could not read the local session links"
@@ -460,12 +614,13 @@ cmd_run_links() {
     "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not join the due sessions to their PR links"
   if [ -s "$work/local.json" ]; then
-    jq -c --slurpfile loc "$work/local.json" --argjson now "$NOW" --argjson all "$all" \
+    # bounded: a numeric setting; arithmetic, one number
+    jq -c --slurpfile loc "$work/local.json" --argjson now "$NOW" --slurpfile all <(printf '%s\n' "$all") \
         --argjson band "$(((SO_REWORK_VERIFY_DAYS + FINAL_DAYS) * 86400))" '
         ($loc[0] | map({key: ., value: true}) | from_entries) as $local
         | [.[] | select($local[.l] | not)] | group_by(.l)[]
         | ([.[].merged | select(.) | fromdateiso8601] | max) as $last
-        | select($last != null and ($all or ($now - $last) < $band))
+        | select($last != null and ($all[0] or ($now - $last) < $band))
         | {session_id: .[0].l, project: null, harness: "claude-cloud", title: "",
            updated: $last, edits: null, prs: (map(.pr) | unique)}' "$work/linked.json" |
       due_rows "$work/seen.jsonl" "$all" > "$work/cloud.jsonl" || die_stalled "could not read the cloud sessions"
@@ -651,6 +806,7 @@ cmd_run_lines() {
   : > "$work/lines.jsonl"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"
+    # bounded: one record; a numeric setting
     jq -c --argjson row "$row" --slurpfile idx "$work/index.due.json" --slurpfile time_use "$work/t.$sid.json" \
        --slurpfile bench "$work/bench.json" --slurpfile agents "$work/agents.json" --arg observed "$observed" \
        --slurpfile rw "$work/rework.json" --argjson now "$NOW" --argjson rdays "$SO_REWORK_DAYS" \
@@ -659,11 +815,16 @@ cmd_run_lines() {
   done < "$work/due.jsonl"
 }
 
-# cmd_run_hold WORK - drop the lines of sessions whose Forgejo read failed. Sets the caller's forge_note (declared in cmd_run).
+# cmd_run_hold WORK - drop the lines of sessions whose Forgejo read failed, or whose transcript's host did not answer (remote_reads). Sets the caller's forge_note (declared in cmd_run).
 # A session naming a repo whose read failed gets no line this run, so the next run sees it
 # due again and records its PR's state instead of a lasting UNKNOWN.
 cmd_run_hold() {
   local work="$1"
+  if [ -s "$work/sid.held" ]; then
+    jq -c --rawfile h "$work/sid.held" '($h | split("\n")) as $held | select(.session_id | IN($held[]) | not)' \
+      "$work/lines.jsonl" > "$work/lines.keep" || die_stalled "could not hold back the sessions of an unread host"
+    mv "$work/lines.keep" "$work/lines.jsonl"
+  fi
   if [ -s "$work/fj.held" ]; then
     jq -c --rawfile h "$work/fj.held" '($h | split("\n")) as $held | select(all(.prs[]?.repo; IN($held[]) | not))' \
       "$work/lines.jsonl" > "$work/lines.keep" || die_stalled "could not hold back the unread Forgejo sessions"
@@ -713,9 +874,10 @@ cmd_run() {
     return 0
   fi
 
-  local queue_note="" forge_note="" list_note="" cloud_note="" rework_note="" attr_note="" bench_note="" n written=0
+  local queue_note="" forge_note="" list_note="" cloud_note="" rework_note="" attr_note="" bench_note="" host_note="" n written=0
   cmd_run_join "$work"
   n=$(cmd_run_metrics "$work")
+  host_note=$(sed 's/^/; /' "$work/host.notes" | tr -d '\n')
   cmd_run_pr_repos "$work"
   cmd_run_unstored "$work"
   cmd_run_links "$work" "$all"
@@ -727,8 +889,8 @@ cmd_run() {
   cmd_run_hold "$work"
   cmd_run_append "$work"
 
-  echo "$NAME: observed $written session(s) ($n due), $(wc -l < "$work/repos") repo(s) checked$bench_note$oc_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note"
-  local detail="observed $written$bench_note$oc_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note; $(lessons_note); $(ledger_push); $(gateway_push); $(lf_push "" "$work")"
+  echo "$NAME: observed $written session(s) ($n due), $(wc -l < "$work/repos") repo(s) checked$bench_note$oc_note$host_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note"
+  local detail="observed $written$bench_note$oc_note$host_note$queue_note$forge_note$rework_note$attr_note$cloud_note$list_note; $(lessons_note); $(ledger_push); $(gateway_push); $(lf_push "" "$work")"
   if [ -s "$work/repos.unstored" ]; then
     local gap="the PR store lacks repos the project map lists, their sessions held: $(paste -sd, "$work/repos.unstored") (add the repo to the store's list, or its host to SO_FORGEJO_HOSTS)"
     echo "$NAME: $gap" >&2
@@ -815,6 +977,7 @@ lf_push() {
   mark=""
   [ "$all" = --all ] || mark="$(cat "$mark_file" 2>/dev/null)"
   since=$((NOW - LF_TTL_DAYS * 86400))
+  # bounded: a number, flag or timestamp
   so_latest "$OUT" | jq -c --arg m "$mark" --argjson since "$since" \
     'select(.observed > $m and .updated_epoch >= $since)' > "$work/lf.rows" || {
     echo "$NAME: langfuse: could not read $OUT" >&2
@@ -875,7 +1038,8 @@ cmd_langfuse() {
 
 # so_worst_by KIND PROJECT DAYS TOP JSON: outcome rows on stdin, names ranked by calls (see cmd_worst).
 so_worst_by() {
-  jq -rn --arg by "$1" --arg p "$2" --argjson days "$3" --argjson top "$4" --argjson json "$5" \
+  # bounded: a number, flag or timestamp; a numeric setting
+  jq -rn --arg by "$1" --arg p "$2" --argjson days "$3" --slurpfile top <(printf '%s\n' "$4") --slurpfile json <(printf '%s\n' "$5") \
       --argjson now "$NOW" "$(so_friction_def)$FMT_DEF"'
     [inputs
      | select(in_project($p))
@@ -889,8 +1053,8 @@ so_worst_by() {
     | map({name: .[0].name, calls: (map(.calls) | add), sessions: length,
            projects: (map(.project) | unique | length), friction_sessions: (map(select(.friction)) | length),
            mean_session_cost: (map(.cost | select(. != null)) | if length == 0 then null else (add / length) * 100 | round / 100 end)})
-    | sort_by(-.calls, -.sessions, .name) | .[:$top]
-    | if $json then .[] | tojson
+    | sort_by(-.calls, -.sessions, .name) | .[:$top[0]]
+    | if $json[0] then .[] | tojson
       elif length == 0 then "_(no \($by) in the last \($days) days)_"
       else
         (["| \($by) | calls | sessions | projects | sessions with friction | mean session cost |", "|---|---|---|---|---|---|"]
@@ -923,15 +1087,16 @@ cmd_worst() {
       *) echo "$NAME worst: --by takes hook or skill" >&2; return 2 ;;
     esac
   fi
-  so_latest "$OUT" | jq -rn --arg p "$project" --argjson now "$NOW" --argjson json "$json" \
-      --argjson days "$days" --argjson top "$top" "$(so_friction_def)$FMT_DEF"'
+  # bounded: a numeric setting; a number, flag or timestamp
+  so_latest "$OUT" | jq -rn --arg p "$project" --argjson now "$NOW" --slurpfile json <(printf '%s\n' "$json") \
+      --argjson days "$days" --slurpfile top <(printf '%s\n' "$top") "$(so_friction_def)$FMT_DEF"'
     [inputs
      | select(in_project($p))
      | select(.updated_epoch >= $now - $days * 86400)
      | . + {friction: friction}
      | select(.friction > 0)]
-    | sort_by(-.friction, -(.cost_usd // 0)) | .[:$top]
-    | if $json then .[] | . + {why: why} | tojson
+    | sort_by(-.friction, -(.cost_usd // 0)) | .[:$top[0]]
+    | if $json[0] then .[] | . + {why: why} | tojson
       elif length == 0 then "_(no session with friction in the last \($days) days)_"
       else
         (["| friction | session | project | title | why | cost | test runs | CI polls | spent after last edit |",
@@ -959,7 +1124,8 @@ cmd_ran() {
     esac
   done
   [[ $days =~ ^[0-9]+$ && $top =~ ^[0-9]+$ ]] || { echo "$NAME ran: --days and -n take a number" >&2; return 2; }
-  so_latest "$OUT" | jq -rn --argjson now "$NOW" --argjson days "$days" --argjson top "$top" '
+  # bounded: a numeric setting; a number, flag or timestamp
+  so_latest "$OUT" | jq -rn --argjson now "$NOW" --argjson days "$days" --slurpfile top <(printf '%s\n' "$top") '
     [inputs
      | select(.runner != true and .updated_epoch >= $now - $days * 86400)
      | . as $r
@@ -967,7 +1133,7 @@ cmd_ran() {
      | {skill: .key, calls: .value, session_id: $r.session_id, project: $r.project,
         title: $r.title, updated: $r.updated, epoch: $r.updated_epoch}]
     | group_by(.skill) | .[]
-    | sort_by(-.epoch, .session_id) | .[:$top][] | del(.epoch) | tojson'
+    | sort_by(-.epoch, .session_id) | .[:$top[0]][] | del(.epoch) | tojson'
 }
 
 # ended: what the hub's Sessions table lists as ended (hub_core::session_table), for a session
@@ -990,6 +1156,7 @@ cmd_ended() {
   trap "rm -rf '$work'" EXIT
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then
     cat "$SESSIONS"/*/sessions.jsonl
+  # bounded: a number, flag or timestamp
   fi | jq -cnR --argjson since "$since" '
     [inputs | fromjson? | select(type == "object" and .session_id and (.updated | type) == "number" and .updated >= $since)]
     | group_by(.session_id) | map(max_by(.updated)) | .[]' > "$work/reg.jsonl" || return 1
@@ -1004,6 +1171,7 @@ cmd_ended() {
     { xargs -r -d '\n' grep -m1 -oH '"entrypoint": *"[^"]*"' 2>/dev/null || :; } |
     awk -F'"entrypoint"' '!seen[$1]++ && $2 ~ /"sdk-cli"/ { sub(/:$/, "", $1); print $1 }' |
     jq -R . | jq -s . > "$work/headless.json" || return 1
+  # bounded: a number, flag or timestamp
   jq -cn --argjson since "$since" --slurpfile reg "$work/reg.jsonl" --slurpfile latest "$work/latest.jsonl" \
       --slurpfile headless "$work/headless.json" '
     ($latest | map({key: .session_id, value: .}) | from_entries) as $o
@@ -1044,12 +1212,12 @@ cmd_card() {
     jq -r '"  \(.session_id)  \(.project)  \(.title | .[0:60])"' <<<"$rows" >&2
     return 2
   fi
-  jq -r --argjson json "$json" "$(so_friction_def)$FMT_DEF"'
+  jq -r --slurpfile json <(printf '%s\n' "$json") "$(so_friction_def)$FMT_DEF"'
     def dur: if . == null then "-" else (floor) as $m | if $m >= 60 then "\($m / 60 | floor)h\($m % 60 | tostring | if length < 2 then "0" + . else . end)" else "\($m)m" end end;
     def big: if . == null then "-" elif . >= 1e6 then "\(. / 1e5 | round / 10)M" elif . >= 1e3 then "\(. / 1e3 | round)k" else tostring end;
     def ranked(f): to_entries | sort_by(-.value) | map("\(.key) \(.value | f)") | join(", ");
     . + {friction: friction, why: why}
-    | if $json then tojson else
+    | if $json[0] then tojson else
       (.time_use // {}) as $t | (.delivery // {}) as $d | (.activity // {}) as $a
       | [ "\(.title | gsub("\n"; " ") | .[0:80]) (\(.session_id[0:8])), \(.project), updated \(.updated[0:16] | sub("T"; " ")): "
           + "\(if .duration_s then .duration_s / 60 | dur else "-" end) wall, friction \(.friction), \(.cost_usd | usd), "
@@ -1103,14 +1271,16 @@ lesson_window() {
   local rows="$1" sig="$2" proj="$3" from="$4" to="$5" tr hits=0 list=()
   while IFS= read -r tr; do
     [ -f "$tr" ] && list+=("$tr")
-  done < <(jq -r --arg p "$proj" --argjson f "$from" --argjson t "$to" '
-    select(.project == $p and .updated >= $f and .updated < $t) | .transcript // empty' "$rows")
+  # bounded: a number, flag or timestamp
+  done < <(jq -r --arg p "$proj" --slurpfile f <(printf '%s\n' "$from") --argjson t "$to" '
+    select(.project == $p and .updated >= $f[0] and .updated < $t) | .transcript // empty' "$rows")
   if [ "${#list[@]}" -gt 0 ]; then
     hits=$(printf '%s\0' "${list[@]}" | xargs -0 jq -rR --arg re "$sig" '
       fromjson? | select(.type == "assistant") | .message.content[]?
       | select(.type == "tool_use" and .name == "Bash")
       | select((.input.command // "") | try test($re) catch false) | input_filename' 2>/dev/null | sort -u | wc -l)
   fi
+  # bounded: an element count; a number, flag or timestamp
   jq -cn --argjson s "${#list[@]}" --argjson h "$hits" '{sessions: $s, hits: $h}'
 }
 
@@ -1131,9 +1301,11 @@ lessons_refresh() {
       if [ "$w" = before ]; then from=$((day0 - days * 86400)) to=$day0
       else from=$((day0 + 86400)) to=$((day0 + 86400 + days * 86400)); fi
       [ "$NOW" -ge $((to + LESSON_LAG_DAYS * 86400)) ] || continue
+      # bounded: a number, flag or timestamp
       jq -e --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" \
         'select(.sig == $s and .since == $d and .days == $n and .window == $w)' "$cache" >/dev/null 2>&1 && continue
       r=$(lesson_window "$rows" "$sig" "$proj" "$from" "$to") &&
+        # bounded: a number, flag or timestamp; a numeric setting
         jq -c --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" --arg p "$proj" --argjson at "$NOW" \
           '{sig: $s, since: $d, project: $p, days: $n, window: $w} + . + {at: $at}' <<<"$r" >> "$cache" ||
         { rm -f "$rows"; return 1; }
@@ -1168,12 +1340,13 @@ cmd_lessons() {
   sigd=$(cat "$dir"/*.md 2>/dev/null | grep 'dream sweep' | grep -c '<!-- sig:')
   sigs=$(so_lesson_sigs) || return 1
   { [ -f "$OUT/lesson-effect.jsonl" ] && cat "$OUT/lesson-effect.jsonl"; true; } |
-  jq -rn --argjson sigs "$sigs" --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --argjson json "$json" \
-     --argjson dream "$dream" --argjson sigd "$sigd" '
+  # bounded: a number, flag or timestamp; a numeric setting
+  jq -rn --slurpfile sigs <(printf '%s\n' "$sigs") --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --slurpfile json <(printf '%s\n' "$json") \
+     --slurpfile dream <(printf '%s\n' "$dream") --slurpfile sigd <(printf '%s\n' "$sigd") '
     def share: if . == null or .sessions == 0 then null else .hits / .sessions end;
     def pct: if . == null then "-" else "\(. * 1000 | round / 10)%" end;
     [inputs | select(.days == $days)] as $c
-    | [$sigs[] | . as $l
+    | [$sigs[0][] | . as $l
        | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "before")) | last) as $b
        | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "after")) | last) as $a
        | {sig, since, claim, project: (.file | sub("\\.md$"; "")),
@@ -1186,7 +1359,7 @@ cmd_lessons() {
                      else "recurring" end)] as $ls
     | ($ls | map(.verdict) | {held: (map(select(. == "held")) | length), recurring: (map(select(. == "recurring")) | length),
                               no_baseline: (map(select(. == "no-baseline")) | length), thin: (map(select(. == "thin")) | length), early: (map(select(. == "early")) | length)}) as $t
-    | if $json then {lessons: $ls, days: $days} + $t + {dream_lessons: $dream, dream_with_sig: $sigd} | tojson
+    | if $json[0] then {lessons: $ls, days: $days} + $t + {dream_lessons: $dream[0], dream_with_sig: $sigd[0]} | tojson
       else
         (if ($ls | length) == 0 then "_(no lesson carries a sig, so none is measured)_"
          else (["| verdict | project | since | before | after | lesson |", "|---|---|---|---|---|---|"]
@@ -1194,7 +1367,7 @@ cmd_lessons() {
                             + (.before | if . then "\(.hits)/\(.sessions) \(share | pct)" else "-" end) + " | "
                             + (.after | if . then "\(.hits)/\(.sessions) \(share | pct)" else "-" end) + " | "
                             + (.claim | gsub("[|\n]"; " ") | .[0:70]) + " |"))) | join("\n") end),
-        "\($t.held) held, \($t.recurring) recurring, \($t.no_baseline) no-baseline, \($t.thin) thin, \($t.early) early (\($days)d windows); \($sigd) of \($dream) dream-sweep lessons carry a sig"
+        "\($t.held) held, \($t.recurring) recurring, \($t.no_baseline) no-baseline, \($t.thin) thin, \($t.early) early (\($days)d windows); \($sigd[0]) of \($dream[0]) dream-sweep lessons carry a sig"
       end'
 }
 
@@ -1222,7 +1395,8 @@ cmd_rework() {
   ref="origin/$branch" since=$((until - days * 86400))
   idx=$(so_rework_fixes "$dir" "$ref" "$since" "$until" | so_rework_index "$dir") || return 1
   commits=$(so_rework_commits "$dir" "$ref" --no-merges --since="@$since" --until="@$until") || return 1
-  jq -rn --slurpfile i <(printf '%s\n' "$idx") --arg dir "$dir" --arg ref "$ref" --argjson days "$days" --argjson sample "$sample" \
+  # bounded: a number, flag or timestamp; a numeric setting
+  jq -rn --slurpfile i <(printf '%s\n' "$idx") --arg dir "$dir" --arg ref "$ref" --argjson days "$days" --slurpfile sample <(printf '%s\n' "$sample") \
      --argjson rd "$SO_REWORK_DAYS" --argjson vd "$SO_REWORK_VERIFY_DAYS" '
     def pct($a; $b): if $b == 0 then "-" else "\($a * 1000 / $b | round / 10)%" end;
     $i[0] as $i | [inputs] as $all | ($all | map(.at) | max // 0) as $last
@@ -1233,7 +1407,7 @@ cmd_rework() {
     | "rework in \($dir) (\($ref)), \($all | length) commits over \($days) days:",
       "  candidate: \($cn) of \($c | length) non-fix commits older than \($rd)d had a line rewritten by a fix within \($rd)d (\(pct($cn; $c | length)))",
       "  verified:  \($vn) of \($v | length) non-fix commits older than \($vd)d were rewritten by a fix within \($vd)d that names them (\(pct($vn; $v | length)))",
-      if $sample > 0 then "  sample of the verified label (is each fix a fix of that change?):" else empty end
+      if $sample[0] > 0 then "  sample of the verified label (is each fix a fix of that change?):" else empty end
   ' <<<"$commits" || return 1
   [ "$sample" -gt 0 ] || return 0
   jq -rn --slurpfile i <(printf '%s\n' "$idx") '$i[0] as $i | inputs | select(.fix | not) | . as $n
@@ -1262,6 +1436,7 @@ cmd_backfill_harness() {
     cp -p "$f" "$f.bak" || { echo "$NAME: no .bak for $f; left alone" >&2; continue; }
     next="$f.next"  # beside $f, so the mv below is a rename on one filesystem
     if ! { cp -p "$f.bak" "$next" &&
+        # bounded: one entry per harness
         jq -c --slurpfile q "$work/queue.json" --argjson hm "$(harness_map)" "$HARNESS_DEF"'
           if .harness == null then .harness = harness_of($q[0][.session_id // ""] // {}) else . end' "$f.bak" > "$next" &&
         [ "$(jq -cs 'map(del(.harness))' "$f.bak")" = "$(jq -cs 'map(del(.harness))' "$next")" ]; }; then
@@ -1285,6 +1460,7 @@ case "${1:-run}" in
   rework) shift; cmd_rework "$@" ;;
   lessons) shift; cmd_lessons "$@" ;;
   headless-rows) shift; cmd_headless_rows "$@" ;;
+  transcript-reads) shift; cmd_transcript_reads "$@" ;;
   -h|--help) sed -n '2,40p' "$0" ;;
-  *) echo "usage: $NAME [run [--all]] | worst [--by hook|skill] [--project P] [--days N] [-n N] [--json] | card <sid> [--json] | ran [--days N] [-n N] | ended [--days N] | langfuse [--all] | backfill-harness YYYY-MM | rework DIR [--days N] [--until T] [--sample N] | lessons [--days N] [--json] [--cached] | headless-rows" >&2; exit 2 ;;
+  *) echo "usage: $NAME [run [--all]] | worst [--by hook|skill] [--project P] [--days N] [-n N] [--json] | card <sid> [--json] | ran [--days N] [-n N] | ended [--days N] | langfuse [--all] | backfill-harness YYYY-MM | rework DIR [--days N] [--until T] [--sample N] | lessons [--days N] [--json] [--cached] | headless-rows | transcript-reads" >&2; exit 2 ;;
 esac

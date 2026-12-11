@@ -125,7 +125,7 @@ fn fleet_block() -> FleetCost {
             "claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"
                 .into(),
         ],
-        foot: hub_core::fleet_cost::FOOT,
+        foot: hub_core::fleet_cost::FOOT.into(),
         ..FleetCost::default()
     }
 }
@@ -197,7 +197,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
         measured: usd,
         origin: Some(origin.into()),
         project: Some(project.into()),
-        title: Some(format!("title {sid}")),
+        title: Some(hub_core::display::Shown::name(&format!("title {sid}"))),
         ..Sess::default()
     };
     let snap = Day {
@@ -434,7 +434,7 @@ fn a_section_starts_open_and_its_key_folds_it_and_the_fold_stays() {
 #[test]
 fn an_amber_section_puts_its_count_on_its_inner_tab() {
     let mut c = burning();
-    c.burn.level = "warn";
+    c.burn.level = "warn".into();
     let v = on("spend");
     let strip = screen_of(&c, &v, 80)
         .lines()
@@ -445,7 +445,7 @@ fn an_amber_section_puts_its_count_on_its_inner_tab() {
         strip.contains("Limits 1") && !strip.contains("Spend 1"),
         "{strip}"
     );
-    c.burn.level = "ok";
+    c.burn.level = "ok".into();
     let strip = screen_of(&c, &v, 80);
     assert!(!strip.contains("Limits 1"), "no count at zero");
 }
@@ -566,7 +566,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
         usd,
         measured: usd,
         origin: Some("runner".into()),
-        title: Some(title.into()),
+        title: Some(hub_core::display::Shown::name(title)),
         ..Sess::default()
     };
     let days = vec![
@@ -928,18 +928,18 @@ fn paced() -> Costs {
     c.pace = View {
         error: None,
         allowance: Some(Allowance {
-            key: "pace.BURN_OVER_PCT",
+            key: "pace.BURN_OVER_PCT".into(),
             in_force: "400%".into(),
             source: "window to Tue 22:00".into(),
             default: Some("200%".into()),
-            level: "warn",
+            level: "warn".into(),
             lagging: false,
             allowed: Some(5.5),
             sustain: Some(1.37),
             burn: Some(4.52),
             spare: Some(3),
             as_of: Some(1_000_000 - 120),
-            note: "Loosens only committed.",
+            note: hub_core::display::Shown::note("Loosens only committed."),
         }),
     };
     c

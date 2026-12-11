@@ -11,11 +11,11 @@
 
 use crate::agent_sheet::Lane;
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md::{self, is_match};
 use crate::project_sweep;
 use crate::projects;
 use crate::sheet::{self, V};
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
 use std::fs;
@@ -40,6 +40,9 @@ mod overlap;
 pub(crate) use overlap::*;
 
 pub(crate) mod intake;
+
+mod decision;
+pub(crate) use decision::{ask_if_decision, ASK_RUNNER};
 
 mod ready;
 use ready::*;
@@ -127,7 +130,7 @@ fn same_sheet(a: &Path, b: &Path) -> bool {
 /// Resolve (or create) a project's task sheet. Prefers an existing `## Tasks` sheet; else
 /// appends the sections to an existing `README.md`; else scaffolds a fresh `README.md` task
 /// sheet. `name` seeds the title of a fresh sheet.
-fn ensure_task_sheet(dir: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn ensure_task_sheet(dir: &Path, name: &str) -> Result<PathBuf> {
     if let Some(s) = task_sheet(dir) {
         return Ok(s);
     }
@@ -316,6 +319,47 @@ impl Pick {
         self.sole_among(&rows, sheet)
     }
 
+    /// [`Pick::resolve_in`] for `lane` on a [`crate::agent_sheet::one_sheet`] project's sheet:
+    /// words pick among the rows `lane` owns, as they did on its own sheet, and the one they hit
+    /// becomes its line, so the verb cannot act on an earlier row of the other owner. An id or
+    /// a line names one row already. Elsewhere it is `resolve_in`.
+    pub(crate) fn resolve_owned(self, sheet: &Path, lane: Lane) -> Result<Pick> {
+        let one = sheet.parent().is_some_and(crate::agent_sheet::one_sheet);
+        if !one || !matches!(self, Pick::Words(_)) {
+            return self.resolve_in(sheet);
+        }
+        let Ok(content) = fs::read_to_string(sheet) else {
+            return Ok(self);
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let Some(span) = md::section_span(&lines, sheet::TASKS) else {
+            return Ok(self);
+        };
+        let hits: Vec<&str> = lines[span]
+            .iter()
+            .copied()
+            .filter(|l| self.hits(l))
+            .collect();
+        let owned: Vec<&str> = hits
+            .iter()
+            .copied()
+            .filter(|l| crate::agent_sheet::owner_or(l, Lane::Human) == lane)
+            .collect();
+        match owned[..] {
+            [] if !hits.is_empty() => bail!(
+                "'{self}' matches no open {} row, only the other owner's: name it by its id",
+                lane.owner_tag()
+            ),
+            [] => Ok(self),
+            [row] => {
+                let exact = Pick::Exact(row.trim_end().to_string());
+                exact.sole_in(sheet)?;
+                Ok(exact)
+            }
+            _ => self.sole_among(&owned, sheet),
+        }
+    }
+
     /// The pick for the open rows `hits` it hits, all on `sheet`: unchanged for one or none,
     /// the whole-words row when exactly one is those words whole, else refused naming each
     /// row's id. The rule behind [`Pick::resolve_in`].
@@ -395,11 +439,14 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
     let content = fs::read_to_string(&path)?;
     let file = path.display();
     let cur = version_in(&dir, &content);
+    // On one sheet each lane lists the rows it owns, as two sheets did.
+    let one = crate::agent_sheet::one_sheet(&dir);
+    let other = |l: &str| one && crate::agent_sheet::owner_or(l, Lane::Human) != lane;
 
     // Tasks only: an epic is a deliverable, listed by `list_epics`.
     if !all && version.is_none() {
         for (n, l) in sheet::current_rows(&content, cur) {
-            if crate::epics::is_epic(l) {
+            if crate::epics::is_epic(l) || other(l) {
                 continue;
             }
             println!("{file}\t{n}\t{}\t{}", md::task_key(l), l.trim_end());
@@ -409,7 +456,7 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
 
     let want = version.map(parse_to).transpose()?;
     for (n, l) in sheet::open_rows(&content) {
-        if crate::epics::is_epic(l) {
+        if crate::epics::is_epic(l) || other(l) {
             continue;
         }
         let v = sheet::version_of(l, cur);

@@ -12,6 +12,7 @@
 //! so the TUI and the web print the same. A store that could not be read says so in
 //! `hub_core::reading`'s words, never as an empty table (rule 6).
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, NaiveDate};
@@ -96,14 +97,11 @@ pub struct Project {
     /// Why the check could not run; its counts are then unknown, never zero.
     pub error: Option<String>,
     /// Where `stage` sits on the ladder, lowest first; what the STAGE column sorts by.
-    #[serde(skip_deserializing)]
+    /// Set by `worded`, so a stages.json that carries one is overwritten.
     pub stage_rank: Option<usize>,
     /// `failing`, `met` or `not read`, and the cells both surfaces print.
-    #[serde(skip_deserializing)]
-    pub state: &'static str,
-    #[serde(skip_deserializing)]
+    pub state: Cow<'static, str>,
     pub met_says: String,
-    #[serde(skip_deserializing)]
     pub filed_says: String,
 }
 
@@ -118,7 +116,8 @@ impl Project {
             (Some(_), _) => NOT_READ,
             (None, 0) => MET,
             _ => FAILING,
-        };
+        }
+        .into();
         self.met_says = match self.error {
             Some(_) => NOT_READ.into(),
             // Nothing checkable on the target stage (every row human or not yet): no count to show.
@@ -134,7 +133,7 @@ impl Project {
 
     /// Worst first: a check that could not run, then the most failing rows.
     fn order(&self) -> (u8, std::cmp::Reverse<u32>) {
-        let s = match self.state {
+        let s = match &*self.state {
             NOT_READ => 0,
             FAILING => 1,
             _ => 2,
@@ -210,15 +209,14 @@ pub struct Requirement {
     pub requirement: String,
     /// The Check cell: a predicate in backticks, `human`, or `not yet...` with what it waits on.
     pub check: String,
-    /// `predicate`, `human` or `not-yet`, the script's word; `says` is the one printed.
+    /// `predicate`, `human` or `not-yet`, the script's word; `check_kind` is the one printed.
     pub kind: String,
     /// The skills the requirement names that exist, the ones that do the work.
     pub skills: Vec<String>,
     /// The Dept cell: the id of the Departments row this requirement belongs to.
     pub dept: String,
-    #[serde(skip_deserializing)]
-    pub says: &'static str,
-    #[serde(skip_deserializing)]
+    /// The printed kind (`test`, `human` or `not yet`), set after the read from `kind`.
+    pub check_kind: Cow<'static, str>,
     pub stage_rank: Option<usize>,
 }
 
@@ -245,7 +243,7 @@ impl Row for Requirement {
             "stage" => Val::word(&self.stage),
             "applies" => Val::word(&self.applies.join(", ")),
             "requirement" => Val::word(&self.requirement),
-            "check" => Val::word(self.says),
+            "check" => Val::word(&self.check_kind),
             "by" => Val::word(&self.skills.join(", ")),
             _ => Val::None,
         }
@@ -260,7 +258,7 @@ impl Row for Requirement {
     }
 
     fn in_state(&self, s: &str) -> bool {
-        self.says == s
+        self.check_kind == s
     }
 
     fn text(&self) -> String {
@@ -292,7 +290,7 @@ fn kind_says(kind: &str) -> &'static str {
 }
 
 /// The tab, as both surfaces print it: each line word for word, each table's rows ordered.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ladder {
     pub ladder: Vec<String>,
     /// `Gate` line: from when a failing row blocks a stage move.
@@ -523,7 +521,7 @@ fn build(
                 .requirements
                 .into_iter()
                 .map(|mut q| {
-                    q.says = kind_says(&q.kind);
+                    q.check_kind = kind_says(&q.kind).into();
                     q.stage_rank = out.ladder.iter().position(|s| *s == q.stage);
                     q
                 })
@@ -654,18 +652,24 @@ mod tests {
     #[test]
     fn projects_lead_with_the_unread_then_the_most_failing_and_say_their_cells() {
         let l = build(Ok(snap(now())), reqs(), kinds_ok(), now());
+        // agent-web keeps the ladder across a restart, worded cells and all.
+        crate::assert_reads_back(&l);
         let names: Vec<_> = l.projects.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["lost", "busy", "calm"]);
         let busy = &l.projects[1];
         assert_eq!(
-            (busy.state, busy.met_says.as_str(), busy.filed_says.as_str()),
+            (
+                &*busy.state,
+                busy.met_says.as_str(),
+                busy.filed_says.as_str()
+            ),
             (FAILING, "7/24", "4/0")
         );
         assert_eq!(busy.stage_rank, Some(2));
         // A check that could not run has no counts, never a zero.
         assert_eq!(
             (
-                l.projects[0].state,
+                &*l.projects[0].state,
                 l.projects[0].met_says.as_str(),
                 l.projects[0].filed_says.as_str()
             ),
@@ -680,7 +684,7 @@ mod tests {
             ..Default::default()
         }
         .worded(&[]);
-        assert_eq!((bare.state, bare.met_says.as_str()), (MET, ""));
+        assert_eq!((&*bare.state, bare.met_says.as_str()), (MET, ""));
         assert_eq!(l.failing, 2);
         assert_eq!(
             l.filer_says,
@@ -730,8 +734,8 @@ mod tests {
     #[test]
     fn requirements_print_the_mockup_words_and_filter_by_each_applies_tag() {
         let l = build(Ok(snap(now())), reqs(), kinds_ok(), now());
-        let says: Vec<_> = l.requirements.iter().map(|r| r.says).collect();
-        assert_eq!(says, [TEST, HUMAN, NOT_YET]);
+        let kinds: Vec<_> = l.requirements.iter().map(|r| &*r.check_kind).collect();
+        assert_eq!(kinds, [TEST, HUMAN, NOT_YET]);
         let pick = |q: &str, s: &str| {
             View::new::<Requirement>(q, s, "", "")
                 .apply(&l.requirements)

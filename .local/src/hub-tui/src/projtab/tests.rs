@@ -1,5 +1,6 @@
 use super::*;
 use crate::fit::plain;
+use hub_core::display::Shown;
 use hub_core::projects::Progress;
 
 pub fn fixture() -> Projects {
@@ -25,7 +26,8 @@ pub fn fixture() -> Projects {
             projects::ON_TRACK
         } else {
             projects::FLOW
-        },
+        }
+        .into(),
         // A window committing what the version holds, due in 7 days; `demo` has none.
         window: (done > 0).then(|| projects::Window {
             due: Some("2026-11-12".into()),
@@ -117,7 +119,7 @@ fn a_page() -> Page {
             older: 3,
             notes: vec!["PRs: the origin is not GitHub".into()],
         }),
-        errors: vec!["project-stage-check --systems: exited 2".into()],
+        errors: vec![Shown::note("project-stage-check --systems: exited 2")],
         ..Default::default()
     }
 }
@@ -983,8 +985,8 @@ fn a_long_table_shows_a_window_that_follows_the_selection() {
 fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80_columns() {
     let p = Palette { no_color: true };
     let mut pr = fixture();
-    pr.cards[0].dept_tabs = layout::dept_tabs(Some("game"));
-    pr.cards[1].dept_tabs = layout::dept_tabs(Some("infra"));
+    pr.cards[0].dept_tabs = projects::card_tabs(Some("game"));
+    pr.cards[1].dept_tabs = projects::card_tabs(Some("infra"));
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     pv.open(&mut tv, Some(&pr.cards[0]));
     assert_eq!(pv.tabs.len(), 9);
@@ -1080,7 +1082,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // A Coverage read without this product says why, too.
     let none = Coverage {
-        says: vec!["catalog not read".into()],
+        says: vec![hub_core::display::Shown::note("catalog not read")],
         ..Default::default()
     };
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), Some(&none), None, &pv, p, 80).0);
@@ -1194,23 +1196,30 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
 }
 
 fn past_pg() -> Page {
+    use agent_core::board_feed;
     use hub_core::project_sprints::Past;
     let mut pg = a_page();
     pg.sprint_past = vec![
         Past {
-            version: "v0.2.0".into(),
-            committed: 5,
-            delivered: 4,
-            carried: 1,
-            timing: Some("1d late".into()),
-            line: "delivered 4 of 5".into(),
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.2.0".into(),
+                committed: 5,
+                delivered: 4,
+                carried: 1,
+                timing: Some("1d late".into()),
+                line: "delivered 4 of 5".into(),
+                ..Default::default()
+            },
+            link: None,
         },
         Past {
-            version: "v0.1.0".into(),
-            committed: 3,
-            delivered: 3,
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.1.0".into(),
+                committed: 3,
+                delivered: 3,
+                ..Default::default()
+            },
+            link: None,
         },
     ];
     pg
@@ -1294,7 +1303,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
         "personal",
         "garden",
     );
-    a.errors.push("v0.0.9: no sprints/v0.0.9.md".into());
+    a.errors.push(Shown::note("v0.0.9: no sprints/v0.0.9.md"));
     pv.across.as_mut().unwrap().table = Some(a);
     let t = draw(&pv);
     let at = t
@@ -1304,7 +1313,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
     let body: Vec<String> = t[at + 1..]
         .iter()
         .take(4)
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| agent_core::lines::one_line(l))
         .collect();
     assert_eq!(
             body,

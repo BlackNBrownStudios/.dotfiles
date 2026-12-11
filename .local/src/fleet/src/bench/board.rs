@@ -3,6 +3,8 @@
 //! render that report, `tree` lists every open row of both lanes as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
+use super::vals::cnt;
+use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -12,13 +14,29 @@ use std::path::Path;
 
 /// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
 pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
-    let text = String::from_utf8(bytes)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    json::stream(&text)
+    values_with(f, |v| v)
+}
+
+/// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
+/// never holds the whole of every row.
+pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
+    values_in_with(&super::outcomes::read(f)?, &f.display().to_string(), each)
+}
+
+/// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
+pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
+    values_in_with(text, name, |v| v)
+}
+
+fn values_in_with(
+    text: &str,
+    name: &str,
+    mut each: impl FnMut(Value) -> Value,
+) -> Result<Vec<Value>, String> {
+    json::stream(text)
         .map(|r| {
-            r.map(|(v, _)| v)
-                .map_err(|_| format!("{}: not JSON", f.display()))
+            r.map(|(v, _)| each(v))
+                .map_err(|_| format!("{name}: not JSON"))
         })
         .collect()
 }
@@ -39,11 +57,6 @@ fn d(v: &Value) -> String {
         Value::Null => "?".into(),
         v => show(v),
     }
-}
-
-/// `.[:n]` on a string: its first `n` codepoints.
-fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// `gsub(" #[^ ]+"; "")`: a row title without its tags.
@@ -92,33 +105,8 @@ fn board_of(row: &Value) -> String {
     format!("{}/{}", str_at(row, "profile"), str_at(row, "project"))
 }
 
-/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
-/// day past its month into the next).
-fn day_num(s: &str) -> Option<i64> {
-    let shape = s.len() == 10
-        && s.bytes().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-    if !shape {
-        return None;
-    }
-    let (y, m, dd): (i64, i64, i64) = (
-        s[0..4].parse().ok()?,
-        s[5..7].parse().ok()?,
-        s[8..10].parse().ok()?,
-    );
-    if !(1..=12).contains(&m) || !(1..=31).contains(&dd) {
-        return None;
-    }
-    Some(clock::days_from_civil(y, m, dd))
-}
-
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
-fn age(row: &Value, today: i64) -> Result<Option<i64>, String> {
+fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
     // jq's `$` also matches before a final newline, and strptime reads past it
     let since = row
         .at("since")
@@ -132,7 +120,7 @@ fn age(row: &Value, today: i64) -> Result<Option<i64>, String> {
                 && s.as_bytes()[7] == b'-'
                 && s.bytes().filter(u8::is_ascii_digit).count() == 8 =>
         {
-            day_num(s)
+            clock::day_num(s)
                 .map(|d| Some(today - d))
                 .ok_or_else(|| format!("since {s} is no date"))
         }
@@ -167,10 +155,6 @@ impl Reads {
     }
 }
 
-fn n(x: usize) -> Value {
-    Value::Num(x as f64)
-}
-
 /// The counts of a set of rows (board_json's `counts`); `stale` is how many are doing with no
 /// item that owns them, none when the queue was unread.
 fn counts(
@@ -178,7 +162,7 @@ fn counts(
     stale: Option<usize>,
     today: i64,
 ) -> Result<Vec<(String, Value)>, String> {
-    let count = |f: &dyn Fn(&Value) -> bool| n(rows.iter().filter(|(_, r)| f(r)).count());
+    let count = |f: &dyn Fn(&Value) -> bool| cnt(rows.iter().filter(|(_, r)| f(r)).count());
     let is = |k: &'static str, want: &'static str| move |r: &Value| r.at(k).as_str() == Some(want);
     let lines = |r: &Value| -> Vec<String> {
         r.or("details", &Value::Arr(vec![]))
@@ -193,13 +177,13 @@ fn counts(
     };
     let mut ages = Vec::with_capacity(rows.len());
     for (_, r) in rows {
-        ages.push(age(r, today)?.unwrap_or(0));
+        ages.push(age_days(r, today)?.unwrap_or(0));
     }
-    let over = |days: i64| n(ages.iter().filter(|&&a| a > days).count());
+    let over = |days: i64| cnt(ages.iter().filter(|&&a| a > days).count());
     Ok(vec![
-        ("rows".into(), n(rows.len())),
+        ("rows".into(), cnt(rows.len())),
         ("doing".into(), count(&is("state", "doing"))),
-        ("doing_stale".into(), stale.map_or(Value::Null, n)),
+        ("doing_stale".into(), stale.map_or(Value::Null, cnt)),
         ("urgent".into(), count(&is("priority", "urgent"))),
         ("high".into(), count(&is("priority", "high"))),
         ("normal".into(), count(&is("priority", "normal"))),
@@ -234,7 +218,7 @@ fn counts(
 /// days from its since to `t`'s local date, so it reads the same in every TZ.
 pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
     let date = clock::local_day(t);
-    let today = day_num(&date).ok_or("the local date is no date")?;
+    let today = clock::day_num(&date).ok_or("the local date is no date")?;
     let rows: Vec<(usize, &Value)> = r
         .feed
         .at("rows")
@@ -320,7 +304,7 @@ fn biggest_first<T>(groups: BTreeMap<String, Vec<T>>) -> Vec<(String, Vec<T>)> {
 fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Value, String> {
     let mut dated = Vec::new();
     for &(_, x) in set {
-        if let Some(a) = age(x, today)? {
+        if let Some(a) = age_days(x, today)? {
             dated.push((x, a));
         }
     }
@@ -821,22 +805,9 @@ mod tests {
     }
 
     #[test]
-    fn days_count_as_timegm_does() {
-        assert_eq!(day_num("1970-01-01"), Some(0));
-        assert_eq!(day_num("2000-03-01"), Some(11_017));
-        assert_eq!(
-            day_num("2026-02-30"),
-            day_num("2026-03-02"),
-            "a day past its month carries"
-        );
-        assert_eq!(day_num("2026-13-01"), None);
-        assert_eq!(day_num("2026-1-01"), None);
-    }
-
-    #[test]
     fn a_since_reads_as_jq_test_and_strptime_read_it() {
-        let today = day_num("2026-11-11").unwrap();
-        let at = |s: &str| age(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
+        let today = clock::day_num("2026-11-11").unwrap();
+        let at = |s: &str| age_days(&v(&format!(r#"{{"since":{}}}"#, json::quote(s))), today);
         assert_eq!(at("2026-11-01"), Ok(Some(10)));
         assert_eq!(
             at("2026-11-01\n"),

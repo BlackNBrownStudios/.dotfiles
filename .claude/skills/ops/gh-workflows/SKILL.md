@@ -21,10 +21,6 @@ metadata:
       mode: deny
       unless: '#\s*(?:own|stuck):\s*[A-Za-z0-9#]'
       why: "the #2526 session cancelled 19 other PRs' runs in two rounds on 2026-11-18 (#2530 twice), their landers re-pushed and the pool churned (ar-3299)"
-    - match: '(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:(?:pr|issue)\s+(?:edit|create)\s[^;&|\n]*(?:--add-label|--remove-label|--label|-l)[\s=]+[^;&|\n]*ci-front|label\s+(?:create|edit|delete)\s[^;&|\n]*ci-front|api\s[^;&|\n]*labels[^;&|\n]*ci-front)'
-      use: "the `ci-front` PR label is agent-queue's projection of an urgent item (`front_sync`): raise the item's priority with `agent-queue bump <slug> urgent`, lower it the same way, and the label follows. Never write the label by hand"
-      mode: deny
-      why: "a hand label sends a PR's whole run to GitHub-hosted runners and every PR would soon carry it, so the lane fills and urgent work waits again (ci-front P1, ar-6744)"
 ---
 
 # gh-workflows
@@ -44,11 +40,13 @@ Use whenever the user asks to interact with GitHub. Prefer this over any GitHub 
 gh pr list -L 10
 gh pr list --state all --author @me
 
-# View a PR (diff, checks, comments)
-gh pr view <number>
-gh pr view <number> --json state,statusCheckRollup,reviewDecision
-gh pr diff <number>
-gh pr checks <number>
+# Read a PR: name the fields you use and project them. A bare `gh pr view` prints the body and
+# every comment, and `--json` with no `--jq` prints each field whole; statusCheckRollup, body,
+# files and commits are the kilobytes (a raw read averaged 3.8 KB, 2026-12-08).
+gh pr view <number> --json state,mergeStateStatus,reviewDecision --jq '[.state,.mergeStateStatus,.reviewDecision]|@tsv'
+gh pr view <number> --json body --jq .body | rg '^(Item|Task):'   # one line of the body
+gh pr checks <number>                                                # check state, one line a check
+gh pr diff <number>                                                  # a review needs the whole diff
 
 # Create a PR - always pass body via HEREDOC for multi-line content
 gh pr create --title "short title under 70 chars" --body "$(cat <<'EOF'
@@ -89,14 +87,14 @@ gh run list --workflow=ci.yml --branch=main
 gh run view <run-id>
 gh run view <run-id> --log-failed
 gh-run-wait <run-id> [label]          # wait on the run (foreground with timeout: 600000 under 10 min, else in the background); exit code is its result (gh run watch is denied: this skill's metadata.replaces)
-gh pr checks <number> --watch --fail-fast
+gh pr checks <number>                 # one read; to wait on a PR's checks, gh-run-wait its run, or agent-land when landing (a --watch is never routed to the App: it spends the human's budget)
 gh run cancel <run-id>  # own: #<N> superseded   (only your own PR's run, or `# stuck: <live step>`; another PR's run never)
 
 gh workflow list
 gh workflow run <workflow.yml> -f key=value
 ```
 
-Wait on a run with `--watch` / `--exit-status`, never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
+Wait on a run with `gh-run-wait`, never a `--watch` and never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
 
 ## Search
 

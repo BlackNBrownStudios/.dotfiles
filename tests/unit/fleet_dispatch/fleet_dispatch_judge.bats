@@ -2,7 +2,6 @@
 # fleet-dispatch, how the judge rules on rows, and fill and promote queueing what it passes.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 59 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -166,6 +165,41 @@ EOF
   grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
 }
 
+@test "judge: each row is shown the queue items near it, so a row with an open twin or an earlier fix is judged with them (ar-8733)" {
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
+  agent-queue add --project game --slug twin-open "fix(game): the menu crashes on resume" >/dev/null
+  agent-queue add --project game --slug fix-landed "fix(game): menu crashes on resume from sleep" >/dev/null
+  agent-queue set fix-landed pr=o/game#5 merged=0123abcd >/dev/null
+  agent-queue move fix-landed done --status ok >/dev/null
+  # a landed item with no PR is left out: agent-queue drop can cite only a live item or a PR
+  agent-queue add --project game --slug done-no-pr "fix(game): the menu crashes on resume early" >/dev/null
+  agent-queue move done-no-pr done --status ok >/dev/null
+  agent-queue add --project game --slug fix-dropped "fix(game): the menu crashes on resume again" >/dev/null
+  agent-queue move fix-dropped done --status cancelled >/dev/null
+  agent-queue add --project app --slug app-twin "fix(app): the menu crashes on resume" >/dev/null
+  agent-queue add --project game --slug other-work "feat(game): leaderboard sounds" >/dev/null
+  agent-queue add --project game --slug gm-7 "fix(game): the menu crashes on resume" >/dev/null
+  r() { jq -cn --arg k "$1" --arg t "$2" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($t) #size/s <!-- id:\($k) -->", tier: 1, line: $k}'; }
+  # what the real `notes row parse` answers for each text the judge sends it: the title, with no type, area or tag
+  p() { printf '%s\t%s\t%s\t%s\t1\n' "$1" "$2" "$3" "$4" >> "$NOTES_FIXTURE/row.parse"; }
+  p '- [ ] fix(game): the menu crashes on resume #size/s <!-- id:gm-7 -->' fix game 'the menu crashes on resume'
+  p '- [ ] chore(docs): tidy the glossary #size/s <!-- id:gm-8 -->' chore docs 'tidy the glossary'
+  p 'fix(game): the menu crashes on resume' fix game 'the menu crashes on resume'
+  p 'fix(game): menu crashes on resume from sleep' fix game 'menu crashes on resume from sleep'
+  p 'fix(game): the menu crashes on resume early' fix game 'the menu crashes on resume early'
+  p 'fix(game): the menu crashes on resume again' fix game 'the menu crashes on resume again'
+  p 'feat(game): leaderboard sounds' feat game 'leaderboard sounds'
+  run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
+  grep -qxF '## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
+  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n- fix-landed (landed, o/game#5): menu crashes on resume from sleep\n\n## Answer'
+  # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
+  DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
+  run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+}
+
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
   DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'
@@ -289,35 +323,56 @@ EOF
 
 @test "fill: a store that cannot be brought up to origin promotes no row and says so; a dry run still reads the board (ar-5954)" {
   game_ready
-  stub store-sync-age 'exit 1'
+  stub store-sync 'exit 1'
   DRY=0 JUDGE_RC='' fill_day 2
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
-  grep -q 'fill held: this store could not be brought up to origin' "$LOG" || fail "the hold is not in the dispatch log"
+  grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
-  BOARD_FRESH='' DRY=1 JUDGE_RC='' run fill_day 2
+  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day 2
   assert_success
   assert_output --partial 'would queue: game'
 }
 
-@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+@test "run: each real pass records whether its fill held on a board behind origin, and a fresh one ends the count (fill_held_record)" {
   game_ready
-  stub store-sync-age 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 1 ask
-  assert_equal "$FILL_HELD" ''
-  [ -z "${BOARD_FRESH:-}" ] || fail "the ask floor checked the store"
+  stub store-sync 'exit 1'
+  local i; for i in 1 2; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+    assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" "$i"
+  done
+  # NEGATIVE CONTROL: the store up to origin, and the count is 0.
+  stub store-sync 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
 }
 
-@test "fill: a store brought up to origin syncs the agent store and the notes one, then promotes (ar-5954)" {
+@test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
+  game_ready
+  stub store-sync 'exit 1'
+  DRY=0 JUDGE_RC='' fill_day 1 ask
+  assert_equal "$FILL_HELD" ''
+  [ -z "${FRESH_BOARD:-}" ] || fail "the ask floor checked the store"
+}
+
+@test "fill: a store brought up to origin reads each store by an origin fetch, never a full sync or a sync.log age, then promotes (ar-5954, ar-8263)" {
   game_ready
   stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub store-sync-age 'echo "age $*" >> "$NOTES_FIXTURE/calls.log"'
   DRY=0 JUDGE_RC='' fill_day 1
   assert_equal "$FILLED" 1
-  # A full sync of each: `--now` exits with no fetch when nothing is dirty, so it would prove nothing.
-  grep -qxE 'sync ?' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not synced"
-  grep -qx 'sync --store notes' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not synced"
-  grep -qx 'age --notes --max-min 2' "$NOTES_FIXTURE/calls.log" || fail "the sync was not checked"
+  grep -qx 'sync fresh' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not read by a fetch"
+  grep -qx 'sync --store notes fresh' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not read by a fetch"
+  # Backup is the bulk timer's: no full sync (it pushes backup under the lock) and no age check on a log line.
+  ! grep -qxE 'sync ?|sync --store notes|age .*' "$NOTES_FIXTURE/calls.log" || fail "the read waited on a full sync or a sync.log age: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+@test "fill: the notes store not at origin holds the fill though the agent store is current (ar-8263)" {
+  game_ready
+  stub store-sync '[ "$1" != --store ]'   # the agent store reads current, the notes one does not
+  DRY=0 JUDGE_RC='' fill_day 1
+  assert_equal "$FILLED" 0
+  assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
 }
 
 @test "promote: a row an open sprint holds gets the sprint tag from any path, a queued sprint's row and a plain row do not" {

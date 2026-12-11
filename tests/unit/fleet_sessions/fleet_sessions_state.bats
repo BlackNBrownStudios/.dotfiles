@@ -514,6 +514,41 @@ load 'common'
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 1 ]
 }
 
+@test "tick with FLEET_SESSIONS_PROFILE ends on one journal line with its wall and CPU time and each stage's (ar-8456)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+  [ "$(grep -c . <<<"$stderr")" -eq 1 ]
+  local s
+  for s in sources parked remote rows main_rows checkout_rows shared_rows collect eta write_state; do
+    [[ "$stderr" =~ " $s "[0-9.]+/[0-9.]+ ]] || fail "no $s step in: $stderr"
+  done
+  [[ "$stderr" =~ ^"fleet-sessions: tick took "[0-9.]+"s wall "[0-9.]+"s cpu; " ]] || fail "$stderr"
+  # Off, a tick prints nothing.
+  unset FLEET_SESSIONS_PROFILE
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  assert_output ''
+}
+
+@test "a tick its unit's timeout stops still logs its line, as stopped, with the steps that finished (ar-8456)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  # The unit's timeout, played by agent-panel: once it has answered, it sends TERM to this test's tick, by the pid
+  # the tick recorded as it started (exec keeps it), never by a name another test's tick shares.
+  mv "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/agent-panel.real"
+  printf '#!/usr/bin/env bash\n%q "$@"\nkill -TERM "$(cat %q)"\n' "$SANDBOX/bin/agent-panel.real" "$SANDBOX/tick.pid" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
+  run --separate-stderr bash -c 'echo $$ > "$1"; exec "$2" tick' _ "$SANDBOX/tick.pid" "$REPO_ROOT/.local/bin/fleet-sessions"
+  assert_failure 143
+  [ "$(grep -c 'fleet-sessions: tick' <<<"$stderr")" -eq 1 ] || fail "$stderr"
+  [[ "$stderr" =~ "fleet-sessions: tick was stopped after "[0-9.]+"s wall "[0-9.]+"s cpu; per step" ]] || fail "$stderr"
+}
+
 # The state document counts a session as live until a write drops it, so the wake an item's close writes can reach
 # a kick that still sees it (ar-5046). seed_live <n>: the previous tick's document, n sessions live in it.
 seed_live() {
@@ -744,6 +779,10 @@ seed_live() {
 {"session_id":"done","target":"lab/done:1","next_phase":null,"active_min":500}
 {"session_id":"q","target":"lab/q:1","next_phase":"P2","phase_queued":true,"active_min":500}
 {"session_id":"w","target":"lab/w:1","next_phase":"P2","wait_min":12,"active_min":500}
+{"session_id":"lq","target":"lab/lq:1","next_phase":"P2","landing_queue":2,"active_min":500}
+{"session_id":"lq0","target":"lab/lq0:1","next_phase":"P2","landing_queue":0,"active_min":500}
+{"session_id":"lqp","target":"lab/lqp:1","next_phase":"P2","phase_runner":"lab/lqrun","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
+{"session_id":"lqrun","target":"lab/lqrun:1","landing_queue":3,"active_min":95}
 {"session_id":"night","target":"lab/night:1","next_phase":"P2","active_min":79}
 {"session_id":"nobase","target":"lab/nobase:1","next_phase":"P2","active_min":500}
 {"session_id":"plan","target":"lab/plan:1","next_phase":"P2","phase_runner":"lab/run","active_min":0,"phases":[{"state":"done","name":"P1"},{"state":"open","name":"P2 held item"}]}
@@ -756,6 +795,9 @@ J
     line done 4 true 40 $((now - 500 * 60)) 0       # every box ticked
     line q 1 false 40 $((now - 500 * 60)) 0         # its item waits on a gate: nothing works it yet
     line w 1 false 40 $((now - 500 * 60)) 0         # waiting its landing turn
+    line lq 1 false 40 $((now - 500 * 60)) 0        # its PR carries the landing-queue label, no gate live: wait_min null (ar-8854)
+    line lq0 1 false 40 $((now - 500 * 60)) 0       # an empty depth is still a landing wait (a train or the slot holder), not a missing field
+    line lqp 1 false 40 $((now - 90 * 60)) 0        # its runner sits in the landing queue: the runner's verdict is dropped
     line night 1 false 40 $((now - 600 * 60)) 0     # 10h open, 79m of it worked: the rest was the human's night
     line nobase 1 false 40 $((now - 500 * 60)) null # no sample of its work time yet
     line plan 1 false 40 $((now - 90 * 60)) 0; } > "$SANDBOX/eta"
@@ -922,6 +964,9 @@ J
   assert_success
   [ "$(jq -r '.unreadable | length' "$doc")" = 1 ]
   jq -r '.unreadable[]' "$doc" | grep -q '^PR store (.*/origin2)$'
+  # the doc marks the row a failed source fed blind, so fleet-bench never counts it as a stall (ar-5878)
+  [ "$(jq -c '.sessions[] | select(.session_id == "sid-8") | .blind' "$doc")" = true ]
+  [ "$(jq -c '.sessions[] | select(.session_id == "sid-9") | .blind' "$doc")" = false ]
   run cat "$FLEET_SHEPHERD_DIR/watch.log"
   # s1 read clean, so its change is logged; s2 read a failed source, so it keeps its last cells
   assert_line --regexp '^[0-9-]+ [0-9:]+  s1:1  quality - -> simplifying$'
@@ -933,6 +978,7 @@ J
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(grep -c 's2:1  quality - -> reviewing$' "$FLEET_SHEPHERD_DIR/watch.log")" = 1 ]
+  [ "$(jq -c '[.sessions[] | .blind] | unique' "$doc")" = '[false]' ]
   [ "$(wc -l < "$FLEET_SHEPHERD_DIR/watch.log")" -eq 2 ]
 
   # agent-panel exit 3 lists s1 only: s1's change is logged, s2 is a gap, not gone

@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
-    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
-    tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
+    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
+    zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{bail, Result};
 
 type Prof = config::Profile;
-type Log = logging::Logger;
+type Log = agent_core::cli::Logger;
 
 /// What a ptask verb on one sheet needs: where it writes, who writes, and how a query finds a row.
 struct PtaskCtx<'a> {
@@ -210,6 +210,24 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
     }
 }
 
+/// Every verb that writes holds the ptask lock across its read-modify-write and id minting, so
+/// two writers never lose a row or mint one id twice.
+fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::FileLock>> {
+    Ok(match sub {
+        None
+        | Some(
+            PtaskCmd::List { .. }
+            | PtaskCmd::Epics
+            | PtaskCmd::Inbox { .. }
+            | PtaskCmd::Similar { .. }
+            | PtaskCmd::Propose { .. }
+            | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::OneSheet { apply: false },
+        ) => None,
+        Some(_) => Some(prof.lock(project_tasks::LOCK)?),
+    })
+}
+
 /// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
@@ -225,24 +243,15 @@ fn cmd_ptask(
     let pick = |query: &[String]| -> anyhow::Result<Pick> {
         let pick = Pick::new(&query.join(" "), exact)?;
         match &sheet {
-            Some(sheet) => pick.resolve_in(sheet),
+            Some(sheet) => pick.resolve_owned(sheet, lane),
             None => Ok(pick),
         }
     };
-    // Every verb that writes holds the ptask lock across its read-modify-write and id
-    // minting, so two writers never lose a row or mint one id twice.
-    let _lock = match &sub {
-        None
-        | Some(
-            PtaskCmd::List { .. }
-            | PtaskCmd::Epics
-            | PtaskCmd::Inbox { .. }
-            | PtaskCmd::Similar { .. }
-            | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. },
-        ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
-    };
+    // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
+    if let Some(rc) = crate::ptask_decision(log, &name, lane, &sub)? {
+        return Ok(rc);
+    }
+    let _lock = write_lock(prof, &sub)?;
     let writer = project_tasks::Writer::from_env(None);
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
@@ -265,6 +274,7 @@ fn cmd_ptask(
         PtaskCmd::Owner { id, who } => {
             project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
+        PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -335,8 +345,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => unreachable!("routed by cmd_ptask"),
-        PtaskCmd::Lane { .. } | PtaskCmd::Owner { .. } => unreachable!("routed by cmd_ptask"),
+        // File, Edit, Lane, Owner and OneSheet each have their own route in `cmd_ptask`.
+        _ => unreachable!("routed by cmd_ptask"),
     }
 }
 
@@ -379,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     };
     let q = query.join(" ");
     let pick = if ctx.exact {
-        Pick::Exact(q.trim_end().to_string())
+        Pick::Exact(q.trim().to_string())
     } else {
         Pick::new(&q, false)?
     };

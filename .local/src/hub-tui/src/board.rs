@@ -72,10 +72,10 @@ impl<'a> Board<'a> {
     }
 
     /// Under the Space table: what its columns add (run units, the apps' namespaces, the classes
-    /// other holds past the cap) and the machines with no split, dim.
+    /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&sp.notes, &sp.no_split_note]
+        [&*sp.notes, &*sp.no_split_note, sp.no_owner_note.text()]
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))
@@ -688,7 +688,7 @@ pub(crate) mod tests {
         .join("\n")
     }
     fn squash(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join(" ")
+        agent_core::lines::one_line(s)
     }
     /// A line whose words, blanks squashed, are exactly these.
     fn has_line(out: &str, want: &str) -> bool {
@@ -794,7 +794,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &ci,
-                "razer-laptop up - - 91% - - 3 [unity] unity-core-playground x2, [unity] platform"
+                "razer-laptop up 4 3 75% 91% - 3 [unity] unity-core-playground x2, [unity] platform"
             ),
             "{ci}"
         );
@@ -1009,14 +1009,14 @@ pub(crate) mod tests {
             "arc-org-light 2 1.25 2.5 62%",
             "other - - 0.5 12%",
             "free 1.0 25%",
-            "MACHINE STATE UNITS TAKEN REAL FREE MEM JOBS RUNNING",
+            "MACHINE STATE UNITS TAKEN REAL MEM JOBS RUNNING",
         ] {
             assert_line(&ci, line);
         }
         assert!(
             has(
                 &ci,
-                "razer-laptop up 4 3.0 75% 91% 1.0 cpu 2.0G/16G 3 [starting] x2"
+                "razer-laptop up 4 3.0 75% 91% 2.0G/16G 3 [starting] x2"
             ),
             "{ci}"
         );

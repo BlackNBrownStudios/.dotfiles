@@ -13,17 +13,17 @@ Linux / macOS / WSL - installs git if missing, clones to `~/.dotfiles`, picks th
 
 ```bash
 # Via gh (works through corporate proxies that block raw.githubusercontent.com)
-gh api repos/Kblack0610/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
+gh api repos/BlackNBrownStudios/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
   --jq '.content' | base64 -d | bash
 
 # Via curl (simpler, no gh auth needed)
-curl -fsSL https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
 ```
 
 Windows VDI / Win11 - run from PowerShell:
 
 ```pwsh
-irm https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
 ```
 
 ### Private state (your own machines)
@@ -133,7 +133,7 @@ OS-specific scripts        # "Subclasses" that override specific methods
 - **DRY principle** - Common logic stays in base_functions.sh
 - **Clear structure** - Each function has one purpose, easy to find and modify
 
-An OS script sets `PKG_INSTALL` (its package helper) and `PKG_OS` (its `packages.conf` tag) right after sourcing the base. The catalog steps (`install_basics`, `install_tools`, `install_terminal`, `install_gui`, `install_fleet_packages`) then need no override: each is `install_catalog <CATEGORY>`, which installs `PACKAGES_<CATEGORY>` and `PACKAGES_<CATEGORY>_<OS>`. An override that adds to a category calls `install_catalog <CATEGORY> <extra packages>`. `setup_keyd` and `setup_theme` (its targets are `THEME_TARGETS_<OS>` in `packages.conf`) live in the base too, and `fleet_steps` is the fleet module's step list every OS that runs agent sessions calls from its `install_all`.
+An OS script sets `PKG_INSTALL` (its package helper) and `PKG_OS` (its `packages.conf` tag) right after sourcing the base; the two Arch scripts call `use_pacman` instead, which sets the pair for `install_pacman_package`. It finds the base with `source "$SCRIPT_DIR/../base_functions.sh"`. The catalog steps (`install_basics`, `install_tools`, `install_terminal`, `install_gui`, `install_fleet_packages`) then need no override: each is `install_catalog <CATEGORY>`, which installs `PACKAGES_<CATEGORY>` and `PACKAGES_<CATEGORY>_<OS>`. An override that adds to a category calls `install_catalog <CATEGORY> <extra packages>`. `update_system` needs no override either when the OS sets `PKG_REFRESH` and `PKG_UPGRADE` (its refresh and upgrade commands, as Debian and Termux do). `setup_keyd` and `setup_theme` (its targets are `THEME_TARGETS_<OS>` in `packages.conf`) live in the base too, as do the Linux Sunshine steps after the package is in (`configure_sunshine_host <gpu-driver-function>`, `detect_gpu_type`), and `fleet_steps` is the fleet module's step list every OS that runs agent sessions calls from its `install_all`.
 
 ## Function Reference
 
@@ -141,7 +141,7 @@ Each OS script can override these base functions:
 
 ```bash
 # System management
-update_system()          # Update package manager
+update_system()          # Update package manager (default runs PKG_REFRESH then PKG_UPGRADE)
 install_basics()         # Core system tools (install_catalog BASIC)
 install_tools()          # Development tools (install_catalog DEV)
 install_terminal()       # Terminal enhancements (install_catalog TERMINAL)
@@ -164,7 +164,8 @@ apply_dotfiles()        # Stow dotfiles (usually not overridden)
 install_npm_packages()  # NPM global packages
 
 # Main orchestrator
-install_all()           # Calls all functions in order
+install_all()           # Calls all functions in order; starts with install_core_steps, the steps every OS shares
+                        # (an OS adds one inside it by defining pre_update_steps, post_basics_steps or post_zsh_steps)
 ```
 
 ## OS-Specific Notes
@@ -331,7 +332,11 @@ PROFILE_ENABLE_SSH=true
 **`tests/rust.sh` or the pre-push rust step fails with `rustup: command not found` or a toolchain other than `tests/rust-toolchain`?**
 - A distro rust (`pacman -Q rust`, `dpkg -s rustc`) is first on PATH and rustup is missing or not on PATH; a cargo with no rustup cannot honor the pin.
 - Check: `command -v rustup` should print `~/.cargo/bin/rustup`, and `rustup which rustc` inside the checkout should name the pinned toolchain.
-- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); a login shell that skips `.zshrc` gets `~/.cargo/bin` from `.zprofile`. Removing the distro package is optional.
+- Fix: run `install_rust` (it installs rustup when `rustup` is not on PATH); every zsh, an `ssh <node> <command>` one included, gets `~/.cargo/bin` and `~/.local/bin` from `.zshenv`. Removing the distro package is optional.
+
+**`DIGITALOCEAN_ACCESS_TOKEN` or the `TF_VAR_*` Spaces keys are unset after `~/.zshenv` became a link?**
+- The tracked `.zshenv` sources `~/.config/secrets/load-secrets.sh` when that file exists; it lives outside both repos, so a fresh machine has none, and a hand-written `~/.zshenv` that sourced it was backed up by `dotfiles-deploy --apply` (under `~/.local/state/dotfiles-deploy/backup/`) or moved to `~/.zshenv.preinstall.bak` by the installer.
+- Check: `zsh -c 'echo ${DIGITALOCEAN_ACCESS_TOKEN:+set}'` prints `set`. If not and the loader exists, `dotfiles-deploy --check --only .zshenv` says whether the link is in place and `sops` must be on PATH; if the loader is missing, the machine never had one: it and its `~/.config/secrets/do.env` are hand setup on the workstation, which no installer provisions yet.
 
 **Want to go back to SDDM?**
 - Switch to a non-autologin profile: `profile-switch secure`

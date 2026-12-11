@@ -76,8 +76,10 @@ ann() {
   local id=$1; shift
   { printf '%s\n' "$@" "Process completed with exit code 1."; } | jq -Rsc 'split("\n")[:-1] | map({annotation_level: "failure", message: .})' > "$BATS_TEST_TMPDIR/ann.$id"
 }
+# A job's own read (gh api .../actions/jobs/<id> --jq <filter>) answers $BATS_TEST_TMPDIR/job.<id>, which steps writes.
 gh() {
   echo "gh $*" >> "$BATS_TEST_TMPDIR/calls.log"
+  if [[ "$2" == */actions/jobs/* ]]; then [ -f "$BATS_TEST_TMPDIR/job.${2##*/}" ] || return 1; jq -r "$4" "$BATS_TEST_TMPDIR/job.${2##*/}"; return; fi
   local id=${2#*check-runs/}; id=${id%%/*}
   [ -f "$BATS_TEST_TMPDIR/ann.$id" ] || return 1
   cat "$BATS_TEST_TMPDIR/ann.$id"
@@ -122,4 +124,123 @@ gh() {
   assert_failure 2
   PR_CI_REGATE='' run pr_ci_regate o/r 51
   assert_failure 1
+}
+
+# idjob <name> <conclusion> <run> <job id> <started> <completed> -> job's check run, with its own job id
+idjob() { job "$1" "$2" "$3" "$5" "$6" | jq -c --arg j "$4" '.detailsUrl |= sub("/job/1$"; "/job/\($j)")'; }
+# steps <job id> <step conclusion>... -> the job as the jobs API answers it: failed, with those steps
+steps() {
+  local id=$1; shift
+  jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$BATS_TEST_TMPDIR/job.$id"
+}
+# stepped -> "<ci> <infra> <each check's stepCount, - for none>" for the PR JSON on stdin, once pr_ci_steps read it
+stepped() { pr_ci_steps o/r | jq -r "$CI_JQ"' [ci, infra, (.statusCheckRollup | map(.stepCount // "-" | tostring) | join(","))] | map(tostring) | join(" ")'; }
+
+# ar-8164: a job GitHub failed having run no step (its runner lost before it began) read as a code red,
+# so fleet-dispatch spent a fix-ci try on it; the `gate` aggregate fails beside it on its needs.
+@test "infra: a job that failed having run no step is the runners' red, and so is the gate after it" {
+  local lost gate
+  lost=$(job 'fast (1/2)' FAILURE 7 2026-12-07T10:00:00Z 2026-12-07T10:10:00Z | jq -c '. + {stepCount: 0}')
+  gate=$(job gate FAILURE 7 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z | jq -c '. + {stepCount: 2}')
+  run verdict "$lost" "$(job lint SUCCESS 7 2026-12-07T10:00:00Z 2026-12-07T10:01:00Z)" "$gate"
+  assert_output 'FAIL true 7'
+  run verdict "$lost"
+  assert_output 'FAIL true 7'
+  # NEGATIVE CONTROL: a job that failed in a step is the code's, alone or beside the lost one
+  run verdict "$(job 'fast (2/2)' FAILURE 7 2026-12-07T10:00:00Z 2026-12-07T10:04:00Z | jq -c '. + {stepCount: 5}')" "$gate"
+  assert_output 'FAIL false 7'
+  run verdict "$lost" "$(job ui FAILURE 7 2026-12-07T10:00:00Z 2026-12-07T10:04:00Z | jq -c '. + {stepCount: 5}')" "$gate"
+  assert_output 'FAIL false 7'
+  # a failure whose steps nobody read (no stepCount, as the rollup comes) is the code's, as before
+  run verdict "$(job 'fast (1/2)' FAILURE 7 2026-12-07T10:00:00Z 2026-12-07T10:10:00Z)" "$gate"
+  assert_output 'FAIL false 7'
+}
+
+@test "pr_ci_steps: a PR whose only failure is a 0-step job reads infra, one with a failed step reads a code red" {
+  local pr
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast (1/2)' FAILURE 7 11 2026-12-07T10:00:00Z 2026-12-07T10:10:00Z)
+$(idjob lint SUCCESS 7 12 2026-12-07T10:00:00Z 2026-12-07T10:01:00Z)
+$(idjob gate FAILURE 7 13 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z)
+{\"__typename\": \"StatusContext\", \"context\": \"ci/legacy\", \"state\": \"SUCCESS\"}")
+  steps 11
+  steps 13 success failure
+  ann 13 'a shell tests job ended failure'
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 0,-,2,-'
+  # only the failed jobs are read
+  run grep -c 'actions/jobs/12' "$BATS_TEST_TMPDIR/calls.log"
+  assert_output 0
+  # the gate's annotations gh cannot read decide nothing here: the lost shard still reads infra
+  rm "$BATS_TEST_TMPDIR/ann.13"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 0,-,2,-'
+  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[] | has("pullCut")]')" '[false,false,false,false]'
+  ann 13 'a shell tests job ended failure'
+  # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's
+  steps 11 success failure
+  ann 11 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 2,-,2,-'
+  # a job gh cannot read prints nothing, rc 1: no verdict
+  rm "$BATS_TEST_TMPDIR/job.13"
+  run pr_ci_steps o/r <<<"$pr"
+  assert_failure 1
+  assert_output ''
+}
+
+# ar-8724: PR 5268 run 48233639630: the ui tier job (148065306566) failed in its test-image step because the
+# registry did not serve the image inside its cap, beside a cancelled job; it read as a code red and spent fix-ci tries.
+@test "pr_ci_steps: a job red only on the test-image pull is the runners' red; beside another failure line it is the code's" {
+  local pr reg='registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'ui tier (tmux 3.8, container)' FAILURE 48233639630 148065306566 2026-12-09T05:15:44Z 2026-12-09T05:21:36Z)
+$(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-09T05:15:45Z 2026-12-09T05:26:02Z)")
+  steps 148065306566 success success failure
+  ann 148065306566 "$reg"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,-'
+  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[].pullCut]')" '[true,null]'
+  # NEGATIVE CONTROL: the pull line beside a test failure, or another line alone, is the code's
+  ann 148065306566 "$reg" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  ann 148065306566 'docker build failed: COPY failed'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  ann 148065306566 "not ok 3 a pane keeps its title"$'\n'"$reg"
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  # switched off, no annotation is read and the job is the code's
+  ann 148065306566 "$reg"
+  : > "$BATS_TEST_TMPDIR/calls.log"
+  PR_CI_PULL_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  run grep -c annotations "$BATS_TEST_TMPDIR/calls.log"
+  assert_output 0
+  # annotations gh cannot read, on the job that decides the verdict, print nothing, rc 1: no verdict
+  rm "$BATS_TEST_TMPDIR/ann.148065306566"
+  run pr_ci_steps o/r <<<"$pr"
+  assert_failure 1
+  assert_output ''
+}
+
+@test "pr_ci_steps: a Forgejo job, a status and not a PR's JSON pass through or fail, never a gh read" {
+  local fj='{"statusCheckRollup": [{"name": "test", "context": "test", "state": "FAILURE", "conclusion": "FAILURE", "detailsUrl": "https://git.example.test/o/r/actions/runs/7/jobs/0"}]}'
+  run pr_ci_steps o/r <<<"$fj"
+  assert_success
+  assert_equal "$(jq -c . <<<"$output")" "$(jq -c . <<<"$fj")"
+  run pr_ci_steps o/r <<<'OPEN - abc FAIL'
+  assert_failure
+  [ ! -s "$BATS_TEST_TMPDIR/calls.log" ] || fail "gh was read: $(cat "$BATS_TEST_TMPDIR/calls.log")"
+}
+
+# ar-8513: fleet-sessions' jobs_unstarted reads a job's facts through the same 0-step rule infra does.
+@test "job_unstarted: a failed job with no step (or no step list) is unstarted; a step or a cancel is not" {
+  local f
+  for f in '{"conclusion":"failure","steps":[]}' '{"conclusion":"failure"}'; do
+    jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "unstarted read as a code red: $f"
+  done
+  for f in '{"conclusion":"failure","steps":[{"name":"s","conclusion":"failure"}]}' '{"conclusion":"cancelled","steps":[]}' \
+           '{"conclusion":"timed_out","steps":[]}' '{"conclusion":"success","steps":[]}' '{}'; do
+    ! jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "read as unstarted: $f"
+  done
 }

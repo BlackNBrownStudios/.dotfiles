@@ -55,7 +55,7 @@ const reqst = tblTab({
 const R_KIND = { test: "", human: "warn", "not yet": "muted" };
 const rLine = (r) =>
   `<tr><td>${esc(r.stage)}</td><td>${esc(r.applies.join(" "))}</td><td>${clamp2(esc(r.requirement), r.requirement)}</td>` +
-  `<td${R_KIND[r.says] ? ` class="${R_KIND[r.says]}"` : ""} title="${esc(r.check)}">${esc(r.says)}</td><td>${pDash(r.skills.join(" "))}</td></tr>`;
+  `<td${R_KIND[r.check_kind] ? ` class="${R_KIND[r.check_kind]}"` : ""} title="${esc(r.check)}">${esc(r.check_kind)}</td><td>${pDash(r.skills.join(" "))}</td></tr>`;
 
 function rBody(d) {
   const t = d.table;
@@ -63,8 +63,9 @@ function rBody(d) {
   return `<div class="kb-card muted">${esc(d.says || (t.total ? "No requirement matches." : "stages.md has no Requirements rows."))}</div>`;
 }
 
-// Both tables read while the tab shows, and again on a new stages.json (the `stages` event).
+// Both tables read while the tab shows (a show within the stale time draws what is held), and
+// again on a new stages.json (the `stages` event).
+const ladQ = tblReads([ladst, reqst], { tab: "projects-ladder", kinds: ["stages"] });
 function lRead() {
-  if (!lShown()) return;
-  ladst.refresh(); reqst.refresh();
+  if (lShown()) ladQ.show();
 }

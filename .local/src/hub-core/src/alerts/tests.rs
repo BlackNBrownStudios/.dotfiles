@@ -85,7 +85,6 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         ends: false,
         until: None,
         reason: format!("why {resource}"),
-        chore_open: false,
     };
     let mut ws = ok_watches();
     ws.push(watch(HOLD_WATCH, "TRIP", "high", Some(NOW - 600)));
@@ -129,7 +128,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     );
     assert_eq!(a.firing.len(), 1);
     assert_eq!(a.firing[0].what, HOLD_WATCH);
-    assert!(a.errors.contains(&"holds: denied".to_string()));
+    assert!(a.errors.iter().any(|e| e == "holds: denied"));
 }
 
 #[test]
@@ -1074,13 +1073,162 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
             self.0.clone()
         }
     }
-    let mut a = Alerts::default();
-    with_pending(&mut a, &Says(Ok(out.into())));
-    assert_eq!(a.pending.len(), 2);
-    let mut a = Alerts::default();
-    with_pending(&mut a, &Says(Err("agent-notify: not found".into())));
-    assert!(a.pending.is_empty());
-    assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
+    assert_eq!(pending(&Says(Ok(out.into()))).unwrap().len(), 2);
+    assert_eq!(
+        pending(&Says(Err("agent-notify: not found".into()))),
+        Err("agent-notify pending: agent-notify: not found".into())
+    );
+}
+
+/// A page spooled `mins` minutes before `NOW`, as agent-notify writes its time.
+fn spooled(mins: i64) -> Pending {
+    let at = chrono::DateTime::from_timestamp(NOW - mins * 60, 0).unwrap();
+    Pending {
+        at: at.to_rfc3339(),
+        priority: "high".into(),
+        title: Shown::name("Sentinel: spend"),
+    }
+}
+
+/// Prometheus answering with the agents domain amber, seven sessions, two stalled; `stuck` adds
+/// a stuck run, a machinery red.
+fn pulse_alerts(stuck: bool) -> Alerts {
+    let mut i = infra(&[]);
+    i.instant.get_mut("cc").unwrap().push(series(
+        &[("__name__", "cc:domain_status"), ("domain", "agents")],
+        1.0,
+    ));
+    if stuck {
+        let run = [("repo", "app"), ("branch", "main"), ("stuck", "true")];
+        i.instant.insert("waiting", vec![series(&run, 7200.0)]);
+    }
+    i.sessions = Some(crate::session_table::Count {
+        total: 7,
+        by_bucket: BTreeMap::from([("WORKING".into(), 5), ("STALLED".into(), 2)]),
+        ..Default::default()
+    });
+    let ok = || Ok(String::new());
+    join(
+        &i,
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        ok(),
+        Ok(vec![]),
+        NOW,
+    )
+}
+
+fn says(a: &Alerts, p: Result<&[Pending], &str>) -> Vec<(&'static str, Level, String)> {
+    pulse(a, p, NOW)
+        .into_iter()
+        .map(|l| (l.name, l.level, l.why.full().to_string()))
+        .collect()
+}
+
+#[test]
+fn the_ntfy_line_is_amber_young_red_old_ok_empty_and_no_data_unread() {
+    let a = pulse_alerts(false);
+    let young = [spooled(3)];
+    let warn = ("ntfy", Level::Warn, "1 page waiting, oldest 3m".to_string());
+    assert_eq!(says(&a, Ok(&young))[0], warn);
+    let mut clear = spooled(20);
+    clear.priority = "-".into();
+    let old = [spooled(3), spooled(20), clear];
+    assert_eq!(
+        says(&a, Ok(&old))[0],
+        (
+            "ntfy",
+            Level::Red,
+            "2 pages and 1 clear waiting, oldest 20m".into()
+        ),
+        "the oldest decides, at or over PENDING_RED_MIN; a clear is not a page"
+    );
+    let ok = ("ntfy", Level::Ok, "no pages waiting".to_string());
+    assert_eq!(says(&a, Ok(&[]))[0], ok);
+    let down = "agent-notify pending: timed out";
+    assert_eq!(
+        says(&a, Err(down))[0],
+        ("ntfy", Level::Nodata, down.into()),
+        "a failed read says why, never ok"
+    );
+}
+
+#[test]
+fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level() {
+    let a = pulse_alerts(false);
+    let lines = says(&a, Ok(&[]));
+    let names: Vec<&str> = lines.iter().map(|l| l.0).collect();
+    assert_eq!(
+        names,
+        ["ntfy", "agents", "ci"],
+        "three lines, in this order"
+    );
+    // Negative control: the chips differ, so each line took its own.
+    let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
+    assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
+    let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
+    assert_eq!(lines[1], agents);
+    let ci = ("ci", chip("ci"), "no runner down or stuck run".to_string());
+    assert_eq!(lines[2], ci);
+
+    // A machinery red turns the ci line red, as it turns the CI card, and names itself.
+    let stuck = says(&pulse_alerts(true), Ok(&[]));
+    let red = ("ci", Level::Red, "stuck run: app main, 2h, no jobs".into());
+    assert_eq!(stuck[2], red);
+
+    // Prometheus down: no chip, so both say no data and why; agents keeps its own read.
+    let ok = || Ok(String::new());
+    let down = join(
+        &Infra::default(),
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        ok(),
+        Ok(vec![]),
+        NOW,
+    );
+    let lines = says(&down, Ok(&[]));
+    let gone = "no status: Prometheus did not answer";
+    let unread = format!("{gone}; sessions unread: fleet state stale or missing");
+    assert_eq!(lines[1], ("agents", Level::Nodata, unread));
+    assert_eq!(lines[2], ("ci", Level::Nodata, gone.into()));
+}
+
+#[test]
+fn the_pending_table_narrows_by_chip_priority_and_word() {
+    let out = "2026-11-30T20:01:02-08:00\thigh\tSentinel: spend\n2026-11-30T20:02:00-08:00\tnormal\tSentinel: disk\n2026-11-30T20:03:00-08:00\t-\tclear Needs you\n";
+    let p = parse_pending(out);
+    let titles = |q: &str, s: &str| -> Vec<String> {
+        crate::table::View::new::<Pending>(q, s, "", "")
+            .summary(&p)
+            .0
+            .iter()
+            .map(|x| x.title.full().to_string())
+            .collect()
+    };
+    assert_eq!(
+        titles("", "clear"),
+        ["clear Needs you"],
+        "a chip keeps only its rows"
+    );
+    assert_eq!(titles("", "page").len(), 2);
+    assert_eq!(
+        titles("priority:high", ""),
+        ["Sentinel: spend"],
+        "a facet keeps only its rows"
+    );
+    assert_eq!(
+        titles("disk", ""),
+        ["Sentinel: disk"],
+        "a bare word finds a page by its title"
+    );
+    let newest = crate::table::View::new::<Pending>("", "", "at", "desc")
+        .summary(&p)
+        .0;
+    assert_eq!(
+        newest[0].title.full(),
+        "clear Needs you",
+        "raised sorts by time"
+    );
 }
 
 /// The tab's tone beside its level: nothing firing and a source unread is no data, neutral.

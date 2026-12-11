@@ -29,6 +29,46 @@ load 'common'
   [ "$(field "$(item running e)" end_reason)" = limit ]
 }
 
+# ar-8502: a slug reaches only its active or newest finished item, so an older failed run of a reused slug
+# never took its end_reason (fleet-dispatch backfill-end skipped 15 on 2026-12-08). --file names that run.
+@test "set --file writes an older failed run of a reused slug and leaves the later runs alone" {
+  "$AQ" add --project game --running --slug re "re" >/dev/null
+  "$AQ" move re done --status failed >/dev/null
+  "$AQ" add --project game --running --slug re "re again" >/dev/null
+  "$AQ" move re done --status ok >/dev/null
+  "$AQ" add --project game --running --repeat --slug re "re a third time" >/dev/null
+  old="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "failed") | .file')"
+  ok="$("$AQ" list --json --state done | jq -r 'select(.slug == "re" and .status == "ok") | .file')"
+  [ -f "$old" ] && [ -f "$ok" ] && [ "$old" != "$ok" ]
+  run "$AQ" set re --file "$old" end_reason=limit
+  assert_success
+  [ "$(field "$old" end_reason)" = limit ]
+  [ "$("$AQ" list --json --state done | jq -r --arg f "$old" 'select(.file == $f) | .end_reason')" = limit ]
+  [ -z "$(field "$ok" end_reason)" ]
+  [ -z "$(field "$(item running re)" end_reason)" ]
+  # NEGATIVE CONTROL: without --file the slug reaches the active run, not the older one.
+  "$AQ" set re end_reason=cut >/dev/null
+  [ "$(field "$(item running re)" end_reason)" = cut ]
+  [ "$(field "$old" end_reason)" = limit ]
+  # --file names a finished item of that slug, nothing else.
+  "$AQ" add --project game --running --slug other "other" >/dev/null
+  "$AQ" move other done --status failed >/dev/null
+  run "$AQ" set re --file "$(done_item other)" end_reason=limit
+  assert_failure
+  assert_output --partial 'is not an item of re'
+  run "$AQ" set re --file "$(item running re)" end_reason=limit
+  assert_failure
+  assert_output --partial 'is no finished item'
+  run "$AQ" set re --file "$AGENT_QUEUE_DIR/done/nope/x-re.md" end_reason=limit
+  assert_failure
+  assert_output --partial 'no such item file'
+  run "$AQ" set re --file "$old" pr=o/r#1   # its claim check reads the slug's own item, not this run
+  assert_failure
+  assert_output --partial 'reads the slug'"'"'s own item'
+  [ -z "$(field "$old" pr)" ]
+  [ -z "$(field "$(done_item other)" end_reason)" ]
+}
+
 # ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
 @test "set proves_at takes a UTC time and refuses any other shape" {
   "$AQ" add --project game --running --slug p "p" >/dev/null
@@ -266,7 +306,8 @@ load 'common'
 }
 
 # bk-306: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand, and it was made their owner.
-@test "pr= from another item takes only a PR whose body names the item on an Item: or Task: line" {
+# ar-5747: ar-8864's own session recorded ar-8855's PR under a repo that does not exist, and its row sat started for days.
+@test "pr= from a queue item's session takes only a PR whose body names the item on an Item: or Task: line" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   # gh stub: the body of PR N is the file $SANDBOX/body-N.
   gh_script "cat \"$SANDBOX/body-\$3\""
@@ -296,10 +337,58 @@ load 'common'
   rm "$SANDBOX/body-8"
   run "$AQ" set fixer pr=o/game#8
   assert_success
-  # The item's own session, and agent-land or fleet-dispatch (AQ_PR_PROVEN), record what they proved themselves.
+  # agent-land and fleet-dispatch (AQ_PR_PROVEN) record what they proved themselves.
   AQ_PR_PROVEN=1 run "$AQ" set fixer "pr=o/game#8 o/game#7"
   assert_success
-  AGENT_QUEUE_ITEM=fixer run "$AQ" set fixer "pr=o/game#7"
+  # The item's own session is held to the body too: another item's PR, or one the forge cannot read, is refused.
+  export AGENT_QUEUE_ITEM=fixer
+  run "$AQ" set fixer "pr=o/game#5"
+  assert_failure
+  assert_output --partial 'could not be read'
+  assert_output --partial 'agent-queue drop fixer --done-by <its ref>'
+  printf 'Fix the arena.\n\nCloses gm-3.\n' > "$SANDBOX/body-6"
+  run "$AQ" set fixer "pr=o/game#6"
+  assert_failure
+  assert_output --partial "agent-queue drop fixer --done-by o/game#6"
+  [ "$(field "$(item running fixer)" pr)" = "o/game#8 o/game#7" ]
+  run "$AQ" set fixer "pr=o/game#9"
   assert_success
-  [ "$(field "$(item running fixer)" pr)" = "o/game#7" ]
+  [ "$(field "$(item running fixer)" pr)" = "o/game#9" ]
+}
+
+# ar-6521: ar-8864's pr: named kblack0610/dotfiles#5473, a repo that does not exist, and its row stayed open 2h22m.
+@test "a hand-set pr= its forge says does not exist is refused; a failed read and a proven one pass" {
+  # gh stub: o/gone is no repo, o/down does not answer, any other PR exists. Each read is logged.
+  gh_script 'echo "gh $*" >> "$GH_FIXTURE/reads.log"
+    case "$*" in *"-R o/gone"*) echo "GraphQL: Could not resolve to a Repository with the name '"'"'o/gone'"'"'." >&2; exit 1 ;;
+    *"-R o/down"*) echo "connection refused" >&2; exit 1 ;; esac; echo "$3"'
+  "$AQ" add --project game --running --slug rec "record the PR" >/dev/null
+  run "$AQ" set rec pr=o/gone#5 merged=abc1234
+  assert_failure
+  assert_output --partial 'gh says there is no such PR or repo'
+  [ -z "$(field "$(item running rec)" pr)" ]
+  run "$AQ" set rec open_pr=https://github.com/o/gone/pull/5
+  assert_failure
+  run "$AQ" add --project game --slug rec2 --pr o/gone#6 "another"
+  assert_failure
+  assert_output --partial 'gh says there is no such PR or repo'
+  run "$AQ" set rec pr=o/down#5
+  assert_success
+  run "$AQ" set rec pr=o/game#5
+  assert_success
+  [ "$(field "$(item running rec)" pr)" = "o/game#5" ]
+  # agent-land and fleet-dispatch proved theirs, and a ref the item lists is not read again.
+  AQ_PR_PROVEN=1 run "$AQ" set rec pr=o/gone#5
+  assert_success
+  : > "$GH_FIXTURE/reads.log"
+  run "$AQ" set rec "pr=o/gone#5 o/game#5"
+  assert_success
+  grep -q 'o/game' "$GH_FIXTURE/reads.log"
+  ! grep -q 'o/gone' "$GH_FIXTURE/reads.log"
+  # A repo with a checkout here is proven by that checkout, with no read.
+  git -C "$REPO" remote add origin https://github.com/o/game.git
+  : > "$GH_FIXTURE/reads.log"
+  run "$AQ" set rec pr=o/game#9
+  assert_success
+  [ ! -s "$GH_FIXTURE/reads.log" ]
 }

@@ -183,7 +183,7 @@ pub struct Page {
     /// Why no row is listed: none is aimed at it, or the rows did not read.
     pub rows_note: String,
     pub apps: Vec<AppRelease>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub project_href: String,
 }
 
@@ -277,6 +277,18 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
         assignee_href: item.map_or_else(String::new, |i| Link::to(Kind::Queue, &i.slug).href()),
         prs: cells,
     }
+}
+
+/// Each app's release of `version`, its page drawn when it has one.
+fn app_releases(
+    apps: &[&App],
+    runs: &[Run],
+    records: &HashMap<RunKey, Record>,
+    version: &str,
+) -> Vec<AppRelease> {
+    apps.iter()
+        .map(|a| app_release(a, runs, records, version))
+        .collect()
 }
 
 fn app_release(
@@ -423,14 +435,12 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         .collect();
     rows.sort_by_key(|r| state_rank(&r.state));
     let cuts: Vec<_> = i.apps.iter().flat_map(|a| cuts_of(a, &want).1).collect();
-    if cuts.is_empty() && rows.is_empty() && i.mark.is_none() {
+    let apps = app_releases(i.apps, i.runs, i.records, &want);
+    // A failed cut made no tag, but its app draws a page for it.
+    let drawn = apps.iter().any(|a| a.page.is_some());
+    if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
         return None;
     }
-    let apps: Vec<AppRelease> = i
-        .apps
-        .iter()
-        .map(|a| app_release(a, i.runs, i.records, &want))
-        .collect();
     let mut bar = Bar::default();
     for r in &rows {
         match r.state.as_str() {
@@ -480,7 +490,7 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         },
         rows,
         apps,
-        errors,
+        errors: crate::display::Shown::notes(errors),
         project_href: Link::to(Kind::Project, project).href(),
     })
 }
@@ -521,7 +531,7 @@ pub fn read(
             prs: &prs,
         },
     )?;
-    page.errors.extend(pr_errors);
+    page.errors.extend(crate::display::Shown::notes(pr_errors));
     Some(page)
 }
 
@@ -689,14 +699,14 @@ mod tests {
             release_from: String::new(),
             ..app("ucp", "o/ucp", vec![])
         };
-        let at = |apps: &[&App], mark| {
+        let at = |apps: &[&App], runs: &[Run], mark| {
             build(
                 "ucp",
                 "0.0.1",
                 "2026-11-20",
                 Inputs {
                     apps,
-                    runs: &[],
+                    runs,
                     records: &HashMap::new(),
                     feed: Ok(Feed::default()),
                     items: &[],
@@ -706,10 +716,16 @@ mod tests {
                 },
             )
         };
-        let p = at(&[&unlined], Some("legacy")).expect("a marked version has a page");
+        let p = at(&[&unlined], &[], Some("legacy")).expect("a marked version has a page");
         assert_eq!((p.status.as_str(), p.level), ("legacy", Level::Neutral));
+        let failed = Run {
+            workflow: "Cut v0.0.1 at 5ea684e1".into(),
+            ..red_run("ucp", "v0.0.1", "")
+        };
+        let p = at(&[&unlined], &[failed], None).expect("a failed cut has a page");
+        assert_eq!(p.apps[0].page.as_ref().unwrap().cuts[0].state, "red");
         // NEGATIVE CONTROL: unmarked, uncut and unaimed, nothing names it.
-        assert!(at(&[&unlined], None).is_none());
+        assert!(at(&[&unlined], &[], None).is_none());
     }
 
     #[test]

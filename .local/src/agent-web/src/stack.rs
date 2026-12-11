@@ -86,7 +86,7 @@ struct Shown<'a> {
     drift_day: &'a str,
     use_days: usize,
     strip: &'a std::collections::BTreeMap<String, usize>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
 }
 
 pub struct Cache(ReadCache<Stack, CACHE_SECS>);
@@ -182,6 +182,12 @@ impl Cache {
             .find(|f| f.flow == name)
             .cloned()
             .ok_or_else(|| format!("no flow {name}"))
+    }
+
+    /// The read a restart loads from disk (`warm::kept`): #stack waited out `COLD_WAIT` after each
+    /// landing without it (agent-web P7d, about 2.1 s).
+    pub fn keep(&self) -> &dyn crate::cache::Keep {
+        &self.0
     }
 
     /// The kept read the tab's views are cut from; `warm::rest` fills it at start.

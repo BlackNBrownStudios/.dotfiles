@@ -377,7 +377,7 @@ impl Controls {
     /// sessions with no queue item, and the chips.
     fn head(&self, p: Palette, w: usize) -> Vec<Line<'static>> {
         let mut out = vec![];
-        let warn = |e: &String| clip_line(Line::styled(e.clone(), p.warn()), w);
+        let warn = |e: &str| clip_line(Line::styled(e.to_string(), p.warn()), w);
         if let Some(c) = &self.capacity {
             let span = |x: &Part| {
                 let hint = if x.action.is_some() {
@@ -402,7 +402,7 @@ impl Controls {
             } else {
                 out.extend(spans.into_iter().map(|s| clip_line(Line::from(s), w)));
             }
-            out.extend(c.errors.iter().map(warn));
+            out.extend(c.errors.iter().map(|e| warn(e.text())));
             if c.unlinked > 0 {
                 let t = format!(
                     "{} of {} live sessions have no queue item (/item:none)",
@@ -411,7 +411,8 @@ impl Controls {
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
-        out.extend(self.feed.errors.iter().chain(&self.silent).map(warn));
+        let feed = self.feed.errors.iter().map(|e| e.full());
+        out.extend(feed.chain(self.silent.iter().map(String::as_str)).map(warn));
         let chips = self.table.status(&self.all, p);
         out.push(clip_line(Line::from(chips), w));
         out
@@ -612,7 +613,7 @@ impl Controls {
             Some(None) => out.push(field("PAGE", "nothing names this session")),
             Some(Some(page)) => {
                 for e in &page.errors {
-                    out.push(field("ERROR", e));
+                    out.push(field("ERROR", e.full()));
                 }
                 for part in &page.parts {
                     out.push(page_field(part, p, w));
@@ -882,11 +883,13 @@ pub mod tests {
                     warn: stopped,
                     action: stopped.then_some("runners-reload"),
                     confirm: if stopped { "Reload the runners?" } else { "" }.into(),
+                    ..Part::default()
                 },
             ],
             live: 2,
             unlinked: 2,
             errors: vec![],
+            ..Capacity::default()
         }
     }
 

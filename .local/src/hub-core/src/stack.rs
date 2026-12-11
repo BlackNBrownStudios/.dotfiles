@@ -16,7 +16,7 @@ use crate::display::Shown;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::links::{Kind, Link};
 use crate::outcomes;
@@ -76,7 +76,7 @@ impl Paths {
 }
 
 /// The tab, as both surfaces draw it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stack {
     pub at: i64,
     pub skills: Vec<Skill>,
@@ -93,11 +93,12 @@ pub struct Stack {
     pub flows: Vec<Flow>,
     /// Each inner tab's count of rows that need a look, by inner id: the strip's pills.
     pub strip: BTreeMap<String, usize>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// One skill.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
     pub category: String,
@@ -117,7 +118,8 @@ pub struct Skill {
 }
 
 /// One session that ran a skill, as its outcome row says.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RanRead")]
 pub struct SkillRun {
     pub session_id: String,
     pub project: String,
@@ -127,10 +129,35 @@ pub struct SkillRun {
     pub link: Link,
 }
 
+/// A [`SkillRun`] as written: its link goes out as the href it draws, so it is rebuilt from the
+/// session id, and its title reads back under its role.
+#[derive(Deserialize)]
+struct RanRead {
+    session_id: String,
+    project: String,
+    #[serde(deserialize_with = "crate::display::read::title")]
+    title: crate::display::Shown,
+    updated: String,
+    calls: u64,
+}
+
+impl From<RanRead> for SkillRun {
+    fn from(r: RanRead) -> SkillRun {
+        SkillRun {
+            link: Link::to(Kind::Session, &r.session_id),
+            session_id: r.session_id,
+            project: r.project,
+            title: r.title,
+            updated: r.updated,
+            calls: r.calls,
+        }
+    }
+}
+
 /// How many sessions a skill's backlinks list.
 pub const RAN_PER_SKILL: usize = 10;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub kind: String,
     pub item: String,
@@ -221,7 +248,7 @@ impl Skill {
 }
 
 /// One subagent definition.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub name: String,
     /// The `model:` it pins; empty inherits the caller's.
@@ -262,7 +289,7 @@ impl Row for Agent {
 }
 
 /// One hook: an entry of a harness's hooks config, or a file the Stop hook runs from its dirs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hook {
     /// `claude` or `codex`.
     pub harness: String,
@@ -277,6 +304,7 @@ pub struct Hook {
     /// The script resolves to a file on disk; false is a hook that cannot run.
     pub found: bool,
     /// The script's file, when the command names its place; what its ledger rows are matched on.
+    /// Only `read` uses it, so it is not sent or kept.
     #[serde(skip)]
     pub path: Option<PathBuf>,
     /// The ledger's mechanism rows whose source is this script's file: what it enforces, on Rules.
@@ -333,7 +361,7 @@ impl Row for Hook {
 }
 
 /// One rule of `rules.jsonl`, as `fleet-bench rules --json` states it today.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
     pub rule: String,
     /// `invariant` or `provisional`.
@@ -464,7 +492,7 @@ impl Row for Rule {
 }
 
 /// One path-scoped rule file: its name and the globs that load it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RuleFile {
     pub name: String,
     pub paths: Vec<String>,
@@ -472,7 +500,7 @@ pub struct RuleFile {
 
 /// One flow of the fleet, a row of the `## Flows` table in ARCHITECTURE.md: the one doc section
 /// that defines it, its picture, and the test that fails when the code leaves that section.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Flow {
     pub flow: String,
     pub question: String,
@@ -489,11 +517,10 @@ pub struct Flow {
     pub level: Level,
     /// What is broken, one line each.
     pub why: Vec<String>,
-    #[serde(skip)]
+    /// The doc, anchor and picture files the flow and picture routes read; written with the rest
+    /// so a kept read (agent-web's, across a restart) still opens them.
     pub doc: PathBuf,
-    #[serde(skip)]
     pub anchor: String,
-    #[serde(skip)]
     pub svg: Option<PathBuf>,
 }
 
@@ -815,7 +842,7 @@ pub fn read(paths: &Paths, runner: &dyn Runner, now: i64) -> Stack {
         rule_files,
         flows,
         strip,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -956,7 +983,9 @@ impl From<outcomes::Ran> for SkillRun {
     fn from(r: outcomes::Ran) -> SkillRun {
         SkillRun {
             link: Link::to(Kind::Session, &r.session_id),
-            title: Shown::title(&crate::text::headline(r.title.as_deref().unwrap_or("")).0),
+            title: Shown::title(
+                &crate::text::headline(r.title.as_ref().map_or("", |t| t.full())).0,
+            ),
             updated: r.updated.unwrap_or_default(),
             session_id: r.session_id,
             project: r.project,

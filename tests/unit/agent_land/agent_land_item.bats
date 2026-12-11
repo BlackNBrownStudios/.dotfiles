@@ -5,6 +5,19 @@
 
 load 'common'
 
+# canon_gh: gh repo view answers from repo.canon.<owner>_<repo> (fails when absent), as the forge names a moved
+# repo; every other call goes to the shared stub.
+canon_gh() {
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "repo view" ] || { PATH=${PATH#*:}; exec gh "$@"; }
+cat "$NOTES_FIXTURE/repo.canon.${3//\//_}" || exit 1
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH"
+}
+
 @test "AGENT_QUEUE_ITEM is the default item; a board item closes its own row with lane and profile" {
   item fix-crash 'board:game:fix crash: on load' human bnb
   printf 'The change.\n\nItem: fix-crash\n' >"$NOTES_FIXTURE/body"
@@ -158,12 +171,51 @@ EOF
   assert_output --partial 'item: fix-crash done with pr:o/r#42'
 }
 
+@test "an item whose pr: names the repo's pre-move name lands its own PR, recorded under the forge's name (ar-8411)" {
+  # NEGATIVE CONTROL: with no canonical answer from gh, old/r#42 is another open PR and settle_prior says "land it first".
+  item ship
+  agent-queue set ship pr=old/r#42 open_pr=old/r#42 >/dev/null
+  canon_gh
+  run "$LAND" 42 --item ship
+  assert_failure
+  assert_output --partial 'land it first'
+  printf 'o/r\n' >"$NOTES_FIXTURE/repo.canon.old_r"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'land it first'
+  assert_line 'landed #42'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '"\(.state) \(.pr) \(.closing_pr)"' <<<"$output")" 'done o/r#42 o/r#42'
+}
+
+@test "a done item whose pr: names the repo's pre-move name counts as this repo: a second PR is refused, dry run too (ar-8457)" {
+  # NEGATIVE CONTROL: with no canonical answer from gh, old/r#41 reads as another repo and #43 lands beside it as 'more'.
+  item ship
+  agent-queue set ship pr=old/r#41 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
+  agent-queue move ship done --status ok >/dev/null
+  canon_gh
+  printf 'o/r\n' >"$NOTES_FIXTURE/repo.canon.old_r"
+  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
+  run "$LAND" 43 --item ship --dry-run
+  assert_failure 2
+  assert_output --partial 'queue item ship is done and already carries o/r#41, and an item carries one PR per repo'
+  run "$LAND" 43 --item ship
+  assert_failure 2
+  assert_output --partial 'queue item ship is done and already carries o/r#41, and an item carries one PR per repo'
+  run grep -e '^gh pr merge' "$LOG"
+  assert_failure
+  rm "$NOTES_FIXTURE/repo.canon.old_r"
+  run "$LAND" 43 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#43, beside old/r#41'
+}
+
 @test "an agent-lane board item closes its row with --agent" {
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 16 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 17 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 17 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 18 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -181,6 +233,52 @@ EOF
   assert_output 0
   run board_calls
   assert_output ''
+}
+
+# ar-8222: OtPvmy's resume ran "agent-land 3361 --item ar-2567" after reap had returned ar-2567 to its row
+# behind the ask, and read "done cancelled, not open".
+@test "an item returned to its row behind an answered ask is reopened and lands; a refused reopen merges nothing; a plain cancel is still refused" {
+  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  mkdir -p "$AGENT_ASK_ROOT/dotfiles"
+  printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' >"$AGENT_ASK_ROOT/dotfiles/OtPvmy.md"
+  item park 'board:agent-runtime:ar-77' agent
+  # The session ended on its ask: reap's ask_home returns the item to its row.
+  agent-queue return park --why "session dotfiles-agent-16 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
+  run agent-queue show park --json
+  assert_output --partial '"end_reason":"returned"'
+  printf 'The change.\n\nItem: park\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item park --dry-run
+  assert_success
+  assert_output --partial 'item: park was returned to its board row; a landing reopens it'
+  run bash -c "agent-queue show park --json | jq -r .state"
+  assert_output done
+  # A row closed meanwhile: the reopen is refused, so nothing merges and the item stays done.
+  jq -n '{rows: []}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item park
+  assert_failure 2
+  assert_output --partial 'could not be reopened, so nothing merged'
+  refute_output --partial 'merge: #42 MERGED'
+  run bash -c "agent-queue show park --json | jq -r .state"
+  assert_output done
+  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item park
+  assert_success
+  refute_output --partial 'not open'
+  assert_output --partial 'item: reopened park, returned to its board row, to land #42 under it'
+  assert_output --partial 'item: park done with pr:o/r#42'
+  run bash -c "agent-queue show park --json | jq -r '[.state, .status, .outcome, .pr] | join(\" \")'"
+  assert_output 'done ok landed o/r#42'
+  run board_calls
+  assert_line 'notes ptask agent-runtime --agent start ar-77'
+  assert_line --partial 'ptask agent-runtime --agent done ar-77 --proof pr:o/r#42'
+  # NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
+  item gone 'board:agent-runtime:ar-78' agent
+  agent-queue cancel gone >/dev/null
+  printf 'https://github.com/o/r/pull/43\n' >"$NOTES_FIXTURE/url"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 43 --item gone
+  assert_failure 2
+  assert_output --partial 'queue item gone is done cancelled, not open'
 }
 
 @test "a re-run after a failed board step finds the item done with this PR and closes the row" {
@@ -294,6 +392,13 @@ EOF
   item ship2 'board:dotfiles:ship it too' agent
   agent-queue set ship2 pr=o/r#41 >/dev/null
   printf '{"state":"CLOSED","headRefOid":"5eed","body":"no item line","createdAt":"2026-11-11T03:00:00Z"}\n' >"$NOTES_FIXTURE/sup.json"
+  # the dry run drops it before the one-PR-per-repo gate too, as the real run does (ar-8808); without --supersedes it refuses
+  run "$LAND" 42 --item ship2 --dry-run
+  assert_failure 2
+  assert_output --partial 'queue item ship2 is open and already carries o/r#41, and an item carries one PR per repo'
+  run "$LAND" 42 --item ship2 --supersedes 41 --dry-run
+  assert_success
+  refute_output --partial 'one PR per repo'
   run "$LAND" 42 --item ship2 --supersedes 41
   assert_success
   run agent-queue show ship2 --json
@@ -351,25 +456,79 @@ EOF
   assert_output --partial 'gh pr merge 42 -R o/p --squash'
 }
 
-@test "--repo outside a checkout is refused before any gh call or merge (ar-2371)" {
+@test "outside a checkout with no repo known, a landing is refused before any gh call or merge (ar-2371)" {
   touch "$NOTES_FIXTURE/no.checkout"
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 42 --repo o/r --item ship
+  run "$LAND" 42 --item ship
   assert_failure 2
   assert_output --partial 'is not a usable git checkout (fatal: not a git repository)'
-  assert_output --partial 'Run it from a checkout of o/r'
+  assert_output --partial 'Run it from a checkout of the PR repo'
   # only the guard's own probe ran: no gh call, no other git call
   run cat "$LOG"
   assert_output 'git rev-parse --show-toplevel'
-  # the repo comes from the item's own pr: when --repo is absent
-  : >"$LOG"
-  agent-queue set ship pr=o/p#42 >/dev/null
-  run "$LAND" 42 --item ship
-  assert_failure 2
-  assert_output --partial 'Run it from a checkout of o/p'
   # a dry run reads no checkout, so it still prints its steps
   run "$LAND" 42 --repo o/r --item ship --dry-run
   assert_success
+}
+
+@test "--repo outside a checkout clones the repo sparse, enters the PR's branch, lands, and removes the clone (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_output --partial "clone: no checkout of o/r here; working from $AGENT_LAND_CLONES/o--r-42 on pr-42"
+  assert_line 'landed #42'
+  run grep -E '^git (clone|checkout|-C .* sparse-checkout)' "$LOG"
+  assert_line --index 0 "git clone -q --filter=blob:none --sparse https://github.com/o/r.git $AGENT_LAND_CLONES/o--r-42"
+  assert_line --index 1 "git -C $AGENT_LAND_CLONES/o--r-42 sparse-checkout set .github .agent-land config docs scripts tests"
+  assert_line --index 2 'git checkout -q -B pr-42 --track origin/pr-42'
+  [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
+}
+
+@test "a re-run reuses the PR's clone, and a fork PR stays on the default branch, saying so (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  mkdir -p "$AGENT_LAND_CLONES/o--r-42/.git"
+  printf 'true\n' >"$NOTES_FIXTURE/head.cross"
+  run "$LAND" 42 --repo o/r --item ship --dry-run
+  assert_success
+  run "$LAND" 42 --repo o/r --item ship
+  assert_output --partial "working from $AGENT_LAND_CLONES/o--r-42 on its default branch (the PR has no same-repo branch to enter)"
+  run grep -c '^git clone' "$LOG"
+  assert_output 0
+}
+
+@test "a repo the project map puts on Forgejo is not cloned from GitHub (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  export SO_FORGEJO_HOSTS=forgejo.example PROJECT_MAP_FILE="$SANDBOX/map.json"
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"forgejo":"o/r"}}}\n' >"$PROJECT_MAP_FILE"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 2
+  assert_output --partial 'o/r lands on Forgejo, which agent-land does not clone'
+  run grep -c '^git clone' "$LOG"
+  assert_output 0
+}
+
+@test "a clone that fails refuses the landing, saying why, and leaves no clone dir (ar-8499)" {
+  touch "$NOTES_FIXTURE/no.checkout" "$NOTES_FIXTURE/clone.fail"
+  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 2
+  assert_output --partial 'is not a usable git checkout'
+  assert_output --partial 'cloning o/r for it failed: fatal: repository not found'
+  [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
+  run grep -c '^gh pr \(edit\|checks\|merge\)' "$LOG"
+  assert_output 0
+}
+
+@test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
+  fetch_no_recurse
+  assert_equal "$GIT_CONFIG_COUNT" 2
+  assert_equal "$GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" 'fetch.recurseSubmodules=false'
+  assert_equal "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" 'a.b=c'
 }
 
 @test "--repo takes <owner>/<repo> only" {
@@ -661,7 +820,7 @@ EOS
   # It still landed #42, so landed_by names it (ar-2779).
   assert_equal "$(jq -r .landed_by <<<"$output")" 'sid-lander=o/r#42'
 
-  # Negative control: landing without --partial claims the item on its final landing.
+  # The final landing from the same non-worker session leaves sessions: alone too (ar-8585); landed_by still names it.
   echo '{"state":"MERGED","mergeCommit":{"oid":"abcdef0123456789abcdef0123456789abcdef01"}}' >"$NOTES_FIXTURE/prior.json"
   echo OPEN >"$NOTES_FIXTURE/state"
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
@@ -669,7 +828,25 @@ EOS
   CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 43 --item ship
   assert_success
   run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner sid-lander|sid-lander=o/r#42 sid-lander=o/p#43'
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner|sid-lander=o/r#42 sid-lander=o/p#43'
+}
+
+@test "a hand land from a non-worker session leaves the item's sessions: unchanged, the worker's own land records it (ar-8585)" {
+  item handed
+  agent-queue claim handed --sid sid-worker >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --item handed
+  assert_success
+  run agent-queue show handed --json
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-worker|sid-coord=o/r#42'
+
+  # Negative control: the item's own worker (AGENT_QUEUE_ITEM names it) is recorded.
+  item mine
+  agent-queue claim mine --sid sid-old >/dev/null
+  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
+  AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 43 --item mine
+  assert_success
+  run agent-queue show mine --json
+  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-old sid-new'
 }
 
 @test "a partial landing on an item owned via tmux session does not claim the item (ar-3368)" {

@@ -38,7 +38,7 @@ In a fresh PowerShell on the VDI:
 
 ```pwsh
 # Default: pull dotfiles + push configs (no winget, no WSL).
-irm https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
 
 # After the repo is on disk, add packages + WSL Arch when you're ready:
 & "$env:USERPROFILE\.dotfiles\.local\src\installation_scripts\windows\bootstrap.ps1" -Install

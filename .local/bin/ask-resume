@@ -104,7 +104,7 @@ run_resume() { # $1=id $2=project $3=command
   echo "ask-resume: $id ($project) -> $cmd" >&2
   local log; log="$(proof_state_dir)/ask-resume"
   mkdir -p "$log"
-  # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from fleet-state), so
+  # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from agent-ask-due.service), so
   # under one the run gets its own scope. systemd sets INVOCATION_ID for a unit's processes.
   local detach=(setsid -f)
   [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --quiet setsid -f)
@@ -119,12 +119,12 @@ run_resume() { # $1=id $2=project $3=command
   # that PR; done refuses an item whose PR has not merged. ar-4681: a close once reached agent-queue
   # with an empty state and the item stayed open; the cause was not reproduced. close() passes the state
   # as literal arguments from each call site and logs the very arguments it passed, so a repeat shows
-  # what agent-queue was given.
+  # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review.
   # shellcheck disable=SC2016 # the inner shell's $1..$4: the prompt, max turns, the item and its session id
   "${detach[@]}" env AGENT_QUEUE_ITEM="$slug" bash -c '
     agentctl-run --agent ask-resume -p "$1" --max-turns "$2" ${4:+--session-id "$4"}; rc=$?
     item="$3"
-    close() { agent-queue move "$item" "$@" >/dev/null || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
+    close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
     it="$(agent-queue show "$item" --json 2>/dev/null)"
     [ "$(jq -r .state <<<"$it")" = running ] || exit "$rc"
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review

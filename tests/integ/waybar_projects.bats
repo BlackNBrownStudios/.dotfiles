@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# projects.sh: the waybar projects chip. The bar is the icon, A: the agent board's rows and H: the human
-# sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
+# projects.sh: the waybar projects chip. The bar is the icon, A: the Board count (hub's `board_backlog`, the
+# chain's Board node) and H: the human sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
 # agent and human rows per org, the agent split, the 7d flow and each project's rows. What these pin:
 # the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
@@ -59,7 +59,7 @@ feed() {
   printf '%s\n' "$@" | jq -s --argjson e "$errors" '{cards: ., unlinked: [], errors: $e,
       board_open: ([.[].agent_tiers.board // 0] | add // 0), board_human: 0, board_profiles: [],
       board_running: 0, board_queued: 0, board_epics: 0}
-    | .board_waiting = .board_open
+    | .board_waiting = .board_open | .board_backlog = .board_open
     | .figures = (if $e == [] then {projects_in_flight: ([.cards[] | select(.in_flight)] | length),
         projects_headline: (.cards | length), projects_sprints: ([.cards[] | select(.sprint_says != null)] | length)}
       else {} end)' > "$FX/projects.json"
@@ -95,8 +95,8 @@ zeta$(sp 24)<span color=\"$D\">parked</span> 1/10 due 11-22
 ship$(sp 24)<span color=\"$R\">late</span> no window
 Not running: done, base</tt>
 
-<b>Board</b>  0 agent, 0 human
-  agent: running 0, queued 0, waiting 0; epics 0"
+<b>Board</b>  0 agent backlog, 0 human
+  open 0: running 0, queued 0, waiting 0; epics 0"
   assert_equal "$(jq -r .tooltip <<< "$output")" "$want"
   # NEGATIVE CONTROL: a project in flow says no state and no window; only the late one with no
   # window says it, as the cause.
@@ -130,7 +130,7 @@ Not running: done, base</tt>
 
 @test "hub's errors show amber on the hover and the chip turns warn; the counts it then has no figure for read ? and -" {
   # An unread queue states no card (hub_core::projects::build): its state cell is a grey dash.
-  feed '["agent-queue list: gone"]' "$(card shop prod 13/25 4 1 0 none null | jq -c '.sprint_says = "v1 4/15" | .window = {version: "v1", delivered: 4, committed: 15}')"
+  feed '[{"role":"note","text":"agent-queue list: gone"}]' "$(card shop prod 13/25 4 1 0 none null | jq -c '.sprint_says = "v1 4/15" | .window = {version: "v1", delivered: 4, committed: 15}')"
   export PANGO_PALETTE="$BATS_TEST_TMPDIR/palette.css"
   echo '@define-color palette_accent #123456;' > "$PANGO_PALETTE"
   run "$MODULE"
@@ -168,7 +168,7 @@ Not running: done, base</tt>
 
 @test "the newest as_of wins over another host's document, and a broken payload hides neither" {
   feed '[]' "$(card web alpha - 5 1 0)"
-  jq -c '.board_open = 7 | .as_of = 99990' "$FX/projects.json" > "$FX/old"
+  jq -c '.board_backlog = 7 | .as_of = 99990' "$FX/projects.json" > "$FX/old"
   printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/old")" > "$FX/more"
   echo '{"topic":"agents/hp/summary/projects","doc":not json}' >> "$FX/more"
   run "$MODULE"
@@ -211,7 +211,7 @@ Not running: done, base</tt>
   refute_output --partial "Sprint"
 }
 
-# The board figures are hub's: A: is `board_open`, H: `board_human`, the org table `board_profiles`,
+# The board figures are hub's: A: is `board_backlog` (the chain's Board node, never `board_open`), H: `board_human`, the org table `board_profiles`,
 # and each project row a card's `agent_tiers.board` with its `net7d_cell`, amber when hub says it
 # grew; the flow is hub's `board_7d` in points. Negative control for a chip that recounts: a total
 # that differs from the rows and orgs prints as sent.
@@ -219,19 +219,19 @@ Not running: done, base</tt>
   rows() { jq -c --argjson b "$1" --arg n "$2" --argjson g "$3" '.agent_tiers = {board: $b} | .net7d_cell = $n | .growing = $g'; }
   feed '[]' "$(card web alpha - 5 1 0 | rows 12 -30 false)" "$(card a\&b dev - 2 0 0 | rows 140 +7 true)" \
     "$(card idle dev - 0 0 0 | rows 0 - false)"
-  jq '.board_open = 160 | .board_human = 90 | .board_running = 20 | .board_queued = 30 | .board_waiting = 110 | .board_epics = 12
+  jq '.board_open = 616 | .board_backlog = 160 | .board_human = 90 | .board_running = 20 | .board_queued = 30 | .board_waiting = 110 | .board_epics = 12
     | .board_profiles = [{profile: "bnb", agent: 100, human: 40}, {profile: "personal", agent: 60, human: 50}]
     | .board_7d = {in: 40, done: 50, dropped: 10, net: -20}' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts 160 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  160 agent, 90 human"
-  assert_line "<tt>  ORG       AGENT  HUMAN"
+  assert_line "<b>Board</b>  160 agent backlog, 90 human"
+  assert_line "<tt>  ORG        OPEN  HUMAN"
   assert_line "  bnb         100     40"
   assert_line "  personal     60     50</tt>"
-  assert_line "  agent: running 20, queued 30, waiting 110; epics 12"
+  assert_line "  open 616: running 20, queued 30, waiting 110; epics 12"
   assert_line "  7d: net -20 pts (40 in, 50 done, 10 dropped)"
-  assert_line "<tt>  PROJECT  AGENT  7D NET"
+  assert_line "<tt>  PROJECT   OPEN  7D NET"
   # The name is padded as shown and escaped after, so an escaped name keeps its row aligned.
   assert_line "  a&amp;b        140      <span color=\"$Y\">+7</span>"
   assert_line "  web         12     -30</tt>"
@@ -241,12 +241,16 @@ Not running: done, base</tt>
   jq '.board_7d.net = 5' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>160</span>" 90)"
+  # A document with no `board_backlog` (an unread snapshot, or a hub that predates it): A:? alone, the human rows stay.
+  jq 'del(.board_backlog)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>?</span>" 90)"
   # An unread board feed: A:? H:? in amber, ? in the hover, no org table and no flow.
-  jq 'del(.board_open, .board_human, .board_profiles, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  jq 'del(.board_open, .board_backlog, .board_human, .board_profiles, .board_waiting, .board_running, .board_queued, .board_epics, .board_7d)' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "<span color='$Y'>?</span>" "<span color='$Y'>?</span>")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  ? agent, ? human"
-  assert_line "  agent: running ?, queued ?, waiting ?; epics ?"
+  assert_line "<b>Board</b>  ? agent backlog, ? human"
+  assert_line "  open ?: running ?, queued ?, waiting ?; epics ?"
   refute_output --partial "ORG"
 }

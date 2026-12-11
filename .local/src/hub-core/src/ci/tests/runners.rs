@@ -91,7 +91,7 @@ fn a_light_job_on_a_unity_slot_reads_light_and_is_judged_by_lights_usual() {
 fn a_queued_job_names_the_hosts_that_can_take_it_free_ones_first() {
     let ci = build(&board());
     let soak = ci.queue.iter().find(|q| q.job == "Soak").unwrap();
-    assert_eq!(soak.needs, ["unity-full", "lan"]);
+    assert_eq!(soak.labels, ["unity-full", "lan"]);
     assert_eq!(
         soak.can,
         [Fit {
@@ -187,7 +187,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
             series(vec![
                 (json!({"name": "arc-org-light", "forge": "github", "scope": "org",
                     "labels": "self-hosted,linux,x64,light,arc-org-light"}), "15"),
-                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610/.dotfiles",
+                (json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Kblack0610-lab/.dotfiles",
                     "labels": "self-hosted,linux,x64,light,arc-repo-dotfiles"}), "20"),
                 (json!({"name": "forgejo-runner", "forge": "forgejo", "scope": "org",
                     "labels": "docker,linux-amd64,self-hosted,linux,x64,light"}), "7"),
@@ -398,7 +398,8 @@ fn pool_match_counts_the_runners_that_fit_the_long_waiting_jobs_offline_out() {
             slots: 3,
             busy: 1,
             runners: 4,
-            labels: "unity/linux,self-hosted,unity-full".into()
+            labels: "unity/linux,self-hosted,unity-full".into(),
+            scale: ScalePods::default()
         }]
     );
     assert!(pool_match_rows(&i, 3600)

@@ -66,6 +66,7 @@ while :; do
   fi
   sleep "$CLOUD_POLL_SEC"
 done
-agent-queue set "$slug" "pr=$repo#$pr" >/dev/null && agent-queue move "$slug" review >/dev/null ||
+# AQ_PR_PROVEN: the PR store is the forge's own list, and the PR was picked by its Item: line (agent-queue check_pr_known).
+AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$repo#$pr" >/dev/null && agent-queue move "$slug" review >/dev/null ||
   { echo "claude-cloud-run: could not record PR $repo#$pr on $slug" >&2; exit 1; }
 echo "claude-cloud-run: $repo#$pr is open; $slug waits for its merge"
