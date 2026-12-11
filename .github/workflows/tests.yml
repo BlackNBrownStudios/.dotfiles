@@ -1007,7 +1007,8 @@ jobs:
             .local/src/fleet/target/release/fleet-bench
           if-no-files-found: error
           # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
-          # must outlive a PR parked over a day (ar-8803). 14 days matches the other test artifacts.
+          # must outlive a PR parked over a day (ar-8803). 14 days matches the junit and screens artifacts;
+          # a rerun past it needs a fresh push.
           retention-days: 14
 
   # The bats cases that need a built notes: the fast tier has none, so they would only skip there.
