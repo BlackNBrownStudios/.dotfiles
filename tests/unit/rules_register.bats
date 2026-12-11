@@ -349,9 +349,11 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   jq -nc --arg s "$SANDBOX/rules.md" '{source: $s, anchor: "Always force push.", kind: "invariant", enforced_by: env.ENF, scenario: "a trim reworded the rule away"}' >> "$RULES_REGISTER"
   jq -nc '{source: "/nonexistent/x.md", anchor: "elsewhere rule", kind: "invariant", enforced_by: env.ENF, scenario: "a source on another machine"}' >> "$RULES_REGISTER"
   row 'under ten' high 'echo 3' 10
-  run "$SUBJECT" rules --scenarios
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr "$SUBJECT" rules --scenarios
   assert_failure 1
   assert_equal "${#lines[@]}" 3
+  [[ "$stderr" == *'rules-scenarios: a scenario is stale'* ]]
   assert_line "$(printf 'ok\t%s\ta pushed branch has the wrong history\tNever force push.' "$SANDBOX/rules.md")"
   assert_line "$(printf 'stale\t%s\ta trim reworded the rule away\tAlways force push.' "$SANDBOX/rules.md")"
   assert_line "$(printf 'absent\t/nonexistent/x.md\ta source on another machine\telsewhere rule')"

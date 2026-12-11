@@ -1134,7 +1134,6 @@ fleet-bench	ledger_board	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	ledger_points	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	ledger_local	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	ledger_systems	.local/src/fleet-bench/lib/ledger.sh
-fleet-bench	ledger_base	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	ledger_check	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	cmd_ledger	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	rules_enforcer	.local/src/fleet-bench/lib/ledger.sh
