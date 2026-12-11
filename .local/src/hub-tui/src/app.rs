@@ -1040,7 +1040,11 @@ impl App {
             (self.files.releases.clone(), false),
             (self.files.watches.clone(), false),
         ];
-        v.extend(job_dirs(&self.paths.agentctl).into_iter().map(|d| (d, false)));
+        v.extend(
+            job_dirs(&self.paths.agentctl)
+                .into_iter()
+                .map(|d| (d, false)),
+        );
         if let Some(d) = self.files.builds.ledger.parent() {
             v.push((d.to_path_buf(), false));
         }

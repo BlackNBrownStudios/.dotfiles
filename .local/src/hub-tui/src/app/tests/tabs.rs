@@ -1170,14 +1170,28 @@ fn the_jobs_watch_stops_at_each_job_dir() {
     let _ = std::fs::remove_dir_all(&st);
     assert!(w.contains(&(st.clone(), false)));
     assert!(w.contains(&(st.join("opencode-nim"), false)));
-    assert!(w.iter().all(|(p, _)| !p.starts_with(st.join("opencode-nim/run"))));
-    assert!(!w.contains(&(st.join("runs.jsonl"), false)), "a file is no job dir");
+    assert!(w
+        .iter()
+        .all(|(p, _)| !p.starts_with(st.join("opencode-nim/run"))));
+    assert!(
+        !w.contains(&(st.join("runs.jsonl"), false)),
+        "a file is no job dir"
+    );
     let made = |kind, p: PathBuf| notify::Event::new(kind).add_path(p);
     let folder = EventKind::Create(CreateKind::Folder);
-    assert_eq!(new_job_dir(&a.paths, &made(folder, st.join("dream"))), Some(st.join("dream")));
-    assert_eq!(new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))), None);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("dream"))),
+        Some(st.join("dream"))
+    );
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))),
+        None
+    );
     let file = EventKind::Create(CreateKind::File);
-    assert_eq!(new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))), None);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))),
+        None
+    );
 }
 
 #[test]
