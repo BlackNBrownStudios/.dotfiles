@@ -765,19 +765,31 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   assert_equal "$over" ''
 }
 
-# ar-8985: sizes and bodies come from the objects the clone holds; a blob:none clone is never asked for the rest.
-@test "a blob:none partial clone is read without fetching a blob: absent files are counted on stderr, held ones are read" {
-  py big.py decide 159; commit >/dev/null
+# ar-8985: every read is local; a blob:none clone is never asked for a blob, and a blob it lacks is an error, not a smaller answer.
+partial_clone() {
   git -C "$R" config uploadpack.allowFilter true
-  local C="$BATS_TEST_TMPDIR/c"
+  C="$BATS_TEST_TMPDIR/c"
   git clone -q --no-checkout --filter=blob:none "file://$R" "$C"
-  local before; before=$(git -C "$C" count-objects -v | tr '\n' ' ')
+  OBJS=$(git -C "$C" count-objects -v | tr '\n' ' ')
+}
+
+@test "a blob:none partial clone is never fetched from: --long exits 2 naming the missing blobs, and reads them once held" {
+  py big.py decide 159; commit >/dev/null
+  partial_clone
   run --separate-stderr "$SG" --long "$C"
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *'1 blobs at HEAD are not in this clone, not read'* ]]
-  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$before"
+  assert_failure 2
+  [[ "$stderr" == *'1 blobs at HEAD are not in this clone'* ]]
+  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
   git -C "$C" checkout -q HEAD
   run --separate-stderr "$SG" --long "$C"
   assert_output '160 big.py:1 decide'
+}
+
+@test "a blob:none partial clone: the grow gate fails on a changed file it cannot read, and fetches nothing" {
+  py a.py decide 10; a=$(commit)
+  py a.py decide 20; b=$(commit)
+  partial_clone
+  run --separate-stderr "$SG" -C "$C" "$a" "$b"
+  assert_failure 2
+  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
 }
