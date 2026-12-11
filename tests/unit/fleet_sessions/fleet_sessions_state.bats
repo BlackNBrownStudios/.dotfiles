@@ -538,11 +538,12 @@ load 'common'
   bats_require_minimum_version 1.5.0
   landed_fixture
   export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
-  # The unit's timeout, played by agent-panel: once it has answered, it sends TERM to the tick, the oldest process of it.
+  # The unit's timeout, played by agent-panel: once it has answered, it sends TERM to this test's tick, by the pid
+  # the tick recorded as it started (exec keeps it), never by a name another test's tick shares.
   mv "$SANDBOX/bin/agent-panel" "$SANDBOX/bin/agent-panel.real"
-  printf '#!/usr/bin/env bash\n%q "$@"\npkill -TERM -o -f %q\n' "$SANDBOX/bin/agent-panel.real" "$REPO_ROOT/.local/bin/fleet-sessions tick" > "$SANDBOX/bin/agent-panel"
+  printf '#!/usr/bin/env bash\n%q "$@"\nkill -TERM "$(cat %q)"\n' "$SANDBOX/bin/agent-panel.real" "$SANDBOX/tick.pid" > "$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
-  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  run --separate-stderr bash -c 'echo $$ > "$1"; exec "$2" tick' _ "$SANDBOX/tick.pid" "$REPO_ROOT/.local/bin/fleet-sessions"
   assert_failure 143
   [ "$(grep -c 'fleet-sessions: tick' <<<"$stderr")" -eq 1 ] || fail "$stderr"
   [[ "$stderr" =~ "fleet-sessions: tick was stopped after "[0-9.]+"s wall "[0-9.]+"s cpu; per step" ]] || fail "$stderr"

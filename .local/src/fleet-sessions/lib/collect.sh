@@ -592,6 +592,7 @@ collect() {
   local -a qline=() qvalid=()
   local -A qidx=()
   prof sources collect_sources
+  # rows times collect_shards from its start, so its wall counts the wait on parked and remote upstream; its CPU is the row builds'.
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } \
     | awk 'length($0) { printf "%08d\t%s\n", NR, $0; fflush() }' | prof rows collect_shards
