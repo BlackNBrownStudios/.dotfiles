@@ -247,6 +247,16 @@ struct Read<'a> {
     errors: Vec<String>,
 }
 
+/// Every error a lane read gave: its own, then each loaded run's, in their words.
+fn lane_errors(l: &LaneRead) -> Vec<String> {
+    let loaded = l.loaded.iter().flat_map(|a| &a.errors);
+    l.errors
+        .iter()
+        .cloned()
+        .chain(loaded.map(|e| e.full().to_string()))
+        .collect()
+}
+
 fn render(r: &Read, q: &Query) -> String {
     let view = View::new::<Suite>(&q.tq, &q.ts, &q.tsort, &q.tdir);
     let page = q.tpg.parse().unwrap_or(1);
@@ -266,8 +276,7 @@ fn render(r: &Read, q: &Query) -> String {
         table::page(&mut rows, &mut table, page, layout::page_rows("tests"));
         // the bar draws the facets once, over every lane
         table.facets.clear();
-        let mut errors = l.errors.clone();
-        errors.extend(l.loaded.iter().flat_map(|a| a.errors.clone()));
+        let errors = lane_errors(l);
         let note = match (l.run, &l.loaded) {
             (None, _) => Some(format!(
                 "{}: no finished run in the ledger (a cancelled or skipped run is not listed)",

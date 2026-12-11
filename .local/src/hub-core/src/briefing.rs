@@ -1408,7 +1408,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         .ok();
     // Channel rows only: the briefing says drift and deploys, no release's rows.
     let rel = crate::releases::read(&System, &[]);
-    errors.extend(rel.errors.iter().cloned());
+    errors.extend(rel.errors.iter().map(|e| e.full().to_string()));
     let releases = rel.errors.is_empty().then_some(rel.rows);
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))

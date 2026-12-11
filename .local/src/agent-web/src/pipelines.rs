@@ -43,7 +43,7 @@ struct Shown<'a> {
     at: i64,
     red: usize,
     rows: Vec<&'a Pipeline>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     table: Summary,
 }
 
@@ -71,8 +71,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
         let b = builds::current(items).await?;
         let s = sources().await?;
         let mut p = pipelines::pipelines(&s, &b.rows);
-        p.errors
-            .extend(b.errors.iter().map(|e| e.full().to_string()));
+        p.errors.extend(b.errors.iter().cloned());
         Ok::<_, String>(p)
     };
     read.await
