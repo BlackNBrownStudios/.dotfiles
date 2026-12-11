@@ -396,8 +396,9 @@ cmd_row_tries() {
 
 # item_ask <slug> <item json> -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
 # waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
-# `ask:` names, else the newest one with no task that one of its runs asked (the ask's first
-# `claude_session:` is in the item's `sessions:`); nothing when no such ask is pending. An untagged ask
+# `ask:` names, else the newest one with no task that one of its runs asked (any `claude_session:` line of
+# the ask is in the item's `sessions:`: the asker's, or a joiner's on a deduped `post --blocker`, "A BLOCKER
+# IS ONE ASK" in agent-ask; list column 35 carries them all); nothing when no such ask is pending. An untagged ask
 # counts because a run that posts without --task is still blocked on it: ar-4229's green PR was given
 # a lander while ask yaEAMh, which an earlier run of it posted, still held the merge (2026-11-23,
 # ar-4892). The ask's project is not compared: a run files under its cwd's project (yaEAMh is
@@ -414,8 +415,13 @@ item_ask() {
       for (i = 1; i <= n; i++) { sub(/ .*/, "", o[i]); if (o[i] != "") t = t (t == "" ? "" : "+") o[i] }
       return $1 (t == "" ? "" : "=" t)
     }
+    function joined(   n, c, i) {
+      n = split($35, c, " ")
+      for (i = 1; i <= n; i++) if (index(sids, " " c[i] " ")) return 1
+      return 0
+    }
     $8 == s && $12 >= at { id = tag(); at = $12 }
-    $8 == "" && $16 != "" && index(sids, " " $16 " ") && $12 >= rat { run = tag(); rat = $12 }
+    $8 == "" && $12 >= rat && joined() { run = tag(); rat = $12 }
     $1 == own { mine = tag() }
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }

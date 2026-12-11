@@ -6,8 +6,10 @@ use agent_core::asks::{files, Ask, Scope};
 use std::path::Path;
 
 /// The row's columns, in order (append new ones at the end only). `parked_until` is filled only
-/// while the ask is parked, so no reader compares it with the clock.
-pub const COLUMNS: [&str; 34] = [
+/// while the ask is parked, so no reader compares it with the clock. `claude_sessions` holds every
+/// `claude_session:` line, space-joined (`claude_session` keeps only the first, the asker): a
+/// blocker post from another session adds its own line (agent-ask, "A BLOCKER IS ONE ASK").
+pub const COLUMNS: [&str; 35] = [
     "id",
     "project",
     "profile",
@@ -42,6 +44,7 @@ pub const COLUMNS: [&str; 34] = [
     "previews",
     "audit_of",
     "judge_level",
+    "claude_sessions",
 ];
 
 /// Which asks a listing keeps.
@@ -102,14 +105,13 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
             return None;
         }
     }
+    let sessions = ask.all("claude_session").join(" ");
     let cells: Vec<&str> = COLUMNS
         .iter()
-        .map(|k| {
-            if *k == "parked_until" && !parked {
-                ""
-            } else {
-                ask.get(k)
-            }
+        .map(|k| match *k {
+            "parked_until" if !parked => "",
+            "claude_sessions" => sessions.as_str(),
+            _ => ask.get(k),
         })
         .collect();
     Some(cells.join("\t"))
@@ -160,6 +162,18 @@ mod tests {
             ("A1", "demo", "pending", "ok?")
         );
         assert!(cells[2].is_empty() && cells[33].is_empty());
+    }
+
+    #[test]
+    fn claude_sessions_lists_every_session_line_and_claude_session_the_first() {
+        let r = row(
+            &ask("status: pending\nclaude_session: s1\nclaude_session: s2\n"),
+            &Filter::default(),
+            NOW,
+        )
+        .unwrap();
+        let cells: Vec<&str> = r.split('\t').collect();
+        assert_eq!((cells[15], cells[34]), ("s1", "s1 s2"));
     }
 
     #[test]
