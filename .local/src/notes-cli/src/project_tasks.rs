@@ -181,16 +181,6 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
     let path = task_sheet(dir)?;
     let content = fs::read_to_string(&path).ok()?;
     let cur = version_in(dir, &content);
-    let shape = crate::config::sheet_shape();
-    let ctx = project_sweep::Ctx {
-        today: project_sweep::swept_day(chrono::Local::now().naive_local(), &shape),
-        shape,
-        open: cur,
-        rewrite: false,
-        systems: Vec::new(),
-        tiered: false,
-        aim: None,
-    };
     let lines: Vec<&str> = content.lines().collect();
     let rows = sheet::current_rows(&content, cur)
         .into_iter()
@@ -205,7 +195,12 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
         sheet: path,
         rows,
         inbox: sheet::inbox_lines(&content).len(),
-        done_old: project_sweep::old_done(&content, &ctx).len(),
+        done_old: project_sweep::old_done_at(
+            &content,
+            cur,
+            chrono::Local::now().naive_local(),
+            crate::config::sheet_shape(),
+        ),
     })
 }
 
