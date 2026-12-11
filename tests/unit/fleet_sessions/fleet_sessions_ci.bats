@@ -1221,10 +1221,10 @@ GH
   landed_fixture
   local oid
   oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  # store <labels of #2149> [<labels of #2140>] [<labels of #2160>]: the session's PR and two others queued beside it.
+  # store <labels of #2149> [<labels of #2140>] [<labels of #2160>] [<Item: slugs of #2149>]: the session's PR and two others queued beside it.
   store() {
     printf 'feat/y\t2160\tOPEN\tPASS\t1111111111111111111111111111111111111111\t-\t\tother\t%s\n' "${3:-landing-queue}" > "$LEDGER_DIR/prs.tsv"
-    printf 'feat/x\t2149\tOPEN\tPASS\t%s\t-\t\tmine\t%s\n' "$oid" "$1" >> "$LEDGER_DIR/prs.tsv"
+    printf 'feat/x\t2149\tOPEN\tPASS\t%s\t-\t\tmine\t%s\t%s\n' "$oid" "$1" "${4:-}" >> "$LEDGER_DIR/prs.tsv"
     printf 'feat/z\t2140\tOPEN\tPASS\t2222222222222222222222222222222222222222\t-\t\tolder\t%s\n' "${2:-landing-queue}" >> "$LEDGER_DIR/prs.tsv"
   }
   mkdir -p "$HOME/.agent/queue/running"
@@ -1244,6 +1244,13 @@ GH
   assert_success
   [ "$(jq -r .reason <<<"$output")" = 'PR #2149 waiting on the landing queue' ]
   [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue"}' ]
+  # the PR body's `Item:` slug is the one gate-line.py seats it by, and it can differ from the session's own item
+  # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844)
+  store landing-queue landing-queue landing-queue ucp-4607,ucp-9999
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .critical.item <<<"$output")" = ucp-4607 ]
+  [ "$(jq -r .item.slug <<<"$output")" = ucp-2709-p1 ]
+  store landing-queue
   # an urgent waiter seats first, and the slot holder says so
   store landing-queue landing-queue 'landing-queue,landing-urgent'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

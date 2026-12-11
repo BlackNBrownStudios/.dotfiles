@@ -211,7 +211,8 @@ landing_due() {
 # FLEET_SHEPHERD_CRITICAL_MIN: its queue gate's wait (wait_min, "waited"), else how long the session has been idle
 # ("idle"): a PR with no gate driving it has no measured wait, and the store keeps no label time. Its bucket reads WORKING (a queue gate, or
 # "waiting on the landing queue"), so without this the rows behind it are named by no line (ar-3761: on 2026-11-19
-# P1 #2935 read WORKING while ucp-2712 waited 5h). A PR the slot refused (`behind the slot holder #H`, ar-3596) points
+# P1 #2935 read WORKING while ucp-2712 waited 5h). The bump names the PR body's `Item:` slug (`critical.item`, the one gate-line.py
+# seats the PR by), else the session's item. A PR the slot refused (`behind the slot holder #H`, ar-3596) points
 # at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
@@ -222,7 +223,7 @@ critical_due() {
     | .critical.place as $p
     | "critical: \(.target)\(ptag) PR #\(.pr) \($p), \(if .wait_min != null then "waited" else "idle" end) \($w)m; \(.critical.rows | join(", ")) wait on it; then: "
       + (if ($p | test("^(about|waiting)")) then
-           "agent-queue bump \(.item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
+           "agent-queue bump \(.critical.item // .item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
          elif ($p | test("^behind the slot holder #")) then
            "read #\($p | capture("#(?<h>[0-9]+)$").h), the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go"
          else "read what holds the slot; if it is not moving, take its landing over from its worktree" end)' \
