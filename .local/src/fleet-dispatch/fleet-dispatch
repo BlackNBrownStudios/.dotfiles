@@ -218,6 +218,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
+BOARD_TAGS_JQ=$(jq -rn --arg e "$BOARD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_key
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
 # shellcheck source=../src/agent-run/lib/sandbox.sh
 . "$HERE/../src/agent-run/lib/sandbox.sh"
@@ -461,11 +462,11 @@ ROW_JQ='
 def details_json($n): (.details // []) | join("\n") | .[0:$n] | tojson;
 def planned: any(.details[]?; test("^goal:"; "i"));
 def plan_tagged: any(.tags[]?; . == "plan");
-# row_key: a row'"'"'s text with its checkbox and its leading #tags cut. fleet-bench files a keyed red as written, opening
-# with `#from/fleet-bench` (ar-8344), so its key is the text after them, as board_key_rows reads it (lib/board-keys.sh).
+# row_key: a row'"'"'s text with its checkbox and its leading #tags (BOARD_TAGS_ERE, any tag) cut. fleet-bench files a
+# keyed red as written, opening with `#from/fleet-bench` (ar-8344), so its key is the text after them, as board_key_rows reads it.
 # Read with the tags, an alert row was no triage_red, the fill queued it with no cause tag, and triage reopened it
 # while its landed fix still held the cause (ar-8987).
-def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub("^(#[^ \t]+[ \t]+)+"; "");
+def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$BOARD_TAGS_JQ"'; "");
 # triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
