@@ -151,8 +151,17 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     if any(&BROKEN) {
         return Some("fixes broken behaviour");
     }
+    if any(&TRIPPED) && any(&ALARM) {
+        return Some("answers an alert or watch that fires now");
+    }
     None
 }
+
+// An alert firing or a watch tripped is a fault happening now (ar-9020: `check(alert): NodeLoadHigh
+// raspberrypi firing #why/fault` was shelved in improvements.md). Both words are needed, so `an
+// alert dialog redesign` and `a firing animation` stay niceties.
+const TRIPPED: [&str; 5] = ["firing", "fires", "fired", "tripped", "tripping"];
+const ALARM: [&str; 4] = ["alert", "alarm", "watch", "probe"];
 
 // A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
 // logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
@@ -339,7 +348,7 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
         if names_plan(&text) {
             return Ok(refused_plan());
         }
-        return Ok(board_work(p, &text, line).map_or(0, refused));
+        return Ok(board_work(p, &text, line)?.map_or(0, refused));
     }
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
@@ -352,19 +361,24 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
 
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
-/// while `notes-gate-health` is on, or a verify gap while `notes-gate-verify-gap` is
+/// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
+/// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
 /// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
-fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    admission::exempt(admission::GATE_HEALTH)
+fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
-        .or_else(|| {
-            std::iter::once(text)
-                .chain(line)
-                .any(|t| crate::gate::verify_gap_of(p, t, text))
-                .then_some("a gap a verify pass found in its epic")
-        })
+    {
+        return Ok(Some(why));
+    }
+    if crate::gate::evidenced(text)? {
+        return Ok(Some("its #why/ reason is urgent or high"));
+    }
+    Ok(std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::verify_gap_of(p, t, text))
+        .then_some("a gap a verify pass found in its epic"))
 }
 
 /// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
@@ -411,7 +425,7 @@ fn save(
     if names_plan(text) {
         return Ok(refused_plan());
     }
-    if let Some(why) = board_work(p, text, line) {
+    if let Some(why) = board_work(p, text, line)? {
         return Ok(refused(why));
     }
     let text = one_line(text);
@@ -769,13 +783,17 @@ mod tests {
         other.item = Some("ar-6520".into());
         ingest::record(&p, &other);
         let gap = "fix(views): the tab drops its filter #of/ar-4819 #agent #from/verify-ar-4819-2";
-        assert!(board_work(&p, gap, None).is_some(), "the gap's own #from/");
+        assert!(
+            board_work(&p, gap, None).unwrap().is_some(),
+            "the gap's own #from/"
+        );
         assert!(
             board_work(
                 &p,
                 "fix(views): the tab drops its filter #of/ar-4819",
                 Some(gap)
             )
+            .unwrap()
             .is_some(),
             "a backlog row's words, its #from/ on the was: line"
         );
@@ -795,7 +813,7 @@ mod tests {
             ("a nicer tab", Some("a nicer tab #agent #from/ar-6520")),
             ("a nicer tab", None),
         ] {
-            assert_eq!(board_work(&p, text, line), None, "{text} {line:?}");
+            assert_eq!(board_work(&p, text, line).unwrap(), None, "{text} {line:?}");
         }
         let _ = fs::remove_dir_all(&root);
     }
@@ -804,6 +822,36 @@ mod tests {
     fn check_asks_without_writing() {
         assert!(health_of("meet the prod stage standard #low #agent").is_some());
         assert_eq!(health_of("a nicer empty state"), None);
+    }
+
+    #[test]
+    fn a_critical_reason_or_a_firing_alert_is_refused_and_a_plain_fault_is_kept() {
+        let (root, p, _) = project("reason");
+        // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
+        for text in [
+            "check(alert): NodeLoadHigh raspberrypi firing #why/fault",
+            "check(watch): disk-free tripped since 12-08 #why/fault",
+            "fix(dispatch): the probe fires every pass #normal",
+            "fix(notes): the sync drops a row #high #why/runtime-fault",
+            "fix(ci): main is red on the bats job #why/red-main",
+            "fix(hub): the board is down #urgent #why/outage",
+        ] {
+            assert!(board_work(&p, text, None).unwrap().is_some(), "{text}");
+        }
+        // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
+        // improvement, as does an alert or a firing with no fault in it.
+        for text in [
+            "fix(dispatch): a log line says start twice #normal #why/fault",
+            "fix(ui): a typo in the footer #why/quick-fault",
+            "chore(ui): a nicer empty state #why/requested",
+            "chore(notes): tidy the help text #low #why/upkeep",
+            "an alert dialog redesign",
+            "feat(game): weapon firing feedback",
+            "feat(alerts): a probe that fires on stuck panes",
+        ] {
+            assert_eq!(board_work(&p, text, None).unwrap(), None, "{text}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

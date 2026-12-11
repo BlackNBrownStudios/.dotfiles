@@ -94,15 +94,7 @@ fn refusal_in(
     {
         return None;
     }
-    // Only critical work: a reason at urgent or high. The human, 2026-12-08: everything below goes
-    // to improvements, source-of-truth work too (it was admitted at any level, delightful-leaf P4).
-    let evidence =
-        |r: &&Reason| ADMITS.contains(&r.priority.as_str()) && r.slug != ASKED && r.slug != RANKED;
-    let admitting: Vec<&str> = all
-        .iter()
-        .filter(|r| t.on(admission::GATE_WHY) && evidence(r))
-        .map(|r| r.slug.as_str())
-        .collect();
+    let admitting = admitting(t, all);
     let why = match reasons::slug_of(row) {
         Some(s) if admitting.contains(&s.as_str()) => return None,
         Some(s) => format!("its reason #why/{s} is not critical (urgent or high)"),
@@ -112,6 +104,27 @@ fn refusal_in(
         "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
         admitting.join("|")
     ))
+}
+
+/// The reasons whose `#why/` tag admits a row, while `notes-gate-why` is on: only critical work, a
+/// reason at urgent or high. The human, 2026-12-08: everything below goes to improvements,
+/// source-of-truth work too (it was admitted at any level, delightful-leaf P4).
+fn admitting<'a>(t: &Table, all: &'a [Reason]) -> Vec<&'a str> {
+    let evidence =
+        |r: &&Reason| ADMITS.contains(&r.priority.as_str()) && r.slug != ASKED && r.slug != RANKED;
+    all.iter()
+        .filter(|r| t.on(admission::GATE_WHY) && evidence(r))
+        .map(|r| r.slug.as_str())
+        .collect()
+}
+
+/// Whether `row`'s own `#why/` reason admits it: what `notes improve` refuses, so a line the gate
+/// admits by its reason is filed, never shelved (ar-9020: lines tagged `#why/runtime-fault` sat in
+/// agent-runtime's improvements.md).
+pub(crate) fn evidenced(row: &str) -> Result<bool> {
+    let all = reasons::load()?;
+    Ok(reasons::slug_of(row)
+        .is_some_and(|s| admitting(admission::table(), &all).contains(&s.as_str())))
 }
 
 /// The reasons a plan phase's split is admitted at below high: its passes are the phase's own fault
