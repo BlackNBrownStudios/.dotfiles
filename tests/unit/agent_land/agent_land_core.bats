@@ -55,8 +55,12 @@ STUB
   run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r fj=forge.example/o/r pr_ref=o/r#42; fail record 'agent-queue move: lock busy'"
   assert_failure 1
   assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
-  refute_output --partial '--repo'
-  [[ "$(cat "$BATS_TEST_TMPDIR/chain.log")" != *'--repo'* ]]
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but record: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
+  rm "$BATS_TEST_TMPDIR/chain.log"
+  # No repo from --repo or the item: the checkout's repo comes from fj (host/owner/repo).
+  run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 fj=forge.example/o/r; fail record 'agent-queue move: lock busy'"
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
 }
 
 @test "core land_failed: a dry run and the refusals (repo, match, head, review, outage) record nothing; any other step does" {
