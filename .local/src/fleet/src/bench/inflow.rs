@@ -9,7 +9,7 @@
 //! merge proof); the others un-start the row (item failed, cancelled, orphaned).
 
 use super::churn::{day, set};
-use super::events::{id_num, row_source};
+use super::events::{id_num, row_source, LINE_ID};
 use super::kpi::{median, round_to};
 use super::live::epoch;
 use crate::clock;
@@ -147,11 +147,14 @@ fn age(since: &Value, now: i64) -> Result<Option<f64>, String> {
 }
 
 /// The lowest id number among the `added` events: the first id the record minted (a filed event
-/// can re-file an old id, so only `added` counts); 0 with none.
+/// can re-file an old id, so only `added` counts; an outbox line's `line:` id is no row number);
+/// 0 with none.
 fn first_logged(events: &[Value]) -> f64 {
     (events.iter())
         .filter(|e| e.at("action").as_str() == Some("added"))
-        .filter_map(|e| id_num(e.at("id").as_str().unwrap_or("")))
+        .filter_map(|e| e.at("id").as_str())
+        .filter(|id| !id.starts_with(LINE_ID))
+        .filter_map(id_num)
         .fold(None, |m: Option<f64>, n| Some(m.map_or(n, |m| m.min(n))))
         .unwrap_or(0.0)
 }

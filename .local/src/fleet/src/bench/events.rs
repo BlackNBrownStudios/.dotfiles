@@ -3,9 +3,20 @@
 //! churn (agent-runtime's rows) and inflow (any project's) read it here, and `row_source`, the
 //! rule that names where a row came from, lives beside it. Each prints what the jq it replaced
 //! printed (inflow_events and its row_source def).
+//!
+//! A row filed through the outbox arrives as an `added` from outbox with no id and no lane: its
+//! project is the `#p:` tag and its lane the `#agent` word, read before the marker comment as
+//! notes-cli md.rs `project_tag` and `agent_tag` read them, and its id is `line:` plus its line
+//! key, so the same line added twice counts once. A line whose key triage later files or joins to
+//! a row (a `filed` or `dup` with an id, to or from the project) arrives as that event under the
+//! row's id instead, and one dropped from the outbox (a triage verdict or a page edit) never
+//! arrived. The key is the join notes-cli steps.rs moves a line by: the event's key, else its
+//! text folded by agent_core `lines::fold_line` (a `filed` event logs no key).
 
 use super::churn::{session_id, set};
 use crate::json::{self, Value};
+use agent_core::lines::fold_line;
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The actions that say where a row came from or how it ended.
@@ -16,6 +27,9 @@ const ACTIONS: [&str; 7] = [
 /// The keys an event keeps, in the order inflow_events built them.
 const KEYS: [&str; 8] = ["action", "id", "ts", "by", "origin", "why", "pr", "text"];
 
+/// The id prefix of a row filed through the outbox, which has no row id in the record.
+pub(super) const LINE_ID: &str = "line:";
+
 /// The events of `project`'s agent lane in the log at `f`, in file order, each as its eight keys
 /// (null where it lacks one). `Err` when the log cannot be read.
 pub fn read(f: &Path, project: &str) -> Result<Vec<Value>, String> {
@@ -23,31 +37,101 @@ pub fn read(f: &Path, project: &str) -> Result<Vec<Value>, String> {
     Ok(parse(&String::from_utf8_lossy(&bytes), project))
 }
 
-/// grep's `"action":"(added|...)"` on each line, then `fromjson?` and the select: a line that is
-/// not JSON, or not an object of this project with an id and the agent lane (or a settled event),
-/// is skipped.
+/// grep's `"action":"(added|...)"` on each line, then `fromjson? | objects` and the select: a line
+/// that is not a JSON object, or not an event of this project's agent lane (see the module
+/// header), is skipped.
 fn parse(text: &str, project: &str) -> Vec<Value> {
     let pats: Vec<String> = ACTIONS
         .iter()
         .map(|a| format!("\"action\":\"{a}\""))
         .collect();
-    (text.split('\n'))
+    let ev: Vec<Value> = (text.split('\n'))
         .filter(|l| pats.iter().any(|p| l.contains(p.as_str())))
         .filter_map(json::parse)
-        .filter(|v| {
-            v.at("from").as_str() == Some(project)
-                && set(v.at("id"))
-                && (v.at("lane").as_str() == Some("agent")
-                    || v.at("action").as_str() == Some("settled"))
-        })
-        .map(|v| {
+        .filter(|v| matches!(v, Value::Obj(_)))
+        .collect();
+    let left: HashSet<String> = (ev.iter())
+        .filter(|v| left_outbox(v, project))
+        .map(line_key)
+        .collect();
+    (ev.iter())
+        .filter_map(|v| kept(v, project, &left))
+        .map(|(v, id)| {
             Value::Obj(
                 KEYS.iter()
-                    .map(|k| (k.to_string(), v.at(k).clone()))
+                    .map(|k| match (*k, &id) {
+                        ("id", Some(id)) => (k.to_string(), Value::Str(id.clone())),
+                        _ => (k.to_string(), v.at(k).clone()),
+                    })
                     .collect(),
             )
         })
         .collect()
+}
+
+/// The event as this project's agent lane keeps it, with the `line:` id an outbox add takes;
+/// `None` when it is not one.
+fn kept<'a>(
+    v: &'a Value,
+    project: &str,
+    left: &HashSet<String>,
+) -> Option<(&'a Value, Option<String>)> {
+    let is = |k: &str, want: &str| v.at(k).as_str() == Some(want);
+    let (action, has_id) = (v.at("action").as_str(), set(v.at("id")));
+    let keep = match action {
+        Some("added") if is("from", "outbox") => {
+            let key = line_key(v);
+            let ours = tag_project(v).as_deref() == Some(project) && tag_agent(v);
+            return (ours && !left.contains(&key)).then(|| (v, Some(format!("{LINE_ID}{key}"))));
+        }
+        Some("filed") => ours(v, project) && has_id && is("lane", "agent"),
+        _ => is("from", project) && has_id && (is("lane", "agent") || action == Some("settled")),
+    };
+    keep.then_some((v, None))
+}
+
+/// A line that left the outbox: triage filed or joined it to a row of this project (a `filed` or
+/// `dup` with an id), or dropped it (an outbox `dropped` with no id).
+fn left_outbox(v: &Value, project: &str) -> bool {
+    let has_id = set(v.at("id"));
+    match v.at("action").as_str() {
+        Some("filed" | "dup") => ours(v, project) && has_id,
+        Some("dropped") => v.at("from").as_str() == Some("outbox") && !has_id,
+        _ => false,
+    }
+}
+
+/// The event moves a row from or to `project`.
+fn ours(v: &Value, project: &str) -> bool {
+    v.at("from").as_str() == Some(project) || v.at("to").as_str() == Some(project)
+}
+
+/// The words of the event's text before its marker comment.
+fn words(v: &Value) -> impl Iterator<Item = &str> {
+    let t = v.at("text").as_str().unwrap_or("");
+    t.split("<!--").next().unwrap_or("").split_whitespace()
+}
+
+/// The project its first `#p:` word names, trailing punctuation off, lowercased.
+fn tag_project(v: &Value) -> Option<String> {
+    words(v).find_map(|w| {
+        let head = w.get(..3).filter(|p| p.eq_ignore_ascii_case("#p:"))?;
+        let name = w[head.len()..].trim_end_matches(['.', ',', ';', ':', '-']);
+        (!name.is_empty()).then(|| name.to_ascii_lowercase())
+    })
+}
+
+/// Whether the text carries an `#agent` word.
+fn tag_agent(v: &Value) -> bool {
+    words(v).any(|w| w.eq_ignore_ascii_case("#agent"))
+}
+
+/// The line's key: the event's key, else its text folded.
+fn line_key(v: &Value) -> String {
+    match v.at("key").as_str() {
+        Some(k) if !k.is_empty() => k.to_string(),
+        _ => fold_line(v.at("text").as_str().unwrap_or("")),
+    }
 }
 
 /// `id_num`: the number at the end of a row id (`ar-12` is 12), `None` when it has none.
@@ -138,6 +222,44 @@ mod tests {
                 r#"{"action":"moved","id":"g-4","ts":null,"by":null,"origin":null,"why":null,"pr":null,"text":null}"#,
             ],
             "a line passes grep on its first action and is kept whatever its last is; spaced JSON does not"
+        );
+    }
+
+    #[test]
+    fn an_outbox_line_counts_by_its_tags_once_unless_triage_filed_or_dropped_it() {
+        let out = |text: &str, key: Option<&str>| {
+            let k = key.map_or(String::new(), |k| format!(r#","key":"{k}""#));
+            format!(
+                r#"{{"ts":"t","action":"added","from":"outbox","to":"","lane":"","text":"{text}"{k},"by":"ar-1"}}"#
+            )
+        };
+        let log = [
+            out("#agent #p:agent-runtime fix(x): line 1", Some("fix x line 1")),
+            out("#P:Agent-Runtime. #AGENT fix(x): other <!-- id:ar-9 -->", Some("fix x other")),
+            out("#agent #p:home-config fix(x): another project", Some("a")),
+            out("#p:agent-runtime run(x): a human-lane ask", Some("b")),
+            out("#agent fix(x): after the marker <!-- #p:agent-runtime -->", Some("c")),
+            out("#agent #p:agent-runtime fix(x): filed by triage #size/s", Some("fix x filed by triage")),
+            r##"{"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-50","text":"#agent #p:agent-runtime fix(x): filed by triage #size/s"}"##.into(),
+            out("#agent #p:agent-runtime fix(x): turned away", Some("fix x turned away")),
+            r#"{"action":"dropped","from":"outbox","to":"","lane":"","key":"fix x turned away"}"#.into(),
+            out("#agent #p:agent-runtime fix(x): first keyless", Some("")),
+            out("#agent #p:agent-runtime fix(x): second keyless", None),
+        ]
+        .join("\n");
+        let ids: Vec<String> = parse(&log, "agent-runtime")
+            .iter()
+            .map(|v| v.at("id").text())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "line:fix x line 1",
+                "line:fix x other",
+                "ar-50",
+                "line:fix x first keyless",
+                "line:fix x second keyless",
+            ]
         );
     }
 
