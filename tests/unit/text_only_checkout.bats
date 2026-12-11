@@ -24,6 +24,10 @@ excludes() {
     [ "$f" != "$WF/tests.yml" ] || continue
     [ -n "$(excludes "$f")" ] || continue
     n=$((n + 1))
+    # The list works only with these two: without blob:none the binaries are fetched anyway, and in
+    # cone mode the ! lines are not exclusions.
+    grep -qE '^ +filter: blob:none$' "$f" || fail "$(basename "$f") has the text-only list but no filter: blob:none"
+    grep -qE '^ +sparse-checkout-cone-mode: false$' "$f" || fail "$(basename "$f") has the text-only list but not sparse-checkout-cone-mode: false"
     assert_equal "$(basename "$f"): $(excludes "$f" | tr '\n' ' ')" "$(basename "$f"): $(tr '\n' ' ' <<<"$home")"
   done
   ((n >= 3)) || fail "found $n workflows with a text-only copy, expected queue-doc, ledger and gate-guard at least"
