@@ -568,7 +568,7 @@ def round2: . * 100 | round / 100;
 # A step reasons as {reason, n}, the 3 most common first (the why of fleet-bench pipeline); tally counts bare reason strings.
 def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
 def tally: map({reason: ., n: 1}) | top;
-def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "");   # on `agent-queue list --state active` items
+def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .ask_pending != true);   # on items_owned items (lib/chain.sh): ask_pending marks a waiting item whose ask: tag names a pending ask
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
 # A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in.

@@ -52,7 +52,7 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 chain_notes() {
   local t=$1 d held orphans behind projects rc args=()
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
-  bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
+  items_owned 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
     printf '%s\n' "$orphans" >"$d/orphans"; args+=(--orphans "$d/orphans")
@@ -238,6 +238,21 @@ links_src() {
 # links_read <cmd...> -> the command's output slurped into one JSON array, and its status
 links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 
+# items_owned -> the active items, each waiting one whose ask: tag names a pending ask marked ask_pending: true. That ask is
+# its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
+# answered or cancelled ask, is not marked. An unreadable ask list marks none. Fails when the items cannot be read.
+items_owned() {
+  local items pending
+  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
+  pending=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null | awk -F'\t' '$4 == "pending" { print $1 }')
+  jq -c --arg pending "$pending" '($pending | split("\n")) as $p
+    | if .state == "waiting" and ((.tags // "") | [scan("(?:^| )ask:([A-Za-z0-9_-]+)") | .[0]] | any(. as $a | $p | index($a)))
+      then . + {ask_pending: true} else . end' <<<"$items"
+}
+
+# items_owned_array -> items_owned slurped into one JSON array, for chain_links
+items_owned_array() { items_owned | jq -sc .; }
+
 # links_ci -> the claimed merges (ci_claimed) in one array; the binary keeps those in the window
 links_ci() { ci_claimed | jq -sc .; }
 
@@ -267,7 +282,7 @@ chain_links() {
   local t=$1 since d args=() links rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
   since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
   d=$(mktemp -d "$BENCH_READ_CACHE/links.XXXXXX") || return 1
-  links_src --items links_read $BENCH_ITEMS_CMD
+  links_src --items items_owned_array
   links_src --done links_read $BENCH_DONE_ITEMS_CMD --since "$since"
   links_src --feed links_feed
   links_src --projects projects_rollup
@@ -467,7 +482,7 @@ pipeline_check() {
     held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr '[.[] | select(.state == "queued" and (.hold // "") != ""
            and (.hold | test("^hold:[^ ]+ \\((behind |desk:auth waits)") | not)) | "\(.slug) (\(.hold))"]
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    owner) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
+    owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
       # bounded: one threshold per KPI
