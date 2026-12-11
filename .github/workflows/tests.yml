@@ -587,9 +587,13 @@ jobs:
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image
       image: ${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}
-      credentials:
+      # A fork's run has no secrets, and an empty password fails the job at Set up job ("The template
+      # is not valid ... Unexpected value"). The placeholder is never sent there: with no secret the
+      # test-image action logs in nowhere and outputs no ref, so the image is '' and no container
+      # starts. A run that has an image but lost the secret fails at the registry login (ar-9090).
+      credentials: &registry-login
         username: ci
-        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+        password: ${{ secrets.CI_REGISTRY_PASSWORD || 'no-secret' }}
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: ${{ matrix.kind }}   # lean, or editors for the files that run bun or nvim (tests/editors.txt); neither needs a toolchain, chromium or tmux
@@ -1028,9 +1032,7 @@ jobs:
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
-      credentials:
-        username: ci
-        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      credentials: *registry-login
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
@@ -1144,9 +1146,7 @@ jobs:
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
-      credentials:
-        username: ci
-        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      credentials: *registry-login
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # the notes build needs the toolchain, nothing else heavy
