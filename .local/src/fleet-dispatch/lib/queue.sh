@@ -8,7 +8,9 @@ runs_now() {
   jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
 }
 
-# pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
+# pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first; a red is an item
+# tagged `red` or one titled `check(alert): `, since an alert row promoted by any path but triage_promote carries no
+# tag and sat behind later plain items for hours, ar-8873), then the
 # items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
 # so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
 # are not red (runs_now; an open sprint's urgent rows among them), then the ready urgent or high chain successors
@@ -25,8 +27,9 @@ pass_order() {
     def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
     def first_of(f): [.[] | select(f)];
     def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
-    ([.[] | select(has("red"))] | sort_by(has("watch") | not)) as $reds
-    | [.[] | select(has("red") | not)] as $unred
+    def red_item: has("red") or ((.title // .task // "") | startswith("check(alert): "));
+    ([.[] | select(red_item)] | sort_by(has("watch") | not)) as $reds
+    | [.[] | select(red_item | not)] as $unred
     | ([$unred[] | select(placed)] | sort_by(.pos | tonumber)) as $placed
     | [$unred[] | select(placed | not)] as $rest
     | ($rest | first_of(runs_now($now; $h))) as $human

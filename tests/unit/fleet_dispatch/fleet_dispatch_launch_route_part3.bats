@@ -31,6 +31,16 @@ load 'main'
   assert_equal "$(pass_order '')" ''
 }
 
+@test "pass order: a check(alert) item without the red tag goes with the reds, ahead of an earlier plain item (ar-8873)" {
+  local items
+  items=$(printf '%s\n' '{"slug":"p1","title":"fix(x): a plain item"}' '{"slug":"s1","short":true}' \
+    '{"slug":"a1","title":"check(alert): HomelabCronJobFailed k3s-server-backup firing","priority":"high","tags":"tier3"}' \
+    '{"slug":"r1","tags":"red watch"}')
+  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 a1 s1 p1 '
+  # Negative control: the same item titled as no alert sorts with the plain items.
+  assert_equal "$(pass_order "$(jq -c 'if .slug == "a1" then .title = "check(x): no alert" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 s1 p1 a1 '
+}
+
 
 
 @test "pass order: the items the human placed go in pos order, ahead of urgent, chain and short items and behind every red (ar-8544)" {
