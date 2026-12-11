@@ -1126,6 +1126,8 @@ route_ready() {
 }
 # sonnet_lane -- model-lane stubbed: classify places LANE (sonnet) with lanes.yaml's fits; with LANE_PROMOTED=<harness:model>
 # the verdict promoted that pair for the class, as model-lane score does a trainee's: it leads the first fit, in `direct`.
+# With LANE_HELD=<harness:model> the verdict lists that pair in `held` (score held it from the class), only for a headline
+# containing LANE_HELD_WHEN, which stands for the held class.
 sonnet_lane() { stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; l=${LANE:-sonnet}
 case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; classify)
   if [ "$l" = opus ]; then c="[{\"harness\":\"claude\",\"model\":\"opus\",\"fit\":0},{\"harness\":\"codex\",\"model\":\"sol\",\"fit\":1}]"
@@ -1133,7 +1135,8 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
   else c="[{\"harness\":\"claude\",\"model\":\"$l\",\"fit\":0}]"; fi
   p="[]"; if [ -n "${LANE_PROMOTED:-}" ]; then p="[\"$LANE_PROMOTED\"]"
     c="[{\"harness\":\"${LANE_PROMOTED%%:*}\",\"model\":\"${LANE_PROMOTED#*:}\",\"fit\":0},${c#[}"; fi
-  echo "{\"lane\":\"$l\",\"by\":\"rule\",\"model\":\"$l\",\"dispatch_model\":\"$l\",\"candidates\":$c,\"promoted\":[],\"direct\":$p}" ;; esac'; }
+  h="[]"; if [ -n "${LANE_HELD:-}" ]; then case "$2" in *"${LANE_HELD_WHEN:-}"*) h="[\"$LANE_HELD\"]" ;; esac; fi
+  echo "{\"lane\":\"$l\",\"by\":\"rule\",\"model\":\"$l\",\"dispatch_model\":\"$l\",\"candidates\":$c,\"promoted\":[],\"direct\":$p,\"held\":$h}" ;; esac'; }
 
 # --- fleet workers -----------------------------------------------------------------------
 
