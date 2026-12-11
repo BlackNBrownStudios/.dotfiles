@@ -548,6 +548,10 @@ promote() {
     [[ "$task" != *$'\n'* ]] || rest=$'\n'"${task#*$'\n'}"
     task="${task%%$'\n'*}"$'\n'"$brief$rest"
   fi
+  # A task whose words or brief name .github/workflows may push a workflow change, which GitHub refuses from a gh
+  # token with no workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why):
+  # ar-9120 started on hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too.
+  [[ "$task" != *".github/workflows"* || " $tags " == *" needs:workflow-scope "* ]] || tags="${tags:+$tags }needs:workflow-scope"
   # A plan row (agent-queue add --plan from a session that may not queue; its brief names the plan,
   # plan_row_plan) is queued as the plan's chain, one session a phase, never one session for all of
   # them: the row goes on the plan's rows: line and stays started until agent-land closes it with
