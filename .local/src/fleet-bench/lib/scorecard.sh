@@ -246,12 +246,10 @@ epics_section() {
 # h, unit, detail} (a session row also carries `top`: its three biggest sessions as {target, h}); h is
 # null when its source is unreadable. Waited hours come from the queue length sampled every 10
 # minutes, and low-water hours from fleet-dispatch stats' under_low_water gauge, sampled the same way.
-# `sessions` skips the Prometheus and run-ledger reads and returns only the two session rows; `pools`
-# reads only the pool rows (no series is as unreadable as no answer: cc:pool_waiting has a row for every
-# pool, so an empty read means the rule or Prometheus is gone, not that nothing waited). <since>, an epoch,
-# starts the session rows there instead of at the window start (window_stats).
+# `pools` reads only the pool rows (no series is as unreadable as no answer: cc:pool_waiting has a row for
+# every pool, so an empty read means the rule or Prometheus is gone, not that nothing waited).
 bottleneck_data() {
-  local t="$1" scope="${2:-all}" since="${3:-}" win="${BENCH_WINDOW_H}h" pool=null low=null
+  local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null low=null
   if [ "$scope" = all ] || [ "$scope" = pools ]; then
     pool=$(prom_map pool "sum_over_time(cc:pool_waiting[$win:10m]) / 6" "$t") || pool=null
     [ "$pool" != '{}' ] || pool=null
@@ -260,7 +258,7 @@ bottleneck_data() {
     low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
   fi
   bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --low <(printf '%s\n' "$low") \
-    --stats <([ "$scope" = pools ] && echo "{}" || window_stats "$t" "$since") \
+    --stats <([ "$scope" = pools ] && echo "{}" || window_stats "$t") \
     --runs <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t")
 }
 
@@ -282,19 +280,19 @@ bottleneck_bound() {
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
 }
 
-# bottleneck_check_stalled <now>: the Sessions stalled row against stalled_session_hours_max. One line
-# naming the top three sessions and exit 1 past the bound; exit 2 when the sampler is stale (its newest
-# sample older than two cadences, so a dead sampler cannot read as no stall) or the bound is unset. It
-# counts from the later of the window start and the watch's fix watermark (FIX_SINCE): a stall a merged
-# fix ended is counted up to the fix, never for the next 24h, and a stall after it still trips.
+# bottleneck_check_stalled <now>: each session STALLED in the newest sample whose unbroken stall is past
+# stalled_session_hours_max (window_stats' stalled_now_min: not held by the human, not blind, not paged to
+# the human after a failed takeover). One line naming them, longest first, and exit 1; exit 2 when the
+# sampler is stale (its newest sample older than two cadences, so a dead sampler cannot read as no stall)
+# or the bound is unset. Why a stall now and not hours summed over the window: a sum is a rate, so every
+# new stall from any cause tripped it again, and a fixed stall stayed in it for 24h; fleet-bottleneck came
+# back after seven merged fixes (ar-8560). The window's sum is the scorecard's Sessions stalled row.
 bottleneck_check_stalled() {
-  local t="$1" max last out since span
+  local t="$1" max last out
   max=$(bottleneck_bound stalled_session_hours_max) || { say "bottleneck --check stalled: no stalled_session_hours_max in $KPI_THRESHOLDS"; return 2; }
   last=$(jq -s 'map(.epoch) | max // 0' <(progress_cat) 2>/dev/null) || last=0
   [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
-  since=$((t - BENCH_WINDOW_H * 3600)); span="over the last ${BENCH_WINDOW_H}h"
-  if [ "$FIX_SINCE" -gt "$since" ]; then since=$FIX_SINCE; span="since the fix at $(date -d "@$since" '+%F %H:%M')"; fi
-  out=$(bottleneck_data "$t" sessions "$since" | bench_store bottleneck-stalled --data /dev/stdin --max "$max" --span "$span") ||
+  out=$(window_stats "$t" | bench_store bottleneck-stalled --stats /dev/stdin --max "$max") ||
     { say "bottleneck --check stalled: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }

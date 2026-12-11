@@ -622,6 +622,34 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String
     Ok(out)
 }
 
+/// How a sample stands in a stall now (`stalled_now`): `Some(true)` a plain stall, nobody else's: not held
+/// open by the human, not fed by a failed source, not paged to the human after a failed takeover;
+/// `Some(false)` a blind stall, whose bucket rests on a failed read, so it neither ends a stall nor adds to
+/// it; `None` anything else, which ends it.
+fn stall_kind(r: &Value) -> Option<bool> {
+    let on = |k: &str| *r.at(k) == Value::Bool(true);
+    if *r.at("bucket") != Value::Str("STALLED".into()) || on("held") || on("paged") {
+        None
+    } else {
+        Some(!on("blind"))
+    }
+}
+
+/// The minutes a session has sat in one unbroken plain stall up to its newest sample, each plain sample
+/// owning the gap to the next (capped at `cap`), and 0 when the newest is not a plain stall: what the
+/// fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560).
+fn stalled_now(r: &[&Value], cap: f64) -> f64 {
+    if r.last().and_then(|x| stall_kind(x)) != Some(true) {
+        return 0.0;
+    }
+    let from = (r.iter().rposition(|x| stall_kind(x).is_none())).map_or(0, |i| i + 1);
+    (r[from..].windows(2))
+        .filter(|w| stall_kind(w[0]) == Some(true))
+        .map(|w| (w[1].at("epoch").f() - w[0].at("epoch").f()).min(cap) / 60.0)
+        .sum::<f64>()
+        .floor()
+}
+
 /// Flags turning on across a session's samples (`nudged`, `escalated`).
 fn turned_on(r: &[&Value], flag: &str) -> usize {
     let on = |v: &Value| *v.at(flag) == Value::Bool(true);
@@ -689,6 +717,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
+        ("stalled_now_min", Value::Num(stalled_now(&r, cap))),
         ("minutes", Value::Obj(minutes)),
         ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
         ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
@@ -999,10 +1028,50 @@ mod tests {
             "held wins over blind, blind marks only a stall"
         );
         assert_eq!(w[0].at("stalled_min").f(), 1.0);
+        assert_eq!(w[0].at("stalled_now_min").f(), 0.0, "the stall ended");
         let odd = vals("{\"epoch\":0,\"session_id\":\"s\"}\n{\"epoch\":9,\"session_id\":\"s\"}");
         assert!(
             window(0.0, 1200.0, &odd).is_err(),
             "a null bucket is no key"
+        );
+    }
+
+    #[test]
+    fn stalled_now_is_the_unbroken_plain_stall_up_to_the_newest_sample() {
+        let now = |rows: &str| {
+            let w = window(0.0, 1200.0, &vals(rows)).unwrap();
+            w[0].at("stalled_now_min").f()
+        };
+        // an earlier stall a WORKING sample ended is not this one; a blind sample neither ends nor adds,
+        // and a gap past the cap counts the cap
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}
+{"epoch":1200,"session_id":"s","bucket":"STALLED"}
+{"epoch":1800,"session_id":"s","bucket":"STALLED","blind":true}
+{"epoch":2400,"session_id":"s","bucket":"STALLED"}
+{"epoch":9000,"session_id":"s","bucket":"STALLED"}"#),
+            30.0
+        );
+        // a fixed stall clears: the newest sample is not a stall
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
+            0.0
+        );
+        // held, paged or blind now is nobody's plain stall; a page in the middle starts it again
+        for k in ["held", "paged", "blind"] {
+            let rows = format!(
+                "{{\"epoch\":0,\"session_id\":\"s\",\"bucket\":\"STALLED\"}}\n{{\"epoch\":600,\"session_id\":\"s\",\"bucket\":\"STALLED\",\"{k}\":true}}"
+            );
+            assert_eq!(now(&rows), 0.0, "{k}");
+        }
+        assert_eq!(
+            now(r#"{"epoch":0,"session_id":"s","bucket":"STALLED"}
+{"epoch":600,"session_id":"s","bucket":"STALLED","paged":true}
+{"epoch":1200,"session_id":"s","bucket":"STALLED"}
+{"epoch":1800,"session_id":"s","bucket":"STALLED"}"#),
+            10.0
         );
     }
 

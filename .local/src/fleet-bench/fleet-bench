@@ -103,10 +103,9 @@
 #                                --check pools (the pool-wait watch) exits 1 when any pool's waited job-hours
 #                                over the window pass pool_wait_hours_max, naming each pool, 2 on no bound or
 #                                no pool series;
-#                                --check stalled exits 1 when the Sessions stalled hours over the window
-#                                pass stalled_session_hours_max (a session the human holds open is HELD,
-#                                a row a failed source fed is BLIND, neither stalled), naming the top
-#                                three, 2 on a stale sampler or no bound
+#                                --check stalled exits 1 when a session STALLED in the newest sample has
+#                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
+#                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
 #                                (the fleet-bottleneck watch)
 #   fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
