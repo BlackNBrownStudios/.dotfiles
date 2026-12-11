@@ -395,6 +395,9 @@ MD
     {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_plan("/b/p.md"))')" '[true,true,true,false,false,false,false,false]'
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_any_plan)')" '[true,true,true,false,false,false,false,true]'
+  # names_plan, and the split epics_json's join reads it by (plan_names once per item, names_base per plan; ar-8853)
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(plan_names | names_base("p.md"))')" '[true,true,true,false,true,true,false,false]'
 }
 
 @test "end to end: phase_runner names the session running the item that holds the open phase, and nothing else (ar-1497)" {

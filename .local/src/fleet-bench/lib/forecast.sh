@@ -220,8 +220,15 @@ cmd_flow() {
 # ideas, briefs}, only the named one when given. A project whose roadmap cannot be read is left out
 # and named on stderr.
 epic_projects() {
-  local stats name profile dir ideas briefs
-  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || return 1
+  local stats name profile dir ideas briefs rmf= rpid= rc=0
+  # a named project's roadmap is read beside the stats, not after them (ar-8853)
+  if [ -n "${1:-}" ] && rmf=$(mktemp); then
+    $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &
+    rpid=$!
+  fi
+  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
+  [ -z "$rpid" ] || wait "$rpid"
+  [ "$rc" -eq 0 ] || { [ -z "$rmf" ] || rm -f -- "$rmf"; return 1; }
   while IFS=$'\t' read -r name profile dir; do
     ideas=$(grep -c '^- \[ \]' "$dir/ideas.md" 2>/dev/null) || ideas=0
     briefs=$(for f in "$dir"/docs/briefs/*.md; do
@@ -229,11 +236,12 @@ epic_projects() {
       done | jq -cs .)
     # the roadmap goes in on stdin: a big project's is past the length of one argument
     # bounded: a number, flag or timestamp
-    $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null \
+    { if [ -n "$rmf" ]; then cat -- "$rmf"; else $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null; fi; } \
       | jq -ce --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" --slurpfile b <(printf '%s\n' "$briefs") \
           'arrays | {name: $n, profile: $p, dir: $d, rm: ., ideas: $i, briefs: $b[0]}' \
       || say "epics: no roadmap for $name"
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
+  [ -z "$rmf" ] || rm -f -- "$rmf"
 }
 
 # epic_scores -> every epic score, oldest first (each project's outcomes/<p>/epics/scores.jsonl)
@@ -319,6 +327,9 @@ epics_json() {
     | ($ac | INDEX(.basis)) as $acc
     | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
     | ($items | map(select(.state != "done"))) as $act
+    # the keys names_plan reads, made once per item; a plan file is a .md, so an item with no plan: field and no
+    # ".md" in its task names none of them
+    | ($act | map(plan_names | select(.b != null or (.t | contains(".md"))))) as $actn
     | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
     | {made_epoch: $t, made_at: ($t | iso),
        projects: [$pj[] | . as $P
@@ -338,7 +349,7 @@ epics_json() {
         | ($er | map(. as $r | $byrow["\($P.name):\($r.id)"] // [] | .[]
                      | {slug, state, pr: (.pr // null), row: $r.id})) as $ei
         | ($PE[$e.id] // [] | map(. as $pl
-            | ($act | map(select(names_plan($pl.file))) | length) as $na
+            | ($pl.file | split("/") | last) as $b | ($actn | map(select(names_base($b))) | length) as $na
             | {file, done: (.phases | map(select(.state != "open")) | length), total: (.phases | length),
                open: (.phases | map(select(.state == "open") | .name)), queued: $na})) as $ep
         | ($P.briefs | map(select(.epic == $e.id)) | first | .file // null) as $brief
