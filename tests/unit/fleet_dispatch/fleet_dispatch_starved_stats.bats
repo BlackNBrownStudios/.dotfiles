@@ -784,6 +784,27 @@ load 'main'
   [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 5 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
+# hp-victus holds no login on razer-laptop: its verify read ssh's bare "Permission denied (publickey)" and rc 255 (ar-9136).
+@test "a hop ssh cannot make is rc 2 and one unreadable: line naming the holder and why, never ssh's own line or 255" {
+  sandbox_fleet razer-laptop 3
+  printf '#!/usr/bin/env bash\necho "kblack0610@192.0.2.40: Permission denied (publickey)." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_failure 2
+  assert_output "unreadable: row-state is read on the fleet lease holder, and razer-laptop refused this machine's ssh key (it holds no login there); run it on razer-laptop"
+  # A holder that does not answer says so, not that it refused a key.
+  printf '#!/usr/bin/env bash\necho "ssh: connect to host 192.0.2.40 port 22: No route to host" >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_failure 2
+  assert_output "unreadable: stats is read on the fleet lease holder, and razer-laptop did not answer over ssh; run it on razer-laptop"
+  # NEGATIVE CONTROL: the verb's own rc and stderr pass through a hop that ran.
+  printf '#!/usr/bin/env bash\necho "did its own"; echo "its own warning" >&2; exit 1\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
+  assert_failure 1
+  assert_line 'did its own'
+  assert_line 'its own warning'
+  refute_output --partial unreadable
+}
+
 # validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
 # pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
 @test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
