@@ -619,4 +619,8 @@ MD
   assert_output 'rows=2 owner_debt=0 unowned=0'
   run FACT_OWNERS count --json --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
   assert_output '{"owner_debt": 0, "unowned": 0}'
+  run FACT_OWNERS count --debt --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
+  run FACT_OWNERS count --unowned --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '0'
 }
