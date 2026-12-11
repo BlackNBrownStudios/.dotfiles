@@ -478,6 +478,11 @@ BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || {
 jq -e 'has("windows")' <<<"$BOARD" >/dev/null || {
   fail "notes board --json has no .windows: the notes binary predates it"
   proof_runner_outcome STALLED "notes board --json has no .windows: the notes binary predates it"; exit 1; }
+# A window's closed_uncommitted decides whether a due window that committed no rows cuts; a notes
+# binary older than it would read as 0 and leave that version's done work uncut (ar-8891).
+jq -e 'all(.windows[]; has("closed_uncommitted"))' <<<"$BOARD" >/dev/null || {
+  fail "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"
+  proof_runner_outcome STALLED "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"; exit 1; }
 # The stats decide whether an epic row closed with proof; without them no early cut is safe.
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
   fail "notes projects --stats --json gave no stats"; proof_runner_outcome STALLED "notes projects --stats --json gave no stats"; exit 1; }
@@ -522,6 +527,8 @@ while IFS= read -r name; do
     promote "$name" "$repo" "$cfg"; continue
   fi
   committed="$(jq '.tasks | length' <<<"$sp")"
+  # The version's closed rows the window does not hold: work that closed before its snapshot.
+  closed="$(jq '.closed_uncommitted' <<<"$sp")"
   open_rows="$(jq -r '.tasks[] | select(.state == "open" or .state == "doing") | "  \(.id // "-") [\(.state)] \(.text)"' <<<"$sp")"
   urgent="$(jq -r '[.tasks[] | select((.state == "open" or .state == "doing") and .priority == "urgent") | .id // .text] | join(", ")' <<<"$sp")"
   n_open="$(jq '[.tasks[] | select(.state == "open" or .state == "doing")] | length' <<<"$sp")"
@@ -545,8 +552,17 @@ while IFS= read -r name; do
   [ -z "$at" ] || [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]] \
     || { fail "$name $ver: cut time '$at' is not YYYY-MM-DD[THH:MM]"; continue; }
 
-  if [ "$committed" = 0 ]; then
+  if [ "$committed" = 0 ] && [ "$closed" = 0 ]; then
     say "$name $ver: the window commits no rows, nothing to cut"
+  elif [ "$committed" = 0 ]; then
+    # The snapshot is the score, never the gate on what ships: a version whose rows closed before
+    # it was recorded cuts at its cut time, never early, so a fresh empty window does not cut on its
+    # first closed row. Why: black-dev v1.0.3 recorded an empty window over 69 done rows (ar-8891).
+    if [ -n "$at" ] && [[ ! "$NOW" < "$at" ]]; then
+      cut_release "$name" "$ver" "$repo" "$cfg" "on time: cut time $at, no row committed, $closed closed in the version"
+    else
+      say "$name $ver: not ready: the window commits no rows, $closed closed in the version; cuts at ${at:-no cut time}"
+    fi
   elif [ "$n_open" = 0 ] && [ -z "$unverified" ]; then
     cut_release "$name" "$ver" "$repo" "$cfg" "early: all $committed committed rows closed"
   elif [ -z "$urgent" ] && [ -n "$fixes" ] && patch_ready "$name" "$ver" "$repo" "$cfg" "$fixes"; then

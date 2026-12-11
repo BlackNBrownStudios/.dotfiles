@@ -894,17 +894,33 @@ impl Task {
 /// in its order, each as its live row stands, then the interrupts that entered since. One row
 /// per key, an open copy ahead of a closed one.
 pub(crate) fn tasks(dir: &Path, cur: V) -> Option<Vec<Task>> {
-    open_window(dir, cur).map(|(tasks, _)| tasks)
+    open_window(dir, cur).map(|(tasks, _, _)| tasks)
 }
 
-/// The open version `cur`'s [`tasks`], and the ids of its rows a sprint moves through without
-/// committing them ([`uncommitted`]): one read of the sheets for both.
-pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)> {
+/// The open version `cur`'s [`tasks`], the ids of its rows a sprint moves through without
+/// committing them ([`uncommitted`]), and how many of its closed rows the window does not hold
+/// ([`closed_uncommitted`]): one read of the sheets for all three.
+pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>, usize)> {
     let snap = read(dir, cur)?;
     let rows = rows_for(dir, cur, &Index::of(dir, Some(cur)), &snap);
     let tasks = window_tasks(&snap, &rows);
     let rest = uncommitted(&tasks, &rows);
-    Some((tasks, rest))
+    let closed = closed_uncommitted(&snap, &rows);
+    Some((tasks, rest, closed))
+}
+
+/// How many of the version's closed rows (both lanes, the agent note's Done rows included, never
+/// a dropped one or an epic) the window does not hold: work that closed before the snapshot was
+/// taken, or moved without being committed. Release-cut cuts a due window that committed no rows
+/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
+    rows.closed
+        .iter()
+        .filter(|l| !md::is_dropped(l) && !has_interrupt(l))
+        .map(|l| key(l))
+        .filter(|k| !snap.keys.contains(k))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,

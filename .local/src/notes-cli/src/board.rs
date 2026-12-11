@@ -666,6 +666,10 @@ struct FeedProject {
     /// carried on the project's [`FeedSprint`], not here.
     #[serde(skip)]
     uncommitted: Vec<String>,
+    /// How many of the open version's closed rows that window does not hold
+    /// ([`crate::window::open_window`]), carried on the project's [`FeedSprint`], not here.
+    #[serde(skip)]
+    closed_uncommitted: usize,
 }
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
@@ -777,6 +781,10 @@ struct FeedSprint {
     /// ([`crate::window::open_window`]): dispatch ranks them as the sprint's after `tasks`, so a
     /// row that unblocks mid-sprint moves with no relock. Not scored; empty for a queued sprint.
     uncommitted: Vec<String>,
+    /// How many of the open version's closed rows the window does not hold
+    /// ([`crate::window::open_window`]): release-cut cuts a due window that committed no rows on
+    /// them (stages.md, Release windows, Cut). 0 for a queued sprint.
+    closed_uncommitted: usize,
 }
 
 /// How many days past a window's due day its cut row may be gated and still be its cut: a late
@@ -865,7 +873,7 @@ fn sprint_lines(
                     let f = crate::window::frame(dir, next)?;
                     let tasks = crate::window::tasks(dir, next)?;
                     let s = crate::window::sprint_of(&tasks);
-                    Some(feed_sprint(fp, (next, s, &f, (&tasks, &[])), rows, now))
+                    Some(feed_sprint(fp, (next, s, &f, (&tasks, &[], 0)), rows, now))
                 });
             open_window(fp, rows, now)
                 .into_iter()
@@ -891,21 +899,30 @@ fn open_window(
     let s = fp.wire.sprint?;
     Some(feed_sprint(
         fp,
-        (cur, s, &f, (&fp.tasks, &fp.uncommitted)),
+        (
+            cur,
+            s,
+            &f,
+            (&fp.tasks, &fp.uncommitted, fp.closed_uncommitted),
+        ),
         rows,
         now,
     ))
 }
 
+/// A window's rows for [`feed_sprint`]: the tasks it holds, the ids of the unstarted rows it did
+/// not commit, and how many closed rows it does not hold.
+type WindowRows<'a> = (&'a [crate::window::Task], &'a [String], usize);
+
 /// One window's [`FeedSprint`]: version `v` of project `fp`, its count, frame, tasks and the
-/// rows it did not commit.
+/// rows it did not commit, open and closed.
 fn feed_sprint(
     fp: &FeedProject,
-    (v, sprint, frame, (tasks, uncommitted)): (
+    (v, sprint, frame, (tasks, uncommitted, closed_uncommitted)): (
         crate::sheet::V,
         crate::window::Sprint,
         &crate::window::Frame,
-        (&[crate::window::Task], &[String]),
+        WindowRows,
     ),
     rows: (&[FeedRow], &[FeedRow]),
     now: chrono::NaiveDateTime,
@@ -944,6 +961,7 @@ fn feed_sprint(
         slots: frame.slots,
         tasks: tasks.to_vec(),
         uncommitted: uncommitted.to_vec(),
+        closed_uncommitted,
     }
 }
 
@@ -1174,7 +1192,7 @@ fn feed_for_dir(
         }
     }
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
-    let (tasks, uncommitted) = window_rows(dir, version.as_deref());
+    let (tasks, uncommitted, closed_uncommitted) = window_rows(dir, version.as_deref());
     let sprint = tasks.as_deref().map(crate::window::sprint_of);
     let agent_open = rows.iter().filter(|r| r.on_agent_board()).count();
     let tiers_line = tiers(
@@ -1202,20 +1220,22 @@ fn feed_for_dir(
         runs_sprints: crate::window::runs_sprints(dir),
         tasks: tasks.unwrap_or_default(),
         uncommitted,
+        closed_uncommitted,
     };
     (proj, rows)
 }
 
-/// The rows project `dir`'s open window holds (`None` with no window), and the open version's
-/// rows it did not commit ([`crate::window::open_window`]).
+/// The rows project `dir`'s open window holds (`None` with no window), the open version's
+/// unstarted rows it did not commit, and how many of its closed rows it does not hold
+/// ([`crate::window::open_window`]).
 fn window_rows(
     dir: &std::path::Path,
     version: Option<&str>,
-) -> (Option<Vec<crate::window::Task>>, Vec<String>) {
+) -> (Option<Vec<crate::window::Task>>, Vec<String>, usize) {
     version
         .and_then(crate::projects::parse_version)
         .and_then(|v| crate::window::open_window(dir, v))
-        .map_or((None, Vec::new()), |(t, u)| (Some(t), u))
+        .map_or((None, Vec::new(), 0), |(t, u, c)| (Some(t), u, c))
 }
 
 /// The weight the agent rows of project `dir` closed with a PR in the last `days` days: its
