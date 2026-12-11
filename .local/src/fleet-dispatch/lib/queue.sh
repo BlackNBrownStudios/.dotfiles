@@ -340,22 +340,24 @@ round_steps_say() {
   pullj=$(for h in "${!hp[@]}"; do printf '%s %s\n' "$h" "${hp[$h]}"; done | jq -Rnc '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
   [ -z "$byhost" ] || line+="; by host: $byhost"
   say "round steps: $line"
-  round_steps_record "$total" "$hostj" "$pullj" "${slow_i:+${r_slug[slow_i]}}" "${slow_i:+${r_host[slow_i]:-local}}" "${slow_s#-1}"
+  # Only rounds of 2 or more starts are kept (stats --kick's), and a serve's is flagged: its seconds are also inside the outer round's launches.
+  [ "${#r_it[@]}" -lt 2 ] || round_steps_record "$total" "$hostj" "$pullj" "${slow_i:+${r_slug[slow_i]}}" "${slow_i:+${r_host[slow_i]:-local}}" "${slow_s#-1}"
 }
 
 # round_steps_record <total s> <launch json> <pull json> <slowest item> <its host> <its s> -- the round's line in
 # ROUND_STEPS_LOG for round_steps_say (start_round_run's rd_pick, rs and r_it): {ts, starts, secs, phases, launch (host
-# -> its slowest launch's seconds), pull (host -> seconds), slowest}. Appended, and cut to ROUND_STEPS_KEEP lines once
+# -> its slowest launch's seconds), pull (host -> seconds), slowest, nested (a kick's serve, inside the outer round's launches)}. Appended, and cut to ROUND_STEPS_KEEP lines once
 # it is 100 over; a failed write is no failure of the round.
 round_steps_record() {
-  local line
+  local line nested=false
+  [ -z "${KICK_SERVING:-}" ] || nested=true
   # bounded: second counts and a start count
   line=$(jq -cn --arg ts "$(date -Is)" --argjson n "${#r_it[@]}" --argjson t "$1" --argjson l "$2" --argjson p "$3" \
-    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" \
+    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" --argjson nested "$nested" \
     --argjson pb "${rs[push_before]}" --argjson la "${rs[launches]}" --argjson fin "${rs[finish]}" --argjson pa "${rs[push_after]}" --argjson pu "${rs[pull]}" \
     '{ts: $ts, starts: $n, secs: $t, phases: {pick: $pick, push_before: $pb, launches: $la, finish: $fin, push_after: $pa, pull: $pu},
-      launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
-  mkdir -p "${ROUND_STEPS_LOG%/*}" 2>/dev/null && printf '%s\n' "$line" >> "$ROUND_STEPS_LOG" 2>/dev/null || return 0
+      nested: $nested, launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
+  { mkdir -p "${ROUND_STEPS_LOG%/*}" && printf '%s\n' "$line" >> "$ROUND_STEPS_LOG"; } 2>/dev/null || { say "round steps: cannot append to $ROUND_STEPS_LOG, so stats --kick will not see this round"; return 0; }
   [ "$(wc -l < "$ROUND_STEPS_LOG")" -le $(( ROUND_STEPS_KEEP + 100 )) ] ||
     { tail -n "$ROUND_STEPS_KEEP" "$ROUND_STEPS_LOG" > "$ROUND_STEPS_LOG.$$" && mv -f "$ROUND_STEPS_LOG.$$" "$ROUND_STEPS_LOG"; } 2>/dev/null || rm -f "$ROUND_STEPS_LOG.$$"
 }

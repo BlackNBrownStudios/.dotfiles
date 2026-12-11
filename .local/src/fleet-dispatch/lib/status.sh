@@ -1030,7 +1030,9 @@ kept_said() {
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
 # covered_days is the log's whole span of wake-named lines, because the join exists only since
 # 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
-# round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010).
+# round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
+# rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
+# seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
 kick_lag() {
   local days=${1:-7} log
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
@@ -1059,13 +1061,14 @@ kick_lag() {
       def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
       def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
       [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
-      | {rounds: ($r | length), total: pct([$r[].secs]),
-         phases: (["pick", "push_before", "launches", "finish", "push_after", "pull"] | map({key: ., value: pct([$r[].phases[.]])}) | from_entries),
+      | [$r[] | select(.nested | not)] as $o
+      | {rounds: ($o | length), total: pct([$o[].secs]),
+         phases: (["pick", "push_before", "launches", "finish", "push_after", "pull"] | map({key: ., value: pct([$o[].phases[.]])}) | from_entries),
          hosts: ([$r[] | (.launch | keys[]), (.pull | keys[])] | unique
                  | map(. as $h | {key: $h, value: {launch: pct([$r[].launch[$h] | select(. != null)]), pull: pct([$r[].pull[$h] | select(. != null)])}}) | from_entries)}' "$ROUND_STEPS_LOG") || rounds='{"rounds": 0}'
   fi
   # bounded: the rounds summary, a few lines of percentiles
-  jq -c --argjson r "$rounds" '. + {round_steps: $r}' <<<"$lag"
+  jq -c --argjson r "$rounds" --arg h "$(hostname -s 2>/dev/null)" '. + {round_steps: ($r + {host: $h})}' <<<"$lag"
 }
 
 # hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and
