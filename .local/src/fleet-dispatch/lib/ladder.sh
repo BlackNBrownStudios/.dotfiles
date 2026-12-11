@@ -248,7 +248,7 @@ cmd_canary_close() {
   fi
   verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
   if [ "$verdict" = fail ]; then
-    agent-queue move "$slug" done --status failed --why "canary oracle failed: the task's own tests did not pass (fleet-bench canary verdict $slug)"
+    agent-queue move "$slug" done --status failed --why "fleet-bench canary verdict $slug reported fail"
   else
     agent-queue move "$slug" done --status ok
   fi

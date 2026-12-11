@@ -110,20 +110,22 @@ close_end() {
 }
 
 # fail_stamp <file> <end> <why> -> the reason a failed close records, in note: (the field reap's note_add writes, which
-# agent-queue show prints): --why when the caller has one, else nothing when end_reason: or a note already says why,
-# else what the close observed (who closed it, from which command), so no failed item ends with no reason (ar-9031:
-# 29 of 30 sampled failed items had none). A note already there stays after `; was: `, as note_add keeps it.
+# agent-queue show prints): --why when the caller has one, else nothing when an --end, an end_reason: or a note the caller
+# set before the close already says why, else that the close gave none and who closed it, so no failed item ends with no
+# reason (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: ` as note_add keeps it.
+AQ_NO_REASON="closed failed with no reason given"
 fail_stamp() {
-  local was who by note
+  local was who note
   was="$(fm_get "$1" note)"; [[ "$was" != *"; was: "* ]] || was="${was#*; was: }"
-  if [ -n "$3" ]; then note="$3${was:+; was: $was}"
+  if [ -n "$3" ]; then note="$3"
   elif [ -n "$2$was$(fm_get "$1" end_reason)" ]; then return 0
-  else
-    who="$(cancel_who)"; by="$(ps -o comm= -p "$PPID" 2>/dev/null)" || by=''
-    note="closed failed with no reason given${by:+ by $by}${who:+ ($who)}"
-  fi
-  fm_set "$1" note "$note"
+  else who="$(cancel_who)"; note="$AQ_NO_REASON${who:+ ($who)}"; fi
+  fm_set "$1" note "$note${was:+; was: $was}"
 }
+
+# lane_note <item file> -> the note model-lane files with a run's outcome: the item's, but not the placeholder fail_stamp
+# writes for a close that gave no reason, which says nothing about the run.
+lane_note() { local n; n="$(fm_get "$1" note)"; case "$n" in "$AQ_NO_REASON"*) ;; *) printf '%s' "$n" ;; esac; }
 
 # move_why_check <state> <status> <why> <ask> <as> -> die when --why, --ask or --as is on a move that does not take it: a cancel takes
 # all three (cancel_check), a failed close takes --why alone, one line (fail_stamp).
@@ -233,7 +235,7 @@ cmd_move() {
   local mark='' cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
-  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(lane_note "$dest")" "$(fm_get "$dest" from)"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac

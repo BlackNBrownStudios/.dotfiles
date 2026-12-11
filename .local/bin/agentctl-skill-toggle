@@ -43,9 +43,9 @@ undo() {
     [ -z "$n" ] || return 0
     [ -z "$pushed" ] || git -C "$REPO" push -q origin --delete "$branch"
     [ -z "$made" ] || { git -C "$REPO" worktree remove --force "$wt"; git -C "$REPO" branch -q -D "$branch"; }
-    [ -z "$queued" ] || agent-queue move "$slug" done --status failed --why "skill toggle undone: $1" >/dev/null
+    [ -z "$queued" ] || agent-queue move "$slug" done --status failed --why "skill toggle undone: ${1:-run failed}" >/dev/null
 }
-fail() { undo; report FAILED "$1"; echo "agentctl-skill-toggle: $1" >&2; exit 1; }
+fail() { undo "$1"; report FAILED "$1"; echo "agentctl-skill-toggle: $1" >&2; exit 1; }
 # skill-drift by path beside this script, so a worktree run counts with the worktree's copy.
 DRIFT="$(dirname "$(readlink -f "$0")")/skill-drift"
 

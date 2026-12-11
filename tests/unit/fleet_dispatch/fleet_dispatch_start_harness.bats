@@ -572,7 +572,7 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   assert_equal "$(agent-queue show c-bad --json | jq -r '[.state, .status, .outcome] | join(" ")')" 'done failed unrated'
   assert_equal "$(agent-queue show c-nr --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
   # A failed verdict says why on the item (ar-9031); a pass has nothing to say.
-  [[ "$(agent-queue show c-bad --json | jq -r '.note // ""')" == "canary oracle failed: "* ]] || fail "a failed canary recorded no reason"
+  [[ "$(agent-queue show c-bad --json | jq -r '.note // ""')" == "fleet-bench canary verdict c-bad reported fail"* ]] || fail "a failed canary recorded no reason"
   assert_equal "$(agent-queue show c-ok --json | jq -r '.note // ""')" ''
   # No score row for the run: the item stays open, not closed ok on a score that never ran.
   assert_equal "$(agent-queue show c-none --json | jq -r .state)" running
