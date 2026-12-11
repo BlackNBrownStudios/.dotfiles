@@ -1028,7 +1028,7 @@ kept_said() {
 # shellcheck disable=SC2016 # expanded by the bash -c that runs it, on that host
 KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" && proof_state_dir) && [ -n "$d" ] || exit 3
 shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
-cat activity.log.*.gz; [ ! -e activity.log ] || gzip -c activity.log'
+set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
 
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
 # epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
@@ -1040,9 +1040,10 @@ cat activity.log.*.gz; [ ! -e activity.log ] || gzip -c activity.log'
 # The kick runs on whichever host holds the lease, so its log is split across every host that held it: this reads
 # this machine's and each fleet peer's (KICK_LOGS_SH, all at once, bounded by SSH_DEADLINE), rotated generations
 # included, and counts their union. Reading the holder's alone counted 119 of a day's 460 starts the day the lease
-# moved (2026-12-11, ar-9103). hosts is the starts each host logged; unread names a peer that did not answer.
+# moved (2026-12-11, ar-9103). hosts is the starts each host logged; unread names a host whose logs did not read
+# whole (a peer that did not answer, a read that failed, a gzip stream cut short).
 # covered_days is the union's whole span of wake-named lines, because the join exists only since 2026-11-29;
-# full_window says whether it reaches the days asked with no peer unread (an unread one may hold the missing
+# full_window says whether it reaches the days asked with no host unread (an unread one may hold the missing
 # days), and a p95 over a short window closes nothing.
 kick_lag() {
   local days=${1:-7} dir h peers=() pids=() unread=()
@@ -1050,18 +1051,23 @@ kick_lag() {
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   dir=$(mktemp -d) || return 1
+  # shellcheck disable=SC2064
+  trap "rm -rf '$dir'; trap - RETURN" RETURN
   fleet_hosts >/dev/null
   mapfile -t peers < <(fleet_peers)
-  bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" >"$dir/$FLEET_HOST.gz" 2>/dev/null
+  bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null
+  echo $? >"$dir/$FLEET_HOST.rc"
   for h in "${peers[@]}"; do
-    { FLEET_SSH_DEADLINE=$SSH_DEADLINE fleet_host_run "$h" bash -c "$KICK_LOGS_SH" kick-logs >"$dir/$h.gz" 2>/dev/null; echo $? >"$dir/$h.rc"; } &
+    { FLEET_SSH_DEADLINE=$SSH_DEADLINE fleet_host_run "$h" bash -c "$KICK_LOGS_SH" kick-logs </dev/null >"$dir/$h.gz" 2>/dev/null; echo $? >"$dir/$h.rc"; } &
     pids+=("$!")
   done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
-  for h in "${peers[@]}"; do [ "$(cat "$dir/$h.rc")" = 0 ] || unread+=("$h"); done
-  for h in "$FLEET_HOST" "${peers[@]}"; do zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /"; done >"$dir/all"
+  : >"$dir/all"
+  for h in "$FLEET_HOST" "${peers[@]}"; do
+    zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /" >>"$dir/all"
+    [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ] || unread+=("$h")
+  done
   if ! grep -q . "$dir/all"; then
-    rm -rf "$dir"
     echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers} (${unread[*]:-none} unread)" >&2
     return 1
   fi
@@ -1079,9 +1085,6 @@ kick_lag() {
        wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end),
        hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional}
     | . + {full_window: (.covered_days >= $days and (.unread | length) == 0)}' "${unread[@]}" <"$dir/all"
-  local rc=$?
-  rm -rf "$dir"
-  return "$rc"
 }
 
 # hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and

@@ -85,9 +85,11 @@ load 'fleet_dispatch_run_gates'
   assert_success
   assert_equal "$(jq -c '[.starts, .hosts["razer-laptop"], .unread, .full_window]' <<<"$output")" '[4,3,[],true]'
   assert_equal "$(jq -r '.hosts.state' <<<"$output")" 1
-  # Negative control: razer does not answer, so its starts are missing and the window is not called full.
+  # Negative control: razer does not answer, so its starts are missing and the window is not called full. With no
+  # rotated generation here the read must not fall back to stdin (a bare cat over an empty glob reads it).
   echo 255 > "$SANDBOX/ssh.rc"
-  run dispatch_stats --kick 1
+  rm "$d/activity.log.1.gz"
+  run dispatch_stats --kick 1 < <(kline 500 stdin-a; kline 600 stdin-b)
   assert_success
   assert_equal "$(jq -c '[.starts, .unread, .full_window]' <<<"$output")" '[1,["razer-laptop"],false]'
 }
