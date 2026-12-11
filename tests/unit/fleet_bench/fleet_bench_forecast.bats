@@ -626,7 +626,7 @@ epics_fixture() {
 @test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
-  printf '#!/bin/sh\necho s >> "%s"\nexit 255\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
   printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
   chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
   unset BENCH_QUEUE_SLOTS
@@ -640,7 +640,7 @@ epics_fixture() {
   BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
   run cat "$SANDBOX/calls"
   assert_output $'s\ns'
-  # the failure reads as an unknown slot count, the same JSON a stats read with no published target gives
+  # the failure reads as an unknown slot count, even the 5 it printed before it died, the same JSON a stats read with no published target gives
   BENCH_DISPATCH_STATS_CMD=stats-none BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
   assert_success
   assert_equal "$failed" "$output"

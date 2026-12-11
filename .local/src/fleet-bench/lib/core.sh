@@ -44,11 +44,11 @@ bench_read() {
   {
     flock 9
     if [ "$once" = 1 ] && [ -e "$f.rc" ]; then
-      rc=$(<"$f.rc")
+      rc=$(<"$f.rc"); rc=${rc:-1}
     elif [ ! -e "$f.ok" ]; then
       "$@" >"$f.out" 9>&- || rc=$?
-      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"
-      elif [ "$once" = 1 ]; then echo "$rc" >"$f.rc"; fi
+      # the status of the run whose output .out holds; only a --once caller reads it
+      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"; else echo "$rc" >"$f.rc"; fi
     fi
     cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
   } 9>"$f.lock"
