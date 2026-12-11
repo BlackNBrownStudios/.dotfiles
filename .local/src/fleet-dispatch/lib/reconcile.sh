@@ -422,19 +422,7 @@ settle_answered_gates() {
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
         [ "$rc" = 1 ] && ! settle_routed_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" || continue 2
-        # A cancelled decision sheet, the human's or not, is not posed again whole: each of its rows joins the board's
-        # next one, as the sheet's terms say of a line its answer did not name. Their words on a sheet name no row, so
-        # they drop none (only the human drops a row, P15), and a row left on the dead sheet would stay hidden (ar-8874).
-        if [ -n "$sheet" ]; then
-          sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
-        elif cancelled_by_human "$rsn"; then
-          # Their words close the row only when they say so, dated, and no other gate still holds it; else the row
-          # goes on the decision sheet for them to decide, never posed the dismissed question again (ar-8367, ar-8874).
-          if cancel_closes_row "$rsn" "$t" "$g"; then drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
-          else sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled in the human's words, and $g waited on it: $rsn" "$board"; fi
-        elif ! repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; then
-          sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled (${rsn:-no reason given}) and is not posed again, and $g waited on it" "$board"
-        fi
+        settle_cancelled_gate "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn" "$t" "$board" "$sheet"
         continue 2
       else
         [ "$st" = answered ] || continue
@@ -573,6 +561,26 @@ follow_moved_gates() {
   done < <(jq -r '.rows[]? | select(.state == "open" and (.lane | IN("agent", "human")) and .id != null)
     | "\(.profile // "")\u001f\(.project)\u001f\(.lane)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
   return 0
+}
+
+# settle_cancelled_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> <board json>
+# <sheet: 1 or empty> -- a row on an ask cancelled before anyone answered it, not routed and not closed by its work.
+# A cancelled decision sheet, the human's or not, is not posed again whole: each of its rows joins the board's next
+# one, as the sheet's terms say of a line its answer did not name. Their words on a sheet name no row, so they drop
+# none (only the human drops a row, P15). The human's words on an ask close the row only when they say so, dated, and
+# no other gate still holds it (cancel_closes_row); else the row goes on the decision sheet, never posed the dismissed
+# question again (ar-8367). Any other cancel is posed again once (repose_ask), and a row repose_ask will not pose goes
+# on the decision sheet: no row stays hidden on a gate that cannot clear (ar-8874).
+settle_cancelled_gate() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 board=$9 sheet=${10}
+  if [ -n "$sheet" ]; then
+    sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
+  elif cancelled_by_human "$rsn"; then
+    if cancel_closes_row "$rsn" "$t" "$g"; then drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
+    else sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled in the human's words, and $g waited on it: $rsn" "$board"; fi
+  elif ! repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; then
+    sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled (${rsn:-no reason given}) and is not posed again, and $g waited on it" "$board"
+  fi
 }
 
 # cancelled_by_human <closed reason> -- true when the cancel gives the human's words, "human <date>: <words>"
