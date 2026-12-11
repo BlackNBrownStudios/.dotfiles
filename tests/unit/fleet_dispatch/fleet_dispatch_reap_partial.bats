@@ -152,11 +152,15 @@ open_pr_partial() {
   assert_success
   assert_output --partial "land queue item fix-crash (PR o/game#14 green at ${H1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner] | join("|")')" "queued|land"
+  # Its lander is briefed on the open PR, not on the merged refs in pr:.
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'Its PR o/game#14 is open and green'
+  assert_output --partial 'gh pr checkout 14 -R o/game'
   # Its lander ends with the PR merged after the item parked: the next pass goes back for the final landing, once.
   agent-queue move fix-crash review >/dev/null
   agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
   set_pr 14 'MERGED 2026-06-01T00:00:00Z'
   run cmd_reap
   assert_output --partial 'ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // "")] | join("|")')" "queued||"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // ""), (.own_pr // "")] | join("|")')" "queued|||"
 }

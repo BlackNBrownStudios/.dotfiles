@@ -693,33 +693,6 @@ settle_partial() {
     "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
-# partial_own_open_pr <slug> <session> <item json> -- settle_partial's parked item with a PR still open is a
-# parked PR like any other: own_parked_pr gives it fix-ci on a red and a lander on a green or a conflict, then
-# its own escalation row. The open PR is the first of partial_waits_on's list that reads OPEN: agent-land
-# --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its PR in open_pr:
-# alone (a pr: of merged refs with open_pr: unity-core-playground#3422 sat parked for good, ar-8929; before,
-# only pr: was read, so own_parked_pr never owned it). Without an owner a parked partial's PR had none at
-# all: tilecast#24 sat red behind ar-5454 and held pr-blocked red (ar-6986).
-# own_parked_pr rewrites the note, so settle_partial's note markers would not hold it parked: partial_parked
-# (that list, partial_owned) does, or each fix-ci run or twin note would requeue
-# another final landing. own_parked_pr reads the item's pr: for its PR, so it gets the item with pr: set to
-# the open ref. A pending PR waits for its checks, as any parked PR does. Fails (1) when no PR of the list is
-# open or its forge cannot be read, for settle_partial's park note and row.
-partial_own_open_pr() {
-  local refs ref view info state='' oid head ci mergeable reruns redjobs
-  refs=$(partial_waits_on "$3") || return 1
-  for ref in $refs; do
-    view=$(jq -c --arg r "$ref" '.pr = $r' <<<"$3")
-    info=$(item_pr_state "$1" "$view") || return 1
-    read -r state oid head ci mergeable reruns redjobs <<<"$info"
-    [ "$state" != OPEN ] || break
-  done
-  [ "$state" = OPEN ] || return 1
-  reap_unstuck "$1"
-  partial_owned "$3" || agent-queue set "$1" "partial_parked=$refs" >/dev/null || return 0
-  own_parked_pr "$1" "$2" "$view" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
-}
-
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
 # (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
@@ -740,55 +713,6 @@ handoff_ended() {
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
-}
-
-# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it
-# parked on (partial_waits_on). A later --partial landing changes that list (agent-land), and that stage gets
-# its own one requeue.
-partial_owned() {
-  local refs; refs=$(partial_waits_on "$1") || return 1
-  jq -e --arg r "$refs" '(.partial_parked // "") != "" and .partial_parked == $r' <<<"$1" >/dev/null
-}
-
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` item's) stays.
-partial_unpark() {
-  local clear=(partial_parked= fix_tries= land_tries= fix_human=)
-  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null || :
-}
-
-# partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
-# pr: and open_pr: name that landed_by does not (agent-land records each landing there). partial_rest_merged
-# reads when they have merged, partial_own_open_pr and partial_owned read which one is open, so the three
-# agree on one list. Fails when there are none.
-partial_waits_on() {
-  local refs
-  refs=$(jq -r '((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
-    | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | unique
-    | map(select((ascii_downcase | IN($landed[])) | not)) | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
-  echo "$refs"
-}
-
-# partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
-# one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
-# already acted on never sends it back twice). Those are partial_waits_on's; fails when there are none, one
-# is not merged or its forge cannot be read (so_pr_view), or a ref names no repo.
-partial_rest_merged() {
-  local refs ref line st at last=0 n project
-  [ -n "$2" ] || return 1   # date -d "" reads as today's midnight
-  project=$(jq -r '.project // ""' <<<"$1")
-  refs=$(partial_waits_on "$1") || return 1
-  for ref in $refs; do
-    [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
-    read -r st at <<<"$line"
-    [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
-    [ "$n" -le "$last" ] || last=$n
-  done
-  n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
-  echo "$refs"
 }
 
 # settle_waiting_noask <slug> <session> -- settle_item for a waiting item with no pending ask, PR or report.
