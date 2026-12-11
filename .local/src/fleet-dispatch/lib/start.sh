@@ -722,7 +722,7 @@ item_brief() {
     echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, and that item is its record: touch no other board or sheet row."
     echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}."
   fi
-  [ -z "$pr_only" ] || echo "When the PR is open: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
+  [ -z "$pr_only" ] || echo "When the PR is open, its body carrying the Item: line below: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}."
   if headless "$harness"; then
     echo "Right after the PR opens, run: agent-queue set $slug pr=<owner/repo#N>$owner. A run cut off with a PR open then waits for the human instead of reading failed."
