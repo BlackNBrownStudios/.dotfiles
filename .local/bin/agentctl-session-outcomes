@@ -133,7 +133,7 @@ queue_since() {
   jq -rs --argjson now "$NOW" '(map(.updated | numbers) | min // $now) - 7 * 86400 | strftime("%Y-%m-%d")' "$1" 2>/dev/null
 }
 
-# queue_index FILE - what the queue knows of each session, {"<sid>": {agent, pr, items, iprojects, refs, landed}}: the
+# queue_index FILE - what the queue knows of each session, {"<sid>": {agent, pr, items, iprojects, refs, landed}} (landed alone for one only in `landed_by`): the
 # work items whose `sessions:` list it (the ledger join every reader of a row uses; a session can work
 # several), their projects (the queue's project_credit, so a session in the dotfiles checkout that ran
 # an agent-runtime item counts for agent-runtime), the harness it ran on, for a headless harness
