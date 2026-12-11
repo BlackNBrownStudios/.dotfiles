@@ -338,7 +338,8 @@ final_item() {
   run cat "$ASKLOG"
   assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
-  assert_line --regexp '^What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
+  assert_line 'What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root'
+  assert_line --regexp '^What the watch says now: \(no watch output\) --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
   run grep -c 'fix(logs): alpha error' "$BOARD"   # the agent row stands
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"

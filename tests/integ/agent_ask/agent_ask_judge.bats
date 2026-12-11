@@ -870,7 +870,7 @@ drop_items() {
   assert_line --partial 'judge_evidence: What the watch says now: (absent)'
   refute_line 'answered_by: judge'
   # negative control: the same wait with the watch's output in the context is answered
-  id="$("$AGENT_ASK" post --project demo --blocker fleet-bench/triage:playground-nightly --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note. What the watch says now: no run is in progress, the last ran green" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
+  id="$("$AGENT_ASK" post --project demo --blocker fleet-bench/triage:links --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note. What the watch says now: no run is in progress, the last ran green" 'Links is red: fix, wait or drop?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answer: wait'
@@ -878,7 +878,7 @@ drop_items() {
   run grep -c 'What the watch says now: no run is in progress' "$BATS_TEST_TMPDIR/judge.calls"
   assert_output 1
   # a wait on a blocker that is not a triage red is left to the judge
-  id="$("$AGENT_ASK" post --project demo --blocker other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Tests (all) is red: fix, wait or drop?' 2>/dev/null)"
+  id="$("$AGENT_ASK" post --project demo --blocker other:thing --options 'fix=fix it|wait=wait for the schedule' --recommend fix --context "$note" 'Other is red: fix, wait or drop?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
   assert_line 'answer: wait'
 }
