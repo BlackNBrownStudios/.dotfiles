@@ -290,6 +290,24 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
     ))
 }
 
+/// Whether the ask's `why` (asks::pending) can still release an item, Ok(true) for a routed ask
+/// waiting on its sheet row. An ask already cancelled, or answered with another option, never can.
+fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
+    match why {
+        "" | "pending" => Ok(false),
+        asks::ROUTED => Ok(true),
+        "no such ask" => Err(format!(
+            "{tag}: no agent-ask has that id; post the ask first"
+        )),
+        w if w == "asks unreadable" || w.ends_with("option unreadable") => Err(format!(
+            "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
+        )),
+        w => Err(format!(
+            "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
+        )),
+    }
+}
+
 /// The ask tag's own checks, apart so `check` reads as one arm a tag.
 fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     if !ask_tag(tag) {
@@ -297,30 +315,8 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             "an ask tag is ask:<id>[=<option>[+<option>]], not {tag}"
         ));
     }
-    // An ask already cancelled, or answered with another option, can never release the item.
     let spec = after(tag, "ask:");
-    let why = (asks.pending)(spec);
-    match why.as_str() {
-        "" | "pending" => {}
-        // A routed ask stands for the human's act while its row is open: the row's close releases
-        // the item, so no option is named (ar-8849).
-        asks::ROUTED_OPEN => return Ok(()),
-        "no such ask" => {
-            return Err(format!(
-                "{tag}: no agent-ask has that id; post the ask first"
-            ))
-        }
-        w if w == "asks unreadable" || w.ends_with("option unreadable") => {
-            return Err(format!(
-                "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
-            ))
-        }
-        w => {
-            return Err(format!(
-                "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
-            ))
-        }
-    }
+    let routed = ask_standing(tag, &(asks.pending)(spec))?;
     // A board gate names a decision sheet's line or project on purpose: no option, but the human's.
     let last = tag.rsplit('=').next().unwrap_or(tag);
     if ctx.board_gate && (last == "line" || last == "project") {
@@ -332,11 +328,16 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         return Ok(());
     }
     // With no option named, every answer releases the item, a "stop" among them.
+    // A routed ask is released by the act its row stands for, which no option names (ar-8849).
     let Some((_, named)) = tag.split_once('=') else {
-        return Err(format!(
+        return if routed {
+            Ok(())
+        } else {
+            Err(format!(
             "{tag}: that ask offers {}; name the answers that release the item: {tag}=<option>[+<option>]",
             join_lines(&opts)
-        ));
+        ))
+        };
     };
     // A name the ask does not offer can never match an answer, so the item would wait for good.
     let mut rest = format!("+{}+", named.to_lowercase());
@@ -465,7 +466,7 @@ mod tests {
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
-            "Routed" => asks::ROUTED_OPEN.into(),
+            "Routed" => asks::ROUTED.into(),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -588,10 +589,11 @@ mod tests {
     }
 
     #[test]
-    fn a_routed_ask_whose_row_is_open_gates_bare_whatever_it_offers() {
+    fn a_routed_ask_gates_bare_and_a_named_option_is_still_one_it_offers() {
         // The human's act releases it, not an option (ar-8849).
         check_with("ask:Routed", &Ctx::default()).unwrap();
         check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
+        assert!(refuse("ask:Routed=bogus").ends_with("those are what an answer can match"));
     }
 
     #[test]

@@ -71,24 +71,10 @@ pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unre
         .to_string())
 }
 
-/// Whether the sheet row of ask `id` is still open (agent-ask's `route::row_open`).
-pub type Rows<'a> = &'a dyn Fn(&str) -> bool;
-
-/// What `pending` says of a routed ask whose sheet row is still open: it holds, and is not dead.
-pub const ROUTED_OPEN: &str = "routed to the human's sheet, its row open";
-
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
 /// answered, with one of those options when named. `root` is None for an asks root that is no
 /// directory (a host whose asks are not synced: never "no such ask", which reads dead).
 pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
-    pending_on(root, spec, names, &crate::ask::route::row_open)
-}
-
-/// `pending` with the sheet rows read through `rows`. A routed ask (cancelled with a `routed_row:`)
-/// stands for the human's act, not a decision: it holds while its row is open, and its row's close
-/// (or the `done` answer that close records) releases the item whatever option the tag names, since
-/// the act is no option (ar-8849). One cancelled after it was routed stands for nothing: dead.
-fn pending_on(root: Option<&Path>, spec: &str, names: Names, rows: Rows) -> String {
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
         None => (spec, ""),
@@ -102,24 +88,38 @@ fn pending_on(root: Option<&Path>, spec: &str, names: Names, rows: Rows) -> Stri
     let Some(ask) = read(root, id) else {
         return "no such ask".into();
     };
-    let st = ask.get("status");
-    if ask.routed() && ask.get("routed_cancelled").is_empty() {
-        return if rows(ask.get("routed_row")) {
-            ROUTED_OPEN.into()
-        } else {
-            String::new()
-        };
-    }
-    if st != "answered" {
-        return if st.is_empty() { "unreadable" } else { st }.into();
+    if ask.get("status") != "answered" {
+        return unanswered(&ask);
     }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
-    let act_done = !ask.get("routed_row").is_empty() && ask.get("answered_by") == "hold";
-    if want.is_empty() || act_done {
+    if want.is_empty() || act_done(&ask) {
         return String::new();
     }
     named_want(&ask, id, want, names)
+}
+
+/// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
+/// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
+/// row's close answers it `done` (agent-ask `settle_released`), which releases the item (ar-8849).
+pub const ROUTED: &str = "routed to the human's sheet, waiting on its row";
+
+/// Why an ask not answered holds an item: its status, or ROUTED for a routed ask. One cancelled
+/// after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
+fn unanswered(ask: &Ask) -> String {
+    if ask.routed() && ask.get("routed_cancelled").is_empty() {
+        return ROUTED.into();
+    }
+    let st = ask.get("status");
+    if st.is_empty() { "unreadable" } else { st }.into()
+}
+
+/// A routed ask its row's close answered (`answer::released` records `done` by `hold`): the act is
+/// done, which no option names, so it releases whatever options the tag waits on.
+fn act_done(ask: &Ask) -> bool {
+    !ask.get("routed_row").is_empty()
+        && ask.get("routed_cancelled").is_empty()
+        && ask.get("answered_by") == "hold"
 }
 
 /// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
@@ -212,39 +212,28 @@ mod tests {
     }
 
     fn routed(extra: &str) -> String {
-        format!("---\nid: X1\nstatus: cancelled\noptions: search|capture|hold\nrouted_row: X1\n{extra}---\nbody\n")
+        format!("---\nid: X1\nstatus: cancelled\noptions: search|capture|hold\nrouted_row: X1\n{extra}---\n")
     }
 
     #[test]
-    fn a_routed_ask_holds_while_its_row_is_open_and_its_close_releases_any_want() {
+    fn a_routed_ask_holds_until_its_rows_close_answers_it_and_that_answer_releases_any_want() {
         let s = root_with("ask-routed", &routed(""));
-        let open = |_: &str| true;
-        let shut = |_: &str| false;
-        let said = pending_on(Some(&s.0), "X1", &no_names, &open);
-        assert_eq!(said, ROUTED_OPEN);
+        assert_eq!(why(&s, "X1"), ROUTED);
         assert!(
-            !dead(&said),
-            "a routed ask is cancelled, but its open row is the act still to do"
+            !dead(ROUTED),
+            "cancelled as routed, it stands for the act still to do"
         );
-        assert_eq!(pending_on(Some(&s.0), "X1", &no_names, &shut), "");
-        assert_eq!(pending_on(Some(&s.0), "X1=capture", &no_names, &shut), "");
-        // The row's close records `done` by `hold`: no option, yet the act it stood for is done.
         let s = root_with(
             "ask-routed-done",
-            "---\nid: X1\nstatus: answered\noptions: search|capture|hold\nrouted_row: X1\nanswer: done\nanswered_by: hold\n---\n",
+            &routed("answer: done\nanswered_by: hold\n").replace("cancelled", "answered"),
         );
-        assert_eq!(pending_on(Some(&s.0), "X1=capture", &no_names, &open), "");
-    }
-
-    #[test]
-    fn a_routed_ask_cancelled_again_stands_for_nothing() {
+        assert_eq!(why(&s, "X1=capture"), "");
         let s = root_with(
-            "ask-unrouted",
+            "ask-routed-again",
             &routed("routed_cancelled: 2026-12-10T00:00:00Z\n"),
         );
-        let said = pending_on(Some(&s.0), "X1", &no_names, &|_: &str| true);
-        assert_eq!(said, "cancelled");
-        assert!(dead(&said));
+        assert_eq!(why(&s, "X1"), "cancelled");
+        assert!(dead(&why(&s, "X1")));
     }
 
     #[test]
