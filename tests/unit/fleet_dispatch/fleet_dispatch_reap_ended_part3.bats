@@ -141,3 +141,37 @@ load 'fleet_dispatch_reap_ended'
   [ -z "$(qitem queued fix-two)" ] || fail "a run read live after the boot was re-queued as lost"
   [ -z "$(qitem running fix-two)" ] || fail "the gone run did not settle: $output"
 }
+
+
+# ar-9026: hp-victus's systemd-oomd killed ar-8589's whole agent scope at 06:31Z on 2026-12-11, and reap
+# closed it failed stopped. The scope's item part is systemd-escaped, as claude-acct names it.
+@test "reap re-queues the item whose agent scope on its worker an OOM kill ended, as a lost host's, from its pushed branch" {
+  gone_remote_item
+  sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  agent-queue set fix-crash branch=feat/fix@abc123 'note=patched the parser, tests next' >/dev/null
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 51 process(es) in this unit.' \
+    "agent-game-fix\\x2dcrash-4242.scope: Failed with result 'oom-kill'." > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
+  refute_output --partial 'failed queue item fix-crash'
+  grep -qF "journalctl --user -u agent-*-fix\\x2dcrash-*.scope --since @$(date -ud 2026-11-03T10:00:00Z +%s)" "$NOTES_FIXTURE/calls.log" ||
+    fail "the worker's journal was not read for the item's scopes since its start: $(grep journalctl "$NOTES_FIXTURE/calls.log")"
+  it=$(agent-queue show fix-crash --json)
+  assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
+  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 oom-killed on razer-laptop: its agent scope ended Failed with result 'oom-kill'; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
+  grep -q 'oom-killed on razer-laptop, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the OOM kill'
+}
+
+
+@test "negative control: a run whose scope ended with no OOM kill, beside another item's that had one, ends as any gone run does" {
+  gone_remote_item
+  printf '%s\n' "agent-game-fix\\x2dcrash-4242.scope: Deactivated successfully." \
+    "agent-game-fix\\x2dother-4343.scope: Failed with result 'oom-kill'." > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  refute_output --partial 'oom-killed'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a run with no OOM kill was re-queued as lost"
+  [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
+}
