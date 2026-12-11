@@ -630,7 +630,7 @@ def row_state:
       elif IN(.t; $unasked[]) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
   | [$open[] | select(.st == "dead" and (((.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$")))
-      or (.t | startswith("outbox/")) or (.t | startswith("pr/")))) | .t] as $ungate
+      or (.t | startswith("outbox/")) or ((.t | startswith("pr/")) and (.why | test(" closed unmerged, "))))) | .t] as $ungate
   | def gated_state:
       (if ($unasked | length) > 0 and ($bad | length) == ($unasked | length) and $movable then
         sheet("no ask puts its secret to the human: \($unasked | map(sub("^rbw/+"; "")) | join(", ")) not in rbw yet"
