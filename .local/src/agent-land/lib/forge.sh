@@ -97,8 +97,10 @@ pr_merge() {
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
 # entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
-# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
-# goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
+# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT, and a
+# dispatched session hands off past HANDOFF_AFTER as a checks wait does (wait_handoff, exit 6 out of pr_merge's
+# subshell, which the caller passes on; ar-9111). Progress goes to fd 3, the caller's stderr, since pr_merge's
+# own output is captured until it returns.
 pr_queue_wait() {
   local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
@@ -112,7 +114,8 @@ pr_queue_wait() {
       MERGED) return 0 ;;
       CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
       QUEUED) gone=0 reads=$((reads + 1))
-        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
+        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3
+        wait_handoff "#$pr in $base's merge queue" >&3 2>&3 ;;
       REMOVED) gone=$((gone + 1))
         [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
         why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
