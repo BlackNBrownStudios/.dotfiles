@@ -41,7 +41,7 @@ switches() {
   # the plan: the line, the Inbox read and written under the project's profile, and a Phases checklist agent-queue reads
   grep -qxF 'Line: rework the save system #size/l #of/gm-9' "$HOME/.agent/plans/game/$s1.md"
   grep -qF '`notes --profile work ptask game file --skip ' "$HOME/.agent/plans/game/$s1.md"
-  grep -qxF -- '- [ ] P1 shape the game Inbox line into a plan of S or M phases and queue it #size/s' "$HOME/.agent/plans/game/$s1.md"
+  grep -qxF -- '- [ ] P1 check(inbox-shape): shape the game Inbox line into a plan of S or M phases and queue it #size/s' "$HOME/.agent/plans/game/$s1.md"
   grep -qxF 'notes --profile work ptask game inbox --json' "$NOTES_FIXTURE/calls.log"
 }
 
