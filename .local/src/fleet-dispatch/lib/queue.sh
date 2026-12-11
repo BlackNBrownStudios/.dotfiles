@@ -103,7 +103,7 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
 # ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
+  local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
   # The core-only verdicts start_item_prep reads (core_gate), read once a pass, not once an item (ar-8752).
   local CORE_ROW=$CORE_ROW core_feed
@@ -118,7 +118,9 @@ start_items() {
     if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
       (( n + fail_run - fails >= cap )) || cap=$(( n + fail_run - fails ))
     fi
+    rd_t=$SECONDS
     start_round_pick || return 0
+    rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
     [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
     [ "$usage" = 0 ] || return 0
     [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
@@ -265,9 +267,9 @@ pick_stop() {
 # as before ar-3439, so the window is the round's slowest launch past its own (a launch is 15 to 60 s; a session
 # takes minutes to close).
 start_round_run() {
-  local d i rc stop=0 h post=''
+  local d i rc stop=0 h post='' rs_t=$SECONDS
   local -a pids rcs pre=()
-  local -A pull=() left=()
+  local -A pull=() left=() rs=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -275,23 +277,89 @@ start_round_run() {
   fi
   for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
   [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
+  round_mark push_before
   for i in "${!r_it[@]}"; do
     start_item_launch "$i" "$d" &
     left[$!]=$i
   done
   round_wait
+  round_mark launches
   for i in "${!r_it[@]}"; do
     rc=${rcs[i]}
     cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
     start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
     [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
   done
-  rm -rf "$d"
+  round_mark finish
   pids=()
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
-  for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" & pids+=("$!"); done
+  round_mark push_after
+  for h in "${!pull[@]}"; do round_pull "$h" "${pull[$h]}" "$d/pull.$h" & pids+=("$!"); done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  round_mark pull
+  [ "$DRY" = 1 ] || round_steps_say
+  rm -rf "$d"
   [ "$stop" = 0 ]
+}
+
+# round_mark <phase> -- start_round_run's rs[<phase>]: the seconds since its last mark (rs_t). The marks follow one
+# another from the round's start, so the phases and start_items' pick add up to the round's seconds.
+round_mark() { rs[$1]=$(( SECONDS - rs_t )); rs_t=$SECONDS; }
+
+# round_steps_say -- one `round steps:` line for the round start_round_run just ran, as `kick steps:` is a kick's, and
+# the same numbers as a record in ROUND_STEPS_LOG for `stats --kick`: the round's starts, each phase's seconds (pick is
+# start_round_pick's, the rest start_round_run's), the slowest launch with its item and host, the slowest worker pull,
+# and after `by host:` each host's slowest launch and its pull (a start with no host is `local`). Why: a round's logged
+# lines covered 3 of its 10 minutes, so the step holding rounds of 2+ starts (p50 240 s, p90 871 s) had no name or
+# host (ar-9010). A launch's seconds are start_item_launch's own (<dir>/<i>.secs), a pull's round_pull's (<dir>/pull.<host>).
+# The launches phase includes a kick's serve beside them (round_wait), which says a round steps line of its own.
+round_steps_say() {
+  local i h s slow_i='' slow_s=-1 pslow='' pslow_s=-1 byhost='' total hostj pullj ph line
+  local -A hl=() hp=()
+  for i in "${!r_it[@]}"; do
+    s=$(cat "$d/$i.secs" 2>/dev/null); [[ "$s" =~ ^[0-9]+$ ]] || continue
+    h=${r_host[i]:-local}
+    if [ "$s" -gt "$slow_s" ]; then slow_s=$s slow_i=$i; fi
+    if [ "$s" -gt "${hl[$h]:--1}" ]; then hl[$h]=$s; fi
+  done
+  for h in "${!pull[@]}"; do
+    s=$(cat "$d/pull.$h" 2>/dev/null); [[ "$s" =~ ^[0-9]+$ ]] || continue
+    hp[$h]=$s
+    if [ "$s" -gt "$pslow_s" ]; then pslow_s=$s pslow=$h; fi
+  done
+  total=$rd_pick
+  for ph in push_before launches finish push_after pull; do total=$(( total + ${rs[$ph]:-0} )); done
+  line="${#r_it[@]} starts, pick ${rd_pick}s, push before ${rs[push_before]}s, launches ${rs[launches]}s"
+  [ -z "$slow_i" ] || line+=" (slowest ${r_slug[slow_i]} on ${r_host[slow_i]:-local})"
+  line+=", finish ${rs[finish]}s, push after ${rs[push_after]}s, pull ${rs[pull]}s"
+  [ -z "$pslow" ] || line+=" (slowest $pslow)"
+  line+="; ${total}s in all"
+  for h in "${!hl[@]}"; do byhost+="${byhost:+, }launch $h ${hl[$h]}s"; done
+  for h in "${!hp[@]}"; do byhost+="${byhost:+, }pull $h ${hp[$h]}s"; done
+  hostj=$(for h in "${!hl[@]}"; do printf '%s %s\n' "$h" "${hl[$h]}"; done | jq -Rnc '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
+  pullj=$(for h in "${!hp[@]}"; do printf '%s %s\n' "$h" "${hp[$h]}"; done | jq -Rnc '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
+  [ -z "$byhost" ] || line+="; by host: $byhost"
+  say "round steps: $line"
+  # Only rounds of 2 or more starts are kept (stats --kick's), and a serve's is flagged: its seconds are also inside the outer round's launches.
+  [ "${#r_it[@]}" -lt 2 ] || round_steps_record "$total" "$hostj" "$pullj" "${slow_i:+${r_slug[slow_i]}}" "${slow_i:+${r_host[slow_i]:-local}}" "${slow_s#-1}"
+}
+
+# round_steps_record <total s> <launch json> <pull json> <slowest item> <its host> <its s> -- the round's line in
+# ROUND_STEPS_LOG for round_steps_say (start_round_run's rd_pick, rs and r_it): {ts, starts, secs, phases, launch (host
+# -> its slowest launch's seconds), pull (host -> seconds), slowest, nested (a kick's serve, inside the outer round's launches)}. Appended, and cut to ROUND_STEPS_KEEP lines once
+# it is 100 over; a failed write is no failure of the round.
+round_steps_record() {
+  local line nested=false
+  [ -z "${KICK_SERVING:-}" ] || nested=true
+  # bounded: second counts and a start count
+  line=$(jq -cn --arg ts "$(date -Is)" --argjson n "${#r_it[@]}" --argjson t "$1" --argjson l "$2" --argjson p "$3" \
+    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" --argjson nested "$nested" \
+    --argjson pb "${rs[push_before]}" --argjson la "${rs[launches]}" --argjson fin "${rs[finish]}" --argjson pa "${rs[push_after]}" --argjson pu "${rs[pull]}" \
+    '{ts: $ts, starts: $n, secs: $t, phases: {pick: $pick, push_before: $pb, launches: $la, finish: $fin, push_after: $pa, pull: $pu},
+      nested: $nested, launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
+  { mkdir -p "${ROUND_STEPS_LOG%/*}" && printf '%s\n' "$line" >> "$ROUND_STEPS_LOG"; } 2>/dev/null || { say "round steps: cannot append to $ROUND_STEPS_LOG, so stats --kick will not see this round"; return 0; }
+  [ "$(wc -l < "$ROUND_STEPS_LOG")" -le $(( ROUND_STEPS_KEEP + 100 )) ] ||
+    { tail -n "$ROUND_STEPS_KEEP" "$ROUND_STEPS_LOG" > "$ROUND_STEPS_LOG.$$" && mv -f "$ROUND_STEPS_LOG.$$" "$ROUND_STEPS_LOG"; } 2>/dev/null || rm -f "$ROUND_STEPS_LOG.$$"
 }
 
 # round_wait -- wait for each launch of start_round_run (its left: pid -> round index) into its rcs, in the order they
@@ -385,13 +453,15 @@ round_push() {
   else say "start: store push for $2 $1 did not confirm (exit or timeout) in $(( SECONDS - t ))s, so origin may not hold them yet; $3"; fi
 }
 
-# round_pull <host> <slugs> -- worker_pull for a round's starts on <host>, saying its seconds: the start step
-# line of a round's start leaves its pull out.
+# round_pull <host> <slugs> <secs file> -- worker_pull for a round's starts on <host>, saying its seconds (the start step
+# line of a round's start leaves its pull out) and leaving them in <secs file> for round_steps_say: a pull runs in a
+# background subshell, which sets no variable of the round's.
 round_pull() {
   local t=$SECONDS
   # shellcheck disable=SC2086 # the slugs split into words
   worker_pull "$1" $2
   say "start: store pull on $1 for${2}: $(( SECONDS - t ))s"
+  printf '%s' "$(( SECONDS - t ))" > "$3"
 }
 
 # start_round_one <i> <rc> <cause> -- finish round item <i> of start_items, whose launch exited <rc> saying <cause>
@@ -868,7 +938,7 @@ prep_floor() {
 # START_PULL leaves the worker's store pull to start_round_run, once a worker for the round.
 start_item_launch() {
   # shellcheck disable=SC2034 # start_fresh reads it
-  local i=$1 d=$2 rc=0 START_PULL=round
+  local i=$1 d=$2 rc=0 START_PULL=round t=$SECONDS
   {
     if [ "$DRY" = 1 ]; then :
     elif [ "${r_harness[i]}" = claude ]; then
@@ -879,6 +949,7 @@ start_item_launch() {
     rc=$?
     printf '%s' "${START_CAUSE:-}" >"$d/$i.cause"
   } >"$d/$i.out" 2>"$d/$i.err"
+  printf '%s' "$(( SECONDS - t ))" >"$d/$i.secs"   # round_steps_say's slowest launch
   return "$rc"
 }
 
