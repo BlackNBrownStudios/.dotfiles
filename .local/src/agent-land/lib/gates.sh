@@ -97,10 +97,12 @@ loose_gate() {
 # ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
 # where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
 # exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
-# `open_pr:` is set first, so a phase stacked on this item can start while these checks run.
+# `open_pr:` is set first, so a phase stacked on this item can start while these checks run; the one it
+# replaces stays in prior_open, for a --partial landing to hand open_pr: back to (agent-land, ar-9167).
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
+  prior_open=$(jq -r '.open_pr // ""' <<<"$it")
   [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
     echo "item: could not record open_pr:$pr_ref on $item" >&2
   for s in $(jq -r '.after // ""' <<<"$it"); do
