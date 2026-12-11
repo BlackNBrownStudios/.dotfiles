@@ -545,7 +545,8 @@ lease_guard() {
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
 # pipeline_record does: no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
 # rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
-# against the holder's 1 (2026-12-11, ar-9000).
+# against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
+# carries it there.
 reads_here() {
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
   fleet-lease held >/dev/null 2>&1
