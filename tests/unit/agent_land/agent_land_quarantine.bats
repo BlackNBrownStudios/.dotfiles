@@ -38,12 +38,13 @@ EOF
   git add -A && git commit -q -m fixture
 }
 
-# land_gate <item json> [partial]: the shipped gate against HEAD of the current checkout.
+# land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
+# queue read as $QUEUE (one item a line; none by default).
 land_gate() {
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/item.sh"
-  it=$1 partial=${2:-0} done_as=''
+  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x queue_read=1 queue_items=${QUEUE:-}
   fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   quarantine_gate
 }
@@ -115,4 +116,48 @@ OWNED=(
   run land_gate '{"row":"agent-runtime:ucp-4132"}'
   assert_failure 1
   assert_output --partial 'quarantine failed: could not read config/ci/quarantine.txt at HEAD (quarantine.txt: line 1 is not'
+}
+
+@test "quarantine: a row another open item still works stays open, so its entries do not stop this landing" {
+  play_repo "${OWNED[@]}"
+  QUEUE='{"slug":"ar-y","row":"agent-runtime:ar-2","takes":"unity:UCP-4542"}'
+  run land_gate '{"row":"agent-runtime:ar-1","takes":"unity:ucp-4542"}'
+  assert_success
+}
+
+@test "quarantine: a row named in upper case is matched as the list's lower-case id" {
+  play_repo "${OWNED[@]}"
+  run land_gate '{"row":"agent-runtime:ar-1","takes":"unity:UCP-4542"}'
+  assert_failure 1
+  assert_output --partial 'ucp-4542 owns 1 (Play.B.One)'
+}
+
+@test "quarantine: run from a subdirectory, the gate still reads the list at the repo root" {
+  play_repo "${OWNED[@]}"
+  cd scripts
+  run land_gate '{"row":"agent-runtime:ucp-4132"}'
+  assert_failure 1
+  assert_output --partial 'ucp-4132 owns 2'
+}
+
+@test "quarantine: the reader runs from HEAD, so an uncommitted edit to it changes nothing" {
+  play_repo "${OWNED[@]}"
+  echo 'print("{}")' >scripts/test/quarantine.py
+  run land_gate '{"row":"agent-runtime:ucp-4132"}'
+  assert_failure 1
+  assert_output --partial 'ucp-4132 owns 2'
+}
+
+@test "quarantine: another PR of a done item (more, again) closes no row and is not checked" {
+  play_repo "${OWNED[@]}"
+  run land_gate '{"row":"agent-runtime:ucp-4132"}' 0 more
+  assert_success
+  run land_gate '{"row":"agent-runtime:ucp-4132"}' 0 again
+  assert_success
+}
+
+@test "quarantine: the reader and list paths are the ones schedules-sync reads (QUARANTINE_FILES)" {
+  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  run grep -Fx "QUARANTINE_FILES = (\"$QUARANTINE_READER\", \"$QUARANTINE_LIST\")" "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py"
+  assert_success
 }

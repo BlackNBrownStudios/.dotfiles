@@ -332,39 +332,49 @@ pin_gate() {
 # The repo's quarantine reader and list (unity-core-playground), as schedules-sync's QUARANTINE_FILES names them.
 QUARANTINE_READER=scripts/test/quarantine.py QUARANTINE_LIST=config/ci/quarantine.txt
 
-# quarantine_rows: the rows this landing closes, one a line: the item's own row and the rows it takes.
+# quarantine_files: rc 0 when HEAD holds both the reader and the list, from the repo root wherever agent-land runs.
+quarantine_files() {
+  local have
+  have=$(git ls-tree --full-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST") ||
+    fail quarantine "git ls-tree HEAD could not list $QUARANTINE_LIST. Nothing merged: re-run"
+  [ "$(grep -c . <<<"$have")" -eq 2 ]
+}
+
+# quarantine_rows: the ids of the rows this landing closes, lowercased, one a line: the item's own row and the rows it
+# takes, less a row another open item still works, which the board step and close_rows leave open (row_worker). A
+# queue that cannot be read leaves every row in, so the check is never skipped for it.
 quarantine_rows() {
-  local own
-  own=$(jq -r '.row // ""' <<<"$it")
-  [ -z "$own" ] || echo "${own#*:}"
-  item_taken_rows
+  local r
+  read_open || :
+  jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
+    while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
 }
 
 # quarantine_gate: a full landing whose head's quarantine list still names a row it closes stops, since a closed
 # owner row trips quarantine-expiry (5 trips; ucp-4132 closed on #3782 with 7 entries left for ucp-4542, ar-8975).
 # The PR re-points each line's owner to the open row that carries the work, or deletes the line (a lift), and re-runs.
-# The entries are read by the repo's own reader at HEAD's list (report --json, as schedules-sync reads it), so the
-# line format has one parser. A --partial landing or another PR of a done item closes no row, so is not checked, nor
-# a repo without both files. A list it cannot read stops too. Before the checks and on the head that merges.
+# The repo's own reader runs on HEAD's copy of its folder and the list's (git archive: the reader imports its
+# siblings and reads config/ci), report --json as schedules-sync reads it, so the line format has one parser and it
+# is the head's. A --partial landing or another PR of a done item closes no row, so is not checked, nor a repo
+# without both files. A list it cannot read stops too. Before the checks and on the head that merges.
 # gate: al-quarantine-gate
 quarantine_gate() {
   [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
-  local rows have top tmp out hits
-  rows=$(quarantine_rows | sort -u)
+  quarantine_files || return 0
+  local rows tmp out err hits
+  rows=$(quarantine_rows)
   [ -n "$rows" ] || return 0
-  have=$(git ls-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST") ||
-    fail quarantine "git ls-tree HEAD could not list $QUARANTINE_LIST. Nothing merged: re-run"
-  [ "$(grep -c . <<<"$have")" -eq 2 ] || return 0
-  top=$(git rev-parse --show-toplevel) || fail quarantine "no checkout to read $QUARANTINE_LIST in. Nothing merged: re-run"
-  tmp=$(mktemp)
-  git show "HEAD:$QUARANTINE_LIST" >"$tmp" && out=$(cd "$top" && python3 -E -s "$QUARANTINE_READER" report --json --file "$tmp" 2>&1) &&
+  tmp=$(mktemp -d)
+  mkdir "$tmp/head"
+  { git -C "$(git rev-parse --show-toplevel)" archive HEAD "${QUARANTINE_READER%/*}" "${QUARANTINE_LIST%/*}" | tar -x -C "$tmp/head"; } 2>"$tmp/err" &&
+    out=$(cd "$tmp/head" && python3 -E -s "$QUARANTINE_READER" report --json --file "$QUARANTINE_LIST" 2>"$tmp/err") &&
     jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
-    rm -f "$tmp"
-    fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${out:-git show failed}")). Nothing merged: fix the list, push and re-run"
+    err=$(cat "$tmp/err"); rm -rf "$tmp"
+    fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${err:-the reader printed no report}")). Nothing merged: fix the list, push and re-run"
   }
-  rm -f "$tmp"
+  rm -rf "$tmp"
   # shellcheck disable=SC2086  # one row a word
-  out=$(jq -r '.tests[] | select(.row as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
+  out=$(jq -r '.tests[] | select(.row | ascii_downcase as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
   [ -n "$out" ] || return 0
   hits=$(awk -F'\t' '{ n[$1]++; if (n[$1] <= 3) t[$1] = t[$1] (n[$1] > 1 ? ", " : "") $2 }
     END { for (r in n) printf "%s owns %d (%s%s); ", r, n[r], t[r], (n[r] > 3 ? ", ..." : "") }' <<<"$out")
