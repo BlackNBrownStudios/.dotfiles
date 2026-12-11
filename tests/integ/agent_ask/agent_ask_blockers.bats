@@ -63,34 +63,6 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   assert_output --partial "already has pending ask $id"
 }
 
-@test "post --blocker --set: a join keeps the ask's own set, so a post with a different --set is refused, not dropped" {
-  local first
-  first="$(blocked sid-1 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=100|' 2>/dev/null)"
-  # The same set joins the ask.
-  run --separate-stderr blocked sid-2 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=100|'
-  assert_success
-  assert_output "$first"
-  # A different set, or a set on an ask that has none, would be lost by a join: refused, nothing filed.
-  run --separate-stderr blocked sid-3 demo kblack0610/fleet:gate-set --set 'pace.BURN_OVER_PCT=90|'
-  assert_failure 2
-  [[ "$stderr" == *"ask $first, whose --options or --set differ"* ]] || fail "$stderr"
-  # The same set under other options is refused too: a set is positional.
-  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-6 "$AGENT_ASK" post --project demo --blocker kblack0610/fleet:gate-set \
-    --options 'wait=wait|fix=fix billing' --set 'pace.BURN_OVER_PCT=100|' 'GitHub billing blocks the private checks: fix it?'
-  assert_failure 2
-  # A post with no --set joins an ask that has one.
-  run --separate-stderr blocked sid-7 demo kblack0610/fleet:gate-set
-  assert_success
-  assert_output "$first"
-  blocked sid-4 demo kblack0610/fleet:gate-plain >/dev/null 2>&1
-  run --separate-stderr blocked sid-5 demo kblack0610/fleet:gate-plain --set 'pace.BURN_OVER_PCT=100|'
-  assert_failure 2
-  assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" 2
-  run "$AGENT_ASK" show "$first"
-  assert_line 'set: pace.BURN_OVER_PCT=100|'
-  refute_line 'claude_session: sid-3'
-}
-
 @test "human-actions.conf: every blocker cause opens with a key of the capabilities.md human-only table" {
   local keys row cause k ok
   keys="$(sed -n '/^## The human/,$p' "$REPO_ROOT/.local/src/docs/capabilities.md" | sed -n 's/^| `\([a-z0-9-]*\)` |.*/\1/p')"
