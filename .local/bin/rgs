@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# rgs: search and read in one call. Takes rg's own arguments (rgs [rg flags] PATTERN [PATH...]).
+#
+# When the hits are few (RGS_MAX_HITS, default 5 matching lines) it prints each with RGS_CONTEXT
+# (default 20) lines around it, numbered as `rg -n -C` prints them, so no second call slices the
+# file. When they are more it prints the numbered hit list (RGS_LIST_LINES, default 60 lines) and a
+# last line saying how many there were, the same list `rg -n` gives. Lines are cut at 300 columns.
+# A call that already asks for a shape (-l, -c, -o, --json, --files, -A, -B, -C) runs rg as given.
+#
+# Why: in the 3 days to 2026-12-11, 65% of the fleet's locate_then_read pairs (claude-recall
+# tool-calls) started with a grep over a directory, not over the file read after it. `rg -n -C 20`
+# over a tree can print every hit's 41 lines, so sessions listed the hits, then read one with
+# `sed -n`: two responses (ar-8972).
+set -euo pipefail
+
+ctx=${RGS_CONTEXT:-20} # mechanism: the output shape of one call, which the caller sets per call
+max=${RGS_MAX_HITS:-5} # mechanism: the output shape of one call, which the caller sets per call
+list=${RGS_LIST_LINES:-60} # mechanism: the output shape of one call, which the caller sets per call
+cut=(--max-columns 300 --max-columns-preview)
+
+if [[ $# -eq 0 || $1 == -h || $1 == --help ]]; then
+  sed -n '2,8s/^# \{0,1\}//p' "$0"
+  exit 0
+fi
+
+for a in "$@"; do
+  case $a in
+    -l | -c | -o | --json | --files | --files-with-matches | --files-without-match | --count | --count-matches | --only-matching | \
+      -[ABC] | -[ABC][0-9]* | --context* | --after-context* | --before-context*)
+      exec rg "$@"
+      ;;
+  esac
+done
+
+# Matching lines per file; rg's exit 1 (no match) and 2 (an error) pass through as they are.
+rc=0
+counts=$(rg --count --with-filename "$@") || rc=$?
+[[ $rc -eq 0 ]] || exit "$rc"
+read -r hits files < <(awk -F: '{ n += $NF; f++ } END { print n + 0, f + 0 }' <<<"$counts")
+
+if ((hits <= max)); then
+  exec rg -n --with-filename -C "$ctx" "${cut[@]}" "$@"
+fi
+rg -n --with-filename "${cut[@]}" "$@" | awk -v n="$list" 'NR <= n'
+echo "rgs: $hits hits in $files files, over $max, so listed without context; narrow the pattern or path for their lines"

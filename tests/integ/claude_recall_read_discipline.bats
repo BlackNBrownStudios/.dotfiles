@@ -184,6 +184,20 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,20]'
 }
 
+@test "rgs over a tree prints numbered hits, so a read near one is a locate pair" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T15:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A h1 10 01 "$(B y1 'rgs foo src')"
+    R y1 'src/a.py:12:foo'
+    A h2 20 02 "$(B y2 'sed -n 1,40p src/a.py')"
+    R y2 'code'
+    A h3 30 03 ''
+  } > "$D/projects/p/srgs.jsonl"
+  run jq -c '[.buckets.all.locate_then_read, .buckets.all.locate_then_read_ctx]' <<<"$(out)"
+  assert_output '[1,20]'
+}
+
 @test "a quoted alternation pattern and a valued flag still leave the grep's one path" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {
