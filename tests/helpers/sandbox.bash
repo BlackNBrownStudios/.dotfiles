@@ -87,6 +87,7 @@ sandbox_worlds() {
 # the stubs there read and log to $SANDBOX/<worker>/, its own fixture, and it does not answer while
 # $SANDBOX/<worker>/down exists, empty for every call, or holding a word for only the calls that
 # carry it. With <rc> it prints "did its own" and exits <rc>. Rerun it to change the worker or <rc>.
+# Every call there holds a shared lock that whatever it backgrounds inherits; sandbox_peer_settled waits on it.
 sandbox_fleet() {
   local self='' w rc
   [ "${1:-}" != --self ] || { self=1; shift; }
@@ -107,11 +108,20 @@ sandbox_fleet() {
       mkdir -p "$SANDBOX/$w"
       printf 'down=%q/down; fix=%q\n' "$SANDBOX/$w" "$SANDBOX/$w"
       echo '[ ! -f "$down" ] || { w=$(cat "$down"); [ -n "$w" ] && [[ "$*" != *"$w"* ]]; } || exit 255'
+      printf 'exec 9>>%q/busy.lock; flock -s 9\n' "$SANDBOX/$w"
       echo 'NOTES_FIXTURE=$fix eval "${@: -1}"'
     fi
   } > "$SANDBOX/bin/ssh"
   chmod +x "$SANDBOX/bin/ssh"
   unset FLEET_HOSTS_JSON
+}
+
+# sandbox_peer_settled <worker> -- returns once every process sandbox_fleet's ssh stub started on <worker>
+# has exited, a command the call backgrounded there (`nohup ... &`) included: each holds the call's
+# shared lock until it exits. A remote child writes its stub's call line after ssh returns, so an
+# assert on that line reads it only after this (ar-8798, fleet_dispatch_reap_ended_part5.bats).
+sandbox_peer_settled() {
+  flock -x "$SANDBOX/$1/busy.lock" true
 }
 
 # dispatch_conf KEY=VALUE... -> the sandbox's fleet-dispatch conf: these lines over the fixture's (the
