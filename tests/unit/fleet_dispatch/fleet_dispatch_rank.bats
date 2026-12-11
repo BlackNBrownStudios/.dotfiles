@@ -216,9 +216,12 @@ load 'main'
   parked running-landed perf 'o/game#18' '' 's1=o/game#18' "$land" running
   # A rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
   parked rerun-landed fx 'o/game#19' '' 's1=o/game#19' "$land" review 2026-11-01
+  # The parked-partial marker frees only a partial: a non-partial item it names still holds.
+  parked whole-landed vfx 'o/game#20' '' 's1=o/game#20' "$land"
+  sed -i 's/^partial: yes$/partial: /' "$AGENT_QUEUE_DIR"/review/*-whole-landed.md
   run busy_areas
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/net","game/perf","game/ui"]'
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/net","game/perf","game/ui","game/vfx"]'
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
