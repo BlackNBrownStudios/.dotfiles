@@ -530,7 +530,7 @@ def _walk_reads(w, r, i, win, tid, name, inp, nctx, err):
             if found:  # priced as the read's own response, the one a single call would have saved
                 emit("n", kind, project, "locate_then_read", 1, r["ctx"])
                 _emit_causes(w, r, "locate_then_read", r["ctx"], p, name, inp, found)
-                if tid not in w.nudged:  # a hook gap: the hook was off, missed the pair, or failed open
+                if tid not in w.nudged:  # the hook was off, in report mode, not yet shipped, missed the pair or failed open
                     emit("n", kind, project, "locate_unnudged", 1, r["ctx"])
             if again:
                 emit("n", kind, project, "reread_same_lines", 1, nctx)
@@ -544,7 +544,8 @@ def _walk_reads(w, r, i, win, tid, name, inp, nctx, err):
             w.hot[p] = w.hot.get(p, 0) + nctx
     if win and tid in w.nudged:
         emit("n", kind, project, "nudge_fires", 1, nctx)
-        w.fires.append((first, len(w.pairs)))
+        if len(w.pairs) > first:  # a fire on a call this walk reads no span of has no place among the reads
+            w.fires.append((first, len(w.pairs)))
 
 
 def _emit_nudge_effect(w):
@@ -752,20 +753,21 @@ def read_summary(al):
     reads = al.get("reads", 0)
     share = {k: 100 * al.get(k, 0) / max(reads, 1) for k in ("locate_then_read", "reread_same_lines", "read_after_compaction",
                                                               "read_after_subagent", "read_rule_doc")}
-    rate = {side: 100 * al.get(f"nudge_{side}_pairs", 0) / max(al.get(f"nudge_{side}_reads", 0), 1) for side in ("before", "after")}
+    rate = {side: f"{100 * al[f'nudge_{side}_pairs'] / al[f'nudge_{side}_reads']:.1f}%" if al.get(f"nudge_{side}_reads") else "n/a"
+            for side in ("before", "after")}
     return (f"  {reads:,} file reads: {share['locate_then_read']:.1f}% read lines near a numbered hit an earlier grep printed "
             f"(one rg -C could do both), {share['reread_same_lines']:.1f}% read lines already read with no write between\n"
             f"  read triggers: {share['read_after_compaction']:.1f}% first re-read after a compaction, "
             f"{share['read_after_subagent']:.1f}% a file an Agent report named, {share['read_rule_doc']:.1f}% a doc a rule says to read\n"
             f"  locate-read-nudge: {al.get('nudge_fires', 0):,} fires; {al.get('locate_unnudged', 0):,} of "
-            f"{al.get('locate_then_read', 0):,} located reads drew none (a hook gap); located share of the "
-            f"{NUDGE_SPAN} reads before a fire {rate['before']:.1f}%, of the {NUDGE_SPAN} after {rate['after']:.1f}%\n")
+            f"{al.get('locate_then_read', 0):,} located reads drew none (hook off, not shipped yet, or missed); located share of the "
+            f"{NUDGE_SPAN} reads before a fire {rate['before']}, of the {NUDGE_SPAN} after {rate['after']}\n")
 
 
 def kind_rate(buckets, dim, row):
     """For a row of the kind cut, its located reads per read of that kind; else nothing."""
     b = buckets.get(f"kind:{row['key']}", {}) if dim == "kind" else {}
-    return f", {row['calls'] / max(b.get('reads', 0), 1):.3f} of its {b.get('reads', 0):,} reads" if b else ""
+    return f", {row['calls'] / max(b.get('reads', 0), 1):.3f} located per read of its {b.get('reads', 0):,}" if b else ""
 
 
 def print_tool_calls(a, out):

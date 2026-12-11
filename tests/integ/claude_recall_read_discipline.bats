@@ -279,7 +279,11 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[5,2,1,1,1,2,0,2]'
   run "$RECALL" tool-calls --since 2026-10-01 --top 0
   assert_success
-  assert_output --regexp 'locate-read-nudge: 1 fires; 1 of 2 located reads drew none \(a hook gap\); located share of the 20 reads before a fire 50\.0%, of the 20 after 0\.0%'
+  assert_output --regexp 'locate-read-nudge: 1 fires; 1 of 2 located reads drew none \(hook off, not shipped yet, or missed\); located share of the 20 reads before a fire 50\.0%, of the 20 after 0\.0%'
   assert_output --regexp 'located reads of 2, by kind'
-  assert_output --regexp '2 +100\.0% +[0-9,]+  hand, 0\.400 of its 5 reads'
+  assert_output --regexp '2 +100\.0% +[0-9,]+  hand, 0\.400 located per read of its 5'
+  # with no fire there is no share to compare: n/a, never 0.0%
+  rm "$D/projects/p/s9.jsonl"
+  run "$RECALL" tool-calls --since 2026-10-01 --top 0
+  assert_output --regexp 'locate-read-nudge: 0 fires; .* before a fire n/a, of the 20 after n/a'
 }
