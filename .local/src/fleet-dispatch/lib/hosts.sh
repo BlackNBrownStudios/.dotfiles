@@ -337,7 +337,7 @@ cpuset_count() {
 # not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
 # worker's in a row (13 s with two workers, 2026-12-07, ar-8066).
 probe_hosts() {
-  local name place listed bad repos out h ready why answers mode d fig g gpid='' unread i=0
+  local name place listed bad repos out h ready why answers mode d fig gpid='' i=0
   local -a p_name=() p_mode=() p_listed=() p_bad=() p_pid=()
   local -A mem=()
   # A kick's later rounds keep each worker's kit and harnesses from its first full probe, which are about 3 s of ssh
@@ -348,17 +348,7 @@ probe_hosts() {
   fleet_hosts >/dev/null
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") || d=''
-  # The forge bot's grant on each repo the map places (BOT_GRANT, bot_read_item), read beside the ssh probes: a few
-  # Forgejo calls, which a kick's later rounds keep. Every .paths checkout, so a pick never reads one again in a subshell.
-  [ "${KICK:-0}" = 1 ] && [ "$BOT_GRANT_READ" = 1 ] || {   # mechanism: KICK is cmd_kick's own mark, never a setting
-    BOT_GRANT=() BOT_GRANT_READ=0
-    if [ -n "$d" ]; then
-      { jq -r '.paths // {} | keys[]' "$(project_map_file)" 2>/dev/null | while IFS= read -r g; do bot_grant_read "$g"; done > "$d/grants"; } &
-      gpid=$!
-    else BOT_GRANT_READ=1; logline "probe: no temp dir, so the forge bot's grants are unread this pass and hold no item"
-    fi
-  }
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
     [ "$place" = true ] || [ -n "${1:-}" ] || continue
@@ -394,19 +384,7 @@ probe_hosts() {
       HOST_PROBE[$name]=unreachable
     fi
   done
-  # A grant it could not read holds nothing (bot_grant_read), and the log says which, once a probe.
-  if [ -n "$gpid" ]; then
-    wait "$gpid" || :
-    unread=''
-    while IFS='|' read -r g out why; do
-      [ -n "$g" ] || continue
-      BOT_GRANT[$g]=$out
-      [ -z "$why" ] || unread+="${unread:+; }$why"
-    done < "$d/grants"
-    BOT_GRANT_READ=1
-    [ -z "$unread" ] || logline "probe: the forge bot's grant is unread on: $unread (no worker is kept from those repos this pass)"
-  fi
-  [ -z "$d" ] || rm -rf "$d"
+  [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
   fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | mem_figure)
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
