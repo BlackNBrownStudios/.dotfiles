@@ -191,7 +191,7 @@ pr_open_at_filing() {
   local live lstate lhead
   live=$(item_pr_state "$1" "$2" 2>/dev/null) || live=''
   read -r lstate _ lhead _ <<<"$live"
-  [ "$lstate" = OPEN ] && [ "${lhead#-}" = "$3" ] && return 0
+  [ "$lstate" = OPEN ] && [ -n "${lhead#-}" ] && [ "${lhead#-}" = "${3#-}" ] && return 0
   logline "queue item $1: PR read ${lstate:-unreadable} at ${lhead:0:12} just before its escalation, not filed (the pass read it OPEN at ${3:0:12})"
   return 1
 }
@@ -207,7 +207,7 @@ pr_open_at_filing() {
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one agent row tagged
-# #red #escalate, filed only after a live gh re-read finds the PR still open at the same head (file_row escalate: fix-red's root-cause pass, not a third try of the same brief; no
+# #red #escalate (file_row escalate: fix-red's root-cause pass, not a third try of the same brief; no
 # human-sheet row and no page since ar-4765, unless the agent board's valve refuses the row (ar-8163),
 # and fleet-triage triage queues one final item if that does not
 # hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
@@ -219,6 +219,7 @@ pr_open_at_filing() {
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
+# The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
@@ -277,7 +278,7 @@ own_parked_pr() {
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
-  # The agent row (file_row): the stamp goes first, so a failed write never files the row twice; a
+  # The agent row (file_row): pr_open_at_filing's live read comes first, then the stamp, so a failed write never files the row twice; a
   # board that refuses the row is said on stderr (file_row) and in the item's note, and the stamp goes
   # back to what it was, so the next pass files it again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
