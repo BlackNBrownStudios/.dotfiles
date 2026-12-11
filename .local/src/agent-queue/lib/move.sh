@@ -221,7 +221,7 @@ cmd_move() {
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
   [ "$to" != done ] || stamp_outcome "$f"
-  [ "$to:$status" != done:ok ] || [ -z "$why" ] || [ "$(fm_get "$f" outcome)" != no-pr ] || fm_set "$f" close_why "$why"
+  [ "$to:$status" != done:ok ] || [ -z "$why" ] || fm_set "$f" close_why "$why"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
   # The item is written. What follows is model-lane's and notes' (the board mark, the row close, the pull),

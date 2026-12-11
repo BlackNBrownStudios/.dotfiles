@@ -1076,12 +1076,12 @@ EOS
   assert_equal "$(field "$(done_item np)" close_why)" "the test was fixed by playground #3596"
   run grep -c -- '--action item-moved .*--item np .*--to done --why running -> done (ok): the test was fixed by playground #3596' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  # A pr: close and a report-exit kind (check) need none, and a --why on them is not kept as close_why.
+  # A pr: close and a report-exit kind (check) need none, and a --why on an ok close is kept either way.
   CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move ok done --status ok >/dev/null
   assert_equal "$(field "$(done_item ok)" outcome)" landed
   CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move chk done --status ok --why "clean" >/dev/null
   assert_equal "$(field "$(done_item chk)" outcome)" unrated
-  [ -z "$(field "$(done_item chk)" close_why)" ]
+  assert_equal "$(field "$(done_item chk)" close_why)" clean
   # The human at a terminal owes none, as with a cancel; a --why on a failed close is refused.
   "$AQ" move term done --status ok >/dev/null
   assert_equal "$(field "$(done_item term)" outcome)" no-pr

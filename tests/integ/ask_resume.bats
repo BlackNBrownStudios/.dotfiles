@@ -474,7 +474,7 @@ EOF
   slug="ask-resume-$(tr A-Z a-z <<<"$id")"
   AQ_DONE_RC=7 run ask-resume "$id"
   run grep '^agent-queue move' "$NOTES_FIXTURE/calls.log"
-  assert_output "agent-queue move $slug done --status ok | sid= item=$slug
+  assert_output "agent-queue move $slug done --status ok --why ask answered, the session ended clean with no PR | sid= item=$slug
 agent-queue move $slug review | sid= item=$slug"
 }
 
@@ -502,7 +502,7 @@ agent-queue move $slug review | sid= item=$slug"
   local log="$AGENTCTL_STATE_DIR/ask-resume/alpha.log"
   AQ_MOVE_FAIL=1 _closing 0
   run cat "$log"
-  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status ok"
+  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status ok --why ask answered, the session ended clean with no PR"
   run grep -c "^agent-queue move $slug done --status ok " "$NOTES_FIXTURE/calls.log"
   assert_output 1
   AQ_MOVE_FAIL=1 _closing 7
