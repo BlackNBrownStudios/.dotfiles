@@ -492,13 +492,13 @@ DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
   notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
   proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
 
-# open_window NAME: a project with no window on the board gets its open version's window recorded
+# open_missing_window NAME: a project with no window on the board gets its open version's window recorded
 # (`notes projects --commit` with no hours: due its last cut plus the cadence, the record a cut makes
 # for the next version) and the board re-read; sets OPENED to the window's profile. Only a cut opens the next
 # window, so a project whose last cut came before it had one waited on a cut that never came
 # (kenneth-black-portfolio and bnb-studios, uncut since 2026-11, ar-9113). Fails, cutting nothing,
 # when it cannot open one.
-open_window() {
+open_missing_window() {
   local name="$1" p out
   OPENED=""
   p="$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .profile) // empty' <<<"$STATS")"
@@ -534,7 +534,7 @@ while IFS= read -r name; do
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
   profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
   if [ -z "$profile" ]; then
-    open_window "$name" || { promote "$name" "$repo" "$cfg"; continue; }
+    open_missing_window "$name" || { promote "$name" "$repo" "$cfg"; continue; }
     profile="$OPENED"
   fi
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
