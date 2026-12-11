@@ -89,7 +89,7 @@ BRANCH=master
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
-LOCK_WAIT_S=300
+LOCK_WAIT_S=${STORE_SYNC_LOCK_WAIT_S:-300} # mechanism: a bound on one sync's wait behind another; the env form lets a test shorten it
 # 1 for a sync that leaves backup to the timer's bulk pass (`--no-backup`, the whole-store fresh).
 SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator choice
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
@@ -1335,9 +1335,21 @@ cmd_sync() {
     exec 8>"$SYNC_DIR/now-wait"
     flock -n 8 || exit 0
   fi
+  # flock has no turn order, so a bulk pass waiting beside a stream of --now syncs can lose every
+  # release: on 2026-12-08 every 15-minute pass SKIPped behind 80 s --now syncs and the bulk paths sat
+  # uncommitted for an hour (ar-8782). A bulk pass that finds the lock busy leaves a request, and the
+  # next --now sync through the lock takes it and commits every path; a full sync through clears it.
   exec 9>"$SYNC_DIR/lock"
-  flock -w "$LOCK_WAIT_S" 9 || { log "SKIP: another sync held the lock past ${LOCK_WAIT_S}s; the next sync pushes this write"; exit 0; }
+  if ! flock -n 9; then
+    local next="the next sync pushes this write"
+    [ "$mode" = all ] && { : > "$SYNC_DIR/bulk-want"; next="the first sync through it carries this pass's paths"; }
+    flock -w "$LOCK_WAIT_S" 9 || { log "SKIP: another sync held the lock past ${LOCK_WAIT_S}s; $next"; exit 0; }
+  fi
   [ "$mode" = now ] && exec 8>&-
+  if [ -e "$SYNC_DIR/bulk-want" ]; then
+    rm -f "$SYNC_DIR/bulk-want"
+    [ "$mode" = now ] && mode=all paths=(.)
+  fi
   # A merge resolved by hand (QUEUE.md, Troubleshooting), or any other git step left with unmerged
   # files, is a person's work in progress: a sync that staged its paths would record the conflicted
   # files as resolved, markers and all. Our own merges finish or abort under this lock.
