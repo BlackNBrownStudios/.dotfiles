@@ -321,6 +321,33 @@ global lessons skill
   assert_output --partial 'winner: global'
 }
 
+@test "--file repeated swaps in every worktree copy, so two lines one branch adds pair with each other" {
+  # #5594 wrote one line into five skills in one worktree: with only one file swapped in, each
+  # copy was compared with main, where its siblings did not have it yet, and read 0 pairs (ar-9115).
+  NEW='Only the host the headset is plugged into has the vendor tool, installed per user; where it comes from is one other skill.'
+  mkdir -p "$HOME/repo/skills/a" "$HOME/repo/skills/b"
+  printf -- '---\nname: a\n---\n# a\n' > "$HOME/repo/skills/a/SKILL.md"
+  printf -- '---\nname: b\n---\n# b\n' > "$HOME/repo/skills/b/SKILL.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_SKILLS="$HOME/repo/skills"
+  printf '%s\n' "$NEW" >> "$HOME/wt/skills/a/SKILL.md"
+  printf '%s\n' "$NEW" >> "$HOME/wt/skills/b/SKILL.md"
+  # negative control: one file swapped in sees its sibling's main copy, which lacks the line
+  run "$DRIFT" --dups --file "$HOME/wt/skills/a/SKILL.md" --json
+  assert_success
+  run jq -r .pairs <<< "$output"
+  assert_output '0'
+  run "$DRIFT" --dups --file "$HOME/wt/skills/a/SKILL.md" --file "$HOME/wt/skills/b/SKILL.md" --json
+  assert_failure 1
+  run jq -r '"\(.pairs)", (.items[] | .a.file, .b.file)' <<< "$output"
+  assert_output "1
+~/wt/skills/a/SKILL.md
+~/wt/skills/b/SKILL.md"
+}
+
 @test "--file outside the corpus and outside any worktree of it has no pairs" {
   mkdir -p "$HOME/loose" "$HOME/other/skills/z"
   printf '%s\n' "$RULE" > "$HOME/loose/SKILL.md"
