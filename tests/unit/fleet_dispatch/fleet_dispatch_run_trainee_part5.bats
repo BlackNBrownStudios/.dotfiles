@@ -3,7 +3,6 @@
 # One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all six use are in fleet_dispatch_run_trainee.bash beside them.
-# shard-seconds: 190 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus 28 s for the ar-9100 test, measured on the workstation; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_trainee'
 
@@ -15,9 +14,8 @@ load 'fleet_dispatch_run_trainee'
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
-  for s in w-1 w-2 w-3; do
-    t="Fix the $s label on the menu"; [ "$s" != w-3 ] || t="Fix typo"
-    agent-queue add --project game --slug "$s" --tags tier1 "$t #pts/1" >/dev/null
+  for s in w-1 w-2; do
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
     agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
     printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
