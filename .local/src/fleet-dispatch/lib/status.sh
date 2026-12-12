@@ -1030,6 +1030,9 @@ kept_said() {
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
 # covered_days is the log's whole span of wake-named lines, because the join exists only since
 # 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+# round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
+# rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
+# seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
 kick_lag() {
   local days=${1:-7} log
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
@@ -1037,8 +1040,9 @@ kick_lag() {
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  local lag rounds='{"rounds": 0}'
   # bounded: an epoch second or a count; a number, flag or timestamp
-  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
+  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
@@ -1048,7 +1052,23 @@ kick_lag() {
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
        max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
        wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
-    | . + {full_window: (.covered_days >= $days)}' "$log"
+    | . + {full_window: (.covered_days >= $days)}' "$log") || return
+  # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
+  # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
+  if [ -r "$ROUND_STEPS_LOG" ]; then
+    # bounded: an epoch second or a count
+    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
+      def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+      def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
+      [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
+      | [$r[] | select(.nested | not)] as $o
+      | {rounds: ($o | length), total: pct([$o[].secs]),
+         phases: (["pick", "push_before", "launches", "finish", "push_after", "pull"] | map({key: ., value: pct([$o[].phases[.]])}) | from_entries),
+         hosts: ([$r[] | (.launch | keys[]), (.pull | keys[])] | unique
+                 | map(. as $h | {key: $h, value: {launch: pct([$r[].launch[$h] | select(. != null)]), pull: pct([$r[].pull[$h] | select(. != null)])}}) | from_entries)}' "$ROUND_STEPS_LOG") || rounds='{"rounds": 0}'
+  fi
+  # bounded: the rounds summary, a few lines of percentiles
+  jq -c --argjson r "$rounds" --arg h "$(hostname -s 2>/dev/null)" '. + {round_steps: ($r + {host: $h})}' <<<"$lag"
 }
 
 # hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and
