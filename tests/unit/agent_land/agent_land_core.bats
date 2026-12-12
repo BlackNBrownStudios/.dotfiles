@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, and the usage exit.
+# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, iso_epoch, and the usage exit.
 # Each case runs the lib in a child bash (land) with agent-queue stubbed on PATH and chain_event logging; the setup is in common.bash beside it.
-# shard-seconds: 6 (an estimate, never measured)
+# shard-seconds: 7 (an estimate, never measured)
 
 load 'common'
 
@@ -126,4 +126,24 @@ STUB
   assert_failure 1
   assert_output 'net=2'
   assert_equal "$stderr" 'agent-land: checks failed: lost the connection to the API 3 times: HTTP 504'
+}
+
+@test "core iso_epoch: GitHub's Z and Forgejo's offset, fractional seconds or not, read as one instant; junk fails; agent-land calls no date -d (ar-9207)" {
+  # BSD date (the mac-mini) has no -d, so --supersedes read no time there and the outage item's at: hold was empty.
+  local t
+  for t in 2026-11-11T03:00:00Z 2026-11-11T04:30:00.123+01:30 2026-11-10T22:00:00-05:00; do
+    run land "iso_epoch $t"
+    assert_success
+    assert_output 1794366000
+  done
+  # NEGATIVE CONTROL: no time, a date alone and a stray suffix fail, so the caller dies, never compares an empty string
+  for t in junk 2026-11-11 2026-11-11T03:00:00Zx; do
+    run land "iso_epoch $t"
+    assert_failure
+    assert_output ''
+  done
+  run land "iso_epoch ''"
+  assert_failure
+  run grep -rnE '^[^#]*\bdate +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
+  assert_failure
 }
