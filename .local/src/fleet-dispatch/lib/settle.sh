@@ -402,7 +402,9 @@ cmd_row_tries() {
 # a lander while ask yaEAMh, which an earlier run of it posted, still held the merge (2026-11-23,
 # ar-4892). The ask's project is not compared: a run files under its cwd's project (yaEAMh is
 # home-config) while a dotfiles item is agent-runtime. The tag names every option the ask offers, since any answer the human gives
-# is the decision the run stopped for. Fails when the asks cannot be read, so the caller moves nothing
+# is the decision the run stopped for, so a waiting item wakes on any of them (hold included, to hear it). The row it goes
+# back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
+# restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
 # on a guess.
 item_ask() {
   local own sids asks
