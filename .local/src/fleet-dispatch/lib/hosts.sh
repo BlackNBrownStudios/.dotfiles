@@ -125,7 +125,7 @@ workflow_scope_held() {
     at=$EPOCHSECONDS
   else at=$(( $EPOCHSECONDS - DISPATCH_WORKFLOW_SCOPE_TTL_S + DISPATCH_WORKFLOW_SCOPE_RETRY_S ))   # a failed call is tried again in RETRY_S, not every call
   fi
-  { mkdir -p "$(dirname "$f")" && echo "$at ${held:-no}" >"$f"; } 2>/dev/null || :
+  { mkdir -p "$(dirname "$f")" && echo "$at ${held:-no}" >"$f.$BASHPID" && mv -f "$f.$BASHPID" "$f"; } 2>/dev/null || rm -f "$f.$BASHPID"   # temp then mv: a concurrent reader (kit, a pass) never reads a half-written line
   [ "$held" = yes ]
 }
 
