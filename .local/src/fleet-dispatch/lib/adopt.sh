@@ -274,13 +274,12 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
-  [ "$color" != green ] || ! in_merge_queue "$slug" "$it" "$head" || return 0
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
   ! human_merges_pr "$it" "$owner" "$color" || return 0
-  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
-  [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
+  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate); one in its merge queue needs none.
+  [ "$color" != green ] || { [ -z "$(live_validate "$slug" "$it")" ] && ! in_merge_queue "$slug" "$it" "$head"; } || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
