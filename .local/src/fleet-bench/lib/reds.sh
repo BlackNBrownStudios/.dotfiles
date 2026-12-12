@@ -373,11 +373,15 @@ quarantined_watches() {
 # red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
 # merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
 # Each red row also names its item's board row id (row, the ticket) and session, and a fix in hand (queued or fixing) its due epoch,
-# which the overviews read as past its ETA (hub_core::alerts). Counted, never judged.
-# Returns 3 after its rows when a cleanup hold could not be read (hold_reds said which): a red that
-# hold should key may be missing from live, so a fix can read fixed while its red is not gone.
+# which the overviews read as past its ETA (hub_core::alerts). A miss (still red or came back) names its
+# owner: the later item queued for the same red, else, while its red is live, row:<id> of the open
+# KPI_BOARD row keyed on it, which triage re-queues fix items from; reds_unfixed counts only a miss
+# with none (ar-9159: all 46 misses ar-9156 found were owned). Counted, never judged.
+# Returns 3 after its rows when a cleanup hold (hold_reds said which) or the board could not be read:
+# a red that hold should key may be missing from live, so a fix can read fixed while its red is not
+# gone, and a miss its board row owns reads unowned.
 reds_json() {
-  local t="$1" items titles holds live parsed routed quarantined partial=0
+  local t="$1" items titles holds live parsed routed quarantined board= rowed partial=0
   items=$(red_cleanup_items "$t") || { say "reds: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
   titles=$(bench_store reds-titles <<<"$items") || return 1
   parsed=$(red_titles "$titles") || return 1
@@ -385,19 +389,23 @@ reds_json() {
   quarantined=$(quarantined_watches "$t")
   holds=$(hold_reds "$t" "$items") || partial=3
   live=$(reds_live "$holds" | sort -u)
+  # each open or started row's id and key-led text (board_key_rows cuts its leading #tags), for owners; a row
+  # owns a miss only while its red is live, so with nothing live the board is not read
+  [ -z "$live" ] || board=$(bench_read board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
+  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[[ \/]\]/ && match($4, /<!-- id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 8, RLENGTH - 8), $3 }' <<<"$board")
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }
 
 # reds_counts <now> -> the KPI lines: merged fixes whose red is back or never went (reds_unfixed),
 # and the median minutes from queued to merged (red_fix_min_p50), ? when the queue cannot be read;
-# reds_unfixed alone is ? when a cleanup hold cannot be (reds_json returns 3), since it reads what is red now
+# reds_unfixed alone is ? when a cleanup hold or the board cannot be (reds_json returns 3), since it reads what is red now and who owns it
 reds_counts() {
   local rows rc=0
   rows=$(reds_json "$1") || rc=$?
@@ -421,7 +429,7 @@ cmd_reds() {
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return 1
   # --json keeps exit 0 and its rows for the overviews (a nonzero exit reads as an error there), so it says it on stderr
   if [ "$rc" -eq 3 ]; then
-    local u="unreadable: a cleanup hold could not be read, so a fix below may read fixed while its red is live"
+    local u="unreadable: a cleanup hold or the $KPI_BOARD board could not be read, so a fix below may read fixed while its red is live"
     if [ "$json" = 1 ]; then echo "$u" >&2; else echo "$u"; fi
   fi
   if [ "$json" = 1 ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi

@@ -55,8 +55,10 @@ load 'common'
   assert_output "$(printf '%s\n' 'a came back' 'b came back' 'c fixed' 'd fixed')"
   run "$SUBJECT" reds
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
+  # a and b are misses the later items own (b and c), so reds_unfixed leaves them out (ar-9159)
+  assert_equal "$(jq -rs 'map("\(.slug) \(.owner)") | join(",")' <<<"$("$SUBJECT" reds --json)")" 'a b,b c,c null,d null'
   run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 0
   # NEGATIVE CONTROL: closes whose PR never merged are no close cause_backs counts, so no loop either
   watch pend OK -100 normal
   red_item e done 'check(watch): pend tripped since 2026-11-01, expected: pend' -90000 -86400 r#5 - failed
@@ -68,6 +70,44 @@ load 'common'
   # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
   TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
   refute_line --partial 'looping'
+}
+
+# ar-9159: ar-9156 found 46 misses, each with a later item or an open board row as its owner, yet the
+# chain-reds_unfixed watch tripped on them and queued a fix-red item no PR of its own could clear.
+@test "reds: a live miss an open board row keys is owned, so chain-reds_unfixed reads clear and queues no fix" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch stuck TRIP -90000 normal
+  red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
+  parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
+  # the row as triage files it, a writer's leading tag on it (board_key_rows cuts it)
+  printf 'board.md\t6\t%s\t- [ ] %s <!-- id:ar-77 -->\n' '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' \
+    '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' >> "$BOARD"
+  run "$SUBJECT" reds --json
+  assert_success
+  assert_output --partial '"slug":"c"'
+  assert_equal "$(jq -r '"\(.outcome) \(.owner)"' <<<"$output")" 'still red row:ar-77'
+  printf '%s\n' reds_unfixed_max=0 >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" chain --check --kpi reds_unfixed
+  assert_success
+  # a row a fix session started still owns it
+  sed -i 's/- \[ \] #from/- [\/] #from/' "$BOARD"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi reds_unfixed
+  assert_success
+  # NEGATIVE CONTROL: the row closed, nothing owns the miss, and the watch trips
+  sed -i 's/- \[\/\] #from/- [x] #from/' "$BOARD"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi reds_unfixed
+  assert_failure 1
+  assert_output 'reds_unfixed 1 (max 0)'
+  # NEGATIVE CONTROL: a board that cannot be read is no owner read as absent: reds_unfixed reads ?
+  printf '#!/usr/bin/env bash\n[ "$4" = list ] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-unread"
+  chmod +x "$SANDBOX/bin/notes-unread"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  BENCH_NOTES_CMD=notes-unread run "$SUBJECT" chain --check --kpi reds_unfixed
+  assert_failure 2
+  assert_line 'unreadable: reds_unfixed could not be counted'
 }
 
 @test "reds: a fix in hand names its session and is due at the p90 of the window's merged fix times" {
