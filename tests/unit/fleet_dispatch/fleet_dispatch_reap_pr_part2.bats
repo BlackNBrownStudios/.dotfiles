@@ -263,3 +263,36 @@ EOF
   run pr_line "$it"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
+
+
+# ar-1282: a green PR already in its base's merge queue gets no lander while it is queued,
+# and is recorded once the queue merges it (own_parked_pr reads isInMergeQueue before requeuing).
+@test "reap: a green PR in its base's merge queue gets no lander; recorded once merged" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  # QUEUED first, then MERGED: the merge-queue read is popped per graphql call.
+  printf '%s\n' '{"state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"timelineItems":{"nodes":[]}}' \
+    '{"state":"MERGED","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[]}}' > "$NOTES_FIXTURE/queue.seq"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$1 $2" in
+"api graphql")
+  if [ -s "$NOTES_FIXTURE/queue.seq" ]; then
+    r=$(head -1 "$NOTES_FIXTURE/queue.seq"); sed -i 1d "$NOTES_FIXTURE/queue.seq"
+  else r="MERGED"; fi
+  printf "{\"data\":{\"repository\":{\"pullRequest\":%s}}}\n" "$r"; exit 0 ;;
+*)
+  [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  grep -q "in o/game's merge queue, waiting for it to merge" "$FLEET_DISPATCH_JOURNAL" || fail "no merge-queue wait logged"
+  [ -z "$(agent-queue show fix-crash --json | jq -r '.land_tries // ""')" ] || fail "a land try was spent while the PR was queued"
+  # The queue merges it: the next pass reads MERGED and records it.
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
+}

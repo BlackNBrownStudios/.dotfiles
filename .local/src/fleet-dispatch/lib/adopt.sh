@@ -217,6 +217,18 @@ pr_open_at_filing() {
   return 1
 }
 
+# in_merge_queue <owner/repo#N> -- rc 0 when GitHub reads this PR in its merge queue (isInMergeQueue
+# true or auto-merge still set: agent-land pr_queue_wait's test). A green PR already queued is merged by the queue, so own_parked_pr
+# starts no lander and spends no try while it is queued; settle_item records merged: once the queue
+# merges it. rc 1 when the read cannot say (network, a forge without a queue): a caller requeues as before.
+in_merge_queue() {
+  local nwo=${1%#*} n=${1##*#} out st
+  [ -n "$nwo" ] && [ "$nwo" != "$1" ] && [[ "$n" =~ ^[0-9]+$ ]] || return 1
+  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$n" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue autoMergeRequest { enabledAt } } } }' 2>/dev/null) || return 1
+  st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
+  [ "$st" = QUEUED ]
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -259,6 +271,12 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
+  # A green PR already in its base's merge queue is merged by the queue: no lander, no try,
+  # wait while it is queued; settle_item reads again each pass, and records merged once it merges.
+  if [ "$color" = green ]; then
+    pr=$(jq -r '.pr // ""' <<<"$it")
+    in_merge_queue "$pr" && { logline "queue item $slug: PR $pr green at ${head:0:12}, in ${pr%#*}'s merge queue, waiting for it to merge"; return 0; }
+  fi
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
