@@ -507,9 +507,9 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
-# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a needs:cluster item when
-# this machine holds the cluster login or no machine is known to (fleet_tools_host; host_takers names
-# only the login's machine for one), a thread it resumes here, or
+# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster
+# or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
+# only that holder for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
@@ -518,7 +518,7 @@ remote_open() {
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
   local agent login=''
-  if lease_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
   # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
@@ -593,8 +593,8 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A needs:cluster item, or one whose repo grants the forge bot less than write (bot_read_item: a worker pushes and
-# merges as that bot, ar-8450), has one taker at most: the worker that holds the tools lease (fleet_tools_host).
+# A lease_item (a needs:cluster item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
+# pushes and merges as that bot, ar-8450; or a needs:lease one) has one taker at most: the worker that holds its lease (lease_host).
 host_takers() {
   local dir classes=null agent name only=
   if [ "${2:-}" = first ]; then
@@ -602,7 +602,7 @@ host_takers() {
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
-  ! lease_item "$1" || only=$(fleet_tools_host)
+  ! lease_item "$1" || only=$(lease_host "$1")
   dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
