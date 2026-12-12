@@ -83,8 +83,12 @@ pr_merge() {
     [ "$method" != --merge ] || { echo "#$pr must land as a merge commit, and $base's merge queue squashes every PR: a merge-commit landing goes by the human's --admin" >&2; return 1; }
     # The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier entry's.
     # A re-run on a PR already queued goes straight to the wait: gh pr merge says it is queued, exit 0.
-    local since
-    since=$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)
+    # GNU date reads -d @N, BSD date (the mac-mini) -r N; an empty SINCE would let pr_queue_wait take every old
+    # removal event as this entry's, so an unknown one enqueues nothing (ar-9118).
+    local now since
+    now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+      date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
+      { echo "pr_merge: no enqueue time for #$pr (date +%s, then -d @N for GNU or -r N for BSD, failed), so it was not enqueued" >&2; return 1; }
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
     return
   fi
