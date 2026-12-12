@@ -154,3 +154,61 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
 }
+
+@test "BSD date (no -d, -r works): a non-empty, well-formed SINCE reaches the queue wait, so an old removal event is not this entry's" {
+  queue_base
+  # A BSD date lookalike: rejects -d, implements -r <epoch>, passes everything else through.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# BSD date lookalike: no -d; -r <epoch> formats it UTC; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*) printf 'date: illegal option -- d\n' >&2; exit 1 ;;
+esac
+if [ "$2" = -r ]; then
+  n=$3
+  case "$n" in *[!0-9]*|'') /bin/date "$@"; exit 0 ;; esac
+  out=$(/bin/date -u -d "@$n" +%Y-%m-%dT%H:%M:%SZ) || exit
+  printf '%s\n' "$out" >>"$NOTES_FIXTURE/date.out"
+  printf '%s\n' "$out"
+  exit 0
+fi
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"2020-01-01T00:00:00Z"}]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run"
+  refute_output --partial 'failed status checks'
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run cat "$NOTES_FIXTURE/date.calls"
+  assert_output --partial 'date -u -d @'
+  assert_output --partial 'date -u -r '
+  run cat "$NOTES_FIXTURE/date.out"
+  assert_output --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+}
+
+@test "date (neither -d nor -r): pr_merge fails loud before gh pr merge and never enqueues" {
+  queue_base
+  # A date that understands neither -d nor -r.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# Rejects -d and -r; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*|*-r*) printf 'date: illegal option\n' >&2; exit 1 ;;
+esac
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'pr_merge: date understands neither -d @'
+  run grep '^gh pr merge' "$LOG"
+  assert_output ''
+}
