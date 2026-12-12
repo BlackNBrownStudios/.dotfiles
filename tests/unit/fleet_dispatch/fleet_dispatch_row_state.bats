@@ -1009,6 +1009,53 @@ gz-1 skipped none -"
   assert_output 'gm-1 ready true -'
 }
 
+@test "row-state: a started plan row an item or a gated phase row owns (row_owned) reads that owner, not settle; with the gated row's owner gone it is unowned with no move, the streak's (ar-9104)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  gate_ask a1 pending
+  gate_ask a2 pending
+  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
+  printf '# pq\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pq.md"
+  row game agent gp-1 "- [/] plan pp: run its open phases $T <!-- id:gp-1 -->"
+  row game agent gp-2 "- [/] plan pq: run its open phases $T <!-- id:gp-2 -->"
+  row game agent gq-1 "- [ ] Phase 1 of pq $T #ask/a1 <!-- id:gq-1 -->"
+  row game agent gq-2 "- [ ] Phase 1 of pq again $T #ask/a2 <!-- id:gq-2 -->"
+  row game agent gp-3 "- [/] fix(game): started, and nothing owns it $T <!-- id:gp-3 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gp-1 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" '[$d]')"
+  board_row game agent gp-2 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pq.md")" '[$d]')"
+  board_row game agent gq-1 '["ask/a1"]' "$(jq -cn --arg d "Phase 1 of the plan $SANDBOX/pq.md: P1 one" '[$d]')"
+  board_row game agent gq-2 '["ask/a2"]' "$(jq -cn --arg d "Phase 1 of the plan $SANDBOX/pq.md: P1 one" '[$d]')"
+  board_row game agent gp-3 '[]' '[]'
+  jq -c 'if .id | IN("gp-1", "gp-2", "gp-3") then .state = "doing" else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # The plan row's item names its plan, not its row: row_owned counts it owned, so the orphan pass never settles it.
+  started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
+  sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
+  run moves_of gp-1 gp-2 gp-3
+  assert_output $'gp-1 started true -\ngp-2 started true -\ngp-3 started false settle'
+  run cmd_row_state --dry-run
+  assert_line '  gp-1 (game): started, owner the queue item that holds it or its plan'
+  assert_line '  gp-2 (game): started, owner the gated phase row of its plan'
+  # One gated phase row's ask is cancelled, so its gate never clears; the other still holds the plan row (any one
+  # live holder owns it, as row_owned reads it).
+  gate_ask a1 cancelled
+  run moves_of gp-2
+  assert_output 'gp-2 started true -'
+  # With both cancelled the plan row loses its owner, and carries no move, so the streak reads it (nomove), never route.
+  gate_ask a2 cancelled
+  run moves_of gp-1 gp-2 gp-3
+  assert_output $'gp-1 started true -\ngp-2 started false -\ngp-3 started false settle'
+  run cmd_row_state --dry-run
+  assert_line '  gp-2 (game): started, owner the gated phase row of its plan: #after/gq-1, #after/gq-2, whose owner is not live [unowned]'
+  run row_state_write; assert_success
+  assert_equal "$(jq -c '.nomove | (index("gp-2") != null, index("gp-3"))' "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -sc .)" '[true,null]'
+  # NEGATIVE CONTROL: with the plan's item gone, the plan row is unowned by row_owned too, so it takes settle.
+  rm "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
+  run moves_of gp-1
+  assert_output 'gp-1 started false settle'
+}
+
 @test "routed_record: the KPI line of a routed pass is read after route when route had a move, else the record it moved from (ar-8999)" {
   local reads="$SANDBOX/reads"
   kpi_bar 1

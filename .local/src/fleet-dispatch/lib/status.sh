@@ -328,7 +328,9 @@ unowned_both() {
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
 # mighty-dawn Telemetry, P16). A routed pass's record is read after route (routed_record), so a row route moved, and a
 # row gated #after/ on one, reads its owner there and is no streak. A settle row has a move, so it is neither this
-# line's nor stuck_rows': reap's orphan timer owns it (DISPATCH_ORPHAN_ROW_HOURS). On a return only these trip, the KPI
+# line's nor stuck_rows': reap's orphan timer owns it (DISPATCH_ORPHAN_ROW_HOURS), since row-state gives settle only to a
+# row row_owned counts unowned (ar-9104).
+# On a return only these trip, the KPI
 # line is the evidence's last, so the red triage files from it (fleet-bench's watch red lines) signs the same whichever
 # rows they are.
 unowned_streak() {
@@ -473,9 +475,10 @@ plan_wait() {
   printf '%s' "$s"
 }
 
-# stall_reads <linked var> <board var> [story var] -- loads the gates, then sets the caller's named locals: <linked var> to one
-# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json, and
-# [story var] to the slug of each live item with no row, one a line (a story row names it, ROW_STATE_JQ); the reads every
+# stall_reads <linked var> <board var> [story var] [items var] -- loads the gates, then sets the caller's named locals: <linked var> to one
+# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json,
+# [story var] to the slug of each live item with no row, one a line (a story row names it, ROW_STATE_JQ), and [items var]
+# to the `agent-queue list --json` lines those came from (owned_started reads them); the reads every
 # probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
 stall_reads() {
   local -n sr_linked=$1 sr_board=$2
@@ -485,6 +488,10 @@ stall_reads() {
   if [ -n "${3:-}" ]; then
     local -n sr_story=$3
     sr_story=$(jq -r 'select(.state != "done" and ((.row // "") == "")) | .slug' <<<"$sr_linked")
+  fi
+  if [ -n "${4:-}" ]; then
+    local -n sr_items=$4
+    sr_items=$sr_linked
   fi
   sr_linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
   sr_board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$sr_board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
@@ -545,7 +552,10 @@ cmd_requested_stalled() {
 # (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started (a started row
-# no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999), parent,
+# no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999; one
+# row_owned counts owned, $owned from owned_started, reads its owner instead, since the orphan pass never settles it, and
+# one only gated phase rows own carries `after_any` on them, so chain reads it unowned with no move, the streak's, once
+# no one of them is live (an id outside these rows counts as live, as row_owned would): ar-9104), parent,
 # project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
@@ -577,6 +587,7 @@ cmd_requested_stalled() {
 # owner, and every row, those with no live owner first.
 ROW_STATE_JQ='
 ($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
+| ($owned | split("\n") | map(select(. != "") | split("\t") | {key: "\(.[0])\t\(.[1])", value: {by: .[2], after: (.[3] // "" | split(" ") | map(select(. != "")))}}) | from_entries) as $ow
 | ($story | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sl
 | ($sheets | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sh
 | ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
@@ -667,6 +678,8 @@ def row_state:
     else human(false; "\($why), and no ask puts it to the human") end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
+    elif .state == "doing" and $ow[$k].by == "item" then st("started"; "the queue item that holds it or its plan"; true; "")
+    elif .state == "doing" and $ow[$k].by == "gated" then st("started"; "the gated phase row of its plan"; true; "") + {after_any: $ow[$k].after}
     elif .state == "doing" then st("started"; "reap, by route"; false; "started with no live queue item") + {move: "settle"}
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
     elif ($off | startswith("core-only")) then st("core-only"; "none while the project is core-only"; true; $off)
@@ -715,15 +728,29 @@ def row_state:
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
   | def deps: [.after[]? | select($by[.] != null)];
-    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true)) | .key] as $new
+    def anydeps: [.after_any[]? | select($by[.] != null)];
+    def held($ok): (.after_any == null) or ((anydeps | length) < (.after_any | length)) or any(anydeps[]; $ok[.] == true);
+    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true) and held($ok)) | .key] as $new
       | if ($new | length) == 0 then $ok else (reduce $new[] as $n ($ok; .[$n] = true) | grow) end;
   ({} | grow) as $ok
-  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
+  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[], anydeps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
 [.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
-| chain | map(del(.after))
+| chain | map(del(.after, .after_any))
 | {board_unowned_rows: (map(select(.live | not)) | length),
    counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
    rows: sort_by(.live, .state, .project, .key)}'
+
+# owned_started <items> <board json> -> "<project>\t<id>\t<by>\t<gated row ids>" per started agent row that row_owned
+# (plan-phases.sh, the orphan pass's rule, ar-6517) counts owned: by `item` when an item of <items> (`agent-queue list
+# --json` lines) owns it, else `gated` with the space-separated ids of the gated phase rows (plan_gated_rows) that do.
+# A row the two rules disagreed on read settle in row-state, which unstart_orphans never acts on (ar-9104).
+owned_started() {
+  jq -r --slurpfile i <(printf '%s\n' "$1") --slurpfile g <(plan_gated_rows "$2") "$ROW_OWNED_JQ"'
+    .rows[]? | select(.state == "doing" and .lane == "agent" and .id != null)
+    | (if row_owned($i) then "item" elif row_owned($g) then "gated" else empty end) as $by
+    | [if $by == "gated" then $g[] as $o | select(row_owned([$o])) | $o.slug else empty end] as $gids
+    | "\(.project)\t\(.id)\t\($by)\t\($gids | join(" "))"' <<<"$2"
+}
 
 # tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
 tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
@@ -746,12 +773,12 @@ unowned_bar() {
 # kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
 # `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
 cmd_row_state() {
-  local linked board story facts out bar a p r dry='' json=''
+  local linked board story items facts out bar a p r dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
   [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
-  stall_reads linked board story || return 2
+  stall_reads linked board story items || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
@@ -759,6 +786,7 @@ cmd_row_state() {
   trap "rm -rf '$facts'" RETURN
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
+  owned_started "$items" "$board" > "$facts/owned.txt" || { echo "unreadable: the started rows' owners could not be read"; return 2; }
   # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
   jq -r '[.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
   while read -r p; do
@@ -776,7 +804,7 @@ cmd_row_state() {
       if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
     done > "$facts/sheets.txt"
   row_state_facts "$facts" || return 2
-  out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
+  out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile owned "$facts/owned.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
     --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
     --slurpfile unl "$facts/unl.json" --rawfile sheets "$facts/sheets.txt" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
