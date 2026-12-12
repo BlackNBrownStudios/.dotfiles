@@ -817,8 +817,11 @@ renew_until() {
   export FLEET_LEASE_NOW=$((T0 + 120))
   run on a renew
   assert_line "fleet-lease: b is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE, so a starts no fleet lane until fleet-dispatch-kick ends (at most 250 min) and then hands it over"
-  # The kick runs 56 minutes: at its end the drain still holds, so no dispatch pass started in between.
-  renew_until a 180 3480
+  # The kick runs 56 minutes: at its end the drain still holds, so no dispatch pass started in between. b
+  # republishes its record every 30 minutes (FLEET_READY_REFRESH_S), so it stays the ready home throughout.
+  renew_until a 180 1800
+  record a b true 1800
+  renew_until a 1860 3480
   refute_output --partial "first lease-ready"
   refute_output --partial handed
   run -1 on a fleet-dispatch
@@ -861,8 +864,13 @@ renew_until() {
   export FLEET_LEASE_NOW=$((T0 + 120))
   run on a renew
   assert_line --partial "(at most 40 min)"
-  # It lapses at 40 minutes, so an 8-hour lane does not hold the rest.
-  renew_until a 180 2580
+  # It holds for 40 minutes and lapses then, so an 8-hour lane does not hold the rest.
+  renew_until a 180 1800
+  record a b true 1800
+  renew_until a 1860 2460
+  run -1 on a fleet-dispatch
+  export FLEET_LEASE_NOW=$((T0 + 2580))
+  run on a renew
   refute_output --partial "first lease-ready"
   run on a fleet-dispatch
   assert_success
