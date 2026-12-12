@@ -2,7 +2,7 @@
 # agent-land: a GitHub base with a merge queue (a ruleset's merge_queue rule): the merge enqueues the PR
 # and waits for the queue to merge it or remove it (pr_merge, pr_queue_wait; plan toasty-spindle P4).
 # The setup and fixtures are in common.bash beside it.
-# shard-seconds: 4 (an estimate, never measured)
+# shard-seconds: 6 (an estimate, never measured)
 
 load 'common'
 
@@ -153,4 +153,62 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
+}
+
+# The #5415 case (2026-12-12 00:08Z): the human emptied main's queue by hand while its merge_group run
+# 48902357635 was still queued. The event's and run's times are dropped, since SINCE is this run's clock.
+MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"manual","actor":{"login":"Kblack0610"}}]}}'
+
+@test "a manual removal while the merge_group run is still queued (#5415, run 48902357635) reads as removed by hand, never 'fix the red'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":48902357635,"headBranch":"gh-readonly-queue/main/pr-42-4ae621094f4e0c1e76c6c2bec4b080841a1d7ef4","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  refute_output --partial 'left main'
+  refute_line 'landed #42'
+  run grep -c '^gh run view 48902357635 ' "$LOG"
+  assert_output 1
+}
+
+@test "a manual removal whose run was cancelled with the entry, no job of it failed, reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"cancelled"}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 ended cancelled): no red to fix"
+  refute_output --partial 'fix the red'
+}
+
+@test "negative control: a manual removal of a run that already ended failure is still that red, naming its failed jobs" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "negative control: a manual removal while the run is in progress with a job already failed is that red, naming the job" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"in_progress","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
 }
