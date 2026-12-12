@@ -345,14 +345,16 @@ unowned_streak() {
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
 # (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
 # so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
-# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
+# record younger than DISPATCH_STARVED_MIN, and no record before unless it is younger than twice that: a host that
+# retakes the fleet lease keeps its last tenure's record until its first pass, and on 2026-12-11 razer's three-day-old
+# one named four rows dropped or re-asked since (ar-5747); a dispatch that stopped is stopped_line's. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
 # every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
 stuck_rows() {
   local room=1
-  [ -f "$ROW_STATE" ] || return 0
+  kept_read "$ROW_STATE" "$DISPATCH_STARVED_MIN" '.rows | length' >/dev/null || return 0
   ! stage_held promote >/dev/null || room=''   # route_rows does not run while promote is held (exits_pass)
   # bounded: a number or flag with a null or zero default
-  jq -r --slurpfile prev <(cat "$ROW_STATE_PREV" 2>/dev/null || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
+  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
     ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
     | ($room != "" and ($max == 0 or ($pm | map(select(.move != "link")) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
@@ -1007,7 +1009,8 @@ headroom_last() {
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
-# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN). Status 1
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN), the row-state
+# records starved reads (stuck_rows: DISPATCH_STARVED_MIN). Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
   [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
