@@ -8,10 +8,12 @@
 # every job parallel starts in one session, so the reap below reaches them all, along with any
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
+# It also sets the run's soft core limit to 0 (below).
 set -uo pipefail
-# No test writes a core dump: a test that crashes a process on purpose (jq under a ulimit -v cap)
-# filled the host's coredump store and paged NodeCoreDumpStorm on razer-laptop (ar-9326). bats
-# reports the crash; nobody reads the core.
+# A run writes no core dump unless a test raises the limit itself: a test that crashes a process
+# on purpose (jq under a ulimit -v cap) filled the host's coredump store and paged
+# NodeCoreDumpStorm on razer-laptop (ar-9326). bats reports the crash; nobody reads the core. Soft
+# only, so a nested run in tests/integ/run_bats.bats can raise it and check this line.
 ulimit -S -c 0
 
 self=$(readlink -f "$0")

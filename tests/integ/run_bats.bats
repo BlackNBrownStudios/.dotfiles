@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # tests/run-bats.sh owns the bats run dir: however a run ends, killed mid-test included, it leaves
-# no bats-run-* dir and no process of its session behind (ar-1819).
+# no bats-run-* dir and no process of its session behind (ar-1819), and its tests dump no core (ar-9326).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -173,8 +173,10 @@ EOT
 }
 
 @test "a run's tests dump no core, whatever limit the caller had (ar-9326)" {
+  # A hard limit of 0 means no process here can dump a core at all, so there is nothing to guard.
   [ "$(ulimit -H -c)" != 0 ] || skip "the hard core limit is 0 here, so the caller cannot raise it"
   ulimit -S -c "$(ulimit -H -c)"
+  [ "$(ulimit -c)" != 0 ]
   fixture cores '[ "$(ulimit -c)" = 0 ]'
   run inner "$BATS_TEST_TMPDIR/cores.bats"
   assert_success
