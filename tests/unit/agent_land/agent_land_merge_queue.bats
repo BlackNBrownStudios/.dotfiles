@@ -208,7 +208,7 @@ EOF
   chmod +x "$SANDBOX/bin/date"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'pr_merge: date understands neither -d @'
+  assert_output --partial 'pr_merge: date reads neither -d @N (GNU) nor -r N (BSD)'
   run grep '^gh pr merge' "$LOG"
   assert_output ''
 }

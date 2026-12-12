@@ -83,22 +83,12 @@ pr_merge() {
     [ "$method" != --merge ] || { echo "#$pr must land as a merge commit, and $base's merge queue squashes every PR: a merge-commit landing goes by the human's --admin" >&2; return 1; }
     # The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier entry's.
     # A re-run on a PR already queued goes straight to the wait: gh pr merge says it is queued, exit 0.
-    # date -d is GNU: BSD date (macOS) knows -v/-r instead and makes date -d '-2 min' empty, which
-    # would hand pr_queue_wait an empty SINCE so it accepts every old removal event. Compute the epoch
-    # once, then format it portably: date -u -d @N (GNU) or date -u -r N (BSD). If neither works, say
-    # why and return 1 before gh pr merge --auto rather than enqueue blind.
-    local since_epoch since
-    since_epoch=$(date +%s) || { echo "pr_merge: cannot get the current epoch (date +%s failed)" >&2; return 1; }
-    since_epoch=$((since_epoch - 120))
-    if since=$(date -u -d "@$since_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); then
-      :
-    elif since=$(date -u -r "$since_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); then
-      :
-    else
-      echo "pr_merge: date understands neither -d @$since_epoch nor -r $since_epoch" >&2
-      return 1
-    fi
-    [ -n "$since" ] || { echo "pr_merge: date produced an empty enqueue time" >&2; return 1; }
+    # GNU date reads -d @N, BSD date (the mac-mini) -r N; an empty SINCE would let pr_queue_wait take every old
+    # removal event as this entry's, so an unknown one enqueues nothing (ar-9118).
+    local now since
+    now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+      date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
+      { echo "pr_merge: date reads neither -d @N (GNU) nor -r N (BSD), so #$pr's enqueue time is unknown and it was not enqueued" >&2; return 1; }
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
     return
   fi
