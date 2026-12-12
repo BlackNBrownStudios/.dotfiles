@@ -92,8 +92,9 @@ names an admin context other than home-k3s, read from `~/.config/fleet/tools-con
 
 `fault: '<ERE>'` is optional: for a watch that many unrelated faults trip, `fleet-triage triage` adds the
 first capture group of the ERE, matched on the first red line of its evidence, to the red's cause, so
-each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). A watch
-without one, or evidence the ERE does not match, keeps the one cause it had. `validate --strict` checks
+each fault gets its own fix ladder and spent ask (fleet-liveness: `'^([^:]+):'`, the runner). Evidence the
+ERE does not match keeps the one cause it had. A watch without one is keyed on its first `RED` line, a
+hex id H and each number N (src/bench/routes.rs watch_red_sig), else on its name. `validate --strict` checks
 it compiles, has a group and reads the same to fleet-triage as to YAML.
 
 `bookkeeping: true` marks a watch that tracks work posture (release links, pts bands, deploy drift),
