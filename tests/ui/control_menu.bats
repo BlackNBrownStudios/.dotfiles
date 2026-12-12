@@ -103,7 +103,13 @@ gone() { ! _tm has-session 2>/dev/null; }
   # "dropdown" may still run: the menu's Enter waits for it rather than act on the first row.
   wait_until 'screen_matches "A dropdown chip"'
   tmux_keys Enter
-  wait_until '[ -s "$FX/inline" ]'
+  # Quarantined through 2026-12-26 and run again by itself on 12-27 (ci.md rule 2; owner: the
+  # agent-runtime row "fix(control-menu): a dropdown chip's Enter can hang in fzf's wait when the
+  # query search loses its final result"): fzf 0.74.1's matcher can drop the final search of a
+  # query typed while a list reads, so the Enter's wait never lifts (dotfiles#5717 run
+  # 48922817019: info line "1/4 (..)", $FX/inline empty 10 s after the Enter).
+  if [[ "$(date -u +%F)" > 2026-12-26 ]]; then wait_until '[ -s "$FX/inline" ]'
+  else wait_until '[ -s "$FX/inline" ]' || skip "a dropdown chip's Enter quarantined through 2026-12-26: fzf's wait can hang"; fi
   wait_until 'screen_has "control>"'
   ! gone
   tmux_keys Escape
