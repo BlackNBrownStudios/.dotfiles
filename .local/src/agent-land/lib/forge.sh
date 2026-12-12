@@ -96,12 +96,13 @@ pr_merge() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A
-# removal by hand (reason manual) of a run that did not end failure or timed_out is no red: it says who removed it and the run's state (#5415, run 48902357635). A PR
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
 # closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
+# A removal by hand (reason manual) is no red when its run is still going or ended cancelled, success,
+# neutral or skipped with no job failed or timed out: it says who removed it and the run's state (#5415, run 48902357635).
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs run rst hand jobs gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc red hand jobs gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -119,20 +120,23 @@ pr_queue_wait() {
         ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
-        jobs='its merge_group run is not found' run='' rst='' hand=''
+        jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel=''
         if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1) &&
-          run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
-            | [.databaseId, .status // "", .conclusion // ""] | @tsv' <<<"$runs") && [ -n "$run" ]; then
-          rst=${run#*$'\t'} run=${run%%$'\t'*}
-          # A person emptied the queue while the run was still going, or it was cancelled with the entry:
-          # no red on the PR to fix. A manual removal of a run that already ended red is still that red.
-          if [ "$why" = manual ] && [ "${rst#*$'\t'}" != failure ] && [ "${rst#*$'\t'}" != timed_out ]; then
-            case $rst in completed$'\t'*) hand="run $run ended ${rst#*$'\t'}" ;; *) rst=${rst%%$'\t'*} hand="run $run still ${rst//_/ }" ;; esac
+          sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
+            | [.databaseId, .status // "", .conclusion // ""] | @tsv' <<<"$runs"); then
+          IFS=$'\t' read -r run rstatus rconc <<<"$sel"
+          if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
+        fi
+        if [ -n "$run" ]; then
+          # A person emptied the queue while the run was still going, or it was cancelled with the entry,
+          # and no job of it failed: no red on the PR to fix. Any other removal of a red run is that red.
+          if [ "$why" = manual ] && { [ "$rstatus" != completed ] || [[ $rconc =~ ^(cancelled|success|neutral|skipped)$ ]]; } &&
+            red=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' 2>&1) && [ -z "$red" ]; then
+            if [ "$rstatus" = completed ]; then hand="run $run ended $rconc"; else hand="run $run still ${rstatus//_/ }"; fi
           else
             jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
             jobs="run $run, failed: ${jobs:-none listed}"
           fi
-        elif [ "$why" = manual ]; then hand=$jobs
         fi
         [ -z "$hand" ] || { echo "#$pr was removed from $base's merge queue by hand (manual${who:+, by $who}; $hand): no red to fix; re-run agent-land once $base's queue should take it again" >&2; return 1; }
         # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
