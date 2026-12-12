@@ -33,6 +33,13 @@ fail() {
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
+# iso_epoch TIME: the epoch seconds of an RFC 3339 TIME (GitHub's Z, Forgejo's +hh:mm, either with fractional
+# seconds), or a failure on anything else. jq, not date -d, which BSD date (the mac-mini) lacks (ar-9207).
+iso_epoch() {
+  jq -ner --arg t "$1" '$t | capture("^(?<b>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2}))$")
+    | (.b + "Z" | fromdateiso8601) - (if .z == "Z" then 0 else (.s + "1" | tonumber) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end)' 2>/dev/null
+}
+
 # checkout_origin_owner DIR [gh|fj]: the owner in DIR's origin URL, or nothing (never a failure under pipefail). With gh
 # or fj, only an origin on that forge counts (github.com is GitHub, any other host Forgejo): a checkout cloned from the
 # other forge's mirror names an owner the forge asked has no PRs under.
