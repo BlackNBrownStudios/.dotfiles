@@ -88,7 +88,7 @@ pr_merge() {
     local now since
     now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
       date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
-      { echo "pr_merge: date reads neither -d @N (GNU) nor -r N (BSD), so #$pr's enqueue time is unknown and it was not enqueued" >&2; return 1; }
+      { echo "pr_merge: no enqueue time for #$pr (date +%s, then -d @N for GNU or -r N for BSD, failed), so it was not enqueued" >&2; return 1; }
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
     return
   fi
