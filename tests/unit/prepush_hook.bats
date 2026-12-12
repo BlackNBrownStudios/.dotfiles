@@ -217,7 +217,7 @@ realrepo() {
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
   # the skipped list may name others first: a checkout with no base (a merge_group run) also skips argjson (ar-9291)
   LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
-  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* && "$output" =~ "SKIPPED (not installed): "([a-z-]+,)*shellcheck ]]
+  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* && "$output" =~ "SKIPPED (not installed): "([^,[:space:]]+,)*shellcheck(,|[[:space:]]|$) ]]
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
