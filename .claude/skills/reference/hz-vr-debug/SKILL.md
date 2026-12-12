@@ -41,7 +41,7 @@ This skill is relevant for Meta VR Glasses and Meta Quest headsets (Quest 2, Que
 
 Not for frame timing from a trace (`hz-perfetto-debug`) or CPU hotspots (`hz-simpleperf-debug`). An unclear build path is `hz-quest-verify-first`.
 
-Where `metavr` is installed: `metavr-cli`, section `On this fleet`.
+Only the Quest-attached PC has `metavr`; see `metavr-cli`, section `On this fleet`.
 
 ## Prerequisites
 
