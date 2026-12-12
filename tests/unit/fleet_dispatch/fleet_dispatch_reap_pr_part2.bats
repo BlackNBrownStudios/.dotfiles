@@ -264,8 +264,7 @@ EOF
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
-
-# ar-1282: a green PR already in its base's merge queue gets no lander while it is queued,
+# ar-9150: a green PR already in its base's merge queue gets no lander while it is queued,
 # and is recorded once the queue merges it (own_parked_pr reads isInMergeQueue before requeuing).
 @test "reap: a green PR in its base's merge queue gets no lander; recorded once merged" {
   local h1=1111111111111111111111111111111111111111
