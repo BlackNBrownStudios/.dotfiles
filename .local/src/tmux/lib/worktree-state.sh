@@ -247,6 +247,11 @@ wt_occupied_reason() {
   return 0
 }
 
+# This machine's fleet name, worked out exactly as agent-queue's this_host writes an item's `host:`
+# (FLEET_HOST as is, else uname -n up to the first dot), so the two never disagree. Set here, not
+# in worktree.sh, because dirty-mains sources this part on its own.
+: "${WT_HOST:=${FLEET_HOST:-$(uname -n | cut -d. -f1)}}"
+
 # wt_queue_claim <path> -- print why the queue owns <path>: the first running, waiting or review
 # item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
 # is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
@@ -267,7 +272,7 @@ wt_queue_claim() {
     FNR == 1 { slug = ""; s = ""; h = ""; k = split(FILENAME, p, "/"); st = p[k - 1] }
     /^---$/ { if (s == n && (h == "" || h == me)) { found = 1; exit } nextfile }
     /^slug: / { slug = substr($0, 7) }
-    /^host: / { h = substr($0, 7); sub(/[ \t\r]+$/, "", h) }
+    /^host:/ { h = substr($0, 6); sub(/^[ \t]+/, "", h); sub(/[ \t\r]+$/, "", h) }
     /^session: / { s = substr($0, 10); sub(/^[^:]*:/, "", s); sub(/[ \t\r]+$/, "", s) }
     END { if (found) printf "queue item %s (%s) names its session\n", slug, st; exit !found }
   ' "${files[@]}" 2>&1)
