@@ -190,24 +190,35 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 
 # 2026-12-07: exits_pass read stage_held's rc inverted (`stage_held promote || return 0`), so route ran only under a
 # promote hold and board_unowned_rows climbed from 0 to 171 in a day (ar-8441).
-@test "exits_pass: promote free, the pass routes its record and queues its Inbox plans; promote held, it does neither" {
+@test "exits_pass: promote free, the pass routes its record, queues its Inbox plans and records the KPI after route; promote held, it does neither and records before (ar-8999)" {
   local calls="$SANDBOX/exits.calls"
-  row_state_write() { :; }
+  row_state_write() { echo "row_state_write $*" >> "$calls"; }
   route_rows() { echo "route_rows $*" >> "$calls"; }
   inbox_plan_items() { echo inbox_plan_items >> "$calls"; }
+  routed_record() { echo routed_record >> "$calls"; }
   hold_stages
   : > "$calls"
   run exits_pass
   assert_success
-  assert_equal "$(cat "$calls")" "route_rows $ROW_STATE"$'\ninbox_plan_items'
-  # route's rc is the pass's
+  assert_equal "$(cat "$calls")" "row_state_write --no-record"$'\n'"route_rows $ROW_STATE"$'\ninbox_plan_items\nrouted_record'
+  # route's rc is the pass's, and the pass still records
   route_rows() { echo "route_rows $*" >> "$calls"; return 1; }
+  : > "$calls"
   run exits_pass
   assert_failure
-  # NEGATIVE CONTROL: under a promote hold nothing is routed or queued, and the pass is not failed for it.
+  assert_equal "$(tail -n 1 "$calls")" routed_record
+  # an unreadable row-state routes nothing and records nothing
+  row_state_write() { echo "row_state_write $*" >> "$calls"; return 1; }
+  : > "$calls"
+  run exits_pass
+  assert_success
+  assert_equal "$(cat "$calls")" "row_state_write --no-record"
+  # NEGATIVE CONTROL: under a promote hold nothing is routed or queued, and the pass is not failed for it; its record
+  # is the one row_state_write takes itself.
+  row_state_write() { echo "row_state_write $*" >> "$calls"; }
   hold_stages promote
   : > "$calls"
   run exits_pass
   assert_success
-  assert_equal "$(cat "$calls")" ''
+  assert_equal "$(cat "$calls")" 'row_state_write '
 }

@@ -2,7 +2,7 @@
 # fleet-dispatch row-state: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751). Each open agent
 # row gets one state of the contract's table and the owner that moves it, and a row whose owner is not live is unowned
 # and counted in board_unowned_rows. The judge's skip is read raw, by its rule (skip_move), never by an exit stamp. The
-# report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link), and starved reads
+# report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link, settle), and starved reads
 # the pass's record of it (stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 28 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
@@ -85,7 +85,8 @@ contract_board() {
   assert_line '  gm-11 (game): ready, owner dispatch'
   assert_line '  gm-12 (game): human, owner the human, by one ask: needs shaping (#plan), which its open ask decides: #ask/a1'
   assert_line '  ar-1 (arc): project off, owner none while the project is off: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
-  assert_line '  go-1 (game): started, owner its queue item: started with no live queue item [unowned]'
+  # A started row no live item names: its item ended during the pass, so route runs reap's settle on it (ar-8999).
+  assert_line '  go-1 (game): started, owner reap, by route: started with no live queue item [unowned]'
   # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP word, go to the human sheet.
   assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
@@ -113,7 +114,8 @@ contract_board() {
   assert_line '  ready, dispatch: 4'
   assert_line '  shaping, a shaping item, by route: 2 (2 unowned)'
   assert_line '  shaping, the planner: 1'
-  assert_line '  started, its queue item: 2 (1 unowned)'
+  assert_line '  started, its queue item: 1'
+  assert_line '  started, reap, by route: 1 (1 unowned)'
   assert_line '  waits, the clearer of its gate: 5 (3 unowned)'
   assert_line '  waits, the judge, by route: 1 (1 unowned)'
   assert_line '  waits, the clearer of its gate, by route: 1 (1 unowned)'
@@ -719,7 +721,8 @@ lab_states() {
   done
   agent-queue set game-holder row=game:gs-2 >/dev/null
   run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
-  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false -'
+  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false settle'
+  # gs-5 is started with no live item, so route's settle (reap's sweeps) takes it, never a link (ar-8999).
   # A live row has no why of its own; its link line says what it links.
   run cmd_route --dry-run
   assert_line $'link\tgame\tgs-1\tthe story row of open item game-soak-2, which has no row'
@@ -877,6 +880,8 @@ gz-1 skipped none -"
   # NEGATIVE CONTROL: an unowned row no route moves (a failed-run hold no ask puts to the human) is the row-state
   # report's, not a trip.
   refute_line --partial 'go-8 '
+  # NEGATIVE CONTROL: a settle row (go-1, started with no live item) is reap's orphan timer's, held on purpose (ar-8999).
+  refute_line --partial 'go-1 '
   # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
   DISPATCH_EXIT_MAX=1 run stuck_rows
   assert_equal "${#lines[@]}" 1
@@ -959,4 +964,117 @@ gz-1 skipped none -"
   assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/unowned.jsonl")" 4
   DISPATCH_UNOWNED_KEEP=2 unowned_record '{"board_unowned_rows":5,"rows":[{"key":"x-1","live":false,"move":null},{"key":"x-3","live":false,"move":"sheet"},{"key":"x-2","live":true,"move":null}]}' 1
   assert_equal "$(jq -c '[.board_unowned_rows, .over, .unowned, .nomove]' "$FLEET_DISPATCH_DIR/unowned.jsonl" | paste -sd' ')" '[4,false,[],[]] [5,true,["x-1","x-3"],["x-1"]]'
+}
+
+# 2026-12-11 (ar-8999): hc-2033's item was cancelled at 12:35Z, between the pass's reap and its row-state read, and the
+# row read unowned with no move at the 12:45Z pass. A started row no live item names takes route's settle move: reap's
+# own sweeps, once a run, under the .reap lock and never waiting on it.
+@test "route: started rows no live item names take the settle move, which runs reap's sweeps once, uncapped; a held .reap leaves them to that reap (ar-8999)" {
+  route_board
+  row game agent gs-1 "- [/] fix(game): its item was cancelled $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [/] fix(game): its item landed $T <!-- id:gs-2 -->"
+  local calls="$SANDBOX/settle.calls" held
+  reap_done_rows() { echo reap_done_rows >> "$calls"; }
+  unstart_orphans() { echo unstart_orphans >> "$calls"; echo "settled game: gs-2 (closed)"; }
+  run moves_of gs-1 gs-2
+  assert_output $'gs-1 started false settle\ngs-2 started false settle'
+  run cmd_route --dry-run
+  assert_line $'settle\tgame\tgs-1\tstarted with no live queue item'
+  assert_line $'settle\tgame\tgs-2\tstarted with no live queue item'
+  [ ! -s "$calls" ] || fail "the dry run settled: $(cat "$calls")"
+  # A cap of one move takes one capped move and still settles: a settle is no capped move.
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  assert_success
+  assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: route: settled 1 started row(s) no live item names'
+  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  # A sweep that settles nothing (a row inside its grace) says nothing.
+  unstart_orphans() { echo unstart_orphans >> "$calls"; }
+  : > "$calls"
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  assert_equal "$(cat "$calls")" $'reap_done_rows\nunstart_orphans'
+  refute_line --partial 'settled'
+  # NEGATIVE CONTROL: a reap holding .reap settles them itself, so route runs neither sweep and says so.
+  : > "$calls"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  exec {held}>"$FLEET_DISPATCH_DIR/.reap"; flock -n "$held"
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  exec {held}>&-
+  assert_success
+  assert_line --partial 'a reap holds '
+  assert_line --partial ' game:gs-1 game:gs-2'
+  [ ! -s "$calls" ] || fail "route settled under a held .reap: $(cat "$calls")"
+  # NEGATIVE CONTROL: an open row with no live item is no settle; a started row a live item names is owned.
+  run moves_of gm-1
+  assert_output 'gm-1 ready true -'
+}
+
+@test "row-state: a started plan row an item or a gated phase row owns (row_owned) reads that owner, not settle; with the gated row's owner gone it is unowned with no move, the streak's (ar-9104)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  gate_ask a1 pending
+  gate_ask a2 pending
+  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
+  printf '# pq\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pq.md"
+  row game agent gp-1 "- [/] plan pp: run its open phases $T <!-- id:gp-1 -->"
+  row game agent gp-2 "- [/] plan pq: run its open phases $T <!-- id:gp-2 -->"
+  row game agent gq-1 "- [ ] Phase 1 of pq $T #ask/a1 <!-- id:gq-1 -->"
+  row game agent gq-2 "- [ ] Phase 1 of pq again $T #ask/a2 <!-- id:gq-2 -->"
+  row game agent gp-3 "- [/] fix(game): started, and nothing owns it $T <!-- id:gp-3 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gp-1 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" '[$d]')"
+  board_row game agent gp-2 '[]' "$(jq -cn --arg d "$(plan_row_task "$SANDBOX/pq.md")" '[$d]')"
+  board_row game agent gq-1 '["ask/a1"]' "$(jq -cn --arg d "Phase 1 of the plan $SANDBOX/pq.md: P1 one" '[$d]')"
+  board_row game agent gq-2 '["ask/a2"]' "$(jq -cn --arg d "Phase 1 of the plan $SANDBOX/pq.md: P1 one" '[$d]')"
+  board_row game agent gp-3 '[]' '[]'
+  jq -c 'if .id | IN("gp-1", "gp-2", "gp-3") then .state = "doing" else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  # The plan row's item names its plan, not its row: row_owned counts it owned, so the orphan pass never settles it.
+  started_item pp-p1 lab:game-agent-9 '' '' auto:plan-row queued
+  sed -i "s|^mode: oneshot\$|mode: oneshot\nplan: $SANDBOX/pp.md|" "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
+  run moves_of gp-1 gp-2 gp-3
+  assert_output $'gp-1 started true -\ngp-2 started true -\ngp-3 started false settle'
+  run cmd_row_state --dry-run
+  assert_line '  gp-1 (game): started, owner the queue item that holds it or its plan'
+  assert_line '  gp-2 (game): started, owner the gated phase row of its plan'
+  # One gated phase row's ask is cancelled, so its gate never clears; the other still holds the plan row (any one
+  # live holder owns it, as row_owned reads it).
+  gate_ask a1 cancelled
+  run moves_of gp-2
+  assert_output 'gp-2 started true -'
+  # With both cancelled the plan row loses its owner, and carries no move, so the streak reads it (nomove), never route.
+  gate_ask a2 cancelled
+  run moves_of gp-1 gp-2 gp-3
+  assert_output $'gp-1 started true -\ngp-2 started false -\ngp-3 started false settle'
+  run cmd_row_state --dry-run
+  assert_line '  gp-2 (game): started, owner the gated phase row of its plan: #after/gq-1, #after/gq-2, whose owner is not live [unowned]'
+  run row_state_write; assert_success
+  assert_equal "$(jq -c '.nomove | (index("gp-2") != null, index("gp-3"))' "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -sc .)" '[true,null]'
+  # NEGATIVE CONTROL: with the plan's item gone, the plan row is unowned by row_owned too, so it takes settle.
+  rm "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md
+  run moves_of gp-1
+  assert_output 'gp-1 started false settle'
+}
+
+@test "routed_record: the KPI line of a routed pass is read after route when route had a move, else the record it moved from (ar-8999)" {
+  local reads="$SANDBOX/reads"
+  kpi_bar 1
+  mkdir -p "${ROW_STATE%/*}"
+  cmd_row_state() { echo read >> "$reads"; echo '{"board_unowned_rows":0,"rows":[]}'; }
+  # route had a move: a fresh read, whose 0 is the pass's count
+  echo '{"board_unowned_rows":2,"rows":[{"key":"x-1","live":false,"move":"settle"},{"key":"x-2","live":false,"move":null}]}' > "$ROW_STATE"
+  routed_record
+  assert_equal "$(wc -l < "$reads")" 1
+  assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .routed, .nomove]')" '[0,true,[]]'
+  # a fresh read that fails records the record route moved from, over the bar as it reads now (2 > 1)
+  cmd_row_state() { echo read >> "$reads"; echo 'unreadable: agent-queue list failed'; return 2; }
+  run routed_record
+  assert_output --partial 'row-state after route: unreadable: agent-queue list failed'
+  assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over, .nomove]')" '[2,true,["x-2"]]'
+  # NEGATIVE CONTROL: no row route moves, so nothing moved since the read: the record stands and no read is spent.
+  : > "$reads"
+  echo '{"board_unowned_rows":1,"rows":[{"key":"x-2","live":false,"move":null}]}' > "$ROW_STATE"
+  routed_record
+  [ ! -s "$reads" ] || fail "routed_record read row-state again with no move"
+  assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over, .nomove]')" '[1,false,["x-2"]]'
 }
