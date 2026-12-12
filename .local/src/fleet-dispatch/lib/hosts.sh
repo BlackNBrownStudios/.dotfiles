@@ -574,13 +574,21 @@ here_harness_why() {
 }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
-# project maps), or nothing; a project that maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
+# project maps, or, for an item stacked on one open PR, none of that PR's repo: stack_dir), or nothing; a project that
+# maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
 # held the lease with no unity-core clone, and each pass no worker took a unity-core item it started one
-# there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
+# there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614); a validate item stacked on
+# unity-core-harness#49 failed in wt every pass the same way (ar-9037).
 here_clone_why() {
-  local p dir
+  local p dir on ref
   p=$(jq -r .project <<<"$1"); dir=$(project_repo_path "$p")
-  [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
+  [ -n "$dir" ] || return 0
+  [ -d "$dir" ] || { echo "this machine has no checkout of $dir"; return 0; }
+  on=$(jq -r '.stacked_on // empty' <<<"$1")
+  # Stacked on several PRs is stack_base's to refuse.
+  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  ref=${on#*=}
+  stack_dir "$ref" "$p" "$dir" >/dev/null || echo "this machine has no checkout of ${ref%#*}, whose open PR #${ref##*#} it is stacked on"
 }
 
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
