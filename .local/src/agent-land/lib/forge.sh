@@ -84,7 +84,7 @@ pr_merge() {
     # The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier entry's.
     # A re-run on a PR already queued goes straight to the wait: gh pr merge says it is queued, exit 0.
     local since
-    since=$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)
+    since=$(jq -nr 'now - 120 | floor | strftime("%Y-%m-%dT%H:%M:%SZ")')   # jq: BSD date (the mac-mini) has no -d (ar-9207)
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
     return
   fi

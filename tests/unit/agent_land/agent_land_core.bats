@@ -129,7 +129,7 @@ STUB
 }
 
 @test "core iso_epoch: GitHub's Z and Forgejo's offset, fractional seconds or not, read as one instant; junk fails; agent-land calls no date -d (ar-9207)" {
-  # BSD date (the mac-mini) has no -d, so --supersedes read no time there and the outage item's at: hold was empty.
+  # BSD date (the mac-mini) has no -d, so --supersedes read no time there, the outage item's at: hold was empty and a merge-queue wait had no since.
   local t
   for t in 2026-11-11T03:00:00Z 2026-11-11T04:30:00.123+01:30 2026-11-10T22:00:00-05:00; do
     run land "iso_epoch $t"
@@ -144,6 +144,6 @@ STUB
   done
   run land "iso_epoch ''"
   assert_failure
-  run grep -rnE '^[^#]*\bdate +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
+  run grep -rnE '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
   assert_failure
 }
