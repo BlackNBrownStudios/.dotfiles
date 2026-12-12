@@ -263,3 +263,43 @@ EOF
   run pr_line "$it"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
+
+# mq_gh <pullRequest json> -- pr_item's gh, plus the merge-queue read (in_merge_queue's isInMergeQueue query) answering
+# <pullRequest json>; any other graphql read fails, as on a forge that did not answer.
+mq_gh() {
+  printf '%s\n' "$1" > "$NOTES_FIXTURE/mq.json"
+  gh_script 'case "$1 $2 $*" in
+"api graphql "*isInMergeQueue*) printf "{\"data\":{\"repository\":{\"pullRequest\":%s}}}\n" "$(cat "$NOTES_FIXTURE/mq.json")" ;;
+"api graphql "*) exit 1 ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+
+# ar-9150: a green PR already in its base's merge queue gets no lander and spends no try while it is queued, and is
+# recorded once the queue merges it.
+@test "reap: a green PR in its base's merge queue gets no lander; recorded once merged (ar-9150)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  mq_gh '{"state":"OPEN","isInMergeQueue":true}'
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // ""] | join("|")')" 'review|'
+  grep -q "in o/game's merge queue, waiting for it to merge" "$FLEET_DISPATCH_JOURNAL" || fail "no merge-queue wait logged"
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
+}
+
+# NEGATIVE CONTROL: auto-merge armed with no queue entry (held on a review or a branch rule) still gets its lander.
+@test "reap: a green PR with auto-merge armed but not in the merge queue gets a lander (ar-9150)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  mq_gh '{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"}}'
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}

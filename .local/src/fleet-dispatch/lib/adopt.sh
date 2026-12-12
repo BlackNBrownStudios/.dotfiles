@@ -217,6 +217,20 @@ pr_open_at_filing() {
   return 1
 }
 
+# in_merge_queue <slug> <item json> <head oid> -- rc 0, logged, when GitHub reads the item's GitHub PR in its merge
+# queue (isInMergeQueue; gh pr view has no such field). A green PR already queued is merged by the queue, so
+# own_parked_pr starts no lander and spends no try while it is queued; settle_item records merged: once the queue
+# merges it. Auto-merge armed alone is not queued: a PR held on a review or branch rule would wait with no owner.
+# rc 1 when it is not queued or the read cannot say (network, a Forgejo PR): the caller requeues as before (ar-9150).
+in_merge_queue() {
+  local pr nwo n out st
+  pr=$(jq -r '.pr // ""' <<<"$2") nwo=${pr%#*} n=${pr##*#}
+  [ -n "$nwo" ] && [ "$nwo" != "$pr" ] && [[ "$n" =~ ^[0-9]+$ ]] && [ -z "$(pr_fj "$2" "$pr")" ] || return 1
+  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$n" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue } } }' 2>/dev/null) || return 1
+  jq -e '.data.repository.pullRequest | .state == "OPEN" and .isInMergeQueue == true' <<<"$out" >/dev/null 2>&1 || return 1
+  logline "queue item $1: PR $pr green at ${3:0:12}, in $nwo's merge queue, waiting for it to merge"
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -238,6 +252,7 @@ pr_open_at_filing() {
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
+# green PR already in its base's merge queue gets none while it is queued (in_merge_queue, ar-9150). A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 # The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
@@ -263,8 +278,8 @@ own_parked_pr() {
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
   ! human_merges_pr "$it" "$owner" "$color" || return 0
-  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
-  [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
+  # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate); one in its merge queue needs none.
+  [ "$color" != green ] || { [ -z "$(live_validate "$slug" "$it")" ] && ! in_merge_queue "$slug" "$it" "$head"; } || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
