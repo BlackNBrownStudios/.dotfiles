@@ -508,6 +508,10 @@ note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; w
 # its item (lib/settle.sh); reconcile_epics matches it (note_head) to queue that epic's verify again.
 REAP_DIED_NOTE=" ended before it closed the item"
 
+# What settle_closed's note says after `PR <ref>` when it fails an item whose PR closed unmerged (lib/settle.sh);
+# rollup_ends matches it (note_head), so such a close is no "end on stopped" (ar-9027).
+PR_CLOSED_UNMERGED_NOTE=" closed unmerged"
+
 # item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row

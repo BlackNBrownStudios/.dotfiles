@@ -331,17 +331,21 @@ rollup_causes() {
 
 # rollup_ends <since> <stamps json> -> the non-landings of any harness and account, Claude included: a done
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
-# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). An unrated or cancelled
+# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). A failed item whose note head
+# says its PR closed unmerged, as settle_closed writes it, reads "close on a PR closed unmerged": its session did
+# not stop (ar-9027). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. Returns agent-queue's status when it cannot list.
 rollup_ends() {
   local items
   items=$(agent-queue list --json --state done --since "${1%%T*}" 2>/dev/null) || return 1
-  jq -sr --arg since "$1" --slurpfile stamps <(printf '%s\n' "$2") '
+  jq -sr --arg since "$1" --arg cu "$PR_CLOSED_UNMERGED_NOTE" --slurpfile stamps <(printf '%s\n' "$2") '
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
+    def pr_closed: (((.note // "") | split("; was: ")[0]) // "") as $n | .outcome == "failed" and ($n | startswith("PR ")) and ($n | contains($cu));
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
          why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
-         cause: (if (.end_reason // "") != "" then "end on " + .end_reason
+         cause: (if pr_closed then "close on a PR" + $cu
+                 elif (.end_reason // "") != "" then "end on " + .end_reason
                  elif .outcome == "failed" then "fail with no reason recorded" else "close with no PR" end | fit)}]
     | group_by(.cause)[]
     | . as $all | $all[0].cause as $c
