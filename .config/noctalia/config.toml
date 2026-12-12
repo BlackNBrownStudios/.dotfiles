@@ -1,6 +1,6 @@
 # Noctalia, the third bar part (`desk use bar noctalia`; docs/desk.md, "Noctalia").
 # Noctalia reads every *.toml here. Its settings window writes
-# ~/.local/state/noctalia/settings.toml (host-local, untracked), which wins over this file, so this sets only what
+# ~/.local/state/noctalia/settings.toml (host-local), which wins over this file, so this sets only what
 # the dotfiles own: the bar's chips, the plugin that draws them, the palette, and leaving
 # notifications to desk's notify slot.
 
@@ -213,6 +213,10 @@ divider = "before"
 # .local/share/noctalia/plugins/dotfiles-chips, linked by stow.
 [plugins]
 enabled = ["dotfiles/chips"]
+
+# Lockscreen widgets off on every host; the per-host settings.toml held this until hc-2088.
+[lockscreen_widgets]
+enabled = false
 
 # dunst or swaync keeps org.freedesktop.Notifications: Noctalia ignores the
 # x-dunst-stack-tag replace hint, and nobody has tried the synchronous hint desk sends on it.

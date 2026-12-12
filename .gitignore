@@ -287,6 +287,7 @@ test_notifications.sh
 .local/bin/watch-companion-loop
 # Noctalia's settings-window file: host-local state, tracked in neither repo, since it
 # holds a lockscreen login box per output and differs per host (docs/desk.md, hc-2088).
+# The private repo ignores it too; keep both lines.
 .local/state/noctalia/settings.toml
 # fleet-pulse identity is PER-MACHINE and must never be shared. ~/.config/systemd
 # is a whole-directory symlink into this repo, so a drop-in written at runtime
