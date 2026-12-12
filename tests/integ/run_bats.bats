@@ -172,6 +172,15 @@ EOT
   [ "$end" -ge "$start" ]
 }
 
+@test "a run's tests dump no core, whatever limit the caller had (ar-9326)" {
+  [ "$(ulimit -H -c)" != 0 ] || skip "the hard core limit is 0 here, so the caller cannot raise it"
+  ulimit -S -c "$(ulimit -H -c)"
+  fixture cores '[ "$(ulimit -c)" = 0 ]'
+  run inner "$BATS_TEST_TMPDIR/cores.bats"
+  assert_success
+  no_leftovers
+}
+
 @test "a failing run is a fail row, and a CI run writes no row (ar-3291)" {
   fixture red "false"
   ledger="$BATS_TEST_TMPDIR/state/local-tests/runs.tsv"

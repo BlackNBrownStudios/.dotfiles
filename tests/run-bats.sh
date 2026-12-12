@@ -9,6 +9,10 @@
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
 set -uo pipefail
+# No test writes a core dump: a test that crashes a process on purpose (jq under a ulimit -v cap)
+# filled the host's coredump store and paged NodeCoreDumpStorm on razer-laptop (ar-9326). bats
+# reports the crash; nobody reads the core.
+ulimit -S -c 0
 
 self=$(readlink -f "$0")
 bats="$(dirname "$self")/vendor/bats-core/bin/bats"
