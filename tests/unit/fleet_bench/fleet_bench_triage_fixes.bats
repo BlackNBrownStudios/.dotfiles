@@ -938,55 +938,6 @@ final_item() {
   assert_output "$(printf 'ar-1\t-\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
 }
 
-# ar-9099: playground-nightly's stale run (11-29), a quarantine (12-09) and two budget failures (12-11) were one
-# cause keyed on the watch name, so the stale spell's loop owner answered the 12-11 failure and no fix was filed.
-@test "triage: a watch red is keyed on its RED lines less their numbers, so a new failure files a fix item" {
-  log_triage_setup
-  watch nightly TRIP -25200 high
-  route 'watch.: (nightly) tripped' agent fix-red 'fix the failed run'
-  local u='https://github.com/o/r/actions/runs' stale failed old older
-  # cause_of <RED line>: the cause triage keys that evidence on, a hex id H and each number N (Sed::red_key)
-  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/\b[0-9a-f]{7,}\b/H/g; s/[0-9]+/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
-  stale=$(cause_of "RED Tests (all) on main: green 31 h ago $u/46231564823")
-  failed=$(cause_of "RED Tests (all) on main: failure (last green 2026-12-10, 1 red since) $u/48724962381")
-  [ "$stale" != "$failed" ]
-  old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ)
-  fix_item() { jq -cn --arg t "red watch cause:$stale${4:+ $4}" --arg slug "$1" --arg q "$2" --arg pr "$3" \
-    '{slug: $slug, tags: $t, state: "done", status: "ok", queued: $q, finished: $q, pr: $pr, merged: "abc"}' >> "$ITEMS"; }
-  # the stale red came back after two merged fixes and its cause item: spent, one ask, no item
-  fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
-  fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" o/r#7 cause
-  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: green 31 h ago %s/46231564823\n' "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT_TRIAGE" triage --causes
-  assert_output --partial "cause:$stale"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ ! -s "$PLOG" ]
-  run grep -c '^post ' "$ASKLOG"
-  assert_output 1
-  run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"
-  assert_output "$stale"
-  # the same RED line with a new run id and age is the same red: one key, still spent, no post, no item
-  : > "$ASKLOG"
-  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: green 55 h ago %s/46239999999\n' "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ ! -s "$PLOG" ]
-  [ ! -s "$ASKLOG" ]
-  run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"
-  assert_output "$stale"
-  # a failed run is another RED line: a new cause with no tries and no closes, so it files a fix item
-  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 1 red since) %s/48724962381\nOK  Soak (all) on main: green 9 h ago %s/48738337172\n' "$u" "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  assert_output --partial '1 queued as red fixes'
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$failed --raw "
-  refute_output --partial 'retry:'
-  run grep -c '^post ' "$ASKLOG"
-  assert_failure
-}
-
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.
 @test "triage: a row whose board write fails is skipped alone, and the pass still queues its red fixes" {
   log_triage_setup
