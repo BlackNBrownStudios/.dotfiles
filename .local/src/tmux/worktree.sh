@@ -137,6 +137,9 @@ WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
 WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
+# This machine's fleet name, as agent-queue's this_host writes an item's `host:`; only an item on this host claims a tree here (wt_queue_claim).
+WT_HOST="${FLEET_HOST:-$(uname -n)}"
+WT_HOST="${WT_HOST%%.*}"
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 
