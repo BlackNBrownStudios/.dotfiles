@@ -40,9 +40,11 @@ KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
 # The repo's own quarantine reader and list, at their repo paths; a repo whose base has both has a lane.
 QUARANTINE_FILES = ("scripts/test/quarantine.py", "config/ci/quarantine.txt")
-# What quarantine.py imports or reads (config_paths places each config file from the repo root
-# two levels above itself), cached when the base has them.
-QUARANTINE_WITH = ("scripts/test/config_paths.py", "scripts/test/flake_patterns.py", "config/ci/flake-causes.json")
+# What quarantine.py imports or reads, and what those import or read in turn (config_paths places
+# each config file from the repo root two levels above itself; playmode_dirs reads its list beside
+# itself), cached when the base has them. A new import missing here fails the lane's report (ar-4494).
+QUARANTINE_WITH = ("scripts/test/config_paths.py", "scripts/test/flake_patterns.py", "scripts/test/playmode_dirs.py",
+                   "scripts/test/playmode-dirs.txt", "config/ci/flake-causes.json")
 # The directories listed for them, the reader's first: a base without it costs one call.
 QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FILES + QUARANTINE_WITH))
 QUARANTINE_RECHECK = timedelta(days=1)  # how often a repo with no quarantine is asked again
