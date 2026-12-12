@@ -217,18 +217,17 @@ pr_open_at_filing() {
   return 1
 }
 
-# in_merge_queue <slug> <item json> <head oid> -- rc 0, logged, when GitHub reads the item's PR in its merge queue
-# (isInMergeQueue true or auto-merge still set: agent-land pr_queue_wait's test). A green PR already queued is
-# merged by the queue, so own_parked_pr starts no lander and spends no try while it is queued; settle_item
-# records merged: once the queue merges it. rc 1 when the read cannot say (network, a forge without a queue):
-# the caller requeues as before (ar-9150).
+# in_merge_queue <slug> <item json> <head oid> -- rc 0, logged, when GitHub reads the item's GitHub PR in its merge
+# queue (isInMergeQueue; gh pr view has no such field). A green PR already queued is merged by the queue, so
+# own_parked_pr starts no lander and spends no try while it is queued; settle_item records merged: once the queue
+# merges it. Auto-merge armed alone is not queued: a PR held on a review or branch rule would wait with no owner.
+# rc 1 when it is not queued or the read cannot say (network, a Forgejo PR): the caller requeues as before (ar-9150).
 in_merge_queue() {
   local pr nwo n out st
   pr=$(jq -r '.pr // ""' <<<"$2") nwo=${pr%#*} n=${pr##*#}
-  [ -n "$nwo" ] && [ "$nwo" != "$pr" ] && [[ "$n" =~ ^[0-9]+$ ]] || return 1
-  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$n" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue autoMergeRequest { enabledAt } } } }' 2>/dev/null) || return 1
-  st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
-  [ "$st" = QUEUED ] || return 1
+  [ -n "$nwo" ] && [ "$nwo" != "$pr" ] && [[ "$n" =~ ^[0-9]+$ ]] && [ -z "$(pr_fj "$2" "$pr")" ] || return 1
+  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$n" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue } } }' 2>/dev/null) || return 1
+  jq -e '.data.repository.pullRequest | .state == "OPEN" and .isInMergeQueue == true' <<<"$out" >/dev/null 2>&1 || return 1
   logline "queue item $1: PR $pr green at ${3:0:12}, in $nwo's merge queue, waiting for it to merge"
 }
 
@@ -253,6 +252,7 @@ in_merge_queue() {
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
+# green PR already in its base's merge queue gets none while it is queued (in_merge_queue, ar-9150). A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 # The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
