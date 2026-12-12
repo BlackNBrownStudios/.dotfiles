@@ -130,7 +130,8 @@ count_run() {
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
-  # listed and still waits for a runner (queued, waiting, pending, requested) holds no slot now: its
+  # listed and neither running nor done (queued, waiting, pending, requested, or any status GitHub
+  # adds before a runner takes it) holds no slot now: its
   # shards take hosted only once queue-bin gets a pod, and from then on its notice counts. Why: with
   # the pool saturated, those runs waited hours and their notices added up past the cap, so every
   # new run read hosted as full and sent its shards to the pool, deepening the wait: run
@@ -138,7 +139,7 @@ count_run() {
   # running and about 1,075 pool jobs queued, and the merge queue stalled (ar-9179). The job names
   # are tests.yml's (tests/unit/hosted_busy.bats pins all three).
   ids=$(jq -r 'if .total_count > (.jobs | length) or any(.jobs[]; (.name // "") | startswith("fast tier ("))
-      or any(.jobs[]; .name == "fleet front binaries" and (.status | IN("queued", "waiting", "pending", "requested"))) then empty
+      or any(.jobs[]; .name == "fleet front binaries" and .status != "in_progress" and .status != "completed") then empty
     else .jobs[] | select(.name == "shard weights" and (.conclusion == "success" or .status != "completed")) | .id end' "$tmp/$r")
   for j in $ids; do
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"

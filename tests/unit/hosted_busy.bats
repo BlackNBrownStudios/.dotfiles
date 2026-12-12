@@ -276,8 +276,9 @@ fixture_notice() {
   assert_output 1
   # The notices are not even read.
   [ "$(grep -c '^check-runs_' "$BATS_TEST_TMPDIR/calls" || true)" = 0 ]
-  # The other statuses a job not yet running has (waiting, pending, requested) hold none either.
-  for s in waiting pending requested; do
+  # The other statuses a job not yet running has (waiting, pending, requested, or one GitHub adds)
+  # hold none either.
+  for s in waiting pending requested blocked; do
     fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s::22"
     run --separate-stderr "$SUBJECT"
     assert_success
@@ -286,6 +287,13 @@ fixture_notice() {
   # Negative control: once queue-bin runs, or is done, its run's planned shards count.
   for s in in_progress:: completed:success: completed:skipped:; do
     fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:${s}22"
+    run --separate-stderr "$SUBJECT"
+    assert_success
+    assert_output 40
+  done
+  # Whatever status GitHub gives the run itself while it waits (waiting, pending, requested).
+  for s in waiting pending requested; do
+    STATUS=$s fixture_queued 2@4620 3@60
     run --separate-stderr "$SUBJECT"
     assert_success
     assert_output 40
