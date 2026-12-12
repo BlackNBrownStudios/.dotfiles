@@ -787,14 +787,14 @@ salvage_line() {
   echo "An earlier run of this item left its unfinished work on branch ${sv%@*} at ${sv##*@} on origin: start from it, not from the trunk (git fetch origin ${sv%@*} && git reset --keep ${sv##*@}, on this worktree's branch). If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
 }
 
-# lost_line <item json> -- an earlier run of the item was lost with its host (settle_item, `lost:`):
+# lost_line <item json> -- an earlier run of the item was lost with its host or to its memory (settle_item, `lost:`):
 # the new session hears where it ran and the status note that run left, the only account of how far it
 # got past its last push. Its work is on salvage_line's branch or pr_line's PR, or nowhere.
 lost_line() {
   local lost note; lost=$(jq -r '.lost // empty' <<<"$1")
   [ -n "$lost" ] || return 0
   note=$(jq -r '.note // ""' <<<"$1"); [[ "$note" == *"; was: "* ]] && note=${note#*; was: } || note=''
-  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
+  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
 }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
