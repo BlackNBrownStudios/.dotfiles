@@ -145,7 +145,7 @@ pub(crate) struct Rank {
     /// Index into [`md::PRIORITIES`]: 0 `#urgent`, 1 `#high`, 2 `#normal`, 3 `#low`; untagged is
     /// [`md::DEFAULT_PRIORITY`].
     pub prio: u8,
-    /// 0 when the row is a fault ([`FAULT_TYPE`] or a [`FAULT_WHYS`] tag).
+    /// 0 when the row is a fault (a [`FAULT_WHYS`] tag, or [`FAULT_TYPE`] on a row with no `#why/`).
     pub fault: u8,
     /// 0 when the human asked for it.
     pub req: u8,

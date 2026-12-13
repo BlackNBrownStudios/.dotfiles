@@ -423,7 +423,7 @@ fn waiting(
 /// week-long window can be cut down to what lands by the cut. The capacity is the agent lane's
 /// shipped weight for that many hours ([`sprint_capacity`]), and every row spends it, pinned
 /// rows included: `#urgent` first, then rows in progress, then the release's blockers (rows
-/// under an open epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested` and fault (`fix(area):`)
+/// under an open epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested` and fault (`rank`'s fault bit)
 /// rows, then the rest, smallest first within each, so a short sprint fills with rows that land by the
 /// cut; a row too heavy for what is left is skipped. No floor, since a short sprint promises
 /// only what fits. A row still waiting cannot land by the cut and is left out: one behind

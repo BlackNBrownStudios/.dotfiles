@@ -223,7 +223,7 @@ The human sheet (`README.md`) is the queue: what you asked for and what only you
 
 ### Sheet layout
 
-The sweep lays out `## Tasks` in sections, top to bottom. A section heading shows only when it has rows, and no row is placed by hand: the section is a function of the row and the day, so a hand-moved row goes back to its place on the next write.
+The sweep lays out `## Tasks` in sections, top to bottom. A section heading shows only when it has rows, and no row is placed by hand: the section is a function of the row and the day, so a hand-moved row goes back to its place on the next write. Within a section rows go in rank order (`src/rank.rs`), except that a row held by `#after/<id>` sits directly under that row when both are in the section.
 
 | Section | Rows |
 |---|---|

@@ -113,7 +113,8 @@ fn waiting(rows: &[&str]) -> HashSet<String> {
 
 /// Which of `rows`, in sheet order, a release window commits at `budget` (a weight,
 /// `window::record`): the [`pinned`] rows whatever they weigh, then the `#requested` and fault
-/// rows ([`rank::Rank::called_for`]) and then the others, each in sheet order while its weight fits what is left, and at least `floor`
+/// rows ([`rank::Rank::called_for`]) and then the others, each in sheet order (rank order, a row
+/// held by `#after/` under its blocker, [`chained`]) while its weight fits what is left, and at least `floor`
 /// of those whatever they weigh. A row aimed later than `open` takes no slot.
 pub(crate) fn fit(
     rows: &[&str],
@@ -379,16 +380,22 @@ fn after_ids(line: &str) -> impl Iterator<Item = &str> {
 
 /// One section's ranked `rows` with each row held by `#after/<id>` moved directly under that
 /// row when it is in the same section, below the rows already under it, so a chain reads top
-/// down (ar-9449). A row gated on several rows here goes under the lowest ranked of them; a
-/// blocker elsewhere leaves the row at its rank. The rank itself is unchanged:
-/// a gated row cannot start before its blocker, so only where it is read moves.
-fn chained(rows: Vec<Block>) -> Vec<Block> {
+/// down (ar-9449). A row gated on several rows here goes under the lowest ranked of them by
+/// `key` (the section's sort key), ties by id, so the pick never rests on file order and a
+/// second sweep settles; a blocker elsewhere leaves the row at its rank. The rank itself is
+/// unchanged: a gated row cannot start before its blocker, so only where it is read moves.
+fn chained<K: Ord>(rows: Vec<Block>, key: impl Fn(&str) -> K) -> Vec<Block> {
     let ids: Vec<Option<String>> = rows.iter().map(|b| md::row_id(&b[0])).collect();
     let at = |id: &str| ids.iter().position(|x| x.as_deref() == Some(id));
     let mut parent: Vec<Option<usize>> = rows
         .iter()
         .enumerate()
-        .map(|(i, b)| after_ids(&b[0]).filter_map(at).filter(|&p| p != i).max())
+        .map(|(i, b)| {
+            after_ids(&b[0])
+                .filter_map(at)
+                .filter(|&p| p != i)
+                .max_by_key(|&p| (key(&rows[p][0]), ids[p].clone()))
+        })
         .collect();
     // A cycle has no top to hang from: its highest ranked row stays at its rank and the rest
     // hang under it.
@@ -434,12 +441,13 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     let tb = sweep::task_body(body, ctx.rewrite);
     let (mut open, mut done) = (tb.open, tb.done);
     // Rows aimed past the open version sort last whatever their rank.
-    open.sort_by_key(|b| {
+    let key = |l: &str| {
         (
-            sheet::is_later(&b[0], ctx.open),
-            rank::aimed(&b[0], ctx.today, ctx.aim.as_ref()),
+            sheet::is_later(l, ctx.open),
+            rank::aimed(l, ctx.today, ctx.aim.as_ref()),
         )
-    });
+    };
+    open.sort_by_key(|b| key(&b[0]));
     // One slot a [`Section`], in its order, which is `TASK_SECTIONS`'s.
     let mut by: [Vec<Block>; sweep::TASK_SECTIONS.len()] = Default::default();
     for b in open {
@@ -447,7 +455,7 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     }
     by[Section::Epics as usize].sort_by_cached_key(|b| epic_order(&b[0], &ctx.systems));
     for rows in by.iter_mut().skip(Section::Now as usize) {
-        *rows = chained(std::mem::take(rows));
+        *rows = chained(std::mem::take(rows), key);
     }
     // Newest close first, undated last; equal days keep file order.
     done.sort_by_key(|b| std::cmp::Reverse(crate::project_tasks::done_on(&b[0])));
@@ -1056,6 +1064,15 @@ Version: v0.12.1
         // NEGATIVE CONTROL: with no gate the same rows keep their rank.
         let free = s.replace(" #after/dm-3", "").replace(" #after/dm-1", "");
         assert_eq!(order(&sweep(&free)), "adebfgc");
+        // Two blockers of one rank: the pick goes by id, not file order, so one sweep settles.
+        let two = "# d\nVersion: v0.12.1\n\n## Tasks\n\
+- [ ] chore(c): two gates #high #after/dm-1 #after/dm-2 <!-- id:dm-3 -->\n\
+- [ ] chore(a): gated #normal #after/dm-4 <!-- id:dm-1 -->\n\
+- [ ] chore(b): free #normal <!-- id:dm-2 -->\n\
+- [ ] chore(d): blocker #low <!-- id:dm-4 -->\n";
+        let out = sweep(two);
+        assert_eq!(order(&out), "bcda", "{out}");
+        assert!(sweep_sheet(&out, &ctx()).is_none(), "settles:\n{out}");
     }
 
     #[test]

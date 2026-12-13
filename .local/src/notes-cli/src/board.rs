@@ -626,8 +626,8 @@ struct FeedRow {
     /// [`crate::rank`] as one number, smaller sooner: within a section, the sheet's order.
     /// Comparable across sheets, so a reader sorts by it instead of deriving its own order.
     rank: u64,
-    /// Whether `rank` ranks the row as a fault ([`crate::rank::Rank::fault`]: a `fix(area):`
-    /// row or a fault `#why/` reason), so a reader labels a fault from the rank's own bit.
+    /// Whether `rank` ranks the row as a fault ([`crate::rank::Rank::fault`]: a fault
+    /// `#why/` reason, or a `fix(area):` row with no `#why/`), so a reader labels a fault from the rank's own bit.
     fault: bool,
     /// `#dueMMDD` as `YYYY-MM-DD`.
     due: Option<String>,
