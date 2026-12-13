@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::atomic::AtomicU64;
+use std::sync::TryLockError;
 
 /// How many days back, today included, the memo's list reads finished items: the window a
 /// `list_since` or `list(.., "all")` is picked from, and the one `agent-queue stats` covers.
@@ -74,6 +75,8 @@ pub(super) struct Key {
     boards: Stamp,
     /// The oldest day the list reads, so a new day reads again.
     since: String,
+    /// A held memo's `forget` count (`Memo::hold`), so a forget reads again; 0 elsewhere.
+    forgets: u64,
 }
 
 /// One kept read, held under its lock while it runs, so two views asking at once run it once.
@@ -135,8 +138,10 @@ impl<T> Slot<T> {
     /// before a read lists again. None when nothing is kept, it lapsed, or the key moved, so a
     /// read now lists. A read running now holds the lock and stands a whole `ttl`. Never waits.
     fn lapse_in(&self, ttl: Duration, key: impl FnOnce() -> Option<Key>) -> Option<Duration> {
-        let Ok(kept) = self.kept.try_lock() else {
-            return Some(ttl);
+        let kept = match self.kept.try_lock() {
+            Ok(kept) => kept,
+            Err(TryLockError::WouldBlock) => return Some(ttl),
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
         };
         let (k, at, _) = kept.as_ref()?;
         let left = ttl.checked_sub(at.elapsed()).filter(|d| !d.is_zero())?;
@@ -234,20 +239,20 @@ impl Memo {
     fn today_key(&self) -> Option<Key> {
         let since = days_ago(0);
         if self.held.load(Ordering::Relaxed) {
-            let files = self.forgets.load(Ordering::Relaxed);
+            // One stat, no walk: a store that cannot be read keeps nothing, as unheld.
+            self.store.metadata().ok()?;
             return Some(Key {
-                store: Stamp {
-                    files,
-                    ..Stamp::default()
-                },
+                store: Stamp::default(),
                 boards: Stamp::default(),
                 since,
+                forgets: self.forgets.load(Ordering::Relaxed),
             });
         }
         Some(Key {
             store: stamp(&self.store, true, &since, None)?,
             boards: self.boards()?,
             since,
+            forgets: 0,
         })
     }
 
@@ -364,6 +369,7 @@ impl Memo {
                 store: Stamp::default(),
                 boards: Stamp::default(),
                 since: days_ago(0),
+                forgets: 0,
             })
         };
         self.stats.get(self.ttl, key, |_| run_stats(runner))
@@ -409,6 +415,7 @@ fn past_key(root: &Path) -> Option<Key> {
         store: stamp(root, false, &since, Some(&today))?,
         boards: Stamp::default(),
         since,
+        forgets: 0,
     })
 }
 

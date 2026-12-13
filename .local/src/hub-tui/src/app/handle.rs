@@ -484,6 +484,7 @@ impl App {
                 self.controls.running = None;
                 self.controls.said = Some(r);
                 self.read_sessions();
+                self.read_queue();
             }
             m => self.handle_queue(m),
         }
@@ -537,6 +538,7 @@ impl App {
             Msg::ProposalActed(r) => {
                 self.prv.said = Some(r);
                 self.read_proposals();
+                self.read_queue();
             }
             // Every other variant has its arm in an earlier step of the chain.
             _ => {}

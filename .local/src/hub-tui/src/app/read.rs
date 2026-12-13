@@ -1085,6 +1085,7 @@ impl App {
             let r = action_table::find(a.name())
                 .ok_or_else(|| format!("no action {}", a.name()))
                 .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            queuedue::forget_memo(runner.as_ref());
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
@@ -1273,6 +1274,7 @@ impl App {
             } else {
                 (proposals::reject(runner.as_ref(), &id), "proposal.rejected")
             };
+            queuedue::forget_memo(runner.as_ref());
             audited(entry(action, &id), &r);
             let _ = tx.send(Msg::ProposalActed(said("proposal", r)));
         });
