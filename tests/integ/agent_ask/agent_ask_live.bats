@@ -23,7 +23,7 @@ load 'common'
   assert_equal "$("$AGENT_ASK" count demo)" 0
 }
 
-@test "an ask posted with --check is left to its check: the judge answers it neither at post, nor on a sweep, nor from an arm (ar-9091)" {
+@test "an ask posted with --check is left to its check: the judge answers it neither at post nor on a sweep (ar-9091)" {
   # 2026-12-11 AZxnPM: its check exited 1, the judge answered it at post, and the gate it held read clear.
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
@@ -33,10 +33,11 @@ load 'common'
     --context 'a gated ask is the case under test' --check "test -e $done" 'fix it once the row lands?'
   assert_success
   id="$output"
-  [[ "$stderr" != *"Answered by the judge"* ]]
+  refute_regex "$stderr" 'Answered by the judge'
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'; assert_line 'judge: take-recommend'
   run "$AGENT_ASK" sweep demo
+  assert_success
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
@@ -45,13 +46,19 @@ load 'common'
   "$AGENT_ASK" assume-due 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'judge_rule: check'
-  # An ask armed before it took a check is not fired from the arm.
+}
+
+@test "an ask armed before it took a check is not fired from the arm: assume-due drops the arm at its deadline (ar-9091)" {
+  # `agent-ask check` leaves assume_at; at the deadline live_answer is None for an ask with a check, so assume-due drops it.
+  fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=60
+  local id
   id="$(live_post sid-d 'armed, then gated?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line --regexp '^assume_at: '
   run "$AGENT_ASK" check "$id" false
   due "$id"
-  "$AGENT_ASK" assume-due 2>/dev/null
+  run --separate-stderr "$AGENT_ASK" assume-due
+  assert_regex "$stderr" "$id not assumed: its verdict moved or it took a check"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'; refute_line --regexp '^assume_at: '
 }
