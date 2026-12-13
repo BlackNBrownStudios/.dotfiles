@@ -593,7 +593,7 @@ plan_next_label() {
 # counts it (plan_rows_loose). A finished plan (plan_open: every phase landed, or no checklist and a `## Results`)
 # claims no row of its epic: that row is the epic's own work and already waits on the board, so a phase for it was a
 # twin (2026-11-29: 96 filed, 92 dropped as dups). Nor does a plan claim the rows of a standing epic it names. The plans are
-# the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
+# the newest approval of each file name within PLAN_LEDGER_DAYS and since PLAN_CUTOVER_EPOCH, newest first, none superseded; a row goes to
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
 # alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
@@ -624,9 +624,12 @@ _plans_loose() {
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
-    # bounded: arithmetic, one number
-    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
-      | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
+    # A plan whose newest approval predates PLAN_CUTOVER_EPOCH is left out: reconcile_plans never files it, so no
+    # agent link can take its rows, and a hand phase only moves it onto plans_unqueued, which names it for the human
+    # (ar-9112: three trips of an agent watch on rows of such plans).
+    # bounded: arithmetic and the cutover, one number each
+    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" --argjson cut "$PLAN_CUTOVER_EPOCH" 'map(select(.epoch >= $since))
+      | group_by(.plan | split("/") | last) | map(max_by(.epoch) | select(.epoch >= $cut)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
   agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
@@ -824,7 +827,7 @@ PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
 # chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
-# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them. Once every such approval is
+# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out. Once every such approval is
 # past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
 : "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 
