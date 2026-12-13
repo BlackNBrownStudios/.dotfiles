@@ -70,11 +70,11 @@ test("the table draws its head, the mock's columns and a missing purpose", () =>
   assert.doesNotMatch(h, /<span class="tl">read</, "a time is not a count");
   for (const c of ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage"]) assert.match(h, new RegExp(`data-tsort="${c}"`));
   for (const c of ["result", "repo"]) assert.doesNotMatch(h, new RegExp(`data-tsort="${c}"`), `${c} sorts and filters without a column`);
-  assert.match(h, /<td class="bad" title="[^"]*">failing<\/td>/, "a failing row says so in red");
-  assert.match(h, /<td class="muted" title="">off<\/td>/, "a runner turned off reads off, plain");
+  assert.match(h, /<td title="[^"]*"><span class="cchip state bad">Failing<\/span><\/td>/, "a failing row says so in a red pill");
+  assert.match(h, /<td title=""><span class="cchip state neutral">Off<\/span><\/td>/, "a runner turned off reads off, grey");
   assert.match(h, /<td class="n">42m<\/td>/, "how long the last run took");
-  assert.match(h, /<td class="bad">red 6<\/td>/);
-  assert.match(h, /<td class="">green 9<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Red 6<\/span><\/td>/);
+  assert.match(h, /<td><span class="cchip state ok">Green 9<\/span><\/td>/);
   assert.match(h, /journal-sync <span class="warn"[^>]*>no purpose<\/span>/, "a missing purpose is amber");
   assert.match(h, /queued nightly-triage-1/);
   assert.match(h, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">failing<\/span><span class="tv">2<\/span><\/button>/);

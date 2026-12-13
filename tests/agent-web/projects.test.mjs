@@ -1043,7 +1043,7 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   vm.runInContext(`pInner("departments/legal")`, ctx);
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === DL + "checks?dept=legal"), "a department's list is read for the chip that shows");
-  assert.match(box("p-l-checks").innerHTML, /<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(box("p-l-checks").innerHTML, /<td><span class="cchip state bad">Gap<\/span><\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
   assert.match(box("p-l-pipes").innerHTML, /every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
   vm.runInContext(`pInner("departments/marketing")`, ctx);
   await settle(); await settle();
@@ -1145,8 +1145,8 @@ test("Coverage is one row per typed project, a cell its department's word linked
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
   assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
-  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td class="muted">off<\/td>){6}<td class="bad"><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal">red<\/a><\/td><td class="warn">amber<\/td><td>ok<\/td><\/tr>/);
-  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td class="muted">off<\/td><td>ok<\/td><td class="warn">amber<\/td>(<td class="muted">off<\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
+  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
+  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);
   assert.match(box("p-strip").innerHTML, /data-itab="coverage" class="on"[^>]*>Coverage <span class="muted">1<\/span>/, "the strip counts products with a red cell");
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
@@ -1182,7 +1182,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="kb-card err">release-state: stale<\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
   assert.match(rel, /id="sec-p-versions".*<div data-plist="versions"><\/div>.*id="sec-p-apps".*<div data-plist="apps"><\/div>/s, "the line's versions and apps are the shared table's");
   const vers = box("p-l-versions").innerHTML, apps = box("p-l-apps").innerHTML, legV = box("p-l-legacy-versions").innerHTML, legA = box("p-l-legacy-apps").innerHTML;
-  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
+  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td><span class="cchip state ok">Released<\/span><\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td><span class="cchip state warn">Unreleased<\/span><\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
   assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>/);
   assert.match(apps, /<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
   assert.match(rel, /id="sec-p-legacy">Legacy <span class="n">2<\/span><\/h2><div class="kb-card"><details class="cfold" data-k="pg:legacy"><summary><span class="muted">1 version, 1 app from before the release line<\/span><\/summary>/);

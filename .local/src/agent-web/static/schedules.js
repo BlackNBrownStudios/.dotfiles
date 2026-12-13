@@ -18,7 +18,7 @@ const schedKey = (r) => `${r.kind}|${r.name}`;
 
 const SCHED_COLS = { kind: ["kind"], name: ["name"], state: ["state"], schedule: ["schedule"], next: ["next", "n"], last: ["last", "n"], took: ["took", "n"], passed: ["passed", "n"], failed: ["failed", "n"], streak: ["streak"], triage: ["triage"] };
 // A job state's hue is its level (hub_core::reading::JobState::level).
-const schedState = (r) => `<td class="${levelClass(r.state_level)}" title="${esc(r.state_why || r.status || "")}">${esc(r.state)}</td>`;
+const schedState = (r) => `<td title="${esc(r.state_why || r.status || "")}">${statePill(r.state, r.state_level)}</td>`;
 
 
 // A start as the time alone when it is today, else the day too: the TUI's clock().
@@ -35,7 +35,7 @@ function scheduleRow(r) {
     `<td class="muted">${esc(r.kind)}</td><td class="wrap">${esc(r.name)}${none}</td>${schedState(r)}<td>${esc(r.schedule)}</td>` +
     `<td class="n">${nextStart(r.next)}</td><td class="n">${r.last ? when(r.last) : "-"}</td><td class="n">${secs(r.took)}</td>` +
     `<td class="n">${r.ok_at ? when(r.ok_at) : "-"}</td><td class="n${r.state_level === "bad" ? " bad" : ""}">${r.fail_at ? when(r.fail_at) : "-"}</td>` +
-    `<td class="${levelClass(r.streak_level)}">${esc(r.streak_word)}</td><td class="wrap muted">${esc(r.triage)}</td></tr>`;
+    `<td>${statePill(r.streak_word, r.streak_level)}</td><td class="wrap muted">${esc(r.triage)}</td></tr>`;
   return open ? row + scheduleDetail(r) : row;
 }
 

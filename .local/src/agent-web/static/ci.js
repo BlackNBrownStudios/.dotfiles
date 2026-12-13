@@ -59,7 +59,7 @@ function runsTable(o) {
     const open = bldKey(r) === t.sel, L = tblLinks(t.data.table, n);
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
-      `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
+      `<td class="n">${when(r.started)}</td><td>${statePill(r.state, r.level)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
       `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
@@ -553,7 +553,7 @@ function histCell(r) {
 function suiteRow(r, run, hist) {
   const key = tstKey(run, r), open = key === tst.sel;
   const row = `<tr class="sr${open ? " sel" : ""}" data-skey="${esc(key)}">` +
-    `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.tier)}</td><td class="wrap">${dotted(r.suite)}</td>` +
+    `<td>${statePill(r.state, r.level)}</td><td>${esc(r.tier)}</td><td class="wrap">${dotted(r.suite)}</td>` +
     `<td class="n">${r.tests}</td><td class="n ${r.failed ? "bad" : "muted"}">${r.failed}</td><td class="n ${r.quarantined ? "warn" : "muted"}">${r.quarantined || 0}</td><td class="n muted">${r.skipped}</td><td class="n">${testTime(r.time)}</td>` +
     `${hist ? histCell(r) : ""}</tr>`;
   return open ? row + suiteDetail(r, run, hist) : row;
@@ -693,7 +693,7 @@ function flkHead(f) {
 function flkBody(f) {
   const t = f.table, rows = f.rows || [];
   if (!rows.length) return `<div class="panel">${t.total ? "No case matches." : f.error ? "No score to list." : "No case is scored."}</div>`;
-  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
+  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td>${statePill(r.verdict, r.level)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
     `<td class="n"${r.flips.endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(r.flips)}</td>` +
     `<td class="${r.cause ? "" : "muted"}">${esc(r.cause || "-")}</td><td class="wrap muted">${esc((r.patterns || []).join(" ")) || "-"}</td></tr>`;
   return tblPanel(tblHead(t, FLK_COLS), rows.map(row));

@@ -1,10 +1,11 @@
 // The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
 // tokens.css, ui.css, shell.css and components.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
-// Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
-// colour (`red`), inline styles in the JS, and the sign-in page's own card.css (ui.md "Not met yet").
+// Each test names its rule; a failure names the stylesheet and the rule that broke it. One test reads the JS
+// instead: a state word is a pill, never levelClass text. Not covered: a named colour (`red`), inline styles in
+// the JS, and the sign-in page's own card.css (ui.md "Not met yet").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const root = new URL("../../.local/src/", import.meta.url);
 const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "web-kit/components.css", "agent-web/static/app.css"];
@@ -60,4 +61,23 @@ test("a selected chip is the accent tint, not a solid fill (rule 3)", () => {
 test("every status hue and the accent have a dark value (rule 2)", () => {
   const dark = readFileSync(new URL("web-kit/tokens.css", root), "utf8").split("prefers-color-scheme: dark")[1] || "";
   for (const t of ["--idle", "--busy", "--wait", "--accent"]) assert.match(dark, new RegExp(`${t}:`), `${t} has no dark value`);
+});
+
+// A row's state word, by the field hub-core names it in: a cell that shows one of these is a state cell.
+const STATE_FIELD = /\b\w+\??\.(state|state_text|status|status_text|stage_text|verdict|sev|streak_word)\b/;
+// What one levelClass call hues: from the open `${` before it (`stackCell(r.state, levelClass(...))`) to the
+// element's close after it (`<td class="${levelClass(r.level)}">${esc(r.state)}</td>`, `td(levelClass(..), esc(..))`).
+const hued = (line, i) => {
+  const before = line.slice(0, i), open = before.lastIndexOf("${");
+  const lead = open < 0 || before.slice(open).includes("}") ? "" : before.slice(open);
+  return lead + line.slice(i).split("</")[0].slice(0, 160);
+};
+const static_ = new URL("agent-web/static/", root);
+const JS = readdirSync(static_).filter((f) => f.endsWith(".js"));
+
+test("a state word is a pill with a dot, never levelClass coloured text (rule 4)", () => {
+  assert.ok(JS.length > 20, `read ${JS.length} files from ${static_.pathname}`);
+  const hits = JS.flatMap((f) => readFileSync(new URL(f, static_), "utf8").split("\n").flatMap((line, n) =>
+    [...line.matchAll(/levelClass\(/g)].map((m) => hued(line, m.index)).filter((h) => STATE_FIELD.test(h)).map((h) => `${f}:${n + 1}: ${h.trim()}`)));
+  assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
 });

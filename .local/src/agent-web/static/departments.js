@@ -20,7 +20,7 @@ function cRow(r, i, t, depts) {
   const l = tblLinks(t, i);
   return `<tr class="jr" tabindex="0" data-open="${esc(r.key)}"><td>${tblLink(l.project, r.name)}</td>` +
     `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td>` +
-    depts.map(([d]) => { const w = r.cells[d] || "off", c = levelClass(r.tones?.[d] || "neutral"); return `<td${c ? ` class="${c}"` : ""}>${tblLink(l[d], w)}</td>`; }).join("") + `</tr>`;
+    depts.map(([d]) => { const p = statePill(r.cells[d] || "off", r.tones?.[d] || "neutral"); return `<td>${l[d] ? `<a class="tl" href="${esc(l[d])}">${p}</a>` : p}</td>`; }).join("") + `</tr>`;
 }
 
 function cBody(d) {
@@ -75,7 +75,7 @@ const D_LISTS = {
     labels: { item: ["item"], state: ["state"], says: ["says"], evidence: ["evidence"] },
     cells: {
       item: (c) => `<td>${esc(c.item)}</td>`,
-      state: (c) => `<td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>`,
+      state: (c) => `<td>${statePill(c.state, c.level)}</td>`,
       says: (c) => `<td>${pDash(shownFull(c.says))}</td>`,
       evidence: (c) => `<td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td>`,
     },
@@ -88,7 +88,7 @@ const D_LISTS = {
       kind: (p) => `<td>${esc(p.kind)}</td>`,
       for: (p) => `<td class="muted">${p.shared ? "every product" : "this one"}</td>`,
       last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>`,
-      verdict: (p) => `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td>`,
+      verdict: (p) => `<td>${statePill(p.verdict, p.level)}</td>`,
       record: (p) => `<td class="wrap">${pDash(p.record)}</td>`,
     },
   },

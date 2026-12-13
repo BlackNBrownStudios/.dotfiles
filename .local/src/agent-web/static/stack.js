@@ -115,7 +115,7 @@ function flowRow(r) {
   const open = r.flow === flowOpen;
   const row = `<tr class="jf${open ? " sel" : ""}" data-flow="${esc(r.flow)}" title="${esc((r.why || []).join("; "))}">${stackCell(r.flow)}${stackCell(r.question, "wrap muted")}` +
     `${stackCell((r.source || "").replace(/^~\//, ""), "wrap muted")}${stackCell((r.picture || "").split("/").pop(), "muted")}` +
-    `${stackCell((r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none", r.checked?.length ? "muted" : "warn")}${stackCell(r.state, levelClass(r.level))}</tr>`;
+    `${stackCell((r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none", r.checked?.length ? "muted" : "warn")}<td>${statePill(r.state, r.level)}</td></tr>`;
   return open ? row + flowDetail(r) : row;
 }
 // An opened flow: the head reads the row the table shows (name, state, question, then the
@@ -156,7 +156,7 @@ const hookRules = (r) => r.rules
 const hooksBody = (d) => stackList("Hooks", d.hooks, HOOK_COLS, hookRow, "No hooks match.", "No hooks are configured.");
 
 const ruleRow = (r) => `<tr title="${esc(r.why || r.today)}">${stackCell(r.rule, "wrap")}${stackCell(r.kind, "muted")}${stackCell(r.number, "wrap")}` +
-  `${stackCell(r.confidence, "muted")}${stackCell(r.state, levelClass(r.level))}${stackCell(r.source, "wrap muted")}</tr>`;
+  `${stackCell(r.confidence, "muted")}<td>${statePill(r.state, r.level)}</td>${stackCell(r.source, "wrap muted")}</tr>`;
 
 const rulesBody = (d) => stackList("Rules", d.rules, RULE_COLS, ruleRow, "No rules match.", "No rules are recorded.");
 

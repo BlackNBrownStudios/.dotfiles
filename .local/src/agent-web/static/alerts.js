@@ -97,9 +97,9 @@ function alertRow(a) {
   const open = alertKey(a) === alst.sel;
   const owner = a.owner_href ? `<a href="${esc(a.owner_href)}">${esc(a.owner)}</a>` : esc(a.owner);
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(alertKey(a))}">` +
-    `<td class="${levelClass(a.sev_level)}">${esc(a.sev || "-")}</td><td class="wrap">${esc(shownFull(a.what))}${alertCount(a)}</td>` +
+    `<td>${statePill(a.sev, a.sev_level)}</td><td class="wrap">${esc(shownFull(a.what))}${alertCount(a)}</td>` +
     `<td class="muted">${esc(a.project || "-")}</td><td class="muted">${esc(a.system || "-")}</td><td class="muted">${esc(a.source)}</td><td class="n">${a.since ? ago(a.since) : "-"}</td><td class="wrap">${owner}</td>` +
-    `<td>${cchip(levelClass(a.state_level), esc(a.state))}</td></tr>`;
+    `<td>${statePill(a.state, a.state_level)}</td></tr>`;
   return open ? row + alertDetail(a) : row;
 }
 
@@ -178,7 +178,7 @@ function alertsBody(d) {
 // row read's state while its alerts are not in yet.
 function alertPages(a, said) {
   const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = (a.pages || []).map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
+  const rows = (a.pages || []).map((p) => `<tr><td>${statePill(p.sev, p.sev_level)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
     (rows ? tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
@@ -246,7 +246,7 @@ const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], 
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
   return rows.length ? tblPanel(tblHead(t, WATCH_COLS),
-    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
+    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td>${statePill(w.state, w.level)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
       `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)))
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }

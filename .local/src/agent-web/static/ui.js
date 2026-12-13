@@ -273,11 +273,12 @@ const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).p
 // When a tab's data was read (epoch seconds), as a quiet line at its foot: a time is not a count,
 // so it is never a tile (dashboards.md). `more` is trusted HTML.
 const readLine = (at, more = "") => `<div class="muted fold">Read ${at ? clock(at * 1e3) : "-"}${more ? `, ${more}` : ""}.</div>`;
-// A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
-// (a legacy release, grey) as muted, "" for the rest.
+// A hub level (a row's tone, hub_core::vocab::Level) as the class of hued text that is not a state word
+// (a note, a sentence line, a number, a time): "bad", "warn", "neutral" (a legacy release, grey) as
+// muted, "" for the rest. A state word is statePill, never a levelClass cell (ui.md rule 4, look.test.mjs).
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");
 // A row's tone as the class of a chip, tile, bar run or banner, which wears green for ok and stays
-// plain for neutral (no data); a table cell takes levelClass.
+// plain for neutral (no data).
 const toneClass = (tone) => (tone === "ok" || tone === "warn" || tone === "bad" ? tone : "");
 
 // A time (epoch seconds, or an ISO string) as HH:MM today, with its weekday within six days,
@@ -372,10 +373,11 @@ const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_
 // A small label tinted by cls: waiting, running, ok, bad, or prio with urgent or high.
 const cchip = (cls, html, tip) => `<span class="cchip ${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${html}</span>`;
 // A state word as ui.md rule 4's soft pill: a dot and the word in sentence case, in the hue of
-// level (ok, warn, bad), grey with none; "-" for no word.
-const statePill = (word, level) => word
-  ? cchip(`state${level ? ` ${level}` : ""}`, esc(word[0].toUpperCase() + word.slice(1)))
-  : "-";
+// level (ok, warn, bad), grey with any other (neutral, info) or none; "-" for no word.
+const statePill = (word, level) => {
+  const w = word == null ? "" : String(word);
+  return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
+};
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.

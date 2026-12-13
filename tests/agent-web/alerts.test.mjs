@@ -223,7 +223,7 @@ test("a firing row names its project, a fleet-wide one a dash, and the watches l
   const h = show(data({ watches: [{ ...watch("playground-nightly", "TRIP"), project: "unity-core-playground" }, watch("disk", "OK")] }));
   assert.match(h, /<td class="wrap">playground-nightly<\/td><td class="muted">unity-core-playground<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
   assert.match(h, /<td class="wrap">dream<\/td><td class="muted">-<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
-  assert.match(h, /<td>playground-nightly<\/td><td class="bad">TRIP<\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
+  assert.match(h, /<td>playground-nightly<\/td><td><span class="cchip state bad">TRIP<\/span><\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
 });
 
 test("health names every domain, the red first, and lists no component row", () => {
@@ -266,7 +266,7 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
-  assert.match(box.innerHTML, /<span class="cchip bad">error<\/span>/);
+  assert.match(box.innerHTML, /<span class="cchip state bad">Error<\/span>/);
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the detail starts closed");
   const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });
