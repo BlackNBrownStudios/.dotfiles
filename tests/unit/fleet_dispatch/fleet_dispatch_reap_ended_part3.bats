@@ -181,6 +181,7 @@ load 'fleet_dispatch_reap_ended'
 @test "negative control: a run whose scope ended with no OOM kill, beside another item's that had one, ends as any gone run does" {
   gone_remote_item
   printf '%s\n' "agent-game-fix\\x2dcrash-4242.scope: Deactivated successfully." \
+    "agent-game-fix\\x2dother-4343.scope: systemd-oomd killed 12 process(es) in this unit." \
     "agent-game-fix\\x2dother-4343.scope: Failed with result 'oom-kill'." > "$NOTES_FIXTURE/ssh.journal"
   run cmd_reap
   assert_success

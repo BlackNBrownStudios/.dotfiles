@@ -990,7 +990,7 @@ oom_killed() {
   local s u
   [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) &&
     fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null |
-      grep -qE "Failed with result .oom-kill.|systemd-oomd killed [0-9]+ process"
+      grep -qE "Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process"
 }
 
 # host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
