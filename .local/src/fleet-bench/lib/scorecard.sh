@@ -280,22 +280,34 @@ bottleneck_bound() {
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
 }
 
-# bottleneck_check_stalled <now>: each session STALLED in the newest sample whose unbroken stall is past
-# stalled_session_hours_max (window_stats' stalled_now_min: not held by the human, not blind, not paged to
-# the human after a failed takeover). One line naming them, longest first, and exit 1; exit 2 when the
-# sampler is stale (its newest sample older than two cadences, so a dead sampler cannot read as no stall)
-# or the bound is unset. Why a stall now and not hours summed over the window: a sum is a rate, so every
-# new stall from any cause tripped it again, and a fixed stall stayed in it for 24h; fleet-bottleneck came
-# back after seven merged fixes (ar-8560). The window's sum is the scorecard's Sessions stalled row.
-bottleneck_check_stalled() {
-  local t="$1" max last out
-  max=$(bottleneck_bound stalled_session_hours_max) || { say "bottleneck --check stalled: no stalled_session_hours_max in $KPI_THRESHOLDS"; return 2; }
+# bottleneck_check_now <check> <bound> <now>: each session whose unbroken run up to the newest sample is past
+# <bound> hours in KPI_THRESHOLDS, read by the `fleet-bench store bottleneck-<check>` op over window_stats. One
+# line naming them, longest first, and exit 1; exit 2 when the sampler is stale (its newest sample older than
+# two cadences, so a dead sampler cannot read as clear) or the bound is unset or not under the window. Why a run now and not hours
+# summed over the window: a sum is a rate, so every new stall from any cause tripped it again, and a fixed
+# stall stayed in it for 24h; fleet-bottleneck came back after seven merged fixes (ar-8560). The window's sums
+# are the scorecard's Sessions stalled and Sessions waiting on you rows.
+bottleneck_check_now() {
+  local c="$1" bound="$2" t="$3" max last out
+  max=$(bottleneck_bound "$bound") || { say "bottleneck --check $c: no $bound in $KPI_THRESHOLDS"; return 2; }
+  # window_stats reads only the window, so a run can never reach it: a bound at or past it would read clear forever.
+  awk -v m="$max" -v w="$BENCH_WINDOW_H" 'BEGIN { exit !(m < w) }' ||
+    { say "bottleneck --check $c: $bound=$max is not under the ${BENCH_WINDOW_H}h window, so it can never trip"; return 2; }
   last=$(jq -s 'map(.epoch) | max // 0' <(progress_cat) 2>/dev/null) || last=0
-  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check stalled: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
-  out=$(window_stats "$t" | bench_store bottleneck-stalled --stats /dev/stdin --max "$max") ||
-    { say "bottleneck --check stalled: its source cannot be read"; return 2; }
+  [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check $c: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
+  out=$(window_stats "$t" | bench_store "bottleneck-$c" --stats /dev/stdin --max "$max") ||
+    { say "bottleneck --check $c: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
+
+# bottleneck_check_stalled <now>: each session STALLED now past stalled_session_hours_max (window_stats'
+# stalled_now_min: not held by the human, not blind, not paged to the human after a failed takeover).
+bottleneck_check_stalled() { bottleneck_check_now stalled stalled_session_hours_max "$1"; }
+
+# bottleneck_check_waiting <now>: each session waiting on the human (NEEDS: an ask, a prompt or permission,
+# a plan to approve) now past waiting_session_hours_max (window_stats' waiting_now_min; a session the human
+# holds open is not counted). The fleet-waiting watch (ar-9452).
+bottleneck_check_waiting() { bottleneck_check_now waiting waiting_session_hours_max "$1"; }
 
 # bottleneck_check_pools <now>: every pool's waited job-hours (cc:pool_waiting over the window) against
 # the one bound pool_wait_hours_max. One line naming each pool past it, the longest first, and exit 1;
@@ -314,15 +326,15 @@ bottleneck_check_pools() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# bottleneck_check [stalled|pools]: one check, or both with no name. The fleet-bottleneck watch runs stalled,
-# the pool-wait watch pools: two routes, since pool capacity is the human's call (ar-5157). Prints each
-# check's line; exits with the worst code (2 unreadable over 1 tripped over 0).
+# bottleneck_check [stalled|waiting|pools]: one check, or all three with no name. The fleet-bottleneck watch
+# runs stalled, fleet-waiting waiting, the pool-wait watch pools: their own routes, since pool capacity is the
+# human's call (ar-5157). Prints each check's line; exits with the worst code (2 unreadable over 1 tripped over 0).
 bottleneck_check() {
   local t c r rc=0 names
   case "${1:-}" in
-    '') names="stalled pools" ;;
-    stalled|pools) names="$1" ;;
-    *) say "usage: fleet-bench bottleneck --check [stalled|pools]"; return 2 ;;
+    '') names="stalled waiting pools" ;;
+    stalled|waiting|pools) names="$1" ;;
+    *) say "usage: fleet-bench bottleneck --check [stalled|waiting|pools]"; return 2 ;;
   esac
   t=$(now)
   for c in $names; do
@@ -332,14 +344,14 @@ bottleneck_check() {
   return "$rc"
 }
 
-# bottleneck [--json | --check [stalled|pools]] -- the Bottlenecks section, the data behind it as JSON, or
+# bottleneck [--json | --check [stalled|waiting|pools]] -- the Bottlenecks section, the data behind it as JSON, or
 # the checks (bottleneck_check).
 cmd_bottleneck() {
   case "${1:-}" in
     '') bottleneck_section "$(now)" ;;
     --json) bottleneck_data "$(now)" ;;
     --check) bottleneck_check "${2:-}" ;;
-    *) say "usage: fleet-bench bottleneck [--json | --check [stalled|pools]]"; return 2 ;;
+    *) say "usage: fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]"; return 2 ;;
   esac
 }
 

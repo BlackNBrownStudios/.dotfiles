@@ -622,31 +622,33 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String
     Ok(out)
 }
 
-/// How a sample stands in a stall now (`stalled_now`): `Some(true)` a plain stall, nobody else's: not held
-/// open by the human, not fed by a failed source, not paged to the human after a failed takeover;
-/// `Some(false)` a blind stall, whose bucket rests on a failed read, so it neither ends a stall nor adds to
-/// it; `None` anything else, which ends it.
-fn stall_kind(r: &Value) -> Option<bool> {
+/// How a sample stands in an unbroken run of `bucket` now (`unbroken_now`): `Some(true)` a plain one,
+/// nobody else's: not held open by the human, not fed by a failed source, not paged to the human after a
+/// failed takeover; `Some(false)` a blind one, whose bucket rests on a failed read, so it neither ends the
+/// run nor adds to it; `None` anything else, which ends it.
+fn now_kind(r: &Value, bucket: &str) -> Option<bool> {
     let on = |k: &str| *r.at(k) == Value::Bool(true);
-    if *r.at("bucket") != Value::Str("STALLED".into()) || on("held") || on("paged") {
+    if *r.at("bucket") != Value::Str(bucket.into()) || on("held") || on("paged") {
         None
     } else {
         Some(!on("blind"))
     }
 }
 
-/// The minutes a session has sat in one unbroken plain stall up to its newest sample, each plain sample
-/// owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not a plain stall:
-/// what the fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560). Trailing
-/// blind samples are skipped, not read as clear: a one-tick source failure must not flap the watch.
-fn stalled_now(r: &[&Value], cap: f64) -> f64 {
-    let seen = r.iter().rposition(|x| stall_kind(x) != Some(false));
-    if seen.and_then(|i| stall_kind(r[i])) != Some(true) {
+/// The minutes a session has sat in one unbroken plain run of `bucket` up to its newest sample, each plain
+/// sample owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not one. STALLED
+/// is what the fleet-bottleneck watch reads (stalled_now_min), so a stall that ended leaves nothing behind
+/// (ar-8560); NEEDS is the fleet-waiting watch's (waiting_now_min, ar-9452). Trailing blind samples are
+/// skipped, not read as clear: a one-tick source failure must not flap a watch.
+fn unbroken_now(r: &[&Value], cap: f64, bucket: &str) -> f64 {
+    let kind = |x: &Value| now_kind(x, bucket);
+    let seen = r.iter().rposition(|x| kind(x) != Some(false));
+    if seen.and_then(|i| kind(r[i])) != Some(true) {
         return 0.0;
     }
-    let from = (r.iter().rposition(|x| stall_kind(x).is_none())).map_or(0, |i| i + 1);
+    let from = (r.iter().rposition(|x| kind(x).is_none())).map_or(0, |i| i + 1);
     (r[from..].windows(2))
-        .filter(|w| stall_kind(w[0]) == Some(true))
+        .filter(|w| kind(w[0]) == Some(true))
         .map(|w| (w[1].at("epoch").f() - w[0].at("epoch").f()).min(cap) / 60.0)
         .sum::<f64>()
         .floor()
@@ -719,7 +721,8 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
-        ("stalled_now_min", Value::Num(stalled_now(&r, cap))),
+        ("stalled_now_min", Value::Num(unbroken_now(&r, cap, "STALLED"))),
+        ("waiting_now_min", Value::Num(unbroken_now(&r, cap, "NEEDS"))),
         ("minutes", Value::Obj(minutes)),
         ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
         ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
@@ -1075,6 +1078,35 @@ mod tests {
 {"epoch":1200,"session_id":"s","bucket":"STALLED"}
 {"epoch":1800,"session_id":"s","bucket":"STALLED"}"#),
             10.0
+        );
+    }
+
+    #[test]
+    fn waiting_now_is_the_unbroken_wait_on_the_human_up_to_the_newest_sample() {
+        let at = |rows: &str| {
+            let w = window(0.0, 1200.0, &vals(rows)).unwrap();
+            (w[0].at("waiting_now_min").f(), w[0].at("stalled_now_min").f())
+        };
+        // an answered wait (WORKING between) is not this one; a stall does not count as a wait
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}
+{"epoch":1200,"session_id":"s","bucket":"NEEDS"}
+{"epoch":1800,"session_id":"s","bucket":"NEEDS"}
+{"epoch":2400,"session_id":"s","bucket":"NEEDS"}"#),
+            (20.0, 0.0)
+        );
+        // a session the human holds open waits on nobody's fix
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true}
+{"epoch":600,"session_id":"s","bucket":"NEEDS","held":true}"#),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
+            (0.0, 0.0),
+            "an answered wait clears"
         );
     }
 
