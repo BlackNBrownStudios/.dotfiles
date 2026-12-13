@@ -124,14 +124,14 @@ pub(super) fn record_refusal(p: &Profile, name: &str, line: &str, why: &str) {
 /// row), or `<bin> overlaps <id>` names an active item that works it. A queue that cannot be asked
 /// owns nothing, said on stderr, so the check still applies.
 pub(super) fn owned(line: &str, bin: &str) -> bool {
-    if md::is_in_progress(line) {
-        return true;
-    }
-    let Some(id) = md::row_id(line) else {
-        return false;
-    };
-    match super::overlap::holders(bin, None, std::slice::from_ref(&id)) {
-        Ok(h) => h.iter().any(|(r, _)| *r == id),
+    md::is_in_progress(line) || md::row_id(line).is_some_and(|id| held(&id, bin))
+}
+
+/// Whether `<bin> overlaps <id>` names an active item (queued, running, waiting or in review) that
+/// works row `id`. A queue that cannot be asked holds nothing, said on stderr.
+pub(super) fn held(id: &str, bin: &str) -> bool {
+    match super::overlap::holders(bin, None, &[id.to_string()]) {
+        Ok(h) => h.iter().any(|(r, _)| r == id),
         Err(e) => {
             eprintln!("could not ask {bin} whether a live item works {id}: {e}");
             false

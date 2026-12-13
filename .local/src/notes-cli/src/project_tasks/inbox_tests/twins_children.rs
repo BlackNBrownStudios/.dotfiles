@@ -1115,3 +1115,62 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
         "{parent}"
     );
 }
+
+// ar-9515: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 "every child was dropped or
+// moved" while an item was queued on it. A parent a live item holds is that item's to close, and
+// a dup target took the dropped row's work, so neither closes with its last child.
+#[test]
+fn a_parent_a_queued_item_holds_or_a_drop_folds_into_stays_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let v = vault(
+        "held-parent",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): the pause screen #high <!-- id:sc-3 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-3 <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the sound #high <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-5 <!-- id:sc-6 -->\n",
+    );
+    // A stand-in agent-queue: item ui-p1 is queued on sc-1 and on no other row.
+    let bin = v.root.join("agent-queue");
+    fs::write(
+        &bin,
+        "#!/bin/sh\n[ \"$1\" = overlaps ] || exit 2; shift\n\
+         for a; do [ \"$a\" = sc-1 ] && printf 'sc-1\\tui-p1\\tqueued\\t\\n'; done; exit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
+    let cut = |i: &str, why: Option<&str>, dup: Option<&str>| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id(i.to_string()),
+            why,
+            dup,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+
+    cut("sc-2", Some("moot"), None);
+    assert!(row_of(&v, "sc-2").starts_with("- [x]"));
+    let held = row_of(&v, "sc-1");
+    assert!(held.starts_with("- [ ]"), "a queued item holds it: {held}");
+
+    cut("sc-4", None, Some("sc-3"));
+    assert!(row_of(&v, "sc-4").starts_with("- [x]"));
+    let folded = row_of(&v, "sc-3");
+    assert!(folded.starts_with("- [ ]"), "it took sc-4's work: {folded}");
+
+    // NEGATIVE CONTROL: a parent no item holds still closes with its last child.
+    cut("sc-6", Some("moot"), None);
+    let spent = row_of(&v, "sc-5");
+    assert!(
+        spent.starts_with("- [x]") && md::is_dropped(&spent),
+        "{spent}"
+    );
+}
