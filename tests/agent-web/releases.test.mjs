@@ -368,8 +368,8 @@ test("an app's page lists its build runs newest first, below its releases, and c
   const b = box.innerHTML;
   assert.match(b, /<details class="cfold" data-k="rel-builds:binks" open><summary><b>Builds<\/b> <span class="muted">2 runs, 1 in progress<\/span><\/summary>/);
   assert.match(b, /<th class="n" data-role="glance" data-label="started"><button[^>]*>started<\/button><\/th><th class="n" data-role="" data-label="finished"><button[^>]*>finished<\/button><\/th>/, "date headers align with their cells");
-  assert.match(b, /<tr><td>binks-v3 <a href="https:\/\/github.com\/o\/binks\/actions\/runs\/30" target="_blank" rel="noopener">run<\/a><\/td><td>Release builds<\/td><td>in progress 12m<\/td><td class="n">11-11 16:20<\/td><td class="n muted">-<\/td><\/tr>/, "the run link sits by its tag");
-  assert.match(b, /<tr><td>binks-v2<\/td><td>Steam \(binks\)<\/td><td>cancelled<\/td><td class="n">11-05 10:00<\/td><td class="n">11-05 10:01<\/td><\/tr>/, "a link that is not https is dropped");
+  assert.match(b, /<tr><td>binks-v3 <a href="https:\/\/github.com\/o\/binks\/actions\/runs\/30" target="_blank" rel="noopener">run<\/a><\/td><td>Release builds<\/td><td><span class="cchip state ok">In progress 12m<\/span><\/td><td class="n">11-11 16:20<\/td><td class="n muted">-<\/td><\/tr>/, "the run link sits by its tag");
+  assert.match(b, /<tr><td>binks-v2<\/td><td>Steam \(binks\)<\/td><td><span class="cchip state ok">Cancelled<\/span><\/td><td class="n">11-05 10:00<\/td><td class="n">11-05 10:01<\/td><\/tr>/, "a link that is not https is dropped");
   assert.ok(b.indexOf("rel-hist:binks") < b.indexOf("rel-builds:binks") && b.indexOf("rel-builds:binks") < b.indexOf("<b>Changelog</b>"));
 });
 

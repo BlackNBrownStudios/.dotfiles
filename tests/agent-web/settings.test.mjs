@@ -729,7 +729,7 @@ test("the machine mode row links Infra and CI", () => {
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
   let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }), "watches");
   assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
-  assert.match(h, /paused \(was OK\)/);
+  assert.match(h, /<span class="cchip state">Paused \(was OK\)<\/span>/);
   lclick("watch-pause", "disk");
   assert.deepEqual(posted(), []);
   lclick("watch-pause", "disk", true);
