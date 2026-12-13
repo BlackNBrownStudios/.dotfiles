@@ -583,21 +583,21 @@ here_source_why() {
 declare -gA here_src_home=()
 here_src_read() { [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
 
-# place_harness_why <harness> <source> -- rc 0, the reason in PLACE_WHY, when route's start cannot run <harness> where it
+# place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
 # lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
 # razer-laptop held the lease and started codex items, which exit 'Not logged in', ar-9433). route_unplaced's ask
 # (ROUTE_UNPLACED) wants the harness anywhere, so it skips the login. Called in route's own shell, so here_src_read's fill holds.
 place_harness_why() {
-  PLACE_WHY=''
+  pwhy=''
   if [ -n "${PLACE_HOST:-}" ]; then
     ! host_runs "$PLACE_HOST" "$1" || return 1
-    PLACE_WHY="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
+    pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
   fi
   [ "${ROUTE_UNPLACED:-0}" = 0 ] || return 1   # mechanism: route_unplaced's own mark
   here_src_read "$2"
-  PLACE_WHY=$(here_source_why "$1")
-  [ -n "$PLACE_WHY" ] || return 1
-  PLACE_WHY="${PLACE_WHY#"$1 "}, and this start is here"
+  pwhy=$(here_source_why "$1")
+  [ -n "$pwhy" ] || return 1
+  pwhy="${pwhy#"$1 "}, and this start is here"
 }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
