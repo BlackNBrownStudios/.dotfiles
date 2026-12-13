@@ -109,6 +109,20 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
 }
 
 # A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
+@test "PROOF_BAD_STREAK sets a bad pass's count, and a value that is no count falls back to adding one" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 3
+  _pass demo-runner; PROOF_BAD_STREAK=0 proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 4
+  _pass demo-runner; PROOF_BAD_STREAK=x proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 5
+  # Negative control: a good pass ends the count whatever the override says.
+  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner WORKED ok
+  assert [ ! -e "$d/bad_streak" ]
+}
+
 @test "a BLOCKED pass leaves the bad streak as it is" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
