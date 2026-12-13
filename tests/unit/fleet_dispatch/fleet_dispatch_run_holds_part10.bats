@@ -48,8 +48,8 @@ load 'fleet_dispatch_run_holds'
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
   # The start says each step's seconds, so a slow start names its slow step; the round's push and pull are not its steps (ar-8066).
-  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
-  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*(sync|pull)'
+  assert_output --regexp 'start steps for fix-menu on razer-laptop: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu on razer-laptop: [a-z0-9, ]*(sync|pull)'
   assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
 }
 
