@@ -702,37 +702,17 @@ fn bottleneck_table(d: &Value) -> String {
     lines(out)
 }
 
-/// The two now-reads behind `bottleneck --check stalled|waiting`: the window field each reads (an unbroken run
-/// up to the session's newest sample) and the words its line names the sessions with.
-#[derive(Clone, Copy)]
-enum Now {
-    Stalled,
-    Waiting,
-}
+/// The window field each now-read checks and the words its line says: `bottleneck --check stalled` and
+/// `--check waiting`.
+const STALLED: (&str, &str) = ("stalled_now_min", "stalled now, unmoved");
+const WAITING: (&str, &str) = ("waiting_now_min", "waiting on you now, unanswered");
 
-impl Now {
-    fn field(self) -> &'static str {
-        match self {
-            Now::Stalled => "stalled_now_min",
-            Now::Waiting => "waiting_now_min",
-        }
-    }
-
-    fn words(self) -> &'static str {
-        match self {
-            Now::Stalled => "stalled now, unmoved",
-            Now::Waiting => "waiting on you now, unanswered",
-        }
-    }
-}
-
-/// bottleneck_check_stalled's and bottleneck_check_waiting's line over the window's session rows: each
-/// session in the newest sample whose unbroken run (`stalled_now_min`, `waiting_now_min`) is past `max`
-/// hours, the longest first, or nothing. A session gone from the newest sample has closed, so its stall or
-/// wait is over (ar-8560). Why a run now and not the row's hours summed over the window: a sum is a rate,
-/// so it reads every new wait and keeps an answered one red for a day (ar-9452).
-fn bottleneck_now(w: &[Value], max: &Value, now: Now) -> String {
-    let k = now.field();
+/// The now-check line over the window's session rows: each session in the newest sample whose unbroken
+/// run (`STALLED` or `WAITING`'s field) is past `max` hours, the longest first, or nothing. A session gone
+/// from the newest sample has closed, so its stall or wait is over (ar-8560). Why a run now and not the
+/// row's hours summed over the window: a sum is a rate, so it reads every new one and keeps an ended one
+/// red for a day (ar-9452).
+fn bottleneck_now(w: &[Value], max: &Value, (k, words): (&str, &str)) -> String {
     let newest = (w.iter().map(|r| r.at("last_epoch")))
         .max_by(|a, b| json::cmp(a, b))
         .cloned()
@@ -750,7 +730,7 @@ fn bottleneck_now(w: &[Value], max: &Value, now: Now) -> String {
     lines([format!(
         "{} {} past {}h: {}",
         agent_core::fmt::counted(past.len(), "session"),
-        now.words(),
+        words,
         max.text(),
         named.join(", ")
     )])
@@ -1036,8 +1016,8 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
             flags_only(c, &["--stats", "--max"])?;
             let max = arg_json(c, "--max")?;
             let now = match c.op.as_str() {
-                "bottleneck-stalled" => Now::Stalled,
-                _ => Now::Waiting,
+                "bottleneck-stalled" => STALLED,
+                _ => WAITING,
             };
             bottleneck_now(&rows(c, "--stats")?, &max, now)
         }
@@ -1281,28 +1261,30 @@ mod tests {
 {"target":"s:3","last_epoch":9,"stalled_now_min":60}
 {"target":"s:4","last_epoch":8,"stalled_now_min":900}"#);
         assert_eq!(
-            bottleneck_now(&w, &v("3"), Now::Stalled),
+            bottleneck_now(&w, &v("3"), STALLED),
             "2 sessions stalled now, unmoved past 3h: s:1 5h, s:2 3.3h\n",
             "s:4 left the newest sample, so its stall is over"
         );
         assert_eq!(
-            bottleneck_now(&w, &v("4"), Now::Stalled),
+            bottleneck_now(&w, &v("4"), STALLED),
             "1 session stalled now, unmoved past 4h: s:1 5h\n"
         );
         assert_eq!(
-            bottleneck_now(&w, &v("5"), Now::Stalled),
+            bottleneck_now(&w, &v("5"), STALLED),
             "",
             "at the bound is inside it"
         );
-        assert_eq!(bottleneck_now(&[], &v("1"), Now::Stalled), "");
-        let w = vs(r#"{"target":"s:1","last_epoch":9,"stalled_now_min":0,"waiting_now_min":1500}
-{"target":"s:2","last_epoch":9,"stalled_now_min":900,"waiting_now_min":0}"#);
+        assert_eq!(bottleneck_now(&[], &v("1"), STALLED), "");
+        let w = vs(
+            r#"{"target":"s:1","last_epoch":9,"stalled_now_min":0,"waiting_now_min":1500}
+{"target":"s:2","last_epoch":9,"stalled_now_min":900,"waiting_now_min":0}"#,
+        );
         assert_eq!(
-            bottleneck_now(&w, &v("24"), Now::Waiting),
+            bottleneck_now(&w, &v("24"), WAITING),
             "1 session waiting on you now, unanswered past 24h: s:1 25h\n",
             "a stall is not a wait"
         );
-        assert_eq!(bottleneck_now(&w, &v("25"), Now::Waiting), "");
+        assert_eq!(bottleneck_now(&w, &v("25"), WAITING), "");
         let d = bottleneck("pools", r#"{"a":2,"b":4}"#, "null", "");
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),

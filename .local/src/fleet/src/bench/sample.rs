@@ -721,8 +721,14 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
-        ("stalled_now_min", Value::Num(unbroken_now(&r, cap, "STALLED"))),
-        ("waiting_now_min", Value::Num(unbroken_now(&r, cap, "NEEDS"))),
+        (
+            "stalled_now_min",
+            Value::Num(unbroken_now(&r, cap, "STALLED")),
+        ),
+        (
+            "waiting_now_min",
+            Value::Num(unbroken_now(&r, cap, "NEEDS")),
+        ),
         ("minutes", Value::Obj(minutes)),
         ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
         ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
@@ -1085,7 +1091,10 @@ mod tests {
     fn waiting_now_is_the_unbroken_wait_on_the_human_up_to_the_newest_sample() {
         let at = |rows: &str| {
             let w = window(0.0, 1200.0, &vals(rows)).unwrap();
-            (w[0].at("waiting_now_min").f(), w[0].at("stalled_now_min").f())
+            (
+                w[0].at("waiting_now_min").f(),
+                w[0].at("stalled_now_min").f(),
+            )
         };
         // an answered wait (WORKING between) is not this one; a stall does not count as a wait
         assert_eq!(
