@@ -645,7 +645,7 @@ main() {
   esac
   case "${1:-}" in
     run)
-      PASS_TIMES='' PASS_MARK=$SECONDS PASS_STOP_OUTCOME='' PASS_STOP_WHY=''
+      PASS_TIMES='' PASS_MARK=$SECONDS
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"

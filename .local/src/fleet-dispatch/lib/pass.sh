@@ -52,7 +52,7 @@ settle() {
     [ -z "${KICK_WAKE:-}" ] || set -- "$1" "$2 [wake $KICK_WAKE]"
   fi
   say "$2"; SETTLED=$1
-  [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  [ "$DRY" = 0 ] || { pass_clear; return 0; }
   [ "${PASS_STARTED:-0}" = 1 ] || pass_stop "$1" "$2"   # mechanism: no start is none; before pass_record clears it
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
@@ -60,14 +60,14 @@ settle() {
   # agentctl from reading a run that said nothing as STALLED. Its start (WORKED), by hand too, still ends the
   # pass's standing hold, as a pass's start does (agent-proof.sh), so the Stopped line never counts through it.
   # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { pass_clear; return 0; }
   if [ "${KICK:-0}" = 0 ]; then
     proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
     pass_record "$1" "$2"
   else
     proof_runner_outcome "$1" "$2" 2>/dev/null || true
     [ "$1" != WORKED ] || proof_hold_end fleet-dispatch
-    PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
+    pass_clear
   fi
 }
 
@@ -88,8 +88,11 @@ pass_record() {
     # bounded: a number or flag with a null or zero default
     jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
       '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
-  PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
+  pass_clear
 }
+
+# pass_clear -- the marks one outcome's record reads (PASS_GATE, PASS_STARTED, PASS_FLOOR), cleared for the next.
+pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; }
 
 # pass_stop <outcome> <why> -- on a run pass (not a kick, not dry), the limit that stopped it short: the last settle that was
 # no start, or a gate that closed after some started (start_items), in its full words. pass_result reads it (ar-9408).
