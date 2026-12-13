@@ -618,18 +618,23 @@ _board_standing_epics() {
     | select(($c.t | ascii_downcase) == (($c.a | ascii_downcase) + " to standard")) | .id]' "$1"
 }
 
+# _plans_loose_ledger <ledger> -> the plan of each file name's newest approval within PLAN_LEDGER_DAYS, newest first.
+# A plan whose newest approval predates PLAN_CUTOVER_EPOCH is left out: reconcile_plans never files it, so no agent
+# link can give its rows a phase, and a hand phase only moved an orphan onto plans_unqueued (ar-9112: three trips of
+# an agent watch on rows of such plans). Its rows stay open agent rows that dispatch runs as they are.
+_plans_loose_ledger() {
+  # bounded: arithmetic and the cutover, one number each
+  jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" --argjson cut "$PLAN_CUTOVER_EPOCH" 'map(select(.epoch >= $since))
+    | group_by(.plan | split("/") | last) | map(max_by(.epoch) | select(.epoch >= $cut)) | sort_by(-.epoch) | .[].plan' "$1"
+}
+
 _plans_loose() {
   local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st open
   shift
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
-    # A plan whose newest approval predates PLAN_CUTOVER_EPOCH is left out: reconcile_plans never files it, so no
-    # agent link can give its rows a phase, and a hand phase only moved an orphan onto plans_unqueued (ar-9112: three
-    # trips of an agent watch on rows of such plans). Its rows stay open agent rows that dispatch runs as they are.
-    # bounded: arithmetic and the cutover, one number each
-    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" --argjson cut "$PLAN_CUTOVER_EPOCH" 'map(select(.epoch >= $since))
-      | group_by(.plan | split("/") | last) | map(max_by(.epoch) | select(.epoch >= $cut)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
+    _plans_loose_ledger "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
   agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
