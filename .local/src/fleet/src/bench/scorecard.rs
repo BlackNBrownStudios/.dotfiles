@@ -518,11 +518,14 @@ fn run_hours(runs: &[&Run]) -> f64 {
     runs.iter().map(|r| r.s).sum::<f64>() / 3600.0
 }
 
-/// bottleneck_data's inputs: the scope, the pool and low-water maps (null when unreadable), the
+/// bottleneck_data's inputs: the scope, the pool and low-water maps (null when unreadable), each
+/// pool's finished-job count and the workflow most of its jobs wait on now (null when unreadable), the
 /// window's session rows and the run ledger's lines.
 struct Bottleneck<'a> {
     scope: &'a str,
     pool: &'a Value,
+    jobs: &'a Value,
+    waiting: &'a Value,
     low: &'a Value,
     w: Vec<&'a Value>,
     runs: Vec<Run>,
@@ -570,6 +573,29 @@ impl Bottleneck<'_> {
         ])
     }
 
+    /// A pool row's detail, the cause its trip line names: how many finished jobs its hours sum and
+    /// their mean wait, then the workflow most of its jobs wait on now (`none waiting now` when none
+    /// does). A part whose source is unread is left off.
+    fn pool_detail(&self, k: &str, h: &Value) -> String {
+        let n = f(self.jobs.at(k));
+        let mut d = if n > 0.0 {
+            format!(
+                "{} finished jobs (24h) waited a mean {}m",
+                n.round(),
+                num1(f(h) * 60.0 / n)
+            )
+        } else {
+            "finished jobs' waits (24h)".to_string()
+        };
+        if matches!(self.waiting, Value::Obj(_)) {
+            d += &match self.waiting.at(k) {
+                Value::Null => "; none waiting now".to_string(),
+                w => format!("; most waiting now: {}", w.text()),
+            };
+        }
+        d
+    }
+
     fn prom_rows(&self) -> Vec<Value> {
         let mut rows = Vec::new();
         match self.pool {
@@ -590,7 +616,7 @@ impl Bottleneck<'_> {
                             &what,
                             v.clone(),
                             "job-hours",
-                            "jobs waiting, sampled every 10 minutes",
+                            &self.pool_detail(k, v),
                         )
                     }),
             ),
@@ -734,8 +760,9 @@ fn bottleneck_stalled(w: &[Value], max: &Value) -> String {
     )])
 }
 
-/// bottleneck_check_pools' line: every pool past `max`, the longest first, or nothing; an error
-/// when a row has no hours (Prometheus gave no pool series).
+/// bottleneck_check_pools' line: every pool past `max`, the longest first, each with its row's
+/// detail (jobs, mean wait, what waits now), or nothing; an error when a row has no hours
+/// (Prometheus gave no pool series).
 fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
     let rows = d.at("rows").items();
     if rows.iter().any(|r| *r.at("h") == Value::Null) {
@@ -753,7 +780,7 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
         .map(|r| {
             let key = r.at("key").text();
             let pool = key.strip_prefix("pool:").unwrap_or(&key).to_string();
-            format!("{pool} {}h", num1(f(r.at("h"))))
+            format!("{pool} {}h ({})", num1(f(r.at("h"))), r.at("detail").text())
         })
         .collect();
     let max = max.text();
@@ -990,15 +1017,22 @@ fn show_op(c: &Call) -> Result<String, Fail> {
 fn bottleneck_op(c: &Call) -> Result<String, Fail> {
     Ok(match c.op.as_str() {
         "bottleneck-json" => {
-            flags_only(c, &["--scope", "--stats", "--runs", "--pool", "--low"])?;
-            let (pool, low, w) = (
+            flags_only(
+                c,
+                &["--scope", "--stats", "--runs", "--pool", "--jobs", "--waiting", "--low"],
+            )?;
+            let (pool, jobs, waiting, low, w) = (
                 first_at(c, "--pool")?,
+                first_at(c, "--jobs")?,
+                first_at(c, "--waiting")?,
                 first_at(c, "--low")?,
                 rows(c, "--stats")?,
             );
             let b = Bottleneck {
                 scope: need(c, "--scope")?,
                 pool: &pool,
+                jobs: &jobs,
+                waiting: &waiting,
                 low: &low,
                 w: w.iter().collect(),
                 runs: run_rows(&raw(c, "--runs")?),
@@ -1214,10 +1248,23 @@ mod tests {
     }
 
     fn bottleneck(scope: &str, pool: &str, low: &str, runs: &str) -> Value {
-        let (pool, low, w) = (v(pool), v(low), vs(W));
+        bottleneck_with(scope, pool, "null", "null", low, runs)
+    }
+
+    fn bottleneck_with(
+        scope: &str,
+        pool: &str,
+        jobs: &str,
+        waiting: &str,
+        low: &str,
+        runs: &str,
+    ) -> Value {
+        let (pool, jobs, waiting, low, w) = (v(pool), v(jobs), v(waiting), v(low), vs(W));
         let b = Bottleneck {
             scope,
             pool: &pool,
+            jobs: &jobs,
+            waiting: &waiting,
             low: &low,
             w: w.iter().collect(),
             runs: run_rows(runs),
@@ -1271,9 +1318,22 @@ mod tests {
         let d = bottleneck("pools", r#"{"a":2,"b":4}"#, "null", "");
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: b 4h, a 2h\n"
+            "pool waits past 1.5 job-hours over the last 24h: b 4h (finished jobs' waits (24h)), a 2h (finished jobs' waits (24h))\n"
         );
         assert_eq!(bottleneck_pools(&d, &v("9"), "24").unwrap(), "");
+        // The cause each tripped pool carries: its jobs and mean wait, and what waits on it now.
+        let d = bottleneck_with(
+            "pools",
+            r#"{"a":2,"b":4}"#,
+            r#"{"a":6,"b":12}"#,
+            r#"{"b":".dotfiles shell tests 9"}"#,
+            "null",
+            "",
+        );
+        assert_eq!(
+            bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
+            "pool waits past 1.5 job-hours over the last 24h: b 4h (12 finished jobs (24h) waited a mean 20m; most waiting now: .dotfiles shell tests 9), a 2h (6 finished jobs (24h) waited a mean 20m; none waiting now)\n"
+        );
         let d = bottleneck("pools", "null", "null", "");
         assert!(
             bottleneck_pools(&d, &v("1"), "24").is_err(),

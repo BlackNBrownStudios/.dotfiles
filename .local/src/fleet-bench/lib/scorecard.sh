@@ -23,11 +23,12 @@ cmd_headline() {
 # runs_between <from> <to> -> the run ledger's rows that ended in that time
 runs_between() { awk -F'\t' -v a="$1" -v b="$2" '$1 > a && $1 <= b' "$BENCH_RUNS_TSV" 2>/dev/null; }
 
-# prom_map <label> <promql> <epoch> -> {label value: number}; rc 1 when unreadable. A recorded
-# series can only answer instant lookups, so a replay has no answer to these.
+# prom_map <label> <promql> <epoch> [jq value] -> {label value: number, or what the jq expression
+# makes of each series}; rc 1 when unreadable. A recorded series can only answer instant lookups,
+# so a replay has no answer to these.
 prom_map() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  prom_q "$2" "$3" | jq -c --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
+  prom_q "$2" "$3" | jq -c --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: ('"${4:-.value[1] | tonumber}"')}] | from_entries'
 }
 
 # spend_by_session <now> -> {session id: dollars in the window}, the fleet cost's session rows (billed
@@ -244,20 +245,28 @@ epics_section() {
 # bottleneck_data <now> [scope]: the Bottlenecks rows as one JSON object, {rows, branches}, the one
 # computation the report (bottleneck_section) and `bottleneck --check` both read. A row is {key, what,
 # h, unit, detail} (a session row also carries `top`: its three biggest sessions as {target, h}); h is
-# null when its source is unreadable. Waited hours come from the queue length sampled every 10
-# minutes, and low-water hours from fleet-dispatch stats' under_low_water gauge, sampled the same way.
-# `pools` reads only the pool rows (no series is as unreadable as no answer: cc:pool_waiting has a row for
-# every pool, so an empty read means the rule or Prometheus is gone, not that nothing waited).
+# null when its source is unreadable. A pool's job-hours are the queue waits of the jobs that finished
+# in the last 24h whatever the window, from the runner exporter's job records
+# (github_job_queue_seconds_sum, the list fleet-bench throughput's quantiles come from): the sampled
+# cc:pool_waiting gauge summed to 7,308 personal job-hours a day on 2026-12-12 against 4,298 the
+# job archive held (ar-9454). Its detail counts those jobs and names the workflow most jobs wait on
+# now. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
+# `pools` reads only the pool rows (no series is as unreadable as no answer: the exporter writes a row
+# for every pool that ran a job, so an empty read means the exporter or Prometheus is gone).
 bottleneck_data() {
-  local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null low=null
+  local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null jobs=null waiting=null low=null
   if [ "$scope" = all ] || [ "$scope" = pools ]; then
-    pool=$(prom_map pool "sum_over_time(cc:pool_waiting[$win:10m]) / 6" "$t") || pool=null
+    pool=$(prom_map pool "$W (github_job_queue_seconds_sum) / 3600" "$t") || pool=null
     [ "$pool" != '{}' ] || pool=null
+    jobs=$(prom_map pool "$W (github_job_queue_seconds_count)" "$t") || jobs=null
+    waiting=$(prom_map pool "topk by (pool) (1, count by (pool, repo, workflow) ($W (github_actions_job_waiting{stuck!=\"true\"})))" "$t" \
+      '"\(.metric.repo) \(.metric.workflow) \(.value[1])"') || waiting=null
   fi
   if [ "$scope" = all ]; then
     low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
   fi
-  bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --low <(printf '%s\n' "$low") \
+  bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --jobs <(printf '%s\n' "$jobs") \
+    --waiting <(printf '%s\n' "$waiting") --low <(printf '%s\n' "$low") \
     --stats <([ "$scope" = pools ] && echo "{}" || window_stats "$t") \
     --runs <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t")
 }
@@ -297,8 +306,9 @@ bottleneck_check_stalled() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# bottleneck_check_pools <now>: every pool's waited job-hours (cc:pool_waiting over the window) against
-# the one bound pool_wait_hours_max. One line naming each pool past it, the longest first, and exit 1;
+# bottleneck_check_pools <now>: every pool's waited job-hours (its finished jobs' queue waits over the
+# last 24h, bottleneck_data) against the one bound pool_wait_hours_max. One line naming each pool past
+# it, the longest first, with its jobs, their mean wait and what waits on it now, and exit 1;
 # exit 2 when the bound is unset or Prometheus gave no pool series. A pool under 0.1 job-hours has no row, so a
 # bound under 0.1 would never trip for it.
 bottleneck_check_pools() {
@@ -307,7 +317,7 @@ bottleneck_check_pools() {
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
   # The op's exit 1 is a row with no hours (its input is the data read above); any other failure,
   # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
-  out=$(bench_store bottleneck-pools --data <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H" 2>&1)
+  out=$(bench_store bottleneck-pools --data <(printf '%s\n' "$data") --max "$max" --win 24 2>&1)
   rc=$?
   [ "$rc" != 1 ] || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
   [ "$rc" = 0 ] || { say "bottleneck --check pools: fleet-bench store bottleneck-pools failed (exit $rc): $out"; return 2; }
