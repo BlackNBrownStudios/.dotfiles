@@ -695,6 +695,39 @@ EOF
   assert_failure
 }
 
+@test "a dotfiles landing that cannot read its pair under the forgejo hold requeues its item behind it and exits 6, else refuses (ar-9614)" {
+  # NEGATIVE CONTROL: before ar-9614 a failed pair read under the forgejo hold died "re-run", so a dispatched session kept
+  # its green PR open for hours and tripped fleet-bottleneck (#5759, #5760, #5770 on 2026-12-13).
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # no hold in force: the refusal says re-run, as before
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: listing the branches of '"$BATS_TEST_TMPDIR"'/pub named for ship failed, nothing touched'
+  "$REPO_ROOT/.local/bin/agent-hold" set forgejo --kind resource --by ar-9017 "the private forge answers 403"
+  # a hand session is told the requeue command, and the item stays as it was
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'failed while forgejo since'
+  assert_output --partial 'put ship behind it (agent-queue requeue ship --hold forgejo)'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  # the item's own session requeues it behind the hold, the PR in open_pr:, and exits 6
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:forgejo'
+  assert_line 'open_pr: me/.dotfiles-private#42'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
 @test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
   forgejo
   echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
