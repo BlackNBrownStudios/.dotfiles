@@ -797,7 +797,9 @@ row_state_write() {
   [ "$rc" != 2 ] || { row_state_failed "${out##*$'\n'}"; return 1; }
   mkdir -p "${ROW_STATE%/*}" && printf '%s\n' "$out" > "$ROW_STATE.$$" ||
     { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
-  [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
+  # A link, not a move: the record stays in place until the new one replaces it, so a failed rename keeps it.
+  [ ! -f "$ROW_STATE" ] || ln -f "$ROW_STATE" "$ROW_STATE_PREV" ||
+    { rm -f "$ROW_STATE.$$"; row_state_failed "could not keep $ROW_STATE as $ROW_STATE_PREV"; return 1; }
   mv -f "$ROW_STATE.$$" "$ROW_STATE" || { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
   rm -f "$ROW_STATE_FAIL"
   row_skips "$ROW_STATE_PREV" "$ROW_STATE"
@@ -1043,7 +1045,7 @@ headroom_last() {
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
 # younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN), the row-state
-# records starved reads (stuck_rows: DISPATCH_STARVED_MIN). Status 1
+# records starved reads (stuck_rows: DISPATCH_STARVED_MIN) and its failure count (row_state_failed, row_state_failing). Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
   [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
@@ -1145,7 +1147,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_unjudged, starve_low and starve_fill as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low and starve_fill as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
