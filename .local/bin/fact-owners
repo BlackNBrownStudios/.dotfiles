@@ -50,6 +50,11 @@ def read(path):
         return f.read()
 
 
+def is_binary(path):
+    with open(path, "rb") as f:
+        return b"\0" in f.read(8000)
+
+
 def rows_of(doc):
     """Owners rows as dicts: the table that starts at the `| Fact | Writer |` header."""
     out, on = [], False
@@ -449,8 +454,12 @@ def line_vocab(ln, words):
 @functools.lru_cache(maxsize=None)
 def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks.
+    A binary file (git's test: a NUL in its first 8000 bytes) has none, as `grep -I` skips it in copy_hits.
+    Why: a 28 MB wallpaper PNG read as text was most of `count`'s 445 MB peak (ar-9379).
     Cached: every vocab and raw rule walks the same files, and the reads were most of `count`'s 25 s."""
-    lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
+    if "/tests/" in f or is_rust_test_file(f) or is_binary(f):
+        return ()
+    lines = read(f).splitlines()
     if f.endswith(".rs") and not tests:
         for i in range(len(lines)):
             if heads_test_module(lines, i):
