@@ -627,7 +627,7 @@ _TEST_PICK_CLOSE_AWK='
     # no plain word as `*`), so a touched name in an arm reaches those verbs (V lines) and not the
     # whole function or file. Every plain label of a dispatcher is an A line. A body is cut at its
     # `;;` outside quotes and inner cases; one this cannot read to the end marks the file unreadable
-  # (bad), which is the whole-file reach as before. ds[f]: 0 outside, 1 between arms, 2 in an arm.
+    # (bad), which is the whole-file reach as before. ds[f]: 0 outside, 1 between arms, 2 in an arm.
     # A data line led by `#` is a comment of the program it holds (jq, awk, a heredoc), so its words
     # call nothing unless it runs a `$(` or backtick (ar-9354: jq comments in the fleet-dispatch
     # entry naming gate and picks marked its top level and picked every fleet-dispatch test).
