@@ -18,7 +18,7 @@
 # three times since (ar-4272).
 # One bad pass is a row, with no bad_streak debounce: a failed pass is work to fix, while the streak
 # gates only the fleet-liveness page (ar-7123), and the row's key dedups the next pass's filing.
-# The reason is cut at 200 characters, ledger.sh's cap on a why: at 100, playground-train's
+# The reason is cut at 200 characters, room for a train stop's cause: at 100, playground-train's
 # "1 landed in 2 run(s); conduct exit 1: closed train #3933: its shape gate stopped on #3835" lost
 # the PR it names, and the row read as a stop with an empty reason (ar-9301).
 triage_runner_rows() {
