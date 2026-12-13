@@ -449,8 +449,10 @@ row_item_tags() {
 # bake_wait <details> <after/<row>>... -> the #at/ tag (`at/YYYY-MM-DD/HHMM`, local time) a row waits on when a
 # needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
 # sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
-# promote files them; the close comes minutes after the merge) plus N days, or now plus N days when none
-# closed ok. Prints nothing when no needs: line asks it or that time has passed. Why: the #after/ alone
+# promote files them; the close comes minutes after the merge) plus N days. Prints nothing when no needs:
+# line asks it, that time has passed, or none of them closed ok (a row ticked by hand, an item pruned, a gate
+# cleared as stacked on an open PR): with no merge time to count from, the gate that cleared decides, as
+# before. N is read in base 10, so `08 days` is eight, never a bad octal. Why: the #after/ alone
 # cleared at the close, so ar-9045, a check of two days of runs after ar-9044's #5667, started 3 h after
 # it and the human returned it with #at/ by hand (ar-9405).
 bake_wait() {
@@ -460,11 +462,11 @@ bake_wait() {
   now=$(date +%s)
   for g in "$@"; do
     fin=$(agent-queue show "${g#after/}" --json 2>/dev/null | jq -r 'select(.status == "ok") | .finished // empty' 2>/dev/null)
-    # date -d '' reads as midnight today, so an empty close is now, never a parse.
-    [ -n "$fin" ] && s=$(date -d "$fin" +%s 2>/dev/null) || s=$now
+    [ -n "$fin" ] && s=$(date -d "$fin" +%s 2>/dev/null) || continue
     [ "$s" -le "$t" ] || t=$s
   done
-  t=$(( t + n * 86400 ))
+  [ "$t" -gt 0 ] || return 0
+  t=$(( t + 10#$n * 86400 ))
   [ "$t" -gt "$now" ] || return 0
   # Rounded up to the minute the tag can name, so it never clears before the wait is over.
   date -d "@$(( t + 59 ))" +at/%Y-%m-%d/%H%M
@@ -472,7 +474,7 @@ bake_wait() {
 
 # promote_wait <profile> <project> <lane flag> <key> <cleared gate>... -- promote's skip (exit 1) for a row whose
 # needs: line asks N days after the fix its cleared #after/ waits on merged: an #at/ (bake_wait) takes that gate's
-# place on the row, so the row waits that long past the close. A hand start (START_NOW) does not call it.
+# place on the row, so the row waits that long past the close. Only `start --now` (START_NOW) passes it: a plain hand start waits, as on any #at/.
 promote_wait() {
   local prof="$1" project="$2" flag="$3" key="$4" g afters=() brm=() bake; shift 4
   for g in "$@"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done

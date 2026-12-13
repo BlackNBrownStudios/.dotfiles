@@ -535,6 +535,11 @@ load 'main'
   assert_success
   refute_output --partial 'ga-4 waits until'
   [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
+  # N is base 10: 08 days from a close 3 days ago is still ahead. A gate with no ok close leaves no wait.
+  run bake_wait "needs: start 08 days after its merge" after/ga-1
+  assert_output --regexp '^at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}$'
+  run bake_wait "needs: start 2 days after its merge" after/ga-9
+  assert_output ''
 }
 
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
