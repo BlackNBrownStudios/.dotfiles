@@ -333,16 +333,18 @@ rollup_causes() {
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
 # with none reads "fail with no reason recorded", a no-pr one "close with no PR"). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. A merge train's own item (from auto:train, or the tag,
-# as stop-item-open reads it) is left out too: its runner closes a failed run as end stopped with no session behind
-# it (ar-8501), and the playground-train runner rows own why the train fails (ar-9390). Returns agent-queue's
-# status when it cannot list.
+# as stop-item-open reads it) ending on stopped is left out too: its runner closes a failed run as end stopped with
+# no session behind it (ar-8501), and the runner's own rows (`fix(runner): playground-train ...`, filed by
+# inbox-triage) own why the train fails (ar-9390); a train ending on any other reason still counts. Returns
+# agent-queue's status when it cannot list.
 rollup_ends() {
   local items
   items=$(agent-queue list --json --state done --since "${1%%T*}" 2>/dev/null) || return 1
   jq -sr --arg since "$1" --slurpfile stamps <(printf '%s\n' "$2") '
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
-    def train: (.from // "") == "auto:train" or ((.tags // "") | split(" ") | any(. == "auto:train"));
-    [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since) and (train | not))
+    def train_stop: (.end_reason // "") == "stopped" and ((.from // "") == "auto:train"
+      or ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("[ ,]+")] | any(. == "auto:train")));
+    [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since) and (train_stop | not))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
          why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
          cause: (if (.end_reason // "") != "" then "end on " + .end_reason
