@@ -217,8 +217,8 @@ pub(super) fn settle_children(
 /// children carry its work is done when they are, so it is never the reason a finished or
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
 /// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
-/// live queue item holds, queued or running (its session closes it), nor `dup`, the row a drop
-/// folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
+/// live queue item holds, queued or running (its session closes it), nor `dup` when the climb
+/// reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
 /// item was queued on it (ar-9515).
 pub(super) fn close_spent_parents(
     p: &Profile,
@@ -238,8 +238,16 @@ pub(super) fn close_spent_parents(
         let Some(spent) = ix.spent(&id) else {
             break;
         };
-        if held(&id, &queue_bin()) {
-            break;
+        // Fails closed: a parent left open costs a hand close, one closed under an item loses its work.
+        match held(&id, &queue_bin()) {
+            Ok(false) => {}
+            Ok(true) => break,
+            Err(e) => {
+                eprintln!(
+                    "{id} stays open: could not ask the queue whether a live item works it: {e}"
+                );
+                break;
+            }
         }
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {

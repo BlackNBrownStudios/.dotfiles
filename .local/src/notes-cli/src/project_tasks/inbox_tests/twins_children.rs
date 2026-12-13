@@ -1130,7 +1130,9 @@ fn a_parent_a_queued_item_holds_or_a_drop_folds_into_stays_open() {
              - [ ] feat(ui): the pause screen #high <!-- id:sc-3 -->\n\
              - [ ] fix(ui): pause blinks #high #of/sc-3 <!-- id:sc-4 -->\n\
              - [ ] feat(ui): the sound #high <!-- id:sc-5 -->\n\
-             - [ ] fix(ui): menu sound #high #of/sc-5 <!-- id:sc-6 -->\n",
+             - [ ] fix(ui): menu sound #high #of/sc-5 <!-- id:sc-6 -->\n\
+             - [ ] feat(ui): the credits #high <!-- id:sc-7 -->\n\
+             - [ ] fix(ui): credits scroll #high #of/sc-7 <!-- id:sc-8 -->\n",
     );
     // A stand-in agent-queue: item ui-p1 is queued on sc-1 and on no other row.
     let bin = v.root.join("agent-queue");
@@ -1172,5 +1174,14 @@ fn a_parent_a_queued_item_holds_or_a_drop_folds_into_stays_open() {
     assert!(
         spent.starts_with("- [x]") && md::is_dropped(&spent),
         "{spent}"
+    );
+
+    // A queue that errors leaves the parent open: closing it under an item would lose its work.
+    fs::write(&bin, "#!/bin/sh\necho 'queue locked' >&2; exit 1\n").unwrap();
+    cut("sc-8", Some("moot"), None);
+    let unknown = row_of(&v, "sc-7");
+    assert!(
+        unknown.starts_with("- [ ]"),
+        "the queue could not say: {unknown}"
     );
 }

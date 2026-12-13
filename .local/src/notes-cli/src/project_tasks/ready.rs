@@ -124,18 +124,28 @@ pub(super) fn record_refusal(p: &Profile, name: &str, line: &str, why: &str) {
 /// row), or `<bin> overlaps <id>` names an active item that works it. A queue that cannot be asked
 /// owns nothing, said on stderr, so the check still applies.
 pub(super) fn owned(line: &str, bin: &str) -> bool {
-    md::is_in_progress(line) || md::row_id(line).is_some_and(|id| held(&id, bin))
+    md::is_in_progress(line)
+        || md::row_id(line).is_some_and(|id| {
+            held(&id, bin).unwrap_or_else(|e| {
+                eprintln!("could not ask {bin} whether a live item works {id}: {e}");
+                false
+            })
+        })
 }
 
 /// Whether `<bin> overlaps <id>` names an active item (queued, running, waiting or in review) that
-/// works row `id`. A queue that cannot be asked holds nothing, said on stderr.
-pub(super) fn held(id: &str, bin: &str) -> bool {
+/// works row `id`. A host with no `bin` has no queue, so nothing holds the row there; any other
+/// failure is an error, for the caller to decide which way it fails.
+pub(super) fn held(id: &str, bin: &str) -> Result<bool> {
     match super::overlap::holders(bin, None, &[id.to_string()]) {
-        Ok(h) => h.iter().any(|(r, _)| r == id),
-        Err(e) => {
-            eprintln!("could not ask {bin} whether a live item works {id}: {e}");
-            false
+        Ok(h) => Ok(h.iter().any(|(r, _)| r == id)),
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(false)
         }
+        Err(e) => Err(e),
     }
 }
 
