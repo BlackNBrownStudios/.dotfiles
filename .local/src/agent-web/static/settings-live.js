@@ -206,7 +206,7 @@ function liveWatchesBody(w) {
   if (!w.rows.length) return tblEmpty(w.table, "No watch is set.", "panel muted");
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
-    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : statePill(`${r.state}${r.quarantine ? "/Q" : ""}`, r.level);
+    const state = r.paused ? statePill(`paused (was ${r.state})`, "") : statePill(`${r.state}${r.quarantine ? "/Q" : ""}`, r.level);
     return setRowOf(`watch:${r.name}`, r.name, "", [state, { html: esc(r.severity), cls: "muted" }, { html: esc(r.system), cls: "muted" },
       { html: esc(shownFull(r.what)), cls: "wrap" }, { html: `${watchQuarantine(r, w.hours)} ${act}`, cls: "wrap" }]);
   });
