@@ -905,8 +905,9 @@ close_fixture() {
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
   printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
   export FLEET_LEASE=lease-off
-  # The local room log is this machine's last tenure's: it is never counted here (ar-9136).
-  run "$SUBJECT" kpi --json
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON.
+  run --separate-stderr "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
