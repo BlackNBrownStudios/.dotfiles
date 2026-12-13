@@ -252,10 +252,8 @@ wt_occupied_reason() {
 # Frontmatter only: the body is the task text, which may quote any session line. A queue it
 # cannot read claims the tree too: a reaper that fails open is the bug this check exists for.
 # An item whose `host:` names another machine claims nothing here: the store is synced to every
-# machine and a slot name is per machine, so its item pinned the same slot on all of them, and on
-# 2026-12-13 38 of the workstation's 52 queue claims were other hosts' runs, the dotfiles pool
-# (agent-1..99) was full and `wt new` failed 733 times in the kick log (ar-9294). An item with no
-# `host:` still claims, as before it was recorded.
+# machine and slot names are per machine, so it pinned its slot on all of them and filled the pool
+# (ar-9294). This machine's name is fleet-hosts.sh's default; an item with no `host:` still claims.
 wt_queue_claim() {
   local name f out rc
   local -a files=()
@@ -264,12 +262,7 @@ wt_queue_claim() {
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 1
-  # shellcheck source=../../lib/fleet-hosts.sh
-  [ -n "${FLEET_HOST:-}" ] || . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" && [ -n "${FLEET_HOST:-}" ] || {
-    printf "this machine's fleet name could not be read, so any queue item may own it\n"
-    return 0
-  }
-  out=$(awk -v n="$name" -v me="$FLEET_HOST" '
+  out=$(awk -v n="$name" -v me="${FLEET_HOST:-${HOSTNAME%%.*}}" '
     FNR == 1 { slug = ""; s = ""; h = ""; k = split(FILENAME, p, "/"); st = p[k - 1] }
     /^---$/ { if (s == n && (h == "" || h == me)) { found = 1; exit } nextfile }
     /^slug: / { slug = substr($0, 7) }

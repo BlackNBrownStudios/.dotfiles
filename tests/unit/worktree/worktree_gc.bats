@@ -561,6 +561,14 @@ held_slot() {
   run wt_occupied_reason "$WT_ROOT/repo-agent-3"
   assert_failure
   assert_output 'queue item no-host (review) names its session'
+  # With no FLEET_HOST this machine is its short hostname, fleet-hosts.sh's default.
+  unset FLEET_HOST
+  sed -i "s/^host: here.*/host: ${HOSTNAME%%.*}/" "$HOME/.agent/queue/review/20261117-000000-here-run.md"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-2"
+  assert_failure
+  assert_output 'queue item here-run (review) names its session'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
 }
 
 @test "a lock with no reason is foreign, and a reworded wt hold is still wt's" {
