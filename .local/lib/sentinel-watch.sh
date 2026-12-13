@@ -63,7 +63,8 @@ watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; print
 # this machine's probe output: each RED line, else a vendor-check's worst rows, else its last line)
 # whose key (a leading timestamp dropped, each number N) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
-# covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
+# covers that name no red (one taken before them, or on no evidence): it covers whatever is red. Status 2 with
+# no output when the quarantine dir or the call could not be read: empty output alone is not "covered".
 watch_uncovered() {
   local q
   q="$(watch_quarantine_dir)" || return 2   # could not read, as watch_quarantined
