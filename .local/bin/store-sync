@@ -880,7 +880,7 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188);
 #   a worker's session moved ar-9425 to review before the holder's running move reached it, and the review
-#   copy taken whole dropped `sessions:`, so reap flagged it ownerless (2026-12-13, ar-9080).
+#   copy taken whole dropped `sessions:`, so reap flagged it ownerless (2026-12-13 04:28Z, ar-9080).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
