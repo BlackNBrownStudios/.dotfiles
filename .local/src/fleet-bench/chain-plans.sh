@@ -23,7 +23,7 @@ plans_unfiled() {
 
 # chain_plans -> plans_unqueued: every plans_unfiled line, an old plan too, so a plan nothing carries shows red until it
 # is filed or its phases are dropped (merry-wondering-gizmo P9; until then a plan reconcile_plans held on purpose was left out).
-# plan_rows_loose: the rows plans_loose finds, over every approved plan, a plan with a session too
+# plan_rows_loose: the rows plans_loose finds, over every plan approved since PLAN_CUTOVER_EPOCH, a plan with a session too
 chain_plans() {
   local unfiled loose
   if unfiled=$(plans_unfiled); then awk 'NF { n++ } END { print "plans_unqueued=" n + 0 }' <<<"$unfiled"

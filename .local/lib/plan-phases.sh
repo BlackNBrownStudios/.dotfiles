@@ -625,8 +625,8 @@ _plans_loose() {
   else
     [ -s "$ledger" ] || return 0
     # A plan whose newest approval predates PLAN_CUTOVER_EPOCH is left out: reconcile_plans never files it, so no
-    # agent link can take its rows, and a hand phase only moves it onto plans_unqueued, which names it for the human
-    # (ar-9112: three trips of an agent watch on rows of such plans).
+    # agent link can give its rows a phase, and a hand phase only moved an orphan onto plans_unqueued (ar-9112: three
+    # trips of an agent watch on rows of such plans). Its rows stay open agent rows that dispatch runs as they are.
     # bounded: arithmetic and the cutover, one number each
     jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" --argjson cut "$PLAN_CUTOVER_EPOCH" 'map(select(.epoch >= $since))
       | group_by(.plan | split("/") | last) | map(max_by(.epoch) | select(.epoch >= $cut)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
@@ -827,7 +827,7 @@ PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
 # chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
-# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out. Once every such approval is
+# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out, so no loose row of theirs is counted or taken. Once every such approval is
 # past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
 : "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 
