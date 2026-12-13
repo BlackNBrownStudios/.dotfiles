@@ -456,7 +456,7 @@ row_item_tags() {
 # nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only to record it (ar-9574). Any
 # other state, a read or proof that fails, or a close the board refuses, fails with a log line, so the row promotes as before.
 stranded_merged() {
-  local prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc MERGE_PROOF_REMOTE=origin
+  local MERGE_PROOF_REMOTE=origin prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc
   local ere='^- \[.\] (#[^ ]+ )*[a-z]+(\([^)]*\))?: land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
   [[ "${5%%<!--*}" =~ $ere ]] || return 1
   ref=${BASH_REMATCH[3]} dir=$(so_pr_dir "$ref" "$project")
