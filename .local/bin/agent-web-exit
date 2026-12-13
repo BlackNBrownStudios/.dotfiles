@@ -27,7 +27,7 @@ UNIT="${AGENT_WEB_UNIT:-agent-web.service}"
 KEEP=500
 REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
 
-fail() { echo "agent-web-exit: $*, so this $verb is not recorded" >&2; exit 0; }
+unrecorded() { printf 'agent-web-exit: %s, so this %s is not recorded\n' "$1" "$verb" >&2; exit 0; }
 
 verb="${1:-}"
 now=$(date +%s)
@@ -49,10 +49,10 @@ case "$verb" in
     ;;
   *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;;
 esac
-[ -n "$line" ] || fail "jq gave no line"
+[ -n "$line" ] || unrecorded "jq gave no line"
 
-mkdir -p "$(dirname "$LOG")" || fail "cannot make $(dirname "$LOG")"
-printf '%s\n' "$line" >>"$LOG" || fail "cannot append to $LOG"
+mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
+printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
   tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
 fi
