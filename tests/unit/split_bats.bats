@@ -57,6 +57,7 @@ EOF
   sed 's/^%test/@test/' <<'EOF' | diff - "$D/x_part2.bats"
 #!/usr/bin/env bats
 # x, part two.
+# shard-seconds: 60 (main run 7's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 load 'common'
 load 'x'
 
@@ -86,4 +87,27 @@ EOF
   assert_output --partial 'x.bash exists: move them into it by hand'
   cmp "$D/before" "$D/x_part2.bats"
   [ ! -e "$D/x_part3.bats" ]
+}
+
+@test "negative control: a column-0 } inside a test's heredoc stops the split, never lifting the test's tail into the .bash" {
+  sed 's/^%test/@test/' >"$D/y.bats" <<'EOF'
+#!/usr/bin/env bats
+load 'common'
+
+%test "one" {
+  cat >f <<'X'
+}
+X
+  run cat f
+}
+
+%test "two" {
+  true
+}
+EOF
+  printf '<testsuites><testsuite name="y.bats"><testcase name="one" time="90"/><testcase name="two" time="90"/></testsuite></testsuites>\n' >"$D/junit/junit-unit-0/report.xml"
+  run python3 "$SPLIT" "$D/y.bats" "$D/junit" --run 7 --item ar-1 --target 100
+  assert_failure
+  assert_output --partial "y.bats:7: a top-level line that is no function or assignment ('X')"
+  [ ! -e "$D/y.bash" ] && [ ! -e "$D/y_part2.bats" ]
 }

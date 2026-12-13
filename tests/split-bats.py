@@ -8,7 +8,9 @@ recursively; <run id> and <item> go into each new part's header. The file keeps 
 <family>_partN.bats with N past the family's highest part, takes the next contiguous run of tests, so the source's
 diff is only deletions and every @test moves with the comment above it unchanged. The parts are as even as order
 allows (the largest part as small as it can be). Each new part declares its seconds (`# shard-seconds: N`), which
-tests/shard.sh reads until main's table lists it, and the source loses its declaration, since the table lists it.
+tests/shard.sh reads until main's table lists it; a declaration the source has is re-estimated from the tests it keeps
+(once the table lists the source, delete it: shard.sh says so). A workflow that names the source by path (a job that
+runs or filters its tests) is named on stderr, since the tests it wants may have moved to a part.
 
 The file's header is its lines up to its last `load` or `bats_require_minimum_version` line; each part copies its
 load lines. A helper the file defines elsewhere (a function or any other top-level line, with the comments above it)
@@ -31,6 +33,7 @@ HEADER_CODE = re.compile(r'^(load |bats_require_minimum_version )')
 DECL = re.compile(r'^# shard-seconds: ')
 PART = re.compile(r'^(.*)_part(\d+)$')
 FUNC = re.compile(r'^[A-Za-z_][\w-]*\s*\(\)\s*\{')
+ASSIGN = re.compile(r'^(export |readonly |declare [-\w]+ )?[A-Za-z_]\w*=')
 
 
 def die(msg):
@@ -46,6 +49,24 @@ def junit_times(junit_dir, base):
             for case in suite.iter('testcase'):
                 times[case.get('name')] = float(case.get('time') or 0)
     return times
+
+
+def decl(secs, run):
+    return f"# shard-seconds: {math.ceil(secs)} (main run {run}'s per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)\n"
+
+
+def workflow_refs(path):
+    """-> the workflow files under the repo's .github/workflows that name this file by its path"""
+    top = os.path.dirname(os.path.abspath(path))
+    while top != os.path.dirname(top) and not os.path.isdir(os.path.join(top, '.github', 'workflows')):
+        top = os.path.dirname(top)
+    rel = os.path.relpath(os.path.abspath(path), os.path.join(top, 'tests'))
+    hits = []
+    for wf in glob.glob(os.path.join(top, '.github', 'workflows', '*.y*ml')):
+        with open(wf) as f:
+            if rel in f.read():
+                hits.append(wf)
+    return hits
 
 
 def close(lines, i, path):
@@ -77,6 +98,9 @@ def parse_bats(lines, path):
             units.append((name, lines[start:end + 1]))
             start = i = end + 1
         elif lines[i].strip() and not lines[i].startswith('#'):
+            if not (FUNC.match(lines[i]) or ASSIGN.match(lines[i])):
+                die(f"{path}:{i + 1}: a top-level line that is no function or assignment ({lines[i].rstrip()!r}); "
+                    "a column-0 '}' in a heredoc may have ended the test above early")
             end = close(lines, i, path) if FUNC.match(lines[i]) and lines[i].rstrip().endswith('{') else i
             helpers += lines[start:end + 1]
             start = i = end + 1
@@ -154,11 +178,14 @@ def main():
                     f"# The setup and helpers {family}.bats and its parts share, so CI shards can spread the parts ({a.item}).\n",
                     '\n', *helpers]
         header = header + [f"load '{family}'\n"]
-    keep = [l for l in header if l.startswith('# bats file_tags=') or HEADER_CODE.match(l)]
+    upto = next(i for i, l in enumerate(lines) if TEST.match(l))
+    keep = [l for l in lines[:upto] if l.startswith('# bats file_tags=')] + [l for l in header if HEADER_CODE.match(l)]
     ranges = partition(weights, k)
 
-    out[path] = [l for l in header if not DECL.match(l)] + [l for _, u in units[ranges[0][0]:ranges[0][1]] for l in u] + trailing
-    report = [(path, sum(weights[ranges[0][0]:ranges[0][1]]), ranges[0][1] - ranges[0][0])]
+    kept = sum(weights[ranges[0][0]:ranges[0][1]])
+    head = [decl(kept, a.run) if DECL.match(l) else l for l in header]
+    out[path] = head + [l for _, u in units[ranges[0][0]:ranges[0][1]] for l in u] + trailing
+    report = [(path, kept, ranges[0][1] - ranges[0][0])]
     for n, (s, e) in enumerate(ranges[1:]):
         secs = sum(weights[s:e])
         new = os.path.join(folder, f"{family}_part{nxt + n}.bats")
@@ -166,7 +193,7 @@ def main():
             die(f"{new} exists")
         head = ['#!/usr/bin/env bats\n',
                 f"# A part of {family}.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS ({a.item}).\n",
-                f"# shard-seconds: {math.ceil(secs)} (main run {a.run}'s per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)\n",
+                decl(secs, a.run),
                 *keep]
         body = [l for _, u in units[s:e] for l in u]
         while body and not body[0].strip():
@@ -175,6 +202,8 @@ def main():
         report.append((new, secs, e - s))
     for p, secs, n in report:
         print(f"{secs:6.1f} s {n:3d} tests  {p}")
+    for wf in workflow_refs(path):
+        print(f"split-bats: {wf} names {base} by path: a job that runs or filters its tests there sees only the tests it kept", file=sys.stderr)
     if helpers:
         print(f"helpers: {sum(1 for l in helpers if FUNC.match(l))} functions to {lib}")
     if a.dry_run:

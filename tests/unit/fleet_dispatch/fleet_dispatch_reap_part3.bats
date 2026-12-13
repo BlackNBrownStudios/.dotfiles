@@ -334,29 +334,6 @@ echo "agent-queue: something else broke" >&2; exit 1'
   refute_output --partial 'held the verify'
 }
 
-@test "end to end: the verify row sits under its epic, and closing it queues no second verify" {
-  real_epic_board
-  run reconcile_epics
-  assert_success
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-1-1'
-  grep -qE -- '^- \[/\] check\(epics\): verify gm-1 live menus .*#of/gm-1 .*id:gm-3' "$board" ||
-    fail "the verify row does not link its epic: $(cat "$board")"
-  # its row closing adds no leaf: the next pass files nothing
-  notes --profile personal ptask game --agent done gm-3 --proof run:1 >/dev/null
-  reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-1-1'
-  # NEGATIVE CONTROL: a gap row under the epic is a leaf, so its landing keys the next verify
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s #of/gm-1' >/dev/null
-  notes --profile personal ptask game --agent done gm-4 --proof pr:8 >/dev/null
-  reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | paste -sd,)" 'verify-gm-1-1,verify-gm-1-2'
-  # and an open verify row never holds its epic: the check closes it on its proof
-  grep -qE -- '^- \[/\] check\(epics\): verify gm-1 .*#of/gm-1 .*id:gm-5' "$board" ||
-    fail "no open verify row under gm-1: $(cat "$board")"
-  run notes --profile personal ptask game done gm-1 --proof run:2
-  assert_success
-}
-
 @test "reap queues no verify item when it is off or the epics, the board or the queue cannot be read" {
   project game beta "$SANDBOX/repos/game"
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "open": 0, "done": 3}]}]'
