@@ -7,9 +7,15 @@
 # could not be counted is not one under its bound, and Sentinel reads the line as UNKNOWN (ar-5413).
 # A KPI past its bound still exits 1 first. A share over nothing (`<key>=-`) is null in <json> too,
 # but read, so it is no unreadable one.
+# Past its bound, doctor_fail also prints `RED <doctor line>` for each FAIL it counts: the sentinel keys a red on its first
+# RED line (routes.rs watch_red_sig), so each doctor fault is its own red with its own fix ladder. Keyed on the watch name,
+# five unrelated faults reopened one row seven times and read as a fix that did not hold (ar-9329).
 chain_check() {
   local unread
-  kpi_past "$1" || return 1
+  kpi_past "$1" || {
+    [ "$(jq -r '.doctor_fail.status // empty' <<<"$1")" != past ] || doctor_fails | sed 's/^FAIL[[:space:]]*/RED  /'
+    return 1
+  }
   unread=$(jq -r --arg c "$2" '($c | split("\n") | map(select(test("^[a-z0-9_]+=") and (endswith("=?") | not)) | sub("=.*"; ""))) as $read
     | [to_entries[] | select(.value.bound != null and (.key | IN($read[]) | not)) | .key] | join(" ")' <<<"$1") || unread='?'
   [ -z "$unread" ] || { echo "unreadable: $unread could not be counted"; return 2; }

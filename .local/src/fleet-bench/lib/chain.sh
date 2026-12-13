@@ -320,12 +320,19 @@ chain_prio() {
   if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
 }
 
+# doctor_fails -> the FAIL lines of the last notes doctor run that doctor_fail counts, as written; exit 1 when it cannot be read.
+# A stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
+# stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518).
+doctor_fails() {
+  [ -r "$BENCH_DOCTOR_LAST" ] || return 1
+  grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vE '; see: project-stage-check [^ ]+$'
+  return 0
+}
+
 # chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
-  local t=$1 dups at
-  # a stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
-  # stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518)
-  if [ -r "$BENCH_DOCTOR_LAST" ]; then echo "doctor_fail=$(grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vcE '; see: project-stage-check [^ ]+$')"; else echo "doctor_fail=?"; fi
+  local t=$1 dups at df
+  if df=$(doctor_fails); then echo "doctor_fail=$(grep -c . <<<"$df")"; else echo "doctor_fail=?"; fi
   # older than four tries is an estimator that stopped, not today's share
   # bounded: arithmetic, one number
   echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
