@@ -53,17 +53,22 @@ pr_ci() {
   else
     pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
-  local rc=0 mrc=0 branch merged
+  local rc=0 mrc=1 branch merged moved err="$REVIEW_TMP/runs.err"
   branch=$(jq -r .headRefName <<<"$pr") merged=$(jq -r .mergedAt <<<"$pr")
-  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged") || rc=$?
+  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged" 2>"$err") || rc=$?
   # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
   # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
   # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
-  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor.
+  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor. The first
+  # read's "not in the run ledger" is said only when no move answers, so a moved repo's PR it counts
+  # prints nothing (a 6-day review printed it for 180 counted PRs).
   if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]]; then
-    ledger=$(repo_moved "$1") || mrc=$?
-    [ "$mrc" -ne 2 ] || return 1
-    [ "$mrc" -ne 0 ] || { rc=0; runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged") || rc=$?; }
+    mrc=0; moved=$(repo_moved "$1") || mrc=$?
+  fi
+  [ "$mrc" -eq 0 ] || cat "$err" >&2
+  [ "$mrc" -ne 2 ] || return 1
+  if [ "$mrc" -eq 0 ]; then
+    rc=0; runs=$("$SCHEDULES_SYNC" runs "$moved" --branch "$branch" --until "$merged") || rc=$?
   fi
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
   [ "$rc" -ne 5 ] || return 1
@@ -116,8 +121,12 @@ cmd_review() {
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends
-  [ -z "$new" ] || { trap ci_keep_newest EXIT; trap 'exit 143' TERM INT HUP; }
+  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends; REVIEW_TMP,
+  # global so the trap still sees it, holds the ledger's stderr per PR until pr_ci decides to print it
+  if [ -n "$new" ]; then
+    REVIEW_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") || { report_outcome FAILED "no scratch dir for the review"; return 1; }
+    trap 'ci_keep_newest; rm -rf -- "$REVIEW_TMP"' EXIT; trap 'exit 143' TERM INT HUP
+  fi
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
     # a repo the ledger does not sync is learnt once per review, not paid a gh call per PR
