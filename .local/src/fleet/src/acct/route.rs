@@ -301,6 +301,15 @@ fn digits(s: &str) -> Option<i64> {
         .flatten()
 }
 
+/// Writes `body` to `p` through a temp file beside it, so a concurrent reader sees the old file or
+/// the new one, never a half-written one; a failed write leaves `p` as it was.
+fn write_atomic(p: &Path, body: &str) {
+    let tmp = with_suffix(p, &format!(".{}", std::process::id()));
+    if fs::write(&tmp, body).is_ok() {
+        let _ = fs::rename(&tmp, p);
+    }
+}
+
 fn with_suffix(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
@@ -524,10 +533,7 @@ impl Probe {
         }
         self.put(&cache, &r.why);
         if r.held > 0 {
-            let tmp = with_suffix(&until_file, &format!(".{}", std::process::id()));
-            if fs::write(&tmp, format!("{}\n", now + r.held)).is_ok() {
-                let _ = fs::rename(&tmp, &until_file);
-            }
+            write_atomic(&until_file, &format!("{}\n", now + r.held));
         } else {
             let _ = fs::remove_file(&until_file);
         }
@@ -590,10 +596,10 @@ impl Probe {
                     .stderr(Stdio::null()),
             )
         };
-        let shared = self.queue.as_ref().and_then(|d| {
-            let active = fs::read_to_string(d.join("active.json")).ok()?;
-            Some((d, active))
-        });
+        let shared = self
+            .queue
+            .as_ref()
+            .and_then(|d| Some((d, fs::read_to_string(d.join("active.json")).ok()?)));
         let Some((dir, active)) = shared else {
             return list("all");
         };
@@ -601,15 +607,12 @@ impl Probe {
         let done = match fs::read_to_string(&file) {
             Ok(d) => d,
             Err(_) => {
-                let d = list("done")?;
-                let tmp = with_suffix(&file, &format!(".{}", std::process::id()));
-                if fs::write(&tmp, format!("{d}\n")).is_ok() {
-                    let _ = fs::rename(&tmp, &file);
-                }
+                let d = format!("{}\n", list("done")?);
+                write_atomic(&file, &d);
                 d
             }
         };
-        Some(format!("{active}\n{done}"))
+        Some(format!("{}\n{done}", active.trim_end()))
     }
 
     /// The requests the gateway took on `model` (requested_model) since 00:00 UTC, from
@@ -894,7 +897,7 @@ mod tests {
         };
         assert_eq!(
             p.queue_since("2026-11-19").as_deref(),
-            Some("{\"slug\":\"a\"}\n\n{\"slug\":\"d\"}\n")
+            Some("{\"slug\":\"a\"}\n{\"slug\":\"d\"}\n")
         );
     }
 
