@@ -986,11 +986,13 @@ booted_since() {
 # worker that does not answer, or a start that does not parse, is no witness. Reap reads it only for a gone item.
 # hp-victus's oomd killed ar-8589's whole scope at 06:31Z on 2026-12-11 under memory pressure on its 9G slice, and
 # reap closed it failed stopped (ar-9026).
+# The journal is read whole into a variable, not piped into grep -q: the oomd line comes before the scope's last lines,
+# so grep -q exits early and pipefail reads the writer's SIGPIPE as no match.
 oom_killed() {
-  local s u
-  [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) &&
-    fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null |
-      grep -qE "Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process"
+  local s u j
+  [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) || return 1
+  j=$(fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null)
+  grep -qE "Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
 }
 
 # host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
