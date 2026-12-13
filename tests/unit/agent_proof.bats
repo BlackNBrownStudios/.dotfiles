@@ -108,7 +108,7 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   done
 }
 
-# A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
+# agentctl-steps passes its longest bad step's count; anything that is not a count adds one as before.
 @test "PROOF_BAD_STREAK sets a bad pass's count, and a value that is no count falls back to adding one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
@@ -123,6 +123,7 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert [ ! -e "$d/bad_streak" ]
 }
 
+# A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
 @test "a BLOCKED pass leaves the bad streak as it is" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
