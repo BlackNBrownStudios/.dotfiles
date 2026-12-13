@@ -1,7 +1,7 @@
 // The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
 // tokens.css, ui.css, shell.css and components.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
 // Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
-// colour (`red`), inline styles in the JS, and the sign-in page's own card.css (ui.md "Not met yet").
+// colour (`red`), inline styles in the JS (spacing included), and the sign-in page's own card.css (ui.md "Not met yet").
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -49,6 +49,14 @@ test("a radius is a control's, a card's or a pill's; only a chart mark keeps its
   const hits = ALL.filter(([s, , body]) => s !== "web-kit/tokens.css" &&
     [...body.matchAll(/border-radius:\s*([^;]+)/g)].some((m) => !m[1].trim().split(/\s+/).every(ok)));
   assert.equal(hits.length, 0, `use var(--radius), var(--radius-card) or var(--radius-pill):\n${where(hits)}`);
+});
+
+test("every padding, margin and gap is a step of the 4px spacing scale (rule 10)", () => {
+  // A length in px or rem other than 0 is a literal; em and ch stay, since they follow the text (a list's indent).
+  const literal = /(?<![\w.-])-?(?!0+(\.0+)?(px|rem)\b)\d*\.?\d+(px|rem)\b/;
+  const hits = ALL.filter(([, , body]) => [...body.matchAll(/(?<![\w-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z-]+)?\s*:\s*([^;]+)/g)]
+    .some((m) => literal.test(m[1])));
+  assert.equal(hits.length, 0, `use var(--sp-half) to var(--sp-8) from tokens.css, or n * var(--sp-1) past it:\n${where(hits)}`);
 });
 
 test("a selected chip is the accent tint, not a solid fill (rule 3)", () => {
