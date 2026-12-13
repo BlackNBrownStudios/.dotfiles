@@ -1092,6 +1092,7 @@ fleet-bench	bottleneck_section	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	bottleneck_bound	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	bottleneck_check_stalled	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	bottleneck_check_pools	.local/src/fleet-bench/lib/scorecard.sh
+fleet-bench	bottleneck_check_low_water	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	bottleneck_check	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	cmd_bottleneck	.local/src/fleet-bench/lib/scorecard.sh
 fleet-bench	time_section	.local/src/fleet-bench/lib/scorecard.sh

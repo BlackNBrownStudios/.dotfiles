@@ -766,14 +766,14 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
 
 /// bottleneck_check_low_water's line and exit: the most-under dispatch topic's hours under the low
 /// water over the window against `max`, said on every pass; 0 at or inside it, 1 past it, 2 when the
-/// row has no hours (Prometheus gave no dispatch series). A topic under 0.1 hours has no row, so it
+/// row has no hours (Prometheus unreadable, or no dispatch series). A topic under 0.1 hours has no row, so it
 /// reads 0.
 fn bottleneck_low(d: &Value, max: &Value, win: &str) -> (String, i32) {
     let rows = d.at("rows").items();
     let h = match rows.iter().find(|r| r.at("key").text() == "low-water") {
         Some(r) if *r.at("h") == Value::Null => {
             let line = format!(
-                "queue under low water: Prometheus gave no dispatch series over the last {win}h\n"
+                "queue under low water: Prometheus is unreadable or gave no dispatch series over the last {win}h\n"
             );
             return (line, 2);
         }

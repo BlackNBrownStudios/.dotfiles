@@ -260,7 +260,7 @@ bottleneck_data() {
     [ "$low" != '{}' ] || low=null
   fi
   bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --low <(printf '%s\n' "$low") \
-    --stats <([ "$scope" = all ] && window_stats "$t" || echo "{}") \
+    --stats <(if [ "$scope" = all ]; then window_stats "$t"; else echo "{}"; fi) \
     --runs <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t")
 }
 
@@ -318,8 +318,9 @@ bottleneck_check_pools() {
 
 # bottleneck_check_low_water <now>: the dispatch queue's hours under DISPATCH_LOW_WATER over the window
 # (the low-water row: fleet-dispatch stats' under_low_water gauge, the most-under dispatch topic) against
-# low_water_hours_max. Its hours line on every pass; exit 1 past the bound, 2 when the bound is unset or
-# Prometheus gave no dispatch series, so a dead publisher never reads as a full queue (ar-9453).
+# low_water_hours_max. Its hours line on every pass; exit 1 past the bound, 2 when the bound is unset,
+# Prometheus is unreadable or it gave no dispatch series, so a dead publisher never reads as a full queue
+# (ar-9453).
 bottleneck_check_low_water() {
   local t="$1" max data out rc
   max=$(bottleneck_bound low_water_hours_max) || { say "bottleneck --check low-water: no low_water_hours_max in $KPI_THRESHOLDS"; return 2; }
