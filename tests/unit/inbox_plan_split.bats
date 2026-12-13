@@ -79,12 +79,21 @@ plan() {
   # row and each red filed a twin (ar-9290, ar-9301, ar-9306).
   ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
   plan '{"row": "fix(train): the shape gate stops on #3835", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
-  assert_output --partial '-> --as fix\(runner\):\ playground-train\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #size/m '
+  assert_output --partial '-> --as fix\(runner\):\ playground-train\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #agent\ #from/fleet-bench\ #size/m '
   refute_output --partial 'shape gate'
   refute_output --partial 'REFUSED'
   # The title board_upsert reads: its key is the runner's, the one every later red of it upserts by.
   run bash -c '. "$1/.local/lib/board-keys.sh"; [[ "fix(runner): playground-train is FAILED: x" =~ $BOARD_KEY_ERE ]] && echo "key=${BASH_REMATCH[1]}"' _ "$REPO_ROOT"
   assert_output 'key=fix(runner): playground-train is '
+}
+
+@test "a keyed red over 150 characters keeps its trailing #why/ whole and its leading priority (ar-9308 review)" {
+  local why; why="$(printf 'the reason %.0s' {1..12})"
+  ROW="$(jq -cn --arg t "#urgent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: $why#size/s #why/runtime-fault" \
+    '{from: "scratch", project: "scratch", lane: "agent", text: $t, raw: "- [ ] red", details: [], hold: false, requested: false}')"
+  plan '{"goal": "g", "approach": ["a"], "checks": ["c"], "size": "s", "split": []}'
+  assert_output --partial 'the\ reason\ #why/runtime-fault\ #urgent\ #from/fleet-bench\ #size/s '
+  refute_output --partial 'REFUSED'
 }
 
 @test "negative control: a line with no key takes the model's row" {

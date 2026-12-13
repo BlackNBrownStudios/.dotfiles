@@ -324,16 +324,17 @@ plan_row() {
   file_planned "$row" "$ans" "$board" "$epics"
 }
 
-# keyed_title <line text>: the line's own words, its leading #tags cut, when they open with a key
-# fleet-bench files a red row by (lib/board-keys.sh); status 1 for any other line. Such a row keeps
-# that title and takes the plan as detail lines only: board_upsert finds a red's row by its key, so a
-# model's title left the next red of the same runner with no row, and it filed a twin (ar-9290,
-# ar-9301 and ar-9306, one playground-train red; inbox-triage keeps the key the same way, ar-8344).
+# keyed_title <line text>: the line as written, its leading #tags (a priority, #from/) moved after its
+# title, when that title opens with a key fleet-bench files a red row by (lib/board-keys.sh); status
+# 1 for any other line. Such a row keeps its words, uncut, and takes the plan as detail lines and a
+# size only: board_upsert finds a red's row by its key, so a model's title left the next red of the
+# same runner with no row, and it filed a twin (ar-9290, ar-9301 and ar-9306, one playground-train
+# red; inbox-triage files a keyed line as written the same way, ar-8344).
 keyed_title() {
-  local t=$1
-  [[ $t =~ $BOARD_TAGS_ERE ]] && t=${t:${#BASH_REMATCH[0]}}
+  local t=$1 tags=''
+  [[ $t =~ $BOARD_TAGS_ERE ]] && { tags=${BASH_REMATCH[0]}; t=${t:${#tags}}; }
   [[ $t =~ $BOARD_KEY_ERE ]] || return 1
-  printf '%s\n' "$t"
+  printf '%s\n' "$t${tags:+ ${tags% }}"
 }
 
 # plan_words <words>: the model's row without the words this script or the writer sets (#plan, #go,
@@ -377,7 +378,8 @@ file_planned() {
   local -a rows=() args=()
   p="$(jq -r .project <<<"$row")"; from="$(jq -r .from <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"; hold="$(jq -r .hold <<<"$row")"
-  as="$(plan_words "$({ keyed_title "$text" || jq -r '.row // "" | tostring' <<<"$ans"; } | clean 150)")"
+  as="$(keyed_title "$text")" || as="$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)"
+  as="$(plan_words "$as")"
   [ -n "$as" ] || { refused "$from" "the plan named no row" "$text"; return 1; }
   as="$(line_words "$as" "$text")"
   [ "$hold" = true ] || mapfile -t rows < <(jq -r "$SPLIT_JQ" <<<"$ans")
