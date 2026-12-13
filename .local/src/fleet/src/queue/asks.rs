@@ -45,6 +45,26 @@ pub fn option_word(opt: &str) -> &str {
     bare(w)
 }
 
+/// The first words of an option that wait instead of deciding: an answer of one leaves the work
+/// where it was, so a gate on the ask must not release on it (ar-9073).
+const WAIT_WORDS: [&str; 3] = ["hold", "wait", "pause"];
+
+/// The option words of a row's gate on an ask that release it: the wait words (`hold`) go, so an
+/// ask answered `hold` leaves `ask/<id>/hold/now` held. An ask whose every named option waits keeps
+/// them all: a gate never becomes unsatisfiable by this rule.
+pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let rel: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !WAIT_WORDS.contains(&w.to_lowercase().as_str()))
+        .collect();
+    if rel.is_empty() {
+        words.to_vec()
+    } else {
+        rel
+    }
+}
+
 /// agent-ask's answer-names could not be read.
 #[derive(Debug)]
 pub struct Unreadable;
@@ -200,6 +220,28 @@ mod tests {
 
     fn why(s: &Scratch, spec: &str) -> String {
         pending(Some(&s.0), spec, &no_names)
+    }
+
+    #[test]
+    fn a_wait_option_does_not_release_a_row_gate_unless_every_option_waits() {
+        assert_eq!(releasing(&["hold", "now"]), ["now"]);
+        assert_eq!(releasing(&["Wait", "go", "pause"]), ["go"]);
+        assert_eq!(releasing(&["go", "defer"]), ["go", "defer"]);
+        assert_eq!(releasing(&["go", "stop"]), ["go", "stop"]);
+        assert_eq!(releasing(&["hold", "wait"]), ["hold", "wait"]);
+        assert_eq!(releasing(&["hold"]), ["hold"]);
+    }
+
+    #[test]
+    fn an_ask_answered_hold_reads_dead_for_the_releasing_option_alone() {
+        let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
+        // agent-ask's answer-names reads the answer `hold` as the option hold
+        let names = |_: &str| Ok("hold".to_string());
+        let said = |spec: &str| pending(Some(&s.0), spec, &names);
+        assert_eq!(said("X1=now"), "answered hold, not now");
+        assert!(dead(&said("X1=now")));
+        // the item's own tag names every option: any answer wakes it
+        assert_eq!(said("X1=hold+now"), "");
     }
 
     #[test]
