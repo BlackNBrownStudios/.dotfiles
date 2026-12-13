@@ -299,7 +299,7 @@ pub fn assume_due(env: &Env) -> Out {
     let mut out = String::new();
     let now = env.now();
     for (f, a) in open_files(env) {
-        if a.all("check").iter().any(|v| !v.is_empty()) {
+        if delay::has_check(&a) {
             check_settle(env, &f, &a, true);
         }
     }
@@ -318,7 +318,7 @@ pub fn assume_due(env: &Env) -> Out {
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
-            eprintln!("agent-ask: {id} not assumed: its verdict moved inside the window, so it stays with the human");
+            eprintln!("agent-ask: {id} not assumed: its verdict moved or it took a check inside the window, so it stays with the human");
             continue;
         }
         let ans = ans.unwrap_or_default();
