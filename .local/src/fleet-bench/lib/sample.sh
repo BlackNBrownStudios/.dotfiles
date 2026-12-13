@@ -19,7 +19,7 @@ sample_rows() {
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
   doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
-  holds=$(session_holds "$doc") || return 1
+  holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
   # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
   jq -c --argjson t "$t" --argjson holds "$holds" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
@@ -32,20 +32,19 @@ sample_rows() {
 }
 
 # session_holds <state document> -> {session_id: resource}, one entry per STALLED session parked on an active hold:
-# its own running item (.item, slug and also) carries hold:<resource> in its queue tags (agent-queue requeue
-# --hold's tag, or one set on the running item) and agent-hold check --no-caller --for the item's grant names
+# its own running item (.item.slug; an `also` item is not the work it stalls on) carries hold:<resource> in its queue tags (agent-queue requeue
+# --hold's tag, or one a session sets on its running item while it waits out the hold: start strips the queued tag) and agent-hold check --no-caller --for the item's grant names
 # says held, so the hold is in force and grants it none. Only STALLED rows are asked, so a pass with none reads
-# no queue. A queue that cannot be read, or a check that errs, adds nothing: a failed read leaves the stall
+# no queue. A row, queue or check that cannot be read adds nothing: a failed read leaves the stall
 # counted, never hides one. Why: on 2026-12-13 fleet-bottleneck tripped on a session waiting out the forgejo
 # hold (the forge answered 403), which only the hold's end could move (ar-9602).
 session_holds() {
   local pairs items sid slug res names rc out='{}'
   pairs=$(jq -r 'select(type == "object" and .bucket == "STALLED" and (.session_id // "") != "" and .item.is? == "own")
-    | .session_id as $s | ([.item.slug] + (.item.also // []))[] | "\($s)\t\(.)"' <<<"$1") || return 1
+    | "\(.session_id)\t\(.item.slug)"' <<<"$1" 2>/dev/null) || { echo '{}'; return 0; }
   [ -n "$pairs" ] || { echo '{}'; return 0; }
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
   while IFS=$'\t' read -r sid slug; do
-    [ "$(jq -r --arg s "$sid" 'has($s)' <<<"$out")" = false ] || continue
     for res in $(jq -r --arg s "$slug" 'select(.slug? == $s) | (.tags // "") | split(" ")[] | select(startswith("hold:")) | ltrimstr("hold:")' <<<"$items" 2>/dev/null); do
       names=$($BENCH_GRANT_NAMES_CMD "$slug" 2>/dev/null) && [ -n "$names" ] || names=$slug
       rc=0
@@ -53,7 +52,7 @@ session_holds() {
       # shellcheck disable=SC2086
       $BENCH_HOLD_CHECK_CMD "$res" --no-caller --for $names >/dev/null 2>&1 || rc=$?
       [ "$rc" = 1 ] || continue
-      out=$(jq -c --arg s "$sid" --arg r "$res" '.[$s] = $r' <<<"$out") || return 1
+      out=$(jq -c --arg s "$sid" --arg r "$res" '.[$s] = $r' <<<"$out")
       break
     done
   done <<<"$pairs"
