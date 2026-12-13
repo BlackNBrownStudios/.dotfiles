@@ -502,7 +502,7 @@ promote_wait() {
 # row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
 # from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
 promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=()
+  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=()
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
@@ -524,7 +524,6 @@ promote() {
     [ -z "${GATE_ST[$g]+x}" ] || gates+=("$g")
   done
   if [ "${#gates[@]}" -gt 0 ]; then
-    local passed=()
     if [ -n "${START_NOW:-}" ]; then
       for g in "${gates[@]}"; do
         [[ "$g" == after/* && "${GATE_ST[$g]}" == pending ]] || continue
