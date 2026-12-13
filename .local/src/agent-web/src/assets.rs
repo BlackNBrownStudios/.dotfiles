@@ -1370,7 +1370,10 @@ mod tests {
         let link = format!(r#"href="/static/tokens.css?v={}""#, built().version);
         for t in [LOGIN, include_str!("setup.html")] {
             let p = card_page(t);
-            assert!(p.contains(&link), "no tokens.css link at the current version");
+            assert!(
+                p.contains(&link),
+                "no tokens.css link at the current version"
+            );
             assert!(!p.contains("{{card_css}}") && !p.contains(VERSION_MARK));
         }
     }

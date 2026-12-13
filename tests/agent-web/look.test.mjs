@@ -1,17 +1,21 @@
 // The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
 // tokens.css, ui.css, shell.css and components.css, then agent-web's app.css, and the sign-in and widget setup
-// pages' card.css), run from tests/unit/agent_web_queue.bats.
+// pages' card.css and their own <style>), run from tests/unit/agent_web_queue.bats.
 // Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
-// colour (`red`), inline styles in the JS and in the card pages' own <style>.
+// colour (`red`) and inline styles in the JS.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const root = new URL("../../.local/src/", import.meta.url);
-const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "web-kit/components.css", "agent-web/static/app.css", "agent-web/src/card.css"];
+const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "web-kit/components.css", "agent-web/static/app.css",
+  "agent-web/src/card.css", "agent-web/src/login.html", "agent-web/src/setup.html"];
 // Each rule as [sheet, selector, body], comments stripped; an @media block's rules come out as rules.
+// A page's rules are its <style>, less the {{...}} marks the server fills.
 const rules = (sheet) => {
-  const css = readFileSync(new URL(sheet, root), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  let css = readFileSync(new URL(sheet, root), "utf8");
+  if (sheet.endsWith(".html")) css = [...css.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n").replace(/\{\{\w+\}\}/g, "");
+  css = css.replace(/\/\*[\s\S]*?\*\//g, "");
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [sheet, m[1].replace(/^[\s\S]*;/, "").trim(), m[2]]);
 };
 const ALL = SHEETS.flatMap(rules);
