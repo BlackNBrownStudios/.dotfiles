@@ -520,8 +520,31 @@ _TEST_PICK_CLOSE_AWK='
       }
       return s
     }
+    # runs(s): whether a line can run the text of its quotes: a `$(`, a backtick, trap, eval or a `-c`.
+    function runs(s) { return s ~ /\$\(|`/ || s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /[[:space:]]-c([[:space:]]|$)/ || s ~ /(^|[^A-Za-z0-9_])(ba|z|da)?sh[[:space:]]+-[A-Za-z]*c/ }
+    # lit(s): the line with each quote that holds a blank emptied (an open one to the end of the line);
+    # a quote of one word stays, as a callback name or a built one ("cmd_$verb") is.
+    function lit(s,   i, n, c, q, o, w) {
+      n = length(s); q = ""; o = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (c == "\\" && q == "\"") { w = w substr(s, i, 2); i++ }
+          else if (c == q) { q = ""; o = o (w ~ /[[:space:]]/ ? "" : w) c }
+          else w = w c
+          continue
+        }
+        if (c == "\\") { o = o substr(s, i, 2); i++; continue }
+        if (c == "\"" || c == "\047") { q = c; w = "" }
+        o = o c
+      }
+      return q != "" && w !~ /[[:space:]]/ ? o w : o
+    }
+    # Quoted words are data (an assignment, a default, an echo, a jq program) unless the line runs
+    # them (ar-9354: `gate` in a jq string of session-outcomes.sh time_use_lines_json, which its top
+    # level calls, picked every fleet-dispatch test).
     function index_line(k, s, data,   c, b, t) {
-      if (!data) s = nocomment(s)
+      if (!data) { s = nocomment(s); if (!runs(s)) s = lit(s) }
       split("", c); split("", b); scan(s, c, b)
       for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
       for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
@@ -576,7 +599,19 @@ _TEST_PICK_CLOSE_AWK='
     # call nothing unless it runs a `$(` or backtick (ar-9354: jq comments in the fleet-dispatch
     # entry naming gate and picks marked its top level and picked every fleet-dispatch test).
     function feed(f, key, s, data,   rest, rs, rl, lab, k, a, i, c, q, p, w, n, stop) {
-      if (data) { if (s !~ /^[[:space:]]*#/ || s ~ /\$\(|`/) index_line(ds[f] == 2 ? dk[f] : key, s, 1); return }
+      if (data) {
+        if (s ~ /^[[:space:]]*#/ && s !~ /\$\(|`/) return
+        k = ds[f] == 2 ? dk[f] : key
+        if (ph[f] != "" || !tl[f] || runs(s)) { index_line(k, s, 1); return }
+        # The body of a quote a line opened as data: only the code after its closing quote is read.
+        if (qs[f] != "") return
+        q = pq[f]
+        if (q != "\"" && q != "\047") { index_line(k, s, 1); return }
+        n = length(s)
+        for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "\"") i++; else if (c == q) break }
+        index_line(k, substr(s, i + 1), 0); return
+      }
+      tl[f] = !runs(s)
       if (ds[f] == 0) {
         if ((key !~ /^T/ && fname[key] !~ /(^| )main( |$)/) || !match(s, /(^|[[:space:];&|{(])case[[:space:]]+"?\$\{?1(:?[-=][^}" ]*)?\}?"?[[:space:]]+in([[:space:]]|$)/)) { index_line(key, s, 0); return }
         rs = RSTART; rl = RLENGTH
@@ -622,7 +657,7 @@ _TEST_PICK_CLOSE_AWK='
       k = split(ENVIRON["PICK_EDGES"], a, "\n")
       for (i = 1; i <= k; i++) if (split(a[i], e, "\t") == 2) { rev[e[2]] = rev[e[2]] SUBSEP e[1]; fwd[e[1]] = fwd[e[1]] SUBSEP e[2]; srcd[e[2]] }
     }
-    { span(FILENAME, FNR, $0) }
+    { ph[FILENAME] = hw[FILENAME]; pq[FILENAME] = qs[FILENAME]; span(FILENAME, FNR, $0) }
     $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { feed(FILENAME, ((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0, (FILENAME, FNR) in H) }
     END {
       finish()
