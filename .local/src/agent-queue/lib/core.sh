@@ -110,6 +110,9 @@ own_session() {
   printf '%s:%s\n' "$(basename "${TMUX%%,*}")" "$name"
 }
 
+# names_sid <file> <id>: the item's sessions: lists Claude session <id> (claim, show --sid).
+names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
+
 # The Claude session id of the caller, which every reader of a session (outcomes, fleet-bench,
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }

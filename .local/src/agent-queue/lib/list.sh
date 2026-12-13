@@ -134,9 +134,6 @@ cmd_show() {
   cat -- "$f"
 }
 
-# names_sid <file> <id>: the item's sessions: lists Claude session <id>.
-names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
-
 # The item this session is working, so agent-land can close it with no slug: exit 1 when none,
 # 2 when more than one (pass the slug). The Claude session id decides first: an item lists every
 # session that worked it (`sessions:`), whatever window it ran in. Without one, the tmux session,
