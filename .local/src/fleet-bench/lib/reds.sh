@@ -115,10 +115,10 @@ hold_ledger() {
 # a slug the ledger does not list is left out, so its slug stands.
 moved_map() {
   local listed repo to moved='{}'
-  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
+  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null </dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
   [ -n "$listed" ] || { echo '{}'; return 0; }
   while IFS= read -r repo; do
-    to=$(repo_moved "$repo" "$listed") || continue
+    to=$(repo_moved "$repo" "$listed" </dev/null) || continue
     jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
     moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo

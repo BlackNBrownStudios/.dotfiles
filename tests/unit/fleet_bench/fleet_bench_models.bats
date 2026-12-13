@@ -375,6 +375,25 @@ esac'
   assert_equal "$(jq -r .repo "$FLEET_BENCH_DIR/pr-ci.jsonl" | sort | paste -sd' ')" 'BlackNBrownStudios/.dotfiles Kblack0610/.dotfiles'
 }
 
+@test "models: an item citing a moved repo's old slug joins the one row left under the new slug, by its outcome's slug" {
+  sources_fixture
+  # the review kept one row for BlackNBrownStudios/.dotfiles#4974, under its new slug; the item and its session's
+  # outcome cite the old one, and pr-ci no longer does (ar-9451)
+  echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}' > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: no record names the old slug but the item, so no move is looked up and the item joins nothing
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs]' <<<"$output")" '["opus",1,0]'
+  out_row game '{session_id: "s3", account: "claude", updated_epoch: ($t - 60), tokens_total: 100, prs: [{repo: "Kblack0610/.dotfiles", number: 4974, state: "MERGED"}]}'
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",1,1,4]'
+}
+
 @test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub

@@ -10,7 +10,7 @@ section_cfg() {
   jq -c '[.trackers[] | objects | .sections // empty] | INDEX(.repo)' "$BENCH_PROJECT_MAP"
 }
 
-# merged_new <since> <cfg> -> repo, number, merge epoch and session_id (tab-separated, the one that may be empty last, since read folds two tabs into one) for every PR to count:
+# merged_new <since> <cfg> <moved> -> repo, number, merge epoch and session_id (tab-separated, the one that may be empty last, since read folds two tabs into one) for every PR to count:
 # what session-outcomes says merged since then, plus on a repo with sections whatever merged
 # there, since about a third of those no session claims. A PR is counted once, except that a row
 # from before its repo had sections or from before a session claimed it counts again, and
@@ -29,21 +29,23 @@ merged_new() {
     stores+=("$repo" "$d/store.${#stores[@]}")
     pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)" > "${stores[-1]}" || return 1
   done
-  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$(bench_read ci_moved)" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
+  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$3" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
-# ci_moved -> moved_map (reds.sh) over the pr-ci store's slugs: every join on a PR's pr-ci row keys it
-# under the slug its repo moved to, so a PR claimed under two slugs of a moved repo is one PR
-# (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too, ar-9451). Rows keep the slug
-# they were written with.
+# ci_moved -> moved_map (reds.sh) over the slugs of the pr-ci store and of the newest outcomes' PRs:
+# every join on a PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two
+# slugs of a moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
+# ar-9451). The outcomes are read too because once ci_keep_newest leaves one row, an outcome may be
+# the only record of the old slug. Rows keep the slug they were written with.
 ci_moved() {
-  [ -s "$CI" ] || { echo '{}'; return 0; }
-  jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null | moved_map
+  { [ ! -s "$CI" ] || jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null
+    bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" 2>/dev/null | jq -r '.prs[]?.repo | strings' 2>/dev/null
+  } | moved_map
 }
 
-# ci_keep_newest -> the newest line per PR (under its canonical slug, ci_moved) stays, so a recount
-# replaces its row
-ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$(ci_moved)"; }
+# ci_keep_newest <moved> -> the newest line per PR (under its canonical slug by the ci_moved map
+# <moved>) stays, so a recount replaces its row
+ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }
 
 # pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
@@ -111,7 +113,7 @@ review_start() {
 # not sync, or one its forge says does not exist, is left out and holds nothing, so the nightly window
 # passes it; a --days window that reaches it probes it again. A --days window moves it only when it reached the start.
 cmd_review() {
-  local t since start cfg new repo num sid merged row rc n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
+  local t since start cfg moved new repo num sid merged row rc n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
   case "${1:-}" in
     '') ;;
     --days) days=${2:-}; [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "usage: fleet-bench review [--days N]"; return 2; } ;;
@@ -122,12 +124,13 @@ cmd_review() {
   start=$(review_start "$t"); since=$start hold=$t
   [ -z "$days" ] || since=$(( t - days * 86400 ))
   cfg=$(section_cfg) || { report_outcome FAILED "project map unreadable"; return 1; }
-  new=$(merged_new "$since" "$cfg") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
+  moved=$(ci_moved) || moved='{}'
+  new=$(merged_new "$since" "$cfg" "$moved") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
   # a recount leaves two lines for a PR until this runs, so it runs however the loop ends
-  [ -z "$new" ] || { trap ci_keep_newest EXIT; trap 'exit 143' TERM INT HUP; }
+  [ -z "$new" ] || { trap "ci_keep_newest $(printf %q "$moved")" EXIT; trap 'exit 143' TERM INT HUP; }
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
     # a repo the ledger does not sync is learnt once per review, not paid a gh call per PR
