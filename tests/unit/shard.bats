@@ -16,14 +16,13 @@ counts() {
 }
 
 
-# Every count from 1 to the most was about 1200 shard.sh picks, 723 s in main run 49034096808 even
-# split over three files by n % 3 (ar-8486); the spread is 134 picks (ar-9430).
+# The spread is 134 shard.sh picks at tests.yml's FAST_SHARDS; every count from 1 to the most was about 1200 (ar-9430).
 @test "every real file of each tier is in exactly one shard, for the shard counts 1, 2, 3, 13 and the CI's most and one under it" {
   unset SHARD_DIR SHARD_WEIGHTS
-  local tests="$BATS_TEST_DIRNAME/.." top want n
+  local tests="$BATS_TEST_DIRNAME/.." tier top want n i
   for tier in unit integ editors; do
     top=$(fast_shards "$tests/../.github/workflows/tests.yml" | awk -v t="$tier" '$1 == t { print $2 }')
-    [[ $top =~ ^[0-9]+$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
+    [[ $top =~ ^[1-9][0-9]*$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
     # unit and integ are their directory's files (a tool folder's too) but editors.txt's; editors is exactly those.
     if [ "$tier" = editors ]; then
       want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
