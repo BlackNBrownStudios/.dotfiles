@@ -123,7 +123,7 @@ dependents() {
   printf '%s\n' "$picked" | grep . || true
 }
 
-# fronts <changed>: the tracked .local/bin link of each built binary a test runs (a link into
+# fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
 # .local/src/<crate>/target/, today the four fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
 # names as a path dependency, at any depth, or a file line of the crate's own rust-inputs.txt
@@ -132,13 +132,13 @@ dependents() {
 # agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
 # went green while two agent_queue_holds.bats tests failed (ar-9382).
 fronts() {
-  local l t c links crates seed
+  local name t c l links crates seed
+  # shellcheck source=../.local/lib/crate-links.sh
+  . "$ROOT/.local/lib/crate-links.sh"
   links=$(
-    git -C "$ROOT" ls-files .local/bin | while read -r l; do
-      [ -L "$ROOT/$l" ] || continue
-      t=$(readlink "$ROOT/$l")
-      c=$(sed -nE 's#^\.\./src/([^/]+)/target/[^/]+/[^/]+$#.local/src/\1#p' <<<"$t")
-      [ -n "$c" ] && printf '%s %s\n' "$c" "$l"
+    crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
+      t=${t#"$ROOT/"}
+      printf '%s .local/bin/%s\n' "${t%%/target/*}" "$name"
     done
   )
   [ -n "$links" ] || return 0
@@ -194,7 +194,7 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/test-pick\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
 
 # shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
