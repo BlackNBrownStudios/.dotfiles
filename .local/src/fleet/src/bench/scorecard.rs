@@ -519,13 +519,13 @@ fn run_hours(runs: &[&Run]) -> f64 {
 }
 
 /// bottleneck_data's inputs: the scope, the pool and low-water maps (null when unreadable), each
-/// pool's finished-job count and the workflow most of its jobs wait on now (null when unreadable), the
-/// window's session rows and the run ledger's lines.
+/// pool's finished-job count and its workflow with the most wait hours, {what, h} (null when
+/// unreadable), the window's session rows and the run ledger's lines.
 struct Bottleneck<'a> {
     scope: &'a str,
     pool: &'a Value,
     jobs: &'a Value,
-    waiting: &'a Value,
+    top: &'a Value,
     low: &'a Value,
     w: Vec<&'a Value>,
     runs: Vec<Run>,
@@ -574,24 +574,26 @@ impl Bottleneck<'_> {
     }
 
     /// A pool row's detail, the cause its trip line names: how many finished jobs its hours sum and
-    /// their mean wait, then the workflow most of its jobs wait on now (`none waiting now` when none
-    /// does). A part whose source is unread is left off.
+    /// their mean wait, then the workflow whose jobs waited the most of those hours, from the same
+    /// jobs. A part whose source is unread is left off.
     fn pool_detail(&self, k: &str, h: &Value) -> String {
         let n = f(self.jobs.at(k));
         let mut d = if n > 0.0 {
             format!(
-                "{} finished jobs (24h) waited a mean {}m",
-                n.round(),
+                "{} jobs in 24h waited a mean {}m",
+                json::num(n.round()),
                 num1(f(h) * 60.0 / n)
             )
         } else {
-            "finished jobs' waits (24h)".to_string()
+            "finished jobs' waits over 24h".to_string()
         };
-        if matches!(self.waiting, Value::Obj(_)) {
-            d += &match self.waiting.at(k) {
-                Value::Null => "; none waiting now".to_string(),
-                w => format!("; most waiting now: {}", w.text()),
-            };
+        let top = self.top.at(k);
+        if top.truthy() {
+            d += &format!(
+                "; most: {} {}h",
+                top.at("what").text(),
+                num1(f(top.at("h")))
+            );
         }
         d
     }
@@ -1019,12 +1021,14 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
         "bottleneck-json" => {
             flags_only(
                 c,
-                &["--scope", "--stats", "--runs", "--pool", "--jobs", "--waiting", "--low"],
+                &[
+                    "--scope", "--stats", "--runs", "--pool", "--jobs", "--top", "--low",
+                ],
             )?;
-            let (pool, jobs, waiting, low, w) = (
+            let (pool, jobs, top, low, w) = (
                 first_at(c, "--pool")?,
                 first_at(c, "--jobs")?,
-                first_at(c, "--waiting")?,
+                first_at(c, "--top")?,
                 first_at(c, "--low")?,
                 rows(c, "--stats")?,
             );
@@ -1032,7 +1036,7 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
                 scope: need(c, "--scope")?,
                 pool: &pool,
                 jobs: &jobs,
-                waiting: &waiting,
+                top: &top,
                 low: &low,
                 w: w.iter().collect(),
                 runs: run_rows(&raw(c, "--runs")?),
@@ -1255,16 +1259,16 @@ mod tests {
         scope: &str,
         pool: &str,
         jobs: &str,
-        waiting: &str,
+        top: &str,
         low: &str,
         runs: &str,
     ) -> Value {
-        let (pool, jobs, waiting, low, w) = (v(pool), v(jobs), v(waiting), v(low), vs(W));
+        let (pool, jobs, top, low, w) = (v(pool), v(jobs), v(top), v(low), vs(W));
         let b = Bottleneck {
             scope,
             pool: &pool,
             jobs: &jobs,
-            waiting: &waiting,
+            top: &top,
             low: &low,
             w: w.iter().collect(),
             runs: run_rows(runs),
@@ -1318,21 +1322,22 @@ mod tests {
         let d = bottleneck("pools", r#"{"a":2,"b":4}"#, "null", "");
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: b 4h (finished jobs' waits (24h)), a 2h (finished jobs' waits (24h))\n"
+            "pool waits past 1.5 job-hours over the last 24h: b 4h (finished jobs' waits over 24h), a 2h (finished jobs' waits over 24h)\n"
         );
         assert_eq!(bottleneck_pools(&d, &v("9"), "24").unwrap(), "");
-        // The cause each tripped pool carries: its jobs and mean wait, and what waits on it now.
+        // The cause each tripped pool carries: its jobs and mean wait, and the workflow whose jobs
+        // waited the most of its hours.
         let d = bottleneck_with(
             "pools",
             r#"{"a":2,"b":4}"#,
             r#"{"a":6,"b":12}"#,
-            r#"{"b":".dotfiles shell tests 9"}"#,
+            r#"{"b":{"what":".dotfiles shell tests","h":3.2}}"#,
             "null",
             "",
         );
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: b 4h (12 finished jobs (24h) waited a mean 20m; most waiting now: .dotfiles shell tests 9), a 2h (6 finished jobs (24h) waited a mean 20m; none waiting now)\n"
+            "pool waits past 1.5 job-hours over the last 24h: b 4h (12 jobs in 24h waited a mean 20m; most: .dotfiles shell tests 3.2h), a 2h (6 jobs in 24h waited a mean 20m)\n"
         );
         let d = bottleneck("pools", "null", "null", "");
         assert!(

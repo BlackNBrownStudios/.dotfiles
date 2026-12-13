@@ -101,7 +101,7 @@ standing_fixture() {
 }
 
 # stub_pools <name hours jobs>...: Prometheus answers the finished-job wait queries with those pools'
-# job-hours and job counts, and the waiting query with 3 jobs of o/r's ci waiting on the first pool
+# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool
 stub_pools() {
   local h="" n="" w="" a p x y
   for a in "$@"; do
@@ -109,11 +109,11 @@ stub_pools() {
     h+="{\"metric\":{\"pool\":\"$p\"},\"value\":[1,\"$x\"]},"
     n+="{\"metric\":{\"pool\":\"$p\"},\"value\":[1,\"$y\"]},"
   done
-  [ $# = 0 ] || w="{\"metric\":{\"pool\":\"${1%% *}\",\"repo\":\"o/r\",\"workflow\":\"ci\"},\"value\":[1,\"3\"]}"
+  [ $# = 0 ] || w="{\"metric\":{\"pool\":\"${1%% *}\",\"repo\":\"o/r\",\"workflow\":\"ci\"},\"value\":[1,\"7200\"]}"
   stub_prom "case \"\$*\" in
+  *topk*) echo '{\"status\":\"success\",\"data\":{\"result\":[$w]}}' ;;
   *queue_seconds_sum*) echo '{\"status\":\"success\",\"data\":{\"result\":[${h%,}]}}' ;;
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
-  *job_waiting*) echo '{\"status\":\"success\",\"data\":{\"result\":[$w]}}' ;;
   *) exit 7 ;;
 esac"
 }
@@ -123,8 +123,8 @@ esac"
   printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 1
-  # one line, each pool with the jobs its hours sum and what waits on it now: a fix row's cause (ar-9454)
-  assert_output 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 finished jobs (24h) waited a mean 30m; most waiting now: o/r ci 3), macos 26h (52 finished jobs (24h) waited a mean 30m; none waiting now)'
+  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454)
+  assert_output 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h), macos 26h (52 jobs in 24h waited a mean 30m)'
   # NEGATIVE CONTROL: the same waits inside the bound pass quietly
   printf '%s\n' pool_wait_hours_max=31 > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
@@ -155,7 +155,7 @@ esac"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 1
   assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
-  assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 finished jobs (24h) waited a mean 30m; most waiting now: o/r ci 3)'
+  assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
   # one check unreadable beats the other tripping
   printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
@@ -360,9 +360,9 @@ esac"
 # stub_breakdown: prometheus answers the pool and low-water questions the scorecard asks
 stub_breakdown() {
   stub_prom 'case "$*" in
+  *topk*) echo "{\"status\":\"success\",\"data\":{\"result\":[]}}" ;;
   *queue_seconds_sum*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"300\"]},{\"metric\":{\"pool\":\"macos\"},\"value\":[1,\"0\"]}]}}" ;;
   *queue_seconds_count*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"600\"]}]}}" ;;
-  *job_waiting*) echo "{\"status\":\"success\",\"data\":{\"result\":[]}}" ;;
   *under_low_water*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"topic\":\"agents_w_summary_dispatch\"},\"value\":[1,\"4.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
@@ -399,7 +399,7 @@ scorecard_with_data() {
   stub_breakdown
   scorecard_with_data
   run sed -n '/^## Bottlenecks/,/^## Where/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_line --index 4 '| Pool queue: unity | 300 | job-hours | 600 finished jobs (24h) waited a mean 30m; none waiting now |'
+  assert_line --index 4 '| Pool queue: unity | 300 | job-hours | 600 jobs in 24h waited a mean 30m |'
   assert_line --index 5 '| Queue under low water | 4.5 | hours | runnable under DISPATCH_LOW_WATER, sampled every 10 minutes |'
   assert_line --index 6 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
   assert_output --partial '| Sessions stalled | 0.2 | session-hours | lab/game-agent-1:1 0.2h |'
