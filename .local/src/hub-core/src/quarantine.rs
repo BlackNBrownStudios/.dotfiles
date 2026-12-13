@@ -364,14 +364,23 @@ pub struct Ending {
 
 /// What `ending` read: the rows, each `ends` that is not an ISO date, and each lane whose last
 /// read failed, as `unreadable: <repo>: ...` (the marker quarantine-expiry splits stderr on).
+/// The two lists are `hub quarantine soon`'s stderr lines, read through `stderr`.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Soon {
     pub rows: Vec<Ending>,
-    pub undated: Vec<String>,
-    pub unreadable: Vec<String>,
+    undated: Vec<String>,
+    unreadable: Vec<String>,
 }
 
 impl Soon {
+    /// The stderr lines: each undated end, then each unreadable lane.
+    pub fn stderr(&self) -> impl Iterator<Item = &str> {
+        self.undated
+            .iter()
+            .chain(&self.unreadable)
+            .map(String::as_str)
+    }
+
     /// `hub quarantine soon`'s exit: 2 when a lane is unreadable, else 1 when an end is not a
     /// date, else 0. The rows that read still print either way.
     pub fn exit(&self) -> i32 {

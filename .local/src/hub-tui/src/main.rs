@@ -793,7 +793,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             r.repo, r.row, r.entries, r.ends, r.days_left
         );
     }
-    for e in soon.undated.iter().chain(&soon.unreadable) {
+    for e in soon.stderr() {
         eprintln!("hub quarantine soon: {e}");
     }
     soon.exit()
