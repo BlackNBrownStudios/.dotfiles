@@ -412,7 +412,11 @@ def walk_main(a, bases):
         def shoot(name):
             return save_page(m, a.width, a.height, os.path.join(a.out, f"walk-{name}.png"))
 
-        code = agent_web_walk.run_walk(m, base, lambda h: open_page(m, base, h, f"#{h}")[0] is not None, shoot, on_agent_web_host)
+        def ready(h):  # drawn, and its own tab: a fallback tab (drew set) never holds the record
+            ms, drew = open_page(m, base, h, f"#{h}")
+            return ms is not None and drew is None
+
+        code = agent_web_walk.run_walk(m, base, ready, shoot, on_agent_web_host)
     sys.exit(code)
 
 

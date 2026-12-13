@@ -16,8 +16,8 @@ The controls, in the order they run (return with a why closes the item, so it ru
   return-why     Return to board with a why: ok on the bar's "done."
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
 `ok`, `refused` (the page refused and said why) or `fail` (it showed neither, or showed the wrong
-thing); any fail exits 1. An ok whose write has no line naming the item or row in agent-web's
-the audit store's actions.jsonl (read on its host) is a fail too.
+thing); any fail exits 1. An ok whose write has no line naming the item or row in actions.jsonl of
+agent-web's audit store (store_dir audit, read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
@@ -69,10 +69,17 @@ def run_here(argv):
     return r.returncode, r.stdout, r.stderr
 
 
+class QueueUnread(Exception):
+    """agent-queue list failed or timed out: whether the item is there is not known."""
+
+
 def item_of(slug, run=run_here):
-    """The active item `slug` as list --json gives it, or None."""
-    rc, out, _ = run(["agent-queue", "list", "--json", "--state", "active"])
-    for line in out.splitlines() if rc == 0 else []:
+    """The active item `slug` as list --json gives it, or None when it is not active. Raises
+    QueueUnread when the list could not be read, so an unread queue never reads as no item."""
+    rc, out, err = run(["agent-queue", "list", "--json", "--state", "active"])
+    if rc != 0:
+        raise QueueUnread(f"agent-queue list exited {rc}: {(err or out).strip()}")
+    for line in out.splitlines():
         try:
             i = json.loads(line)
         except ValueError:
@@ -100,13 +107,17 @@ class Record:
             sys.exit(f"agent-web-shot: --walk: refused setup: the caller is {kind or 'unknown'}, and only the human's add goes"
                      " into the queue (agent-queue pull_ok), so the walk would file a board row: run it from your own terminal")
         title = f"agent-web walk {self.slug}: a held item agent-web-shot --walk drives and removes"
+        # Set before the add, so a signal during it still runs undo, which looks for the item.
+        self.added = True
         rc, out, err = self.run(["agent-queue", "add", "--project", WALK_PROJECT, "--priority", WALK_FROM, "--tags", WALK_HOLD,
                                  "--slug", self.slug, "--title", title,
                                  "Never run: agent-web-shot --walk made this item to drive agent-web's controls on, and removes it."])
-        self.added = True
         if rc != 0:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add exited {rc}: {(err or out).strip()}")
-        i = item_of(self.slug, self.run)
+        try:
+            i = item_of(self.slug, self.run)
+        except QueueUnread as e:
+            sys.exit(f"agent-web-shot: --walk: refused setup: {e}")
         if not i:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add wrote no active item {self.slug}")
         if not i.get("row"):
@@ -118,13 +129,22 @@ class Record:
         with the command to finish it by hand. Returns True when nothing was left."""
         if not self.added:
             return True
+        clean, row = True, self.row
+        cancel = ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]
+        try:
+            i = item_of(self.slug, self.run)
+        except QueueUnread as e:
+            # Not known whether it is there: try the cancel anyway, and say so.
+            clean, i = False, {}
+            print(f"agent-web-shot: --walk: could not read the queue ({e}): cancelling {self.slug} anyway", file=sys.stderr)
         steps = []
-        if item_of(self.slug, self.run):
-            steps.append((f"cancel {self.slug}", ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]))
-        if self.row:
-            board, _, rid = self.row.partition(":")
-            steps.append((f"drop row {self.row}", ["notes", "ptask", board, "--agent", "drop", rid, "--why", WALK_WHY]))
-        clean = True
+        if i is not None:
+            steps.append((f"cancel {self.slug}", cancel))
+            # A signal between the add and make's row read leaves self.row unset: the item names it.
+            row = row or i.get("row")
+        if row:
+            board, _, rid = row.partition(":")
+            steps.append((f"drop row {row}", ["notes", "ptask", board, "--agent", "drop", rid, "--why", WALK_WHY]))
         for what, argv in steps:
             rc, out, err = self.run(argv)
             if rc != 0:
@@ -369,7 +389,7 @@ class Walk:
             png = self.shoot("action-load")
         finally:
             self.chrome(UNBREAK)
-        if "seen" not in seen:
+        if not isinstance(seen, dict) or "seen" not in seen:
             return seen, png
         return self.js(RETRY), png
 

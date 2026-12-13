@@ -270,13 +270,14 @@ host=ws stdin=unset argv=sh -c"
 
 # --walk (../../.local/lib/agent_web_walk.py) with a fake queue and notes (every command it runs is
 # printed as `run: <argv>`) and a fake page: WALK_PAGE is a JSON map of control to the page's answer,
-# WALK_CALLER the caller kind, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines.
+# WALK_CALLER the caller kind, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines,
+# WALK_ADD_SIGNAL=1 a SIGTERM landing as the add returns, WALK_LIST_FAIL=1 every list after the first failing.
 walk() {
   python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
 import json, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import agent_web_walk as w
-active = {}
+active, lists = {}, []
 def run(argv):
     print("run: " + " ".join(argv))
     if argv[:2] == ["agent-panel", "caller"]:
@@ -284,8 +285,13 @@ def run(argv):
     if argv[:2] == ["agent-queue", "add"]:
         slug = argv[argv.index("--slug") + 1]
         active[slug] = {"slug": slug, "state": "queued", "row": os.environ.get("WALK_ROW", "agent-runtime:ar-1")}
+        if os.environ.get("WALK_ADD_SIGNAL") == "1":
+            w._exit_on_signal(15, None)
         return 0, "", ""
     if argv[:2] == ["agent-queue", "list"]:
+        lists.append(1)
+        if os.environ.get("WALK_LIST_FAIL") == "1" and len(lists) > 1:
+            return 1, "", "store-sync lock held"
         return 0, "".join(json.dumps(i) + "\n" for i in active.values()), ""
     if argv[:2] == ["agent-queue", "cancel"]:
         active.pop(argv[2], None)
@@ -385,5 +391,22 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   assert_line --partial "fail open: agent-web never showed item aw-walk-t"
   assert_line "code: 1"
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk signalled during its add still cancels the item and drops the row the item names" {
+  WALK_ADD_SIGNAL=1 run walk
+  assert_line "code: exit: 143"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk that cannot read the queue at cleanup still tries the cancel and says the item may be left" {
+  WALK_AUDIT=$ALL_AUDITED WALK_LIST_FAIL=1 WALK_PAGE='{"return-why":{"fail":"Yes said nothing"}}' run walk
+  assert_line --partial "could not read the queue (agent-queue list exited 1: store-sync lock held): cancelling aw-walk-t anyway"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line --partial "aw-walk-t or its row is left: see above"
   assert_line "left: "
 }
