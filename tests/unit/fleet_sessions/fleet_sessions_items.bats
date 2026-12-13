@@ -327,6 +327,9 @@ load 'common'
   assert_output "$h"
   run handed_item 'here:a' here OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
   assert_output "$h"
+  # `agent-queue add "<task>"` stores no title: the first task line is the headline
+  run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
   run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
   assert_output 'DONE PR #9 handed to item land-a, which owns it'
   session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"

@@ -652,7 +652,7 @@ refused_wait() {
 # it is queued, and whose <fields> (pr, open_pr) list the PR, or with <land> 1 whose title makes it a land step of the PR
 # (.local/lib/land-step.jq lands_pr, ar-9523), else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
 open_pr_owner() {
-  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" --arg land "${8:-0}" "$LAND_STEP_JQ"'first(inputs
+  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" --arg land "${8:-0}" "${LAND_STEP_JQ:?land-step.jq not loaded}"'first(inputs
     | select(.state // "" | tostring | test($keep))
     | select(.slug as $s | $own | contains("," + $s + ",") | not)
     | select((.state == "queued") or ((((.session // "") == $me and $me != "")
