@@ -134,7 +134,7 @@ jobs:
     if: github.event_name == 'merge_group'
     # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
     runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    timeout-minutes: 5
+    timeout-minutes: *weights-timeout
     permissions:
       contents: read
       pull-requests: read
@@ -300,8 +300,9 @@ jobs:
     runs-on: *pool
     # Hang guard sized by ci.md, about 2x the job's p90 (ar-9094): 169 green jobs since 2026-12-10 read
     # p50 76 s, p90 131 s, p99 169 s, so the old 3 sat 11 s above p99 and a loaded pod's 136 s pick plus
-    # hosted-busy.sh's count (its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
-    timeout-minutes: 5
+    # hosted-busy.sh's count (then its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
+    # The count's deadline is now what this guard leaves (WEIGHTS_TIMEOUT_MIN, read by the plan step).
+    timeout-minutes: &weights-timeout 5
     permissions:
       contents: read
       actions: read
@@ -327,11 +328,18 @@ jobs:
       POOL_CAP: ${{ vars.CI_POOL_CAP }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 170
+      # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
+      WEIGHTS_TIMEOUT_MIN: *weights-timeout
     outputs:
       table: ${{ steps.table.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      # The job's clock: timeout-minutes counts from the job's start, about 2 s before this step
+      # (Set up job), and the plan step gives the hosted count what that leaves.
+      - name: Start the job's clock
+        id: clock
+        run: echo "WEIGHTS_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # A pull request checks out its merge commit; depth 2 brings its first parent, the base
       # tip, so HEAD^1..HEAD is exactly the change. The pick reads path names and text only, so
       # the binaries (fonts, wallpapers, most of the tree's bytes) stay out of the fetch: on ARC
@@ -442,6 +450,11 @@ jobs:
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
             done
             count_flags=; [ -z "$POOL_CAP" ] || count_flags=--with-pool
+            # The count gives up by its own 90 s, or sooner when the job's guard leaves less: what is
+            # left less 30 s for the matrix below, the Set up job before the clock step, and a 5 s last
+            # attempt past the deadline. 90 s alone ran past the guard after a slow pick (runs
+            # 48730403368, 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
+            export HOSTED_BUSY_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
             if counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID"); then
               read -r busy poolbusy <<<"$counts"
               if [ -n "$HOSTED_CAP" ]; then
@@ -480,7 +493,7 @@ jobs:
     needs: queue-guard
     if: *queue-clear
     runs-on: *pool
-    timeout-minutes: 5
+    timeout-minutes: *weights-timeout
     permissions:
       contents: read
       pull-requests: read  # the pull request's title, for the fix check
@@ -903,7 +916,7 @@ jobs:
     needs: [weights, picks, image, queue-bin, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
-    timeout-minutes: 5
+    timeout-minutes: *weights-timeout
     permissions:
       contents: read
       actions: read

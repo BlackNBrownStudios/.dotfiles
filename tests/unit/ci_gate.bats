@@ -790,7 +790,7 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
 print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3"
 }
 
-# run_step <wf> <job> <id> <event>: the pick base step, then step <id>, of job <job>, in a scratch dir,
+# run_step <wf> <job> <id> <event>: the clock step (weights only), the pick base step, then step <id>, of job <job>, in a scratch dir,
 # under stub gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a
 # base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
 # GITHUB_SHA is head0000. Every call is logged to calls.log.
@@ -814,9 +814,13 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
+  # Only weights starts a clock (its plan step's hosted count reads it, ar-8947); another job runs none.
+  : >"$d/clock.sh"
+  [ "$2" != weights ] || job_step "$1" weights clock >"$d/clock.sh" || fail "no clock step read from $1"
   job_step "$1" "$2" base >"$d/base.sh"
   job_step "$1" "$2" "$3" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
@@ -824,7 +828,7 @@ EOF
   : >"$d/env"
   (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
-    bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
+    bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
 @test "a pull request picks against its first parent; a merge queue run, the schedule and a manual run pick every file, and no push trigger is left" {
@@ -861,6 +865,42 @@ print(sorted(on))' "$WF"
 on = yaml.safe_load(open(sys.argv[1]))[True]
 print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
+}
+
+# busy_deadline_faults <wf>: what is wrong with the hosted count's deadline in the plan step, run
+# under a count stub that gives up. The deadline is what timeout-minutes leaves after the clock step
+# less 30 s, so the fallback runs before the guard cuts the job (runs 48730403368, 48732841926, ar-8947).
+busy_deadline_faults() {
+  local min want got
+  min=$(python3 -I -c 'import sys, yaml
+j = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]
+print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-minutes"] else "")' "$1")
+  [ -n "$min" ] || { echo "weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes"; return; }
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=$min STUB_BUSY_RC=1 run_step "$1" weights plan pull_request >"$BATS_TEST_TMPDIR/busy.out" 2>&1 ||
+    { echo "weights: the plan step failed when the count gave up"; return; }
+  grep -q 'could not read the load' "$BATS_TEST_TMPDIR/busy.out" || echo "weights: no warning when the count gave up"
+  grep -qx 'shard hosted-free=0' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up left hosted room"
+  want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
+  # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
+  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
+}
+
+@test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {
+  run busy_deadline_faults "$WF"
+  assert_success
+  assert_output ''
+  # A count that reads sizes hosted from it.
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 0' run run_step "$WF" weights plan pull_request
+  assert_success
+  run grep -x 'shard hosted-free=50' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_success
+  # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
+  sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
+  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"
+  assert_output --partial "weights: the count's deadline is '90', not about"
+  sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
+  run busy_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
+  assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
 }
 
 @test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
