@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hosted-busy.sh - how many GitHub-hosted job slots this repo's other runs hold right now.
 #
-#   hosted-busy.sh [<run id to skip>]
+#   hosted-busy.sh [--with-pool] [<run id to skip>]
 #                                   prints one number: the jobs not yet completed, in every tests.yml run
 #                                   of $GITHUB_REPOSITORY that is not completed (queued, in_progress, waiting,
 #                                   pending, requested) but the skipped one, whose
@@ -12,6 +12,14 @@
 #                                   "hosted shards" notice); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
 #                                   budget is left; a call that still fails after its retries fails the script, never a guess of 0
+#
+# With --with-pool it prints "<hosted> <pool>" from the same calls (a second count would double what
+# every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
+# other runner (the home pool; a queued one counts, it takes a pod) plus the pool shards a run's
+# weights job planned whose fast jobs do not exist yet (its "pool shards" notice, read like the
+# hosted one). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
+# Why: 2026-12-08 23:30Z, 31 PR runs held 990 queued jobs on a pool of about 80 pods, 20-47 pods
+# Pending, and personal waited 637 job-hours in a night.
 #
 # Why: GitHub's hosted cap (60 jobs on the owning org's Team plan) is shared by every run on
 # the account, so a run that sized its hosted shards as if it were alone queued behind the others:
@@ -38,7 +46,7 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 3 minutes, whose checkout,
+# DEADLINE_S seconds from the script's start (inside the weights job's 5 minutes, whose checkout,
 # table, rust/notes/ui pick and file pick steps run first); a retry that would pass it is not started, and an attempt past it
 # gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
@@ -51,17 +59,22 @@
 # well while its queue-bin job waits for a pod, so when the pool frees several at once their
 # shards can overfill hosted the same way, for the minutes hosted jobs take. A run on a
 # workflow from before the notice plans unseen, as before it. Each attempt is capped at 20 s and the
-# whole count at DEADLINE_S, so a down API fails the count inside the weights job's 3 minutes;
+# whole count at DEADLINE_S, so a down API fails the count inside the weights job's 5 minutes;
 # tests.yml then runs that pick wholly on the pool with a warning.
 set -euo pipefail
 
 : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 api=${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY
+with_pool=
+if [ "${1-}" = --with-pool ]; then
+  with_pool=1
+  shift
+fi
 skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Seconds from the script's start after which no retry begins; the weights job's budget is 180.
+# Seconds from the script's start after which no retry begins; the weights job's budget is 300.
 DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-90}
 
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
@@ -73,7 +86,7 @@ gh_get() {
   for delay in 2 4 8 16 32 stop; do
     rc=0
     # An attempt gets 20 s, or what is left of the deadline (at least 5 s), so a slow API cannot
-    # stretch the count past the weights job's 3 minutes by a string of 20 s attempts.
+    # stretch the count past the weights job's 5 minutes by a string of 20 s attempts.
     budget=$((DEADLINE_S - SECONDS))
     ((budget < 5)) && budget=5
     ((budget > 20)) && budget=20
@@ -120,13 +133,14 @@ runs=$(jq -r --argjson fresh "$WAITING_FRESH_S" '.workflow_runs[] # bounded: a c
   | select(.status != "completed" and (.status == "in_progress" or .updated_at == null or (now - (.updated_at | fromdate)) < $fresh)) | .id' "$tmp/runs" |
   awk -v skip="$skip" '$0 != skip && !seen[$0]++')
 
-# count_run <run id>: the hosted slots one run holds, its listed jobs plus, when it planned shards
-# it has not created yet, its weights job's notice. A job's id is its check run's, whose
-# annotations hold the notice.
+# count_run <run id>: "<hosted> <pool>", the slots one run holds on each side: its listed jobs plus,
+# when it planned shards it has not created yet, its weights job's notices. A job's id is its check
+# run's, whose annotations hold the notices.
 count_run() {
-  local r=$1 n ids j a
+  local r=$1 n pn ids j a
   gh_get "actions/runs/$r/jobs?filter=latest&per_page=100" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
+  pn=$(jq -e '[.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not))] | length' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
@@ -145,8 +159,10 @@ count_run() {
     gh_get "check-runs/$j/annotations?per_page=100" >"$tmp/a$j"
     a=$(jq -e '[.[] | select(.title == "hosted shards") | .message | tonumber] | last // 0' "$tmp/a$j")
     n=$((n + a))
+    a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
+    pn=$((pn + a))
   done
-  echo "$n"
+  echo "$n $pn"
 }
 
 # Each run's calls in one background job, all runs at once, so this stays a second or two.
@@ -156,6 +172,9 @@ for r in $runs; do
   pids+=("$!")
 done
 for p in "${pids[@]}"; do wait "$p"; done
-busy=0
-for r in $runs; do busy=$((busy + $(<"$tmp/n$r"))); done
-echo "$busy"
+busy=0 pool=0
+for r in $runs; do
+  read -r n pn <"$tmp/n$r"
+  busy=$((busy + n)) pool=$((pool + pn))
+done
+if [ -n "$with_pool" ]; then echo "$busy $pool"; else echo "$busy"; fi

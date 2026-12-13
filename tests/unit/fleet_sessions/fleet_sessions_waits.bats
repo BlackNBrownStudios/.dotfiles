@@ -132,7 +132,7 @@ load 'common'
   run live_wait /no/such/wt 0 "$ci"
   assert_output gate
   run queue_wait_of /no/such/wt 0 - "$w"
-  assert_output "$(printf '21\t-\t77')"
+  assert_output "$(printf '21\t-\t77\t-')"
   run gate_log_idle razer detached gate /no/such/wt 50 /no/such/transcript "$w"
   assert_output 3
   run gate_log_idle razer shell gate /no/such/wt 2 '' "$w"
@@ -552,7 +552,7 @@ load 'common'
   until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t2492')"
+  assert_output "$(printf '10\to/ucp\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # --repo outranks the checkout, and a gate that names no number reads -
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --repo a/b) >/dev/null 2>&1 3>&- &
@@ -560,7 +560,7 @@ load 'common'
   until grep -q 'a/b' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/b\t-')"
+  assert_output "$(printf '10\ta/b\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # flags before the number, and a number inside --phase text, are not the PR; the item's own pr: names the repo
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
@@ -571,7 +571,7 @@ load 'common'
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/c\t2492')"
+  assert_output "$(printf '10\ta/c\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   : > "$CACHE/qall"; q_index "$CACHE/qall"
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
@@ -579,7 +579,7 @@ load 'common'
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t-')"
+  assert_output "$(printf '10\to/ucp\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # a checkout with no origin has no repo
   rm -rf "$SANDBOX/wt/.git"
@@ -588,8 +588,25 @@ load 'common'
   until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\t-\t7')"
+  assert_output "$(printf '10\t-\t7\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
+}
+
+@test "wait_project names the project of the worktree a queue gate runs in, only when it is not the session's own (ar-9013)" {
+  # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
+  resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; /tmp*) echo _unscoped ;; esac; }
+  run wait_project /w/ucp-wt/scripts /w/dot-wt
+  assert_output unity-core-playground
+  # negative controls: the session's own project, no gate dir, a dir no project owns
+  run wait_project /w/dot-wt/scripts /w/dot-wt
+  [ "$output" = - ]
+  run wait_project - /w/dot-wt
+  [ "$output" = - ]
+  run wait_project /w/elsewhere /w/dot-wt
+  [ "$output" = - ]
+  # the reserved name for a path no project owns (a scratch dir, a removed worktree) is no project
+  run wait_project /tmp/scratch /w/dot-wt
+  [ "$output" = - ]
 }
 
 @test "queue_match takes a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck argument, and not a reader of its log (ar-2346)" {

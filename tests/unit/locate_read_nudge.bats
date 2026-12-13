@@ -38,13 +38,13 @@ nudge() {
     | python3 "$HOOK" | jq -r '.hookSpecificOutput.additionalContext // empty'
 }
 
-@test "a Read or a sed -n range within 40 lines of an earlier numbered hit gets the rg -C nudge" {
+@test "a Read or a sed -n range within 40 lines of an earlier numbered hit gets the rgs nudge" {
   grep_hit m1
   call m2 r1 Read "$R30"
   call m3 r2 Bash "$(jq -nc --arg c "sed -n 20,70p $F" '{command:$c}')"
   run nudge r1 Read "$R30"
   assert_output --partial 'locate-read-nudge: '
-  assert_output --partial "rg -n -C 20 <pattern> $F"
+  assert_output --partial 'rgs <pattern> <dir or file>'
   run nudge r2 Bash "$(jq -nc --arg c "sed -n 20,70p $F" '{command:$c}')"
   assert_output --partial 'locate-read-nudge: '
 }
