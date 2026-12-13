@@ -47,6 +47,35 @@ load 'main'
   assert_equal "$(row_item_tags tier3 '- [ ] fix(x): see check(alert): Y firing <!-- id:gm-2 -->')" tier3
 }
 
+# 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
+@test "promote: a row whose brief names .github/workflows is stamped needs:workflow-scope and is not started here without the scope (ar-9127)" {
+  export ACCT_FLEET_CAP=3 WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # this machine's gh token, read: no workflow scope
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
+  row game agent gm-1 '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
+  board_row game agent gm-1 '[]' '["where: .local/src/docs/ci.md; .github/workflows/tests.yml (comment only)"]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
+    --raw '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
+  assert_success
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" needs:workflow-scope
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'queue item gm-1 waits: its work may change .github/workflows (needs:workflow-scope)'
+  refute_output --partial 'would start queue item gm-1'
+  assert_output --partial 'would start queue item p1'
+  # Negative controls: with the scope here the same item would start; a row that names no workflows path gets no tag.
+  echo "$EPOCHSECONDS yes" > "$WORKFLOW_SCOPE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'would start queue item gm-1'
+  row game agent gm-2 '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
+  board_row game agent gm-2 '[]' '["where: .local/src/docs/ci.md"]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
+    --raw '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
+  assert_success
+  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" ''
+}
+
 @test "row_task: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
   local c='{"text":"- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->"}'
   run row_task "$c"

@@ -7,12 +7,12 @@
 
 # plans_unfiled -> `<old|-><TAB><plan>` for each orphan with an open phase that no open row or filing record carries
 # (plan_carried): old when it was approved before PLAN_CUTOVER_EPOCH, which reconcile_plans never files (only a hand
-# `agent-queue add --plan` does), else `-`, a plan reconcile could have filed and did not. An orphan returned for its
-# loose rows alone (a `loose` field, no open phase) is not one: plan_rows_loose counts those rows. rc 1 when the plans
+# `agent-queue add --plan` does), else `-`, a plan reconcile could have filed and did not. Loose rows are not
+# its business: plan_rows_loose counts those. rc 1 when the plans
 # or, with an orphan, the board cannot be read.
 plans_unfiled() {
   local orphans rows plan epoch
-  orphans=$(plans_orphaned) && orphans=$(jq -r 'select(has("loose") | not) | "\(.epoch // 0 | floor)\t\(.plan)"' <<<"$orphans") || return 1
+  orphans=$(plans_orphaned) && orphans=$(jq -r '"\(.epoch // 0 | floor)\t\(.plan)"' <<<"$orphans") || return 1
   [ -n "$orphans" ] || return 0
   rows=$(plan_board_rows "$(bench_read $BENCH_BOARD_CMD 2>/dev/null)" 2>/dev/null) || return 1
   while IFS=$'\t' read -r epoch plan; do
