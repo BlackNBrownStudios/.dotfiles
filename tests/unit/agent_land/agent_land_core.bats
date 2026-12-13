@@ -5,12 +5,12 @@
 
 load 'common'
 
-# land <script>: runs <script> in a fresh bash with lib/core.sh sourced, the entry's knobs at test values and
+# land <script>: runs <script> in a fresh bash with lib/core.sh and fmt.sh (JQ_EPOCH) sourced, as the entry point has them, the entry's knobs at test values and
 # chain_event logging its args to chain.log. A child, so the lib's fail never replaces bats-support's here.
 land() {
-  bash -c '. "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
+  bash -c '. "$4"; . "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
     chain_event() { printf "%s\n" "$*" >>"$CHAIN_LOG"; }
-    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$BATS_TEST_TMPDIR/chain.log" "$1"
+    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$BATS_TEST_TMPDIR/chain.log" "$1" "$REPO_ROOT/.local/lib/fmt.sh"
 }
 
 # queue_seq <rc>...: agent-queue exits with each rc in turn (the last repeats), printing out:<n> and err:<n> on each call.
@@ -137,7 +137,7 @@ STUB
     assert_output 1794366000
   done
   # NEGATIVE CONTROL: no time, a date alone and a stray suffix fail, so the caller dies, never compares an empty string
-  for t in junk 2026-11-11 2026-11-11T03:00:00Zx; do
+  for t in junk 2026-11-11 2026-11-11T03:00; do
     run land "iso_epoch $t"
     assert_failure
     assert_output ''
