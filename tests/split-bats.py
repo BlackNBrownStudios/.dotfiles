@@ -56,7 +56,7 @@ def close(lines, i, path):
     return end
 
 
-def parse(lines, path):
+def parse_bats(lines, path):
     """-> (header lines, [(name, unit lines)], helper lines, trailing lines). The header is the lines up to its last
     load line; a helper (a function, or any other top-level line) with the comments above it is lifted out."""
     first = next((i for i, l in enumerate(lines) if TEST.match(l)), None)
@@ -120,7 +120,7 @@ def main():
     path = a.file
     with open(path) as f:
         lines = f.readlines()
-    header, units, helpers, trailing = parse(lines, path)
+    header, units, helpers, trailing = parse_bats(lines, path)
     base = os.path.basename(path)
     times = junit_times(a.junit, base)
     if not times:
@@ -140,9 +140,8 @@ def main():
     m = PART.match(stem)
     family = m.group(1) if m else stem
     folder = os.path.dirname(path) or '.'
-    taken = [int(PART.match(os.path.basename(p)[:-5]).group(2))
-             for p in glob.glob(os.path.join(folder, f"{family}_part*.ba[st][hs]"))
-             if PART.match(os.path.basename(p)[:-5]) and PART.match(os.path.basename(p)[:-5]).group(1) == family]
+    names = (os.path.basename(p)[:-5] for p in glob.glob(os.path.join(folder, f"{family}_part*.ba[st][hs]")))
+    taken = [int(m.group(2)) for m in map(PART.match, names) if m and m.group(1) == family]
     nxt = max(taken, default=1) + 1
     out = {}
     if helpers:
@@ -155,7 +154,7 @@ def main():
                     f"# The setup and helpers {family}.bats and its parts share, so CI shards can spread the parts ({a.item}).\n",
                     '\n', *helpers]
         header = header + [f"load '{family}'\n"]
-    keep = [l for l in header if l.startswith('#!') or l.startswith('# bats file_tags=') or HEADER_CODE.match(l)]
+    keep = [l for l in header if l.startswith('# bats file_tags=') or HEADER_CODE.match(l)]
     ranges = partition(weights, k)
 
     out[path] = [l for l in header if not DECL.match(l)] + [l for _, u in units[ranges[0][0]:ranges[0][1]] for l in u] + trailing
@@ -165,10 +164,10 @@ def main():
         new = os.path.join(folder, f"{family}_part{nxt + n}.bats")
         if os.path.exists(new):
             die(f"{new} exists")
-        head = [keep[0],
+        head = ['#!/usr/bin/env bats\n',
                 f"# A part of {family}.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS ({a.item}).\n",
                 f"# shard-seconds: {math.ceil(secs)} (main run {a.run}'s per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)\n",
-                *keep[1:]]
+                *keep]
         body = [l for _, u in units[s:e] for l in u]
         while body and not body[0].strip():
             body.pop(0)
