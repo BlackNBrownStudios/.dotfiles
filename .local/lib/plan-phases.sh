@@ -304,12 +304,13 @@ plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 # the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
 # the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
 # overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
-# --board <file> takes the board from a `notes board --json` the caller started earlier (epic_plans, ar-8853).
+# It reads `notes board --json --epics`, the epic rows alone: the whole feed was 1.7 s on hp-victus, the epics
+# 0.35 s (ar-9144). --board <file> takes that read from a caller that started it earlier (epic_plans, ar-8853).
 plan_epic_board() {
   local board=
   if [ "${1:-}" = --board ]; then board=$2; shift 2; fi
   # shellcheck disable=SC2016  # literal jq
-  { if [ -n "$board" ]; then cat -- "$board"; else notes board --json; fi; } 2>/dev/null | jq -r --args '
+  { if [ -n "$board" ]; then cat -- "$board"; else notes board --json --epics; fi; } 2>/dev/null | jq -r --args '
     ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
     | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
         reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
@@ -425,10 +426,10 @@ epic_plans() {
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   tmp=$(mktemp -d) || return 1
-  # an `epic: new` plan's verdict reads the whole board (0.9 s): start it now, beside the parsers below, and not
-  # after them (ar-8853). A plan inside a code fence makes this a read no verdict uses, never a missed one.
+  # an `epic: new` plan's verdict reads the board's epics (plan_epic_board): start it now, beside the parsers below,
+  # and not after them (ar-8853). A plan inside a code fence makes this a read no verdict uses, never a missed one.
   if grep -qE '^epic:[[:space:]]*new[[:space:]]+epic\(' "${files[@]}" 2>/dev/null; then
-    notes board --json >"$tmp/board" 2>/dev/null &
+    notes board --json --epics >"$tmp/board" 2>/dev/null &
     bpid=$!
   fi
   awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"

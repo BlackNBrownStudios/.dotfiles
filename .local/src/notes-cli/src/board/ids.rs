@@ -114,6 +114,50 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+/// `notes board --json --epics` - only the epic rows of every project of every profile, as
+/// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
+/// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
+/// (`plan_epic_board`): the whole feed ranks, counts and serializes every row, 1.7 s on
+/// hp-victus (ar-9144).
+pub fn print_epics() -> Result<i32> {
+    #[derive(serde::Serialize)]
+    struct EpicFeed {
+        today: String,
+        rows: Vec<FeedRow>,
+        done: Vec<FeedRow>,
+    }
+    let today = Local::now().date_naive();
+    let mut feed = EpicFeed {
+        today: today.format("%Y-%m-%d").to_string(),
+        rows: Vec::new(),
+        done: Vec::new(),
+    };
+    let layout = config::board_layout().unwrap_or_default();
+    for name in layout.sort(config::all_profile_names()?) {
+        let Ok(p) = config::resolve(Some(&name)) else {
+            continue;
+        };
+        let automation = config::automation(&name);
+        for (proj, summary) in daily::discover_project_dirs(&p) {
+            let Some(dir) = summary.parent() else {
+                continue;
+            };
+            let mut open = open_rows_for_dir(&name, &proj, dir, today, true).rows;
+            let mut done = done_for_dir(&name, &proj, dir, today, Closed::Sheet);
+            done.retain(|r| r.r#type.as_deref() == Some("epic"));
+            for r in open.iter_mut().chain(&mut done) {
+                r.automation = automation;
+            }
+            feed.rows.extend(open);
+            feed.done.extend(done);
+        }
+    }
+    feed.done
+        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+    println!("{}", serde_json::to_string(&feed)?);
+    Ok(0)
+}
+
 /// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
 /// here: `notes focus` stays their one writer.
 pub(super) fn focus_rows(

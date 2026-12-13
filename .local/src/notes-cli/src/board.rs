@@ -1138,15 +1138,28 @@ fn epic_ranked(
     row
 }
 
-/// Every open row of one project dir: its sheet's open version, then its agent sheet's. Split from [`print_json`] to test without a vault.
-fn feed_for_dir(
+/// One project dir's open rows as [`open_rows_for_dir`] reads them, with what its sheets
+/// count: the human sheet's open version and own open rows, both sheets' inbox and old Done.
+#[derive(Default)]
+struct OpenRows {
+    rows: Vec<FeedRow>,
+    version: Option<String>,
+    open: usize,
+    inbox: usize,
+    done_old: usize,
+}
+
+/// Every open row of one project dir: its sheet's open version, then its agent sheet's, an epic
+/// ranked as [`epic_ranked`] ranks it. With `epics_only`, only the epic rows become feed rows
+/// (`notes board --json --epics`).
+fn open_rows_for_dir(
     profile: &str,
     project: &str,
     dir: &std::path::Path,
     today: chrono::NaiveDate,
-) -> (FeedProject, Vec<FeedRow>) {
-    let mut rows = Vec::new();
-    let (mut version, mut open, mut inbox, mut done_old) = (None, 0, 0, 0);
+    epics_only: bool,
+) -> OpenRows {
+    let mut out = OpenRows::default();
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
@@ -1156,11 +1169,11 @@ fn feed_for_dir(
             continue;
         };
         if lane == Lane::Human {
-            version = Some(w.version.clone());
-            open = own_open(&w.rows, lane, one);
+            out.version = Some(w.version.clone());
+            out.open = own_open(&w.rows, lane, one);
         }
-        inbox += w.inbox;
-        done_old += w.done_old;
+        out.inbox += w.inbox;
+        out.done_old += w.done_old;
         let o = Origin {
             profile,
             project: Some(project),
@@ -1171,17 +1184,43 @@ fn feed_for_dir(
             aim: aim.as_ref(),
         };
         for r in w.rows {
+            if epics_only && !is_epic(&r.text) {
+                continue;
+            }
             let o = o.owned(&r.text, one);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
-                rows.push(row);
+                out.rows.push(row);
                 continue;
             }
             let tree = tree
                 .get_or_init(|| crate::epics::Index::of(dir, crate::projects::open_version(dir)));
-            rows.push(epic_ranked(row, &r.text, tree, today, o.aim));
+            out.rows.push(epic_ranked(row, &r.text, tree, today, o.aim));
         }
     }
+    out
+}
+
+/// Is task `line` an epic row, by the type [`feed_row`] reads?
+fn is_epic(line: &str) -> bool {
+    crate::projects::row_type_area(line).is_some_and(|(t, _)| t == "epic")
+}
+
+/// Every open row of one project dir ([`open_rows_for_dir`]) and its project entry. Split from
+/// [`print_json`] to test without a vault.
+fn feed_for_dir(
+    profile: &str,
+    project: &str,
+    dir: &std::path::Path,
+    today: chrono::NaiveDate,
+) -> (FeedProject, Vec<FeedRow>) {
+    let OpenRows {
+        rows,
+        version,
+        open,
+        inbox,
+        done_old,
+    } = open_rows_for_dir(profile, project, dir, today, false);
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
     let (tasks, uncommitted) = window_rows(dir, version.as_deref());
     let sprint = tasks.as_deref().map(crate::window::sprint_of);
