@@ -351,6 +351,30 @@ esac'
   assert_line '| opus | claude | 3 | 0 | 0 | 3 | 0 | 0 | 1 (0.44-1, n 3) | 0 | 0 | - | - | $0 | - | - | 1.5 (n 2) | 1 (0.21-1, n 1) | 14 | 4.67 |'
 }
 
+@test "models: a PR recorded under both slugs of a moved repo counts once in ci_red_per_pr, under the slug it moved to" {
+  sources_fixture
+  # BlackNBrownStudios/.dotfiles#4974 was claimed by s2 under its new slug and by s3 under the old one, and
+  # the review wrote a row under each (ar-9451); repo_moved's kept answer says the old slug moved
+  {
+    echo '{"slug":"a","model":"opus","status":"ok","pr":"BlackNBrownStudios/.dotfiles#4974","sessions":"s2","outcome":"landed"}'
+    echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}'
+  } > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  ci_row '{repo: "Kblack0610/.dotfiles", number: 4974, session_id: "1856efd4", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: with no move known the two slugs are two PRs
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,2,4]'
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,1,4]'
+  # the rows keep the slug each was written with; only the join reads them as one PR
+  assert_equal "$(jq -r .repo "$FLEET_BENCH_DIR/pr-ci.jsonl" | sort | paste -sd' ')" 'BlackNBrownStudios/.dotfiles Kblack0610/.dotfiles'
+}
+
 @test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub

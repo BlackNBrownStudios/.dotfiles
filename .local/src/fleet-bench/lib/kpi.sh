@@ -288,12 +288,13 @@ models_json() {
      --slurpfile outcomes <(outcomes_latest) \
      --slurpfile runs <(lane_runs) \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
+     --argjson mv "$(bench_read ci_moved || echo '{}')" \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
     ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
     | ($runs | INDEX(.id)) as $rix | ($voids | INDEX(.id)) as $vix
-    | ($ci | INDEX(itemkey)) as $cix | ($sa[0] // {}) as $sp |
+    | ($ci | INDEX(itemkey | canon($mv))) as $cix | ($sa[0] // {}) as $sp |
     def metered: (.gateway_cost_usd // "") != "";
     def alias: capture("^claude-(?<f>[a-z]+)-").f // .;
     def canary: run_mode_is("canary");
@@ -338,7 +339,7 @@ models_json() {
         | ($priced_items | map(select(.landed and .source and (.canary | not))) | length) as $priced
         | ($it | map(select(landed))) as $li
         | ($elanded | map(select(.m == $m and .h == $h and .c == $c and .ro == $ro and .l == $l) | escape($o) | select(.seen)) | escaped_cells) as $esc
-        | [$li | map(prkeys[]) | unique[] | $cix[.] // empty] as $cr
+        | [$li | map(prkeys[] | canon($mv)) | unique[] | $cix[.] // empty] as $cr
         | ($li | map(own($h)[]) | unique | map($sp[.].points // empty)) as $pt
         | ($li | map(select(any(own($h)[]; $sp[.].points != null))) | length) as $pointed
         | ($ret | map(select(.m == $m and .h == $h and .c == $c and .ro == $ro and .l == $l and (canary | not))) | length) as $returned
@@ -497,9 +498,10 @@ skills_json() {
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile o <(outcomes_by_session '{uses, prs}') \
      --slurpfile reds <(printf '%s\n' "$reds" | jq -cs 'map(select(.slug and (.cleanup | not)) | {key: .slug, value: .outcome}) | from_entries') \
+     --argjson mv "$(bench_read ci_moved || echo '{}')" \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) "$JQ_LIB"'
     def bare: sub("^[^:]+:"; "");
-    ($o[0] // {}) as $o | ($reds[0] // {}) as $r | ($ci | INDEX(itemkey)) as $cix
+    ($o[0] // {}) as $o | ($reds[0] // {}) as $r | ($ci | INDEX(itemkey | canon($mv))) as $cix
     | ($items | map(prkeys as $pk | (sids | map($o[.] // empty)) as $rows
         | {outcome, landed: landed, pk: $pk,
            skills: ([$rows[] | (.uses.skills // {} | keys[] | bare), (.uses.slash // {} | keys[] | bare | select(IN($names[0][])))] | unique),
@@ -509,7 +511,7 @@ skills_json() {
         ($it | map(select(.outcome != "cancelled"))) as $n
         | ($n | map(select(.landed))) as $l
         | ($n | map(select(rated)) | length) as $rated
-        | [$l | map(.pk[]) | unique[] | $cix[.] // empty] as $cr
+        | [$l | map(.pk[] | canon($mv)) | unique[] | $cix[.] // empty] as $cr
         | ($cr | map(select(ran_gate))) as $ran
         | ($n | map(select(.tried))) as $tried
         | ($n | map(select(.red == "fixed"))) as $rok

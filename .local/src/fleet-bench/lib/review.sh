@@ -29,11 +29,21 @@ merged_new() {
     stores+=("$repo" "$d/store.${#stores[@]}")
     pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)" > "${stores[-1]}" || return 1
   done
-  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
+  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$(bench_read ci_moved)" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
-# ci_keep_newest -> the newest line per PR stays, so a recount replaces its row
-ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
+# ci_moved -> moved_map (reds.sh) over the pr-ci store's slugs: every join on a PR's pr-ci row keys it
+# under the slug its repo moved to, so a PR claimed under two slugs of a moved repo is one PR
+# (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too, ar-9451). Rows keep the slug
+# they were written with.
+ci_moved() {
+  [ -s "$CI" ] || { echo '{}'; return 0; }
+  jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null | moved_map
+}
+
+# ci_keep_newest -> the newest line per PR (under its canonical slug, ci_moved) stays, so a recount
+# replaces its row
+ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$(ci_moved)"; }
 
 # pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
