@@ -3,6 +3,7 @@
 A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
 """
 
+import ast
 import base64
 import io
 import json
@@ -35,7 +36,6 @@ from .config import (
     QUARANTINE_DIRS,
     QUARANTINE_FILES,
     QUARANTINE_RECHECK,
-    QUARANTINE_WITH,
     RUNS_KEPT,
     RUN_OPTS,
     RUN_TAGS,
@@ -335,13 +335,29 @@ def sync_repo(repo, base, prev, t, sched, jobs_last):
 
 def quarantine_report(repo, base, old, t):
     """(report, etags, files) of `repo`'s quarantine on `base`: its own `quarantine.py report
-    --json` over its quarantine.txt, both and their QUARANTINE_WITH siblings read through gh and
-    kept beside QUARANTINE at their repo paths, one conditional listing per QUARANTINE_DIRS entry,
-    so a pass where every listing is unchanged (a 304, free) asks for nothing more. None for no quarantine."""
+    --json` over its quarantine.txt, both read through gh with the reader's import closure and the
+    rest of the list's directory, kept beside QUARANTINE at their repo paths, one conditional
+    listing per QUARANTINE_DIRS entry, so a pass where every listing is unchanged (a 304, free)
+    asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
-    known = QUARANTINE_FILES + QUARANTINE_WITH  # a lane from before the repo paths kept bare names: drop them
     etags = dict(old.get("etags") or {})
-    files = {p: s for p, s in (old.get("files") or {}).items() if p in known}
+    cached = dict(old.get("files") or {})  # {repo path: the sha its cache file holds}
+    # a lane from before the repo paths kept bare names: drop them
+    files = {p: s for p, s in cached.items() if os.path.dirname(p) in QUARANTINE_DIRS}
+
+    def fetch(path, sha):
+        """`path`'s bytes at `sha`, read through gh only when the cache lacks that sha."""
+        dest = os.path.join(root, path)
+        if cached.get(path) == sha and os.path.isfile(dest):
+            with open(dest, "rb") as f:
+                return f.read()
+        data = blob_bytes(repo, sha)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(data)
+        cached[path] = sha
+        return data
+
     today = t.astimezone().date().isoformat()
     changed = False
     for d in QUARANTINE_DIRS:
@@ -350,19 +366,17 @@ def quarantine_report(repo, base, old, t):
             continue
         changed, etags[d] = True, etag
         shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
-        files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
-        files.update({p: shas[p] for p in QUARANTINE_FILES + QUARANTINE_WITH if os.path.dirname(p) == d and shas.get(p)})
-        if not all(files.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
+        if not all(shas.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
             return None, None, {}
+        files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
+        if d == os.path.dirname(QUARANTINE_FILES[0]):
+            files.update({p: shas[p] for p in import_closure(QUARANTINE_FILES[0], shas, lambda p: fetch(p, shas[p]))})
+        else:
+            files.update({p: s for p, s in shas.items() if s})
     if not changed and (old.get("report") or {}).get("today") == today:
         return old["report"], etags, files  # same files, same day: the same report
     for path, sha in files.items():
-        dest = os.path.join(root, path)
-        if old.get("files", {}).get(path) == sha and os.path.isfile(dest):
-            continue
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with open(dest, "wb") as f:
-            f.write(blob_bytes(repo, sha))
+        fetch(path, sha)
     for d in QUARANTINE_DIRS:  # a file the base dropped is never imported or read from the cache
         cache = os.path.join(root, d)
         for name in os.listdir(cache) if os.path.isdir(cache) else []:
@@ -380,6 +394,33 @@ def quarantine_report(repo, base, old, t):
         why = (p.stderr or p.stdout).strip().splitlines()
         raise GhError(f"quarantine.py report: {why[-1] if why else f'exit {p.returncode}'}")
     return report, etags, files
+
+
+def import_closure(start, listing, read):
+    """`start` and the modules beside it that it imports at any depth: each `import x` or
+    `from x import ...`, at top level or in a function, naming an x.py in its directory's `listing`
+    ({repo path: sha}). Read by ast, never run; a module that does not parse imports nothing here,
+    and running it names its fault."""
+    d = os.path.dirname(start)
+    todo, seen = [start], set()
+    while todo:
+        path = todo.pop()
+        if path in seen or path not in listing:
+            continue
+        seen.add(path)
+        try:
+            tree = ast.parse(read(path))
+        except (SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            todo += [f"{d}/{n.split('.')[0]}.py" for n in names]
+    return seen
 
 
 def store_of(repo):
