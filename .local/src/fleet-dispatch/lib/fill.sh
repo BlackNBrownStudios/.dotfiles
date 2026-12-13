@@ -450,6 +450,30 @@ row_item_tags() {
   printf '%s\n' "$tags"
 }
 
+# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed ("land or close stranded PR
+# <owner>/<repo>#<N>") whose PR the forge reads MERGED is closed done with the merge commit as proof, and
+# succeeds, so promote starts nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only
+# to record it (ar-9574). Any other state, or a read that fails, fails, so the row promotes as before.
+STRANDED_PR_ERE='land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
+stranded_merged() {
+  local prof="$1" project="$2" lane="$3" key="$4" ref info state oid flag=() out
+  [[ "${5%%<!--*}" =~ $STRANDED_PR_ERE ]] || return 1
+  ref=${BASH_REMATCH[1]}
+  info=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || return 1
+  read -r state oid _ <<<"$info"
+  [ "$state" = MERGED ] || return 1
+  [ "$lane" = agent ] && flag=(--agent)
+  oid=${oid#-}
+  if ! out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref${oid:+ commit:${oid:0:12}}" 2>&1); then
+    say "skip $project: $key's PR $ref is merged, but its row did not close ($out)"
+    return 0
+  fi
+  candidates_drop "$project" "$lane" "$key"
+  logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
+  settle_event "$project" "row closed: stranded PR already merged" --id "$key" --pr "$ref" ${oid:+--sha "$oid"}
+  echo "closed $project: $key (PR $ref already merged, nothing to promote)"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -479,6 +503,7 @@ promote() {
       { say "skip $project: ${restart:-row no longer open: $key}"; return 1; }
     read -r restart closed <<<"$restart"
   fi
+  stranded_merged "$prof" "$project" "$lane" "$key" "$line" && return 1
   mapfile -t htags < <(grep -oE '(^|[[:space:]])#[A-Za-z0-9_./-]+' <<<"${line%%<!--*}" | sed 's/^[[:space:]]*#//')
   gates_reread "${htags[@]}" || { say "skip $project: $GATE_ERR, so its gates cannot be read: $key"; return 1; }
   for g in "${htags[@]}"; do
