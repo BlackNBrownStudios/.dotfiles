@@ -1,14 +1,9 @@
 #!/usr/bin/env bats
-# A part of shard.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 178 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of shard.bats (see its header): the split and --matrix cases, apart from its every-file sweep (ar-8486).
+# shard-seconds: 13 (main run 49034096808's per-test JUnit times for these tests, 12.4 s; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 load 'shard'
-
-
-@test "every real file of each tier is in exactly one shard, for the shard counts 2, 5, 8... up to the CI's most" {
-  every_file_in_one_shard 2
-}
 
 
 @test "--matrix gives each tier a shard per SHARD_SECONDS of its pick, 1 at least, its max at most, every shard of the split once" {
