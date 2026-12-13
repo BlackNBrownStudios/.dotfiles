@@ -556,19 +556,41 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`) and the repos of projects off.
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off and
+/// the Forgejo repos as `host/owner/repo`.
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,
     pub branches: Vec<Value>,
     pub lim: Value,
     pub off: Vec<String>,
+    pub forgejo: Vec<String>,
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`), the one furthest along:
-/// running, queued, waiting, then any other; the first of equals. An item with a ref whose state
-/// is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
+/// The ref an item's PR ref names among the open PRs: a Forgejo PR's ref keeps its host
+/// (`host/owner/repo#N`), while agent-land and the queue record every PR as `owner/repo#N`, so a
+/// bare ref of a Forgejo repo names its Forgejo PR, never the GitHub mirror's PR of that number
+/// (ar-9023). Any other ref is itself.
+fn canon_ref(r: &str, forgejo: &[String]) -> String {
+    let Some((repo, n)) = r.split_once('#') else {
+        return r.to_owned();
+    };
+    if repo.matches('/').count() != 1 {
+        return r.to_owned();
+    }
+    forgejo
+        .iter()
+        .find(|f| {
+            f.split_once('/')
+                .is_some_and(|(_, fr)| fr.eq_ignore_ascii_case(repo))
+        })
+        .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
+}
+
+/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, by `canon_ref`), the one
+/// furthest along: running, queued, waiting, then any other; the first of equals. An item with a
+/// ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
+fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     let empty = Value::Str(String::new());
     for i in items
@@ -592,8 +614,9 @@ fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
             let refs = i.or(f, &empty).text();
             for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
                 let rank = rank.clone()?;
-                if own.get(r).is_none_or(|(k, _)| rank < *k) {
-                    own.insert(r.to_owned(), (rank, who.clone()));
+                let r = canon_ref(r, forgejo);
+                if own.get(&r).is_none_or(|(k, _)| rank < *k) {
+                    own.insert(r, (rank, who.clone()));
                 }
             }
         }
@@ -605,18 +628,24 @@ fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
     Ok(n(((t - epoch(at)?) as f64 / 3600.0).floor()))
 }
 
-/// One open PR with its idle hours, owner and class: off, aged, stranded, blocked or none.
+/// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
+/// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
+/// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
+/// blocked, and adopt-prs never takes it.
 fn class_pr(
     pr: &Value,
     t: i64,
     b: &Value,
     own: &HashMap<String, (u8, Value)>,
-    off: &[String],
+    r: &PrsIn,
 ) -> Result<Value, String> {
     let mut p = pr.clone();
     p.put("idle_h", idle_h(t, pr.or("commit", pr.at("updated")))?);
-    let r = pr.at("ref").as_str().ok_or("a PR with no ref")?;
-    p.put("owner", own.get(r).map_or(Value::Null, |(_, w)| w.clone()));
+    let r_ref = pr.at("ref").as_str().ok_or("a PR with no ref")?;
+    p.put(
+        "owner",
+        own.get(r_ref).map_or(Value::Null, |(_, w)| w.clone()),
+    );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let orphan = *p.at("owner") == Value::Null || state == "review";
     let worked = matches!(state, "running" | "queued");
@@ -629,7 +658,9 @@ fn class_pr(
     let old = p.at("draft").truthy()
         || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
     let past = |k: &str| json::cmp(p.at("idle_h"), b.at(k)) != Ordering::Less;
-    let class = if repo_name(pr)?.is_some_and(|r| off.iter().any(|o| o == r)) {
+    let class = if canon_ref(r_ref, &r.forgejo) != r_ref {
+        "mirror"
+    } else if repo_name(pr)?.is_some_and(|n| r.off.iter().any(|o| o == n)) {
         "off"
     } else if old {
         if worked {
@@ -656,11 +687,11 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
     ]);
-    let own = owners(&r.items)?;
+    let own = owners(&r.items, &r.forgejo)?;
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(p, t, &b, &own, &r.off))
+        .map(|p| class_pr(p, t, &b, &own, r))
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {
@@ -909,6 +940,7 @@ mod tests {
             branches: vals(BRANCHES),
             lim: one("{}"),
             off: vec!["off".into()],
+            forgejo: Vec::new(),
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
@@ -917,8 +949,8 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#)).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#))
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
             .unwrap()
             .is_empty());
         // a draft never reads the window, so a window that is no number still classes it aged
@@ -930,6 +962,7 @@ mod tests {
             branches: Vec::new(),
             lim: one(r#"{"pr_window_d":"x"}"#),
             off: Vec::new(),
+            forgejo: Vec::new(),
         };
         let j = prs(1_796_688_000, &draft).unwrap();
         let Value::Arr(ps) = j.at("prs") else {
@@ -945,6 +978,51 @@ mod tests {
             r#"{"idle_h":72,"blocked_h":4,"window_d":30}"#
         );
         assert_eq!(j.at("branches").to_json(), "[]");
+    }
+
+    #[test]
+    fn a_bare_ref_of_a_forgejo_repo_owns_its_forgejo_pr_and_not_the_github_mirrors() {
+        // o/a#4 open on Forgejo (host h) and on its GitHub mirror; the item recorded it bare, as
+        // agent-land does
+        let pr = |r: &str| {
+            format!(
+                r#"{{"ref":"{r}","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}}"#
+            )
+        };
+        let r = PrsIn {
+            prs: vals(&[pr("h/o/a#4"), pr("o/a#4"), pr("o/b#4")].join("\n")),
+            items: vals(r#"{"slug":"i","state":"running","pr":"o/a#4"}"#),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: vec!["h/o/a".into()],
+        };
+        let classes = |j: &Value| -> Vec<String> {
+            let Value::Arr(ps) = j.at("prs") else {
+                panic!("prs is no array")
+            };
+            ps.iter()
+                .map(|p| format!("{} {}", p.at("ref").text(), p.at("class").text()))
+                .collect()
+        };
+        let j = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            classes(&j),
+            ["h/o/a#4 none", "o/a#4 mirror", "o/b#4 stranded"]
+        );
+        assert_eq!(canon_ref("O/A#4", &r.forgejo), "h/o/a#4");
+        assert_eq!(canon_ref("h/o/a#4", &r.forgejo), "h/o/a#4");
+        assert_eq!(canon_ref("o/b#4", &r.forgejo), "o/b#4");
+        // NEGATIVE CONTROL: with o/a not a Forgejo repo, the bare ref owns the GitHub PR again
+        let r = PrsIn {
+            forgejo: Vec::new(),
+            ..r
+        };
+        let j = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            classes(&j),
+            ["h/o/a#4 stranded", "o/a#4 none", "o/b#4 stranded"]
+        );
     }
 
     #[test]
