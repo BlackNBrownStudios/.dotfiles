@@ -455,10 +455,10 @@ row_item_tags() {
 # reap proves an item's (merge_proof), is closed done with that commit as proof, and succeeds, so promote starts
 # nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only to record it (ar-9574). Any
 # other state, a read or proof that fails, or a close the board refuses, fails with a log line, so the row promotes as before.
-STRANDED_PR_ERE='^- \[.\] (#[^ ]+ )*[a-z]+(\([^)]*\))?: land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
 stranded_merged() {
   local prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc MERGE_PROOF_REMOTE=origin
-  [[ "${5%%<!--*}" =~ $STRANDED_PR_ERE ]] || return 1
+  local ere='^- \[.\] (#[^ ]+ )*[a-z]+(\([^)]*\))?: land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
+  [[ "${5%%<!--*}" =~ $ere ]] || return 1
   ref=${BASH_REMATCH[3]} dir=$(so_pr_dir "$ref" "$project")
   info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
     { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
