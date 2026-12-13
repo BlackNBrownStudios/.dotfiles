@@ -281,7 +281,7 @@ lane_runs() {
 }
 
 # models_items <now> <by> <run-type jq> -> the done items models_json reads, one line each, then {"ok": true} when the
-# cut exited 0, so a cut that died fails the call. Memory follows the window, not the stores (ar-9434): each item is
+# cut exited 0, so a cut that died fails the call; a queue read that failed is no items, as it was before the cut. Memory follows the window, not the stores (ar-9434): each item is
 # cut to the fields models_json reads, its canary mode decided first (run_mode_is may read any field), and one older
 # than the queue window counts only if landed (escaped); with role every item names its role to the runs of the
 # window, so then all are kept. A field models_json starts to read on an item goes in this cut.
@@ -290,7 +290,7 @@ models_items() {
   qday=$(date -d "@$(( $1 - BENCH_QUEUE_DAYS * 86400 ))" +%F) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F)
   case ",$2," in *,role,*) keep=true ;; esac
   # bounded: an epoch second
-  bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null \
+  { bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null || :; } \
     | jq -c --argjson qs "$(date -d "$qday" +%s)" "$JQ_LIB$3"'select('"$keep"') | {slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary: run_mode_is("canary")}' \
     && echo '{"ok":true}'
 }
