@@ -900,7 +900,10 @@ EOF
   plan_fixture
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --priority normal
   assert_success
-  for s in my-plan-p2 my-plan-p4 my-plan-p6; do phase_add "$s" | grep -qF -- '--why epic-turn --'; done
+  for s in my-plan-p2 my-plan-p4 my-plan-p6; do
+    [ -n "$(phase_add "$s")" ] || { echo "no row filed for $s" >&2; false; }
+    phase_add "$s" | grep -qF -- '--why epic-turn --'
+  done
   # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
   # gets none, as an urgent reason on a high row is one notes refuses.
   : > "$NOTES_FIXTURE/calls.log"
@@ -913,13 +916,15 @@ EOF2
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
   assert_success
   phase_add timed-p1 | grep -qF -- '--why outage --'
-  [ -n "$(phase_add timed-p2)" ]
-  ! phase_add timed-p2 | grep -qF -- '--why'
+  run phase_add timed-p2
+  assert_success
+  refute_output --partial '--why'
   # NEGATIVE CONTROL: a plan at high with no --why names no reason, since no high reason fits every phase.
   : > "$NOTES_FIXTURE/calls.log"
   printf '## Phases\n\n- [ ] P1 One\n' > "$SANDBOX/hi.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/hi.md" --project level --priority high
   assert_success
-  [ -n "$(phase_add hi-p1)" ]
-  ! phase_add hi-p1 | grep -qF -- '--why'
+  run phase_add hi-p1
+  assert_success
+  refute_output --partial '--why'
 }

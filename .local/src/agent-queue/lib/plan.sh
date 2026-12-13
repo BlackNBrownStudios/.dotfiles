@@ -427,7 +427,7 @@ add_plan_queue() {
     else
       rc=0
       ttl="$(plan_phase_title "$planf" "$ph" "$ttl")"
-      pwhy="$(phase_why "$pprio")"
+      pwhy="$(phase_why "$pprio" "$priority" "$story_why")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
         cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
@@ -643,12 +643,13 @@ plan_item_rows() {
     | @tsv'
 }
 
-# phase_why <priority> -> the #why/ reason a phase's row is filed with, so rank can place it (ar-9450): the plan
-# add's own --why while the phase keeps the plan's priority, else epic-turn (epic work in its turn) for a phase at
-# normal, else none. Each reason belongs to one priority (priority-reasons.tsv), so a phase a taken row or an at:
+# phase_why <phase priority> <plan priority> <plan --why> -> the #why/ reason a phase's row is filed with, so rank
+# can place it (ar-9450): the plan add's own --why while the phase keeps the plan's priority, else epic-turn (work
+# in its turn) for a phase at normal, else none: a high reason names evidence a plan does not carry, and no low one
+# fits every phase. Each reason belongs to one priority (priority-reasons.tsv), so a phase a taken row or an at:
 # hold moved to another priority never carries the plan's reason, which notes would refuse.
 phase_why() {
-  if [ -n "$story_why" ] && [ "$1" = "$priority" ]; then echo "$story_why"
+  if [ -n "$3" ] && [ "$1" = "$2" ]; then echo "$3"
   elif [ "$1" = normal ]; then echo epic-turn
   fi
 }
