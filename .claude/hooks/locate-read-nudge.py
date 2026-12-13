@@ -2,7 +2,8 @@
 """PostToolUse(Read|Bash) nudge: a read of lines an earlier numbered grep already located.
 
 A grep -n that prints a hit, then a Read or `sed -n a,bp` of the lines around it, is two responses
-where `rg -n -C 20 <pattern> <file>` is one. The rule saying so loads at session start and did not
+where `rgs <pattern> <dir or file>` (.local/bin/rgs) is one: it prints a few hits with 20 lines around
+each, and a long list without, so it works over a tree too. The rule saying so loads at session start and did not
 move the count: locate_read_share (kind:hand) went 0.141 to 0.187 after it (ar-8074). So this hook
 says it when the pair happens, with the same test the KPI counts: claude-recall's
 `tool_calls.locate_pair`, which reads the tail of the transcript that holds the call (a subagent's
@@ -20,7 +21,7 @@ import hooklib
 NUDGE = (
     "locate-read-nudge: an earlier numbered grep already printed a hit within {near} lines of this read of "
     "{path}, so locating and reading took two calls. Next time print the hit with its lines in one: "
-    "`rg -n -C 20 <pattern> {path}`."
+    "`rgs <pattern> <dir or file>` (rg with each hit's 20 lines around it when the hits are few)."
 )
 
 
