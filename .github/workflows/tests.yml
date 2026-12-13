@@ -134,7 +134,7 @@ jobs:
     if: github.event_name == 'merge_group'
     # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
     runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
-    timeout-minutes: *weights-timeout
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -916,7 +916,7 @@ jobs:
     needs: [weights, picks, image, queue-bin, fast, ui, rust, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
-    timeout-minutes: *weights-timeout
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
