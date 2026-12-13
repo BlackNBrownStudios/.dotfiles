@@ -470,10 +470,9 @@ jobs:
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
-  # The rust, notes, ui and fail-before jobs' picks, in a job of their own beside weights and image.
-  # They ran inside weights, so rust, the critical chain of most slow runs, waited on the shard
-  # matrix step (p50 32 s, p90 86 s, 877 green weights jobs since 2026-12-11) for picks done 13 s
-  # (p90 26 s) into the job (ar-8325). Its guard is a hang guard: those picks read p99 45 s, max 85 s.
+  # The rust, notes, ui and fail-before jobs' picks, apart from weights so rust (the critical chain
+  # of most slow runs) does not wait on the shard matrix step (ar-8325). The timeout is a hang
+  # guard: these picks read p99 45 s, max 85 s.
   picks:
     name: job picks
     needs: queue-guard
@@ -500,8 +499,8 @@ jobs:
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
       # A job with nothing picked skips, and the gate reads a job named in idle (a JSON list) as
-      # passed when it skipped. The schedule and a manual run (no base) run every crate and every notes file. notes picks from the FILES of
-      # its own steps (tests/pick.sh notes). ui runs its whole tier when tests/pick.sh ui picks any
+      # passed when it skipped. The schedule and a manual run (no base) run every crate and every
+      # notes file. notes picks from the FILES of its own steps (tests/pick.sh notes). ui runs its whole tier when tests/pick.sh ui picks any
       # file, as notes does: it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5),
       # and the schedule runs it (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a

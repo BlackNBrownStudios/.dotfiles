@@ -790,12 +790,11 @@ steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
 print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3"
 }
 
-# run_weights <wf> <id> <event>: the pick base step, then step <id>, of the weights job (the picks job for
-# its step jobs), in a scratch dir, under stub gh and git (any call is a fault the test sees in
-# calls.log: no step asks GitHub for a base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when
-# set, is the table the cache restore left.
+# run_step <wf> <job> <id> <event>: the pick base step, then step <id>, of job <job>, in a scratch dir,
+# under stub gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a
+# base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
 # GITHUB_SHA is head0000. Every call is logged to calls.log.
-run_weights() {
+run_step() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
   [ -z "${STUB_TABLE:-}" ] || printf '%s\n' "$STUB_TABLE" >"$d/.shard-weights.tsv"
@@ -818,25 +817,23 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
-  local job=weights
-  [ "$2" != jobs ] || job=picks
-  job_step "$1" $job base >"$d/base.sh"
-  job_step "$1" $job "$2" >"$d/step.sh"
-  [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
+  job_step "$1" "$2" base >"$d/base.sh"
+  job_step "$1" "$2" "$3" >"$d/step.sh"
+  [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
-  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$3 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
+  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
     bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
 @test "a pull request picks against its first parent; a merge queue run, the schedule and a manual run pick every file, and no push trigger is left" {
-  run run_weights "$WF" plan pull_request
+  run run_step "$WF" weights plan pull_request
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
   # A merge queue run is the full gate: two PRs in a group can break main in files neither touched.
-  run run_weights "$WF" plan merge_group
+  run run_step "$WF" weights plan merge_group
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
@@ -844,11 +841,11 @@ EOF
   assert_output 1
   # Negative control: a base step that picks for a merge queue run is caught.
   sed 's/merge_group) echo PICK_BASE=$/merge_group) echo PICK_BASE=HEAD^1/' "$WF" >"$BATS_TEST_TMPDIR/picky.yml"
-  run run_weights "$BATS_TEST_TMPDIR/picky.yml" plan merge_group
+  run run_step "$BATS_TEST_TMPDIR/picky.yml" weights plan merge_group
   run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output 'pick unit HEAD^1'
   for ev in schedule workflow_dispatch; do
-    run run_weights "$WF" plan "$ev"
+    run run_step "$WF" weights plan "$ev"
     assert_success
     run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
     assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
@@ -867,18 +864,18 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
 }
 
 @test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
-  run run_weights "$WF" jobs schedule
+  run run_step "$WF" picks jobs schedule
   assert_success
   run grep -E '^(notes|rust|ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=true' 'notes=true' 'ui=true' 'idle=["fail-before"]')"
-  STUB_EMPTY_PICK=notes run run_weights "$WF" jobs schedule
+  STUB_EMPTY_PICK=notes run run_step "$WF" picks jobs schedule
   assert_success
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=true' 'notes=' 'idle=["notes","fail-before"]')"
-  STUB_EMPTY_PICK=rust run run_weights "$WF" jobs schedule
+  STUB_EMPTY_PICK=rust run run_step "$WF" picks jobs schedule
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
-  STUB_EMPTY_PICK=ui run run_weights "$WF" jobs schedule
+  STUB_EMPTY_PICK=ui run run_step "$WF" picks jobs schedule
   run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
   # The ui job waits on picks and skips on its pick; negative control: the old job, which ran on
@@ -900,7 +897,7 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
 }
 
 @test "the weights job reads the table main saved as an artifact, and with none weighs by @test count" {
-  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_weights "$WF" table pull_request
+  STUB_TABLE=$(printf '# header\n22.0\tunit/a.bats\n33.0\tunit/b.bats') SAVED=77 run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial 'Shard weights: 2 files from the table saved as 77'
   run grep -v '^#' "$BATS_TEST_TMPDIR/w/weights.tsv"
@@ -908,7 +905,7 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
   run grep -c 'unit/b.bats' "$BATS_TEST_TMPDIR/w/out"
   assert_output 1
   # No artifact ever saved: a warning, an empty table and no weights file, so the shards weigh by @test count.
-  run run_weights "$WF" table pull_request
+  run run_step "$WF" weights table pull_request
   assert_success
   assert_output --partial '::warning::no shard-weights artifact'
   [ ! -e "$BATS_TEST_TMPDIR/w/weights.tsv" ] || fail "a cold cache wrote a weights file"
@@ -937,12 +934,12 @@ print(len(c), c[0]["id"], "steps.find.outputs.run == \x27\x27" in c[0]["if"])' "
   assert_output "1 bridge True"
   # A lookup that fails fails the step (an `echo "run=$(...)"` would swallow it); negative control:
   # that form exits 0 on the same stub.
-  STUB_WR_RC=1 run run_weights "$WF" find pull_request
+  STUB_WR_RC=1 run run_step "$WF" weights find pull_request
   assert_failure
   sed 's#^          run=\$(tests/weights-run.sh)$#          echo "run=$(tests/weights-run.sh)" >>"$GITHUB_OUTPUT"#; /^          echo "run=\$run" >>"\$GITHUB_OUTPUT"$/d' "$WF" >"$BATS_TEST_TMPDIR/swallow.yml"
-  STUB_WR_RC=1 run run_weights "$BATS_TEST_TMPDIR/swallow.yml" find pull_request
+  STUB_WR_RC=1 run run_step "$BATS_TEST_TMPDIR/swallow.yml" weights find pull_request
   assert_success
-  STUB_WR_OUT=77 run run_weights "$WF" find pull_request
+  STUB_WR_OUT=77 run run_step "$WF" weights find pull_request
   assert_success
   run grep '^run=' "$BATS_TEST_TMPDIR/w/out"
   assert_output 'run=77'
