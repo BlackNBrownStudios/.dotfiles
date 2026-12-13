@@ -62,7 +62,7 @@ tier3_pick() {
 # A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
 # ones are the source's (claude-acct room --source).
 ladder_counts() {
-  agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
+  active_items | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
     and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
 }
 

@@ -896,6 +896,41 @@ EOS
   assert_success
 }
 
+# ar-9442: a fleet-dispatch trainee-pool run made 14 queue listings under claude-acct room, one each; it now shares
+# one active listing (CLAUDE_ACCT_QUEUE/active.json), and the paced route lists only the done items, once a run.
+@test "sources: room reads the caller's shared active listing (CLAUDE_ACCT_QUEUE) and lists only the done items, once (ar-9442)" {
+  src_setup
+  route_info
+  budget sk-res key 5 20
+  budget sk-lazer key 40 100
+  budget team team 40 100
+  sed -i 's/^res .*/& run_usd=1.2/' "$SANDBOX/sources"
+  echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"gotrain":{"source":"res","launcher":"opencode","models":{"glm":"go/m1 (glm)"}}}}' > "$CLAUDE_ACCT_HARNESSES"
+  # The stub answers only a done listing, and logs each call: an active, running or all listing fails the room.
+  item g1 gotrain done canary glm $((NOW - 3600)) > "$SANDBOX/done.jsonl"
+  cat > "$SANDBOX/bin/agent-queue" <<'EOS'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/aq.log"
+[[ "$*" == "list --json --state done --since "* ]] || exit 2
+cat "$SANDBOX/done.jsonl"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+  mkdir "$SANDBOX/run"
+  printf '%s\n' "$(item g2 gotrain running '' glm $((NOW - 60)))" "$(item g3 gotrain review '' glm $((NOW - 7200)))" > "$SANDBOX/run/active.json"
+  # Negative control: no shared listing, so the stub's refusal of a running listing reads as nothing live.
+  run --separate-stderr "$ACCT" room --source res --json
+  assert_equal "$(jq -c .live <<<"$output")" 0
+  : > "$SANDBOX/aq.log"
+  # Shared: the running item is live on res, and the route counts g1 (done) and g2 (active) in its window.
+  CLAUDE_ACCT_QUEUE=$SANDBOX/run run --separate-stderr "$ACCT" room --source res --json
+  assert_equal "$(jq -c .live <<<"$output")" 1
+  CLAUDE_ACCT_QUEUE=$SANDBOX/run run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  assert_failure 1
+  assert_output 'res: 3 runs started on m1 (glm) in the last 5h, all its $2.85 a window carries at $1.2 a run'
+  assert_equal "$(grep -c . "$SANDBOX/aq.log")" 1
+  ls "$SANDBOX/run"/done-since-*.json >/dev/null || fail "no done listing was kept for the run"
+}
+
 @test "sources: room --source reads that source and its parent, not another key or a Claude account" {
   src_setup
   echo sk-other > "$SRC/other.key"

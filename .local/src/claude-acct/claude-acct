@@ -107,6 +107,9 @@
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 # treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
 # parent or host) is the setting source.<name>.<opt>: a live override of it wins over the line (sources()).
+# The running items and a paced route's runs come from agent-queue list; a caller that listed the active queue once
+# for its run shares it as CLAUDE_ACCT_QUEUE (a dir holding active.json: fleet-dispatch trainee-pool), and then
+# only the done items are listed, once a day per run (ar-9442).
 # One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
 # rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
 # /login and no .credentials.json read: nothing here signs an account in any other way.

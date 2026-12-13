@@ -756,10 +756,18 @@ trainee_route_holds() {
 # gives it, else the board row trainee_board_pick does, each taken off the lists as the floor does, the
 # harnesses in the floor's order (trainee_harnesses), and none for one the floor passes over, with its why.
 cmd_trainee_pool() {
-  local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms
+  local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms q ACTIVE_SNAP
+  local -x CLAUDE_ACCT_QUEUE
   trainee_load; load_kinds
   mapfile -t hs < <(trainee_harnesses)
   dir=$(mktemp -d) || return 1
+  # One read of the active queue serves the run: busy_areas and ladder_counts (active_items), and each
+  # claude-acct room it starts (source_live and route pacing read $CLAUDE_ACCT_QUEUE/active.json). A run
+  # listed it 17 times, 14 of them under claude-acct room (ar-9442). Unread, each reader lists its own.
+  if q=$(agent-queue list --json --state active 2>/dev/null); then
+    ACTIVE_SNAP=$q
+    printf '%s\n' "$q" >"$dir/active.json" && CLAUDE_ACCT_QUEUE=$dir
+  fi
   trainee_rows >"$dir/rows" || { rm -rf "$dir"; return 1; }
   sed -i '/^$/d' "$dir/rows"
   n=$(wc -l <"$dir/rows")
@@ -779,7 +787,6 @@ cmd_trainee_pool() {
   ok=$(cat "$dir"/part.*.out 2>/dev/null | grep -cx ok) || true
   lines=$(cat "$dir"/part.*.out 2>/dev/null | grep -vx ok | grep . | sort | uniq -c | sort -rn | awk '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\n", c, $0}') || true
   eligible=$(cat "$dir"/part.*.ok 2>/dev/null | sort -n | cut -f2-) || true
-  rm -rf "$dir"
   mapfile -t nexts < <(trainee_next_picks "$(next_items --points)" "$eligible" "${hs[@]}")
   # The floor's own gate, read now: shut with its reason, or open. Its
   # room read (ACCT_ROWS), when it made one, gives the sources their slots; room --json exits 1 with no
@@ -800,6 +807,7 @@ cmd_trainee_pool() {
          why: ((if $r.room.ok == true then $held[$s] else null end) // $r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
+  rm -rf "$dir"
   if [ "${1:-}" = --json ]; then
     # bounded: a number, flag or timestamp; harness names, one per harness
     jq -nc --slurpfile rows <(printf '%s\n' "$n") --argjson eligible "$ok" --arg l "$lines" --arg fs "$floor" --arg fw "$floor_why" --argjson srcs "$srcs" \

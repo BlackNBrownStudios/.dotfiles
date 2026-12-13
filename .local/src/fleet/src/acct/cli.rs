@@ -32,6 +32,7 @@
 //!   is not one) and `gateway-snapshot` (teams, keys, sources and routing as four documents on
 //!   stdin, `--url --conf --at`; exit 3 for a second page of keys, 1 for an answer not JSON).
 
+use super::accounts::env_set;
 use super::core;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
@@ -211,6 +212,7 @@ impl Call {
             harnesses: self.need("--harnesses")?.into(),
             lib: self.need("--lib")?.into(),
             now: self.number("--now")? as i64,
+            queue: env_set("CLAUDE_ACCT_QUEUE").map(Into::into),
         })
     }
 }

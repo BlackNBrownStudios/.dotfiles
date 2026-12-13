@@ -188,6 +188,32 @@ load 'fleet_dispatch_run_trainee'
   assert_line 'source go: 3 slots (40 rpm over 13 a run), 1 busy, open'
 }
 
+# ar-9442: one trainee-pool run listed the queue 17 times, 14 of them under claude-acct room, each its own.
+@test "trainee-pool: lists the active queue once and shares that listing with each claude-acct it runs (CLAUDE_ACCT_QUEUE)" {
+  trainee_ready
+  # Wrappers ahead of the stubs log each queue listing, and whether each claude-acct had the shared listing.
+  mkdir -p "$SANDBOX/wrap"
+  printf '#!/usr/bin/env bash
+[ "$1" != list ] || echo "$*" >> "$SANDBOX/aq.log"
+exec "$SANDBOX/bin/agent-queue" "$@"
+' > "$SANDBOX/wrap/agent-queue"
+  printf '#!/usr/bin/env bash
+[ -s "${CLAUDE_ACCT_QUEUE:-/none}/active.json" ] && s=shared || s=own
+echo "$s $*" >> "$SANDBOX/acct.log"
+exec "$SANDBOX/bin/claude-acct" "$@"
+' > "$SANDBOX/wrap/claude-acct"
+  chmod +x "$SANDBOX/wrap/agent-queue" "$SANDBOX/wrap/claude-acct"
+  agent-queue add --project game --slug tp-live --tags tier1 "Fix the live label #pts/1" >/dev/null
+  agent-queue set tp-live agent=gotrain trainee=gotrain:glm >/dev/null
+  agent-queue move tp-live running >/dev/null
+  PATH="$SANDBOX/wrap:$PATH" run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(grep -c -- '--state active' "$SANDBOX/aq.log")" 1
+  [ "$(grep -c . "$SANDBOX/aq.log")" -le 2 ] || fail "$(cat "$SANDBOX/aq.log")"
+  grep -q '^shared room' "$SANDBOX/acct.log" || fail "no claude-acct room ran: $(cat "$SANDBOX/acct.log")"
+  ! grep -q '^own ' "$SANDBOX/acct.log" || fail "$(cat "$SANDBOX/acct.log")"
+}
+
 # 2026-11-20 (trainee-steady-queue P1): ocfree and nim each held a running row and a diff waiting in review
 # for a batch review queued on claude, so max_open (3, counting review) and Claude's room decided when a slot freed.
 @test "trainee floor: a waiting diff holds no live slot, and a harness at max_waiting (2 when unset) takes no more" {

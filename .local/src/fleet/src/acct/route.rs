@@ -309,13 +309,15 @@ fn with_suffix(p: &Path, s: &str) -> PathBuf {
 
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the
 /// gateway's url, the harness map), the bash libs (prom.sh, fleet-hosts.sh) and the clock
-/// (`--now`) the pacing and rpd windows end at.
+/// (`--now`) the pacing and rpd windows end at, and the caller's shared queue listing
+/// (`CLAUDE_ACCT_QUEUE`, `queue_since`).
 pub struct Probe {
     pub cache: PathBuf,
     pub ttl: i64,
     pub harnesses: PathBuf,
     pub lib: PathBuf,
     pub now: i64,
+    pub queue: Option<PathBuf>,
 }
 
 impl Probe {
@@ -561,16 +563,53 @@ impl Probe {
         let cap = ((max.parse::<f64>().ok()? / run) as i64).max(1);
         let cut = self.now.checked_sub(secs)?;
         let harnesses = self.harnesses()?;
-        let mut q = Command::new("agent-queue");
-        q.args(["list", "--json", "--state", "all", "--since"])
-            .arg(clock::local_day(cut))
-            .stderr(Stdio::null());
-        let runs = paced_count(&stdout_of(&mut q)?, &harnesses, source, model, cut)?;
+        let runs = paced_count(
+            &self.queue_since(&clock::local_day(cut))?,
+            &harnesses,
+            source,
+            model,
+            cut,
+        )?;
         (runs as i64 >= cap).then(|| {
             format!(
                 "{runs} runs started on {model} in the last {dur}, all its ${max} a window carries at ${run_usd} a run"
             )
         })
+    }
+
+    /// The queue items active now or done since `day`, as `agent-queue list --json --state all
+    /// --since <day>` prints them. A caller that shares one active listing for its run (`queue`,
+    /// CLAUDE_ACCT_QUEUE: fleet-dispatch trainee-pool) gives its active.json, and the done items
+    /// are listed once a run per day into done-since-<day>.json beside it, so the run's rooms make
+    /// one done listing, not one each (ar-9442).
+    fn queue_since(&self, day: &str) -> Option<String> {
+        let list = |state: &str| {
+            stdout_of(
+                Command::new("agent-queue")
+                    .args(["list", "--json", "--state", state, "--since", day])
+                    .stderr(Stdio::null()),
+            )
+        };
+        let shared = self.queue.as_ref().and_then(|d| {
+            let active = fs::read_to_string(d.join("active.json")).ok()?;
+            Some((d, active))
+        });
+        let Some((dir, active)) = shared else {
+            return list("all");
+        };
+        let file = dir.join(format!("done-since-{day}.json"));
+        let done = match fs::read_to_string(&file) {
+            Ok(d) => d,
+            Err(_) => {
+                let d = list("done")?;
+                let tmp = with_suffix(&file, &format!(".{}", std::process::id()));
+                if fs::write(&tmp, format!("{d}\n")).is_ok() {
+                    let _ = fs::rename(&tmp, &file);
+                }
+                d
+            }
+        };
+        Some(format!("{active}\n{done}"))
     }
 
     /// The requests the gateway took on `model` (requested_model) since 00:00 UTC, from
@@ -838,7 +877,25 @@ mod tests {
             harnesses: s.0.join("no-harnesses.json"),
             lib: s.0.join("no-lib"),
             now: 0,
+            queue: None,
         }
+    }
+
+    #[test]
+    fn a_shared_queue_listing_is_read_from_its_files() {
+        let s = Scratch::new("route-queue");
+        let dir = s.0.join("queue");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("active.json"), "{\"slug\":\"a\"}\n").unwrap();
+        fs::write(dir.join("done-since-2026-11-19.json"), "{\"slug\":\"d\"}\n").unwrap();
+        let p = Probe {
+            queue: Some(dir),
+            ..probe(&s)
+        };
+        assert_eq!(
+            p.queue_since("2026-11-19").as_deref(),
+            Some("{\"slug\":\"a\"}\n\n{\"slug\":\"d\"}\n")
+        );
     }
 
     #[test]

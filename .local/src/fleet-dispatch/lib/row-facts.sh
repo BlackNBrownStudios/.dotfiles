@@ -539,7 +539,7 @@ queue_areas() {
   for f in "$DIR"/stuck/*; do
     [ -e "$f" ] && watch_wait "${f##*/}" && gone+=("${f##*/}" "$(stat -c %Y "$f")")
   done
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  active_items | jq -r '
     def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
