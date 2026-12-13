@@ -794,7 +794,17 @@ load 'main'
     assert_failure 2
     assert_line --index 0 'did its own'
     assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder razer-laptop, and ssh to it failed (rc 255)"
+    # Only row-state adds a last-pass line; with no KPI record it names that there is none.
+    if [ "${verb%% *}" = row-state ]; then assert_line --index 2 "no last-pass count either: $FLEET_DISPATCH_DIR/unowned.jsonl holds no record"
+    else refute_output --partial 'last-pass'; refute_output --partial 'last pass'; fi
   done
+  # A worker with no ssh to the holder still gets a count: the newest record of the holder's synced KPI log (verify-ar-4364 on hp-victus, ar-9268).
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\n' '{"ts":"2026-12-01T00:00:00Z","board_unowned_rows":9,"over":true}' \
+    "{\"ts\":\"$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)\",\"board_unowned_rows\":4,\"over\":true}" > "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_failure 2
+  assert_line --index 2 --regexp "^last pass: board_unowned_rows=4 at [0-9T:Z-]+, (19|20|21) min ago, above its bar \(the holder's record, $FLEET_DISPATCH_DIR/unowned.jsonl\)\$"
   sandbox_fleet razer-laptop 1
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1

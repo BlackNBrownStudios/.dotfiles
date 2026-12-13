@@ -559,10 +559,13 @@ reads_here() {
 # deadline or wedged skip, each with fleet-hosts' or ssh's own line above it). A one-way worker always
 # does: hp-victus logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey
 # refusal and rc 255 (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
+# row-state then adds the last pass's count from the holder's synced KPI log (unowned_last), still rc 2: a worker
+# with no ssh to the holder had no count at all (verify-ar-4364, ar-9268).
 holder_hop() {
   local holder rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
+    [ "$1" != row-state ] || unowned_last
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
@@ -570,6 +573,7 @@ holder_hop() {
   FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || rc=$?   # mechanism: derived from the verb's own bound
   [ "$rc" = 255 ] || return "$rc"
   echo "unreadable: $1 answers on the fleet lease holder $holder, and ssh to it failed (rc 255)"
+  [ "$1" != row-state ] || unowned_last
   return 2
 }
 

@@ -321,6 +321,18 @@ unowned_both() {
   return 0
 }
 
+# unowned_last -> one line: the newest UNOWNED_LOG record's count, its time and age, or that there is none. row-state
+# off the lease holder prints it when the hop cannot reach the holder (holder_hop): the log is the holder's, synced to
+# every machine, so a worker with no ssh to the holder still has a count (verify-ar-4364 on hp-victus, ar-9268).
+unowned_last() {
+  local line
+  # bounded: an epoch
+  line=$(tail -n 1 "$UNOWNED_LOG" 2>/dev/null | jq -r --argjson now "$(date +%s)" --arg log "$UNOWNED_LOG" '
+    select(.board_unowned_rows | type == "number")
+    | "last pass: board_unowned_rows=\(.board_unowned_rows) at \(.ts), \(($now - ((.ts | fromdateiso8601?) // $now)) / 60 | floor) min ago\(if .over then ", above its bar" else "" end) (the holder'"'"'s record, \($log))"' 2>/dev/null)
+  echo "${line:-no last-pass count either: $UNOWNED_LOG holds no record}"
+}
+
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
 # board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
