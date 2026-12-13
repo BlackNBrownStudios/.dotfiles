@@ -554,13 +554,15 @@ def pending(name, t, day=None):
     # Only a row naming a night title is parsed, a superset of the rows judged below: parsing every run
     # of the repo cost each agent-queue list that holds a nightly: item 0.27 CPU-s, 0.35 on razer (ar-9436).
     repo = entry["repo"].lower()
-    titles = [json.dumps(t)[1:-1] for t in {**core, **wide}.values()]
-    mine = f'"repo":"{repo}"'
+    # A title as the ledger writer escapes it, and raw for a row any other writer left unescaped.
+    titles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in {**core, **wide}.values()
+              if isinstance(t, str) and t for a in (True, False)}
+    repo_tag = f'"repo":"{repo}"'
 
     def named(line):
         for title in titles:
             if title in line:
-                return mine in line.lower()
+                return repo_tag in line.lower()
         return False
 
     last, _, _ = read_ledger(pick=named)
