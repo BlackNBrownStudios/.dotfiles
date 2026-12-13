@@ -457,8 +457,17 @@ jobs:
         run: |
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
+          # unit and integ pick side by side, each into its own files: a pick walks its tier's files with
+          # forks, so the two in series took the sum of their times (unit about 4 times integ's), and the
+          # pod's idle cores took none of it (ar-9359). Either one failing fails the step.
+          tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
+          tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
+          pick_ok=true
+          wait "$unit_pid" || pick_ok=false
+          wait "$integ_pid" || pick_ok=false
+          cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
+          $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
+          cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
