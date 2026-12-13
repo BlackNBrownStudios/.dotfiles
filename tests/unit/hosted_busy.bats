@@ -180,6 +180,19 @@ fixture_jobs() {
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
 }
 
+# tests.yml passes what the weights job's guard leaves, which a slow pick can spend (ar-8947).
+@test "a deadline already spent makes no call and fails the count" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  for d in 0 -20; do
+    rm -f "$BATS_TEST_TMPDIR/calls"
+    HOSTED_BUSY_DEADLINE_S=$d run --separate-stderr "$SUBJECT"
+    assert_failure
+    [ ! -e "$BATS_TEST_TMPDIR/calls" ]
+    [[ $stderr == *"deadline has passed"* ]]
+  done
+}
+
 # fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, on the pool
 fixture_named() {
   local r=$1
