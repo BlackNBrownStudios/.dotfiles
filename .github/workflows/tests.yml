@@ -1136,7 +1136,8 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-      # Keyed like the notes binary: the crates and every file outside them they embed (ci_gate.bats).
+      # Keyed like the notes binary: the crates, plus each file outside them that an include_str! or
+      # build.rs reads (ci_gate.bats checks the list).
       - name: Restore the front binaries
         id: bin
         uses: actions/cache/restore@v4
@@ -1146,7 +1147,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1262,8 +1263,9 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
-      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus every file outside them
-      # those crates embed with include_str! (ci_gate.bats checks that list too). Only main saves it.
+      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus each file outside them
+      # that an include_str! or build.rs of theirs reads (ci_gate.bats checks that list too). Only main
+      # saves it.
       - name: Restore the notes binary
         id: bin
         uses: actions/cache/restore@v4
