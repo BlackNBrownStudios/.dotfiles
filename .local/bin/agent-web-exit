@@ -58,6 +58,10 @@ esac
 mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
 printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
-  tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
+  # The copy is made outside the synced store, so store-sync never commits it; one unit's start and stop
+  # hooks run one after the other, so no append lands between the tail and the rewrite.
+  tmp=$(mktemp "${UNIT_STOP_REASON_DIR%/*}/agent-web-exit.XXXXXX" 2>/dev/null || mktemp) &&
+    tail -n "$KEEP" "$LOG" >"$tmp" && cat "$tmp" >"$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
+  rm -f "${tmp:-}"
 fi
 exit 0

@@ -192,7 +192,6 @@ restart_stale() {
   if systemctl --user restart "$unit" 2>/dev/null; then
     announce "~: restarted $unit on the new $3"
   else
-    drop_stop_reason "$unit"
     announce "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
     return 1
   fi
