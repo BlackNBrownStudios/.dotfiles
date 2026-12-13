@@ -796,13 +796,23 @@ EOS
   assert_output 0
 }
 
-@test "a --partial landing keeps the item's open_pr: its other PRs are still open (ar-3852)" {
+@test "a --partial landing hands open_pr: back to the item's other open PR (ar-3852, ar-9167)" {
   item tidy-loader
   agent-queue set tidy-loader open_pr=o/r#9
   run "$LAND" 42 --item tidy-loader --partial
   assert_success
   run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#42'
+  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#9'
+}
+
+@test "a --partial landing of the PR open_pr: names clears it, so the item never parks on a merged PR (ar-9167)" {
+  item tidy-loader
+  agent-queue set tidy-loader open_pr=o/r#42
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_success
+  assert_line --partial 'item: tidy-loader partial with pr:o/r#42'
+  run agent-queue show tidy-loader --json
+  assert_equal "$(jq -r '"\(.state) \(.partial) \(.pr) \(.open_pr // "" | if . == "" then "gone" else . end)"' <<<"$output")" 'running yes o/r#42 gone'
 }
 
 @test "a partial landing on an item another session owns records the PR without claiming the item (ar-3368)" {
