@@ -338,6 +338,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "bottleneck-low" => return super::scorecard::low_op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),

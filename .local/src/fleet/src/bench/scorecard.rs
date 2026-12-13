@@ -647,6 +647,7 @@ impl Bottleneck<'_> {
             match self.scope {
                 "all" => true,
                 "pools" => key.starts_with("pool"),
+                "low-water" => key == "low-water",
                 _ => false,
             }
         });
@@ -761,6 +762,42 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
         "pool waits past {max} job-hours over the last {win}h: {}\n",
         each.join(", ")
     ))
+}
+
+/// bottleneck_check_low_water's line and exit: the most-under dispatch topic's hours under the low
+/// water over the window against `max`, said on every pass; 0 at or inside it, 1 past it, 2 when the
+/// row has no hours (Prometheus gave no dispatch series). A topic under 0.1 hours has no row, so it
+/// reads 0.
+fn bottleneck_low(d: &Value, max: &Value, win: &str) -> (String, i32) {
+    let rows = d.at("rows").items();
+    let h = match rows.iter().find(|r| r.at("key").text() == "low-water") {
+        Some(r) if *r.at("h") == Value::Null => {
+            let line = format!(
+                "queue under low water: Prometheus gave no dispatch series over the last {win}h\n"
+            );
+            return (line, 2);
+        }
+        Some(r) => f(r.at("h")),
+        None => 0.0,
+    };
+    let past = json::cmp(&Value::Num(h), max).is_gt();
+    let side = if past { "past" } else { "inside" };
+    let line = format!(
+        "queue under low water {}h of the last {win}h, {side} the {}h bound\n",
+        num1(h),
+        max.text()
+    );
+    (line, i32::from(past))
+}
+
+/// bottleneck-low: bottleneck_low's line, and its code as the exit (startup's shape: the check's
+/// verdict is the exit, so the line prints on a pass too).
+pub(super) fn low_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(c, &["--data", "--max", "--win"])?;
+    let max = arg_json(c, "--max")?;
+    let (line, code) = bottleneck_low(&first_at(c, "--data")?, &max, need(c, "--win")?);
+    print(&line)?;
+    Ok(code)
 }
 
 /// time_section's inputs: the window, the spend per session and the hub's cost figure (null when
@@ -1278,6 +1315,42 @@ mod tests {
         assert!(
             bottleneck_pools(&d, &v("1"), "24").is_err(),
             "no pool series"
+        );
+    }
+
+    #[test]
+    fn bottleneck_low_says_its_hours_and_trips_past_its_bound() {
+        let d = bottleneck("low-water", "null", r#"{"x":2,"y":13.25}"#, "");
+        let keys: Vec<String> = (d.at("rows").items().iter())
+            .map(|r| r.at("key").text())
+            .collect();
+        assert_eq!(keys, ["low-water"], "the scope reads only its own row");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24"),
+            (
+                "queue under low water 13.3h of the last 24h, past the 12h bound\n".into(),
+                1
+            )
+        );
+        assert_eq!(
+            bottleneck_low(&d, &v("13.25"), "24"),
+            (
+                "queue under low water 13.3h of the last 24h, inside the 13.25h bound\n".into(),
+                0
+            ),
+            "at the bound is inside it"
+        );
+        let d = bottleneck("low-water", "null", r#"{"x":0.05}"#, "");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24").1,
+            0,
+            "under 0.1h has no row and reads 0"
+        );
+        let d = bottleneck("low-water", "null", "null", "");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24").1,
+            2,
+            "no dispatch series"
         );
     }
 

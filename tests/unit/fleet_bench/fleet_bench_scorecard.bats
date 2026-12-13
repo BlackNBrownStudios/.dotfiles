@@ -136,14 +136,57 @@ stub_pools() {
   assert_failure 2
 }
 
-@test "bottleneck --check with no name runs the stall and the pool checks, one line each, the worse exit code (ar-5153)" {
+# stub_low <topic hours>...: Prometheus answers the low-water query with those dispatch topics' hours
+stub_low() {
+  local r="" a
+  for a in "$@"; do r+="{\"metric\":{\"topic\":\"${a% *}\"},\"value\":[1,\"${a#* }\"]},"; done
+  stub_prom "echo '{\"status\":\"success\",\"data\":{\"result\":[${r%,}]}}'"
+}
+
+@test "bottleneck --check low-water: says its hours on every pass and trips past low_water_hours_max, the most-under topic counting (ar-9453)" {
+  stub_low "agents_a_summary_dispatch 13.5" "agents_b_summary_dispatch 2"
+  printf '%s\n' low_water_hours_max=12 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 1
+  assert_output 'queue under low water 13.5h of the last 24h, past the 12h bound'
+  # NEGATIVE CONTROL: the same hours at the bound pass, and still say their hours
+  printf '%s\n' low_water_hours_max=13.5 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_success
+  assert_output 'queue under low water 13.5h of the last 24h, inside the 13.5h bound'
+  # a queue never under its low water has no row and reads 0
+  stub_low "agents_a_summary_dispatch 0"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_success
+  assert_output 'queue under low water 0h of the last 24h, inside the 13.5h bound'
+}
+
+@test "bottleneck --check low-water: no bound, an unreadable Prometheus or no dispatch series exits 2, never a quiet pass (ar-9453)" {
+  stub_low "agents_a_summary_dispatch 30"
+  : > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no low_water_hours_max'
+  printf '%s\n' low_water_hours_max=12 > "$KPI_THRESHOLDS"
+  stub_prom 'exit 22'
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no dispatch series'
+  stub_low
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no dispatch series'
+}
+
+@test "bottleneck --check with no name runs the stall, pool and low-water checks, each its line, the worst exit code (ar-5153, ar-9453)" {
   standing_fixture
   stub_pools "unity 30.5"
-  printf '%s\n' stalled_session_hours_max=0.5 pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  printf '%s\n' stalled_session_hours_max=0.5 pool_wait_hours_max=24 low_water_hours_max=24 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 1
   assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
   assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h'
+  assert_line --partial 'queue under low water '
   # one check unreadable beats the other tripping
   printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
