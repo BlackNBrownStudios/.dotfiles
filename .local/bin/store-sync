@@ -1236,6 +1236,7 @@ merge_ref() {
     fi
     return 3
   fi
+  return 0
 }
 
 # 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push

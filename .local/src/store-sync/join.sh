@@ -78,7 +78,9 @@ carry_old() {
     case $? in
       0) log "JOIN: merged the old store's writes; left out $paths path(s) and $rows row(s) origin had deleted, which stay in $old" ;;
       2) log "JOIN: the old store's writes conflict with the new clone in ${CONFLICT_FILES:-some files}; they stay in $old" ;;
-      *) log "JOIN: the merge of the old store's writes was refused (${MERGE_ERR:-git}); they stay in $old" ;;
+      3) log "JOIN: the merge of the old store's writes was refused (${MERGE_ERR:-git}); they stay in $old" ;;
+      *) log "ERROR: the join's merge of the old store's writes was refused and could not be aborted; in $STORE: git merge --abort, then store-sync (the writes stay in $old)"
+        exit 1 ;;
     esac
   fi
 }
@@ -98,7 +100,7 @@ carry_commit() {
   fi
   rm -rf "$tmp"; mkdir -p "$tmp"
   export GIT_INDEX_FILE="$tmp/index"
-  if g read-tree "$head" && git -C "$old" --git-dir="$STORE/.git" --work-tree="$old" add -A . 2>/dev/null; then
+  if g read-tree "$head" && carry_add "$old"; then
     drop_deleted_paths "$tip" "$tmp" > "$tmp.paths" && drop_removed_rows "$tip" "$base" "$tmp" > "$tmp.rows" && tree=$(g write-tree) || why="could not filter the old store's files"
   else
     why="could not read the old store's files"
@@ -113,15 +115,26 @@ carry_commit() {
   fi
 }
 
+# carry_add <old dir>: stage the old store's work tree into the index at $GIT_INDEX_FILE, retried as commit_paths
+# retries: a lane still writing there moves a queue file between git's readdir and its stat.
+carry_add() {
+  local try=0
+  until git -C "$1" --git-dir="$STORE/.git" --work-tree="$1" add -A . 2>/dev/null; do
+    try=$((try + 1))
+    [ "$try" -lt "$ADD_TRIES" ] || return 1
+  done
+}
+
 # drop_deleted_paths <tip> <tmp dir>: remove from the index at $GIT_INDEX_FILE each path <tip> lacks that <tip>'s
-# history deleted; prints how many. The deletion log takes no pathspec: a stale store's new files can number in the
+# history deleted, in a merge commit too (-m: a merge driver, settle_closes and drop_twins delete there); prints how
+# many. The deletion log takes no pathspec: a stale store's new files can number in the
 # thousands, past ARG_MAX, and git matches every pathspec against every tree entry it walks.
 drop_deleted_paths() {
   local tip="$1" tmp="$2" p n=0 absent=()
   local -A del=()
   mapfile -d '' absent < <(g diff-index -z --cached --no-renames --name-only --diff-filter=A "$tip")
   [ "${#absent[@]}" -gt 0 ] || { echo 0; return 0; }
-  while IFS= read -r -d '' p; do [ -z "$p" ] || del[$p]=1; done < <(g log --no-renames --diff-filter=D --name-only -z --format= "$tip")
+  while IFS= read -r -d '' p; do [ -z "$p" ] || del[$p]=1; done < <(g log -m --no-renames --diff-filter=D --name-only -z --format= "$tip")
   for p in "${absent[@]}"; do
     [ -n "${del[$p]:-}" ] || continue
     n=$((n + 1))
@@ -144,11 +157,11 @@ drop_removed_rows() {
   [ "${#jl[@]}" -gt 0 ] || { echo 0; return 0; }
   mkdir -p "$tmp/rm"
   printf '%s\n' "${jl[@]}" > "$tmp/list"
-  g --literal-pathspecs log --no-renames -p -U0 --format= "$tip" -- "${jl[@]}" | awk -v dir="$tmp/rm" '
+  g -c core.quotePath=false --literal-pathspecs log -m --no-renames -p -U0 --format= "$tip" -- "${jl[@]}" | awk -v dir="$tmp/rm" '
     FILENAME == ARGV[1] { at[$0] = FNR - 1; next }
-    /^--- a\// { cur = substr($0, 7); next }
+    /^--- a\// { cur = substr($0, 7); sub(/\t$/, "", cur); next }
     /^--- \/dev\/null/ { cur = ""; next }
-    /^\+\+\+ / { if (cur == "" && substr($0, 1, 6) == "+++ b/") cur = substr($0, 7)
+    /^\+\+\+ / { if (cur == "" && substr($0, 1, 6) == "+++ b/") { cur = substr($0, 7); sub(/\t$/, "", cur) }
       if (f != "") close(f)
       f = (cur in at) ? dir "/" at[cur] : ""; next }
     /^-/ && f != "" { print substr($0, 2) >> f }' "$tmp/list" -
