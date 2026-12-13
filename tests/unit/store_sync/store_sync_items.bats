@@ -572,6 +572,81 @@ EOF
   assert_line 'landed_by: s1=o#9'
 }
 
+@test "one open item moved to one state on two hosts takes every key set two ways from the later move stamp, with no lost file, from either side (ar-9190)" {
+  # move_to <machine> <slug> <state> <header lines>: agent-queue's move off queued/, the lines added before `---`.
+  move_to() { mkdir -p "$SANDBOX/$1/queue/$3"; awk -v add="$4" '$0 == "---" && !d { print add; d = 1 } 1' "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/$3/$2.md"; rm "$SANDBOX/$1/queue/queued/$2.md"; }
+  local pair
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # ar-9053 moved to review on two hosts 80 s apart: review:, note: and end_reason: set two ways
+    peer "r$1$2"; real_item "r$1$2" queued "v$1$2"; real_item "r$1$2" queued "u$1$2"; real_item "r$1$2" queued "w$1$2"; on "r$1$2" --now >/dev/null; peer "q$1$2"
+    move_to "r$1$2" "v$1$2" review 'review: 2026-12-11T09:00:00Z\nnote: land try 1 of 2\nend_reason: returned'
+    move_to "q$1$2" "v$1$2" review 'review: 2026-12-11T09:01:20Z\nnote: session ended with PR open\nend_reason: stopped\npr: o#1'
+    # bnb-168 started twice: started:, window: and account: set two ways
+    move_to "r$1$2" "u$1$2" running 'started: 2026-12-12T10:21:24Z\nwindow: @459\naccount: bnb'
+    move_to "q$1$2" "u$1$2" running 'started: 2026-12-12T10:17:53Z\nwindow: @12\naccount: main\nlane_run: 2c2f'
+    # a double move to waiting: waiting: and note: set two ways
+    move_to "r$1$2" "w$1$2" waiting 'waiting: 2026-12-12T11:00:05Z\nnote: waits on #5163'
+    move_to "q$1$2" "w$1$2" waiting 'waiting: 2026-12-12T10:59:40Z\nnote: waits on an ask'
+    if [ "$1" = a ]; then on "r$1$2" --now >/dev/null; run on "q$1$2" --now; else on "q$1$2" --now >/dev/null; run on "r$1$2" --now; fi
+    assert_success
+    run show "$ORIGIN" "queue/review/v$1$2.md"
+    assert_line 'review: 2026-12-11T09:01:20Z'
+    assert_line 'note: session ended with PR open'
+    assert_line 'end_reason: stopped'
+    assert_line 'pr: o#1'
+    refute_line 'note: land try 1 of 2'
+    run show "$ORIGIN" "queue/running/u$1$2.md"
+    assert_line 'started: 2026-12-12T10:21:24Z'
+    assert_line 'window: @459'
+    assert_line 'account: bnb'
+    assert_line 'lane_run: 2c2f'
+    refute_line 'window: @12'
+    refute_output --partial '<<<<<<<'
+    run show "$ORIGIN" "queue/waiting/w$1$2.md"
+    assert_line 'waiting: 2026-12-12T11:00:05Z'
+    assert_line 'note: waits on #5163'
+    refute_line 'note: waits on an ask'
+    [ -z "$(ls -A "$SANDBOX/r$1$2/.sync/lost" "$SANDBOX/q$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+}
+
+@test "two judge passes of one ask in one status merge key by key, the later judged_at winning, with no lost file, from either side; two answers still go to lost (ar-9190)" {
+  local pair
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # OKgGJu: answered by the judge on two hosts 84 s apart; only the later pass was delivered
+    peer "e$1$2"; peer "l$1$2"
+    ask "e$1$2" pending 'answer: ' 'resume: ' 'judge_reason: ' 'judged_at: '
+    on "e$1$2" >/dev/null; on "l$1$2" >/dev/null
+    ask "e$1$2" answered 'answer: close' 'resume: run: agent-ask reopen' 'judge_reason: thin liquidity' 'judged_at: 2026-12-09T17:14:46-0800'
+    ask "l$1$2" answered 'answer: close' 'resume: ' 'judge_reason: no premium' 'judged_at: 2026-12-09T17:16:10-0800' 'delivery: done'
+    if [ "$1" = a ]; then on "e$1$2" >/dev/null; run on "l$1$2"; else on "l$1$2" >/dev/null; run on "e$1$2"; fi
+    assert_success
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'status: answered'
+    assert_line 'answer: close'
+    assert_line 'resume: run: agent-ask reopen'
+    assert_line 'judge_reason: no premium'
+    assert_line 'judged_at: 2026-12-09T17:16:10-0800'
+    assert_line 'delivery: done'
+    refute_line 'judge_reason: thin liquidity'
+    [ -z "$(ls -A "$SANDBOX/e$1$2/.sync/lost" "$SANDBOX/l$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+  # negative control: two passes that answer differently are a real disagreement, so the other side is lost
+  peer m; peer n
+  ask m pending 'answer: ' 'judged_at: '; on m >/dev/null; on n >/dev/null
+  ask m answered 'answer: close' 'judged_at: 2026-12-09T17:14:46-0800'
+  ask n answered 'answer: ship' 'judged_at: 2026-12-09T17:16:10-0800'
+  on m >/dev/null
+  run on n
+  assert_success
+  run show "$ORIGIN" asks/p/A1.md
+  assert_line 'answer: ship'
+  run ls "$SANDBOX/n/.sync/lost"
+  assert_output --partial 'asks__p__A1.md.lost-'
+}
+
 @test "two hosts appending a lesson to one project's file both keep their bullet, and the store keeps syncing (ar-6684)" {
   peer a; peer b
   for f in lessons/p.md lessons/_archive/p-evidence.md; do
