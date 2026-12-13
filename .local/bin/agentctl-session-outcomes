@@ -106,15 +106,10 @@ LF_TTL_DAYS=90    # Langfuse keeps traces 90 days; a score on a session older th
 SO_VERDICTS="${SO_VERDICTS:-$(store_dir dispatch)/verdicts.jsonl}" || exit 2  # the dispatch judge's
 NAME=session-outcomes
 
-# Rows one push sends at most, whole runs oldest first (a run's rows share `observed`); the rest go
-# next run, so a push always fits its step and moves the mark. 4000 is above the largest run measured
-# (3,629 rows, 2026-12-08), so a normal night goes in one push, and a backlog goes in pushes of about
-# a normal night's load (about 35k events, 5 min): 217k events at once held Langfuse's ClickHouse at
-# its CPU limit for two hours (ar-9288). A backlog drains at the cap less the night's new rows, about
-# 2,000 rows a night (2,049 a day, 2026-11-29 to 12-12), while the newest wait behind it. Unbounded, a
-# lost mark sent 90 days (38k rows, 278k events, 21k deletes, about 50 min), ran past STEP_TIMEOUT
-# before it moved the mark, and so started over every night (ar-4272). A hand `langfuse --all` has no
-# step to fit and sends everything.
+# Rows one push sends at most, whole runs oldest first; the rest go next run, so a push fits its step
+# and moves the mark. 4000 is above the largest run measured (3,629 rows, 2026-12-08); a backlog drains
+# about 2,000 rows a night. Unbounded, a lost mark sent 90 days (278k events, about 50 min) and ran past
+# STEP_TIMEOUT before moving the mark, every night (ar-4272). A hand `langfuse --all` stays uncapped.
 # mechanism: a page size that keeps one push inside its step, not a policy an operator picks; tests lower it
 LF_MAX_ROWS="${SO_LF_MAX_ROWS:-4000}"
 
