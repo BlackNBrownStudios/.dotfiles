@@ -345,14 +345,16 @@ unowned_streak() {
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
 # (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
 # so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
-# record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
+# record younger than DISPATCH_STARVED_MIN, and no record before unless it is younger than twice that: a host that
+# retakes the fleet lease keeps its last tenure's record until its first pass, and on 2026-12-11 razer's three-day-old
+# one named four rows dropped or re-asked since (ar-5747); a dispatch that stopped is stopped_line's. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
 # every cancel (settle_answered_gates, ar-8874), so a cancelled ask trips here only while its settle keeps failing.
 stuck_rows() {
   local room=1
-  [ -f "$ROW_STATE" ] || return 0
+  kept_read "$ROW_STATE" "$DISPATCH_STARVED_MIN" '.rows | length' >/dev/null || return 0
   ! stage_held promote >/dev/null || room=''   # route_rows does not run while promote is held (exits_pass)
   # bounded: a number or flag with a null or zero default
-  jq -r --slurpfile prev <(cat "$ROW_STATE_PREV" 2>/dev/null || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
+  jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
     ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
     | ($room != "" and ($max == 0 or ($pm | map(select(.move != "link")) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
@@ -1007,7 +1009,8 @@ headroom_last() {
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
-# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN). Status 1
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN), the row-state
+# records starved reads (stuck_rows: DISPATCH_STARVED_MIN). Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
   [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
@@ -1030,6 +1033,9 @@ kept_said() {
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
 # covered_days is the log's whole span of wake-named lines, because the join exists only since
 # 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+# round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
+# rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
+# seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
 # before_kick and in_kick split the lag of each start whose line names its kick's begin epoch (`[kick <epoch>]`,
 # settle, ar-9151; split_starts counts them, older lines count in the totals only): before_kick is the kick's begin
 # minus the wake (the store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of
@@ -1042,8 +1048,9 @@ kick_lag() {
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
   [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  local lag rounds='{"rounds": 0}'
   # bounded: an epoch second or a count; a number, flag or timestamp
-  jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
+  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
@@ -1059,7 +1066,23 @@ kick_lag() {
        max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length), split_starts: ($split | length),
        before_kick: {p50_s: nearest($before; 0.5), p90_s: nearest($before; 0.9)}, in_kick: {p50_s: nearest($in; 0.5), p90_s: nearest($in; 0.9)},
        wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
-    | . + {full_window: (.covered_days >= $days)}' "$log"
+    | . + {full_window: (.covered_days >= $days)}' "$log") || return
+  # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
+  # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
+  if [ -r "$ROUND_STEPS_LOG" ]; then
+    # bounded: an epoch second or a count
+    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
+      def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+      def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
+      [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
+      | [$r[] | select(.nested | not)] as $o
+      | {rounds: ($o | length), total: pct([$o[].secs]),
+         phases: (["pick", "push_before", "launches", "finish", "push_after", "pull"] | map({key: ., value: pct([$o[].phases[.]])}) | from_entries),
+         hosts: ([$r[] | (.launch | keys[]), (.pull | keys[])] | unique
+                 | map(. as $h | {key: $h, value: {launch: pct([$r[].launch[$h] | select(. != null)]), pull: pct([$r[].pull[$h] | select(. != null)])}}) | from_entries)}' "$ROUND_STEPS_LOG") || rounds='{"rounds": 0}'
+  fi
+  # bounded: the rounds summary, a few lines of percentiles
+  jq -c --argjson r "$rounds" --arg h "$(hostname -s 2>/dev/null)" '. + {round_steps: ($r + {host: $h})}' <<<"$lag"
 }
 
 # hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and
