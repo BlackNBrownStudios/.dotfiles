@@ -773,3 +773,39 @@ YAML
   assert_success
   assert_output ''
 }
+
+@test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
+  local rc
+  for rc in 0 1 2; do
+    stub fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
+    run fleet_lease_here --lease tools
+    if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
+    assert_output ''
+  done
+  assert_equal "$(sort -u "$NOTES_FIXTURE/lease.calls")" 'held --lease tools'
+  # FLEET_LEASE names the command, as a test's stub does.
+  FLEET_LEASE=false run fleet_lease_here
+  assert_failure 1
+}
+
+@test "fleet_ssh_why names a refused login or an unknown host key with rc 0, and a host down, slow or off the roster with rc 1" {
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
+  run fleet_ssh_why hp-victus 'Host key verification failed.'
+  assert_success
+  assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"
+  run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
+  assert_failure 1
+  assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'
+  run fleet_ssh_why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
+  assert_failure 1
+  assert_output --partial 'did not finish within the ssh deadline'
+  run fleet_ssh_why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
+  assert_failure 1
+  assert_output "nobox is not on the fleet roster ($FLEET_HOSTS_GROUP)"
+  # A local file's "Permission denied;" is no login refusal (the negative control).
+  run fleet_ssh_why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
+  assert_failure 1
+  assert_output 'hp-victus did not answer ssh'
+}

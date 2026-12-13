@@ -857,7 +857,7 @@ bot_read_item() {
 
 # dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
 # dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
-# holds no onward ssh key to the holder, so holder_hop ends in 'Permission denied' (verify-ar-8419, ar-8906).
+# holds no onward ssh key to the holder, so holder_hop ends in a refused ssh login (verify-ar-8419, ar-8906).
 dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
 
 # lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease

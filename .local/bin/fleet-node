@@ -413,16 +413,13 @@ file_needs() {
 # not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
 # home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
 home_logins() {
-  local h err
+  local h err why
   fleet_hosts >/dev/null
   for h in $("$LEASE" homes 2>/dev/null); do
     [ "$h" != "$FLEET_HOST" ] || continue
-    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
+    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT); only a login fault (fleet_ssh_why rc 0) is named.
     err=$(fleet_host_run "$h" true 2>&1) && continue
-    case "$err" in
-      *"Permission denied ("*) echo "$h refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)" ;;
-      *"Host key verification failed"*) echo "$h's ssh host key is not the one this machine knows, so its sessions go uncounted here: home-config docs/host-access.md" ;;
-    esac
+    why=$(fleet_ssh_why "$h" "$err") && echo "$why, so its sessions go uncounted here"
   done
   return 0
 }

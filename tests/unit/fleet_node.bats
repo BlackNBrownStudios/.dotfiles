@@ -362,7 +362,7 @@ homes_with_peer() {
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "node2 refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)"
+  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here"
 }
 
 @test "a lease home whose host key this node does not know is named" {

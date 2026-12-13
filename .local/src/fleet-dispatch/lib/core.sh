@@ -549,27 +549,28 @@ lease_guard() {
 # carries it there.
 reads_here() {
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
-  fleet-lease held >/dev/null 2>&1
-  [ $? != 1 ]
+  fleet_lease_here
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
 # 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
-# 2 and an `unreadable:` line when ssh to the holder fails (rc 255: a refused login, a holder down, a
-# deadline or wedged skip, each with fleet-hosts' or ssh's own line above it). A one-way worker always
-# does: hp-victus logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey
-# refusal and rc 255 (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
+# 2 and an `unreadable:` line when ssh to the holder fails (rc 255), naming the cause fleet_ssh_why reads
+# from fleet-hosts' or ssh's own line, which goes to stderr first. A one-way worker always fails: hp-victus
+# logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey refusal and rc 255
+# (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
 holder_hop() {
-  local holder rc=0
+  local holder err rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
   # worker there reads as that worker, never as the holder.
-  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || rc=$?   # mechanism: derived from the verb's own bound
+  # stdout passes through on fd 3; stderr is kept for fleet_ssh_why, then written out whatever the rc.
+  { err=$(FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1   # mechanism: derived from the verb's own bound
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" = 255 ] || return "$rc"
-  echo "unreadable: $1 answers on the fleet lease holder $holder, and ssh to it failed (rc 255)"
+  echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err")"
   return 2
 }
 

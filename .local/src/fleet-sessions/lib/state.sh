@@ -524,9 +524,7 @@ close_report() {
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
 on_worker() {
-  local rc=0
-  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || return 1
+  ! fleet_lease_here || return 1
   jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
