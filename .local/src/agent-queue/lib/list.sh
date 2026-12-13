@@ -694,8 +694,9 @@ mix_json() {
 # racy-clean rule). The read was 0.4 s of a 1.3 s queued listing on hp-victus, 3.5k done headers (ar-9164).
 # An empty AGENT_QUEUE_MIX_CACHE reads every day live.
 class_window() {
-  local cfg=$1 since d m k c v key now out line dir="" tmp keep="" kept="" FILES=() fs=()
+  local FILES fs cfg=$1 since d m k c v key now out line dir="" tmp keep="" kept=""
   local -A keys=()
+  FILES=()
   since="$(window_day "$cfg")" || return
   [ -z "$AQ_MIX_CACHE" ] || dir="$AQ_MIX_CACHE/${AQ_DIR//\//_}"
   printf -v now '%(%s)T' -1
