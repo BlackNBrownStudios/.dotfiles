@@ -151,14 +151,16 @@ wt_submodule_pushed() {
 # that is only ever pushed would never be reapable under the first test alone, and waiting
 # for the merge to land locally would keep worktrees alive for days after they are done.
 #
-# A third: a PR from this branch, or any MERGED PR whose head is HEAD (a detached tree: a review
-# checkout), was MERGED (wt_merged_pr_heads: the PR store), and HEAD is that PR's head, or has
-# moved on from it by clean merges of the trunk only (wt_nothing_only_here). A squash merge puts
+# A third: a PR from this branch was MERGED (wt_merged_pr_heads: the PR store), or, with none, any
+# MERGED PR (a detached review checkout, or a validate tree cut from a PR head that moved on before
+# the merge), and HEAD is in that PR's head, or has moved on from it by clean merges of the trunk
+# only (wt_nothing_only_here). A squash merge puts
 # a new commit on the trunk, so HEAD is never its ancestor, and the forge deletes the branch, so
 # there is no upstream left either. Without this every squash-merged worktree was held as "not
 # merged" forever (2026-10-23: unity-core-playground had several of those at 15-20 GB each;
 # 2026-11-18: 4 of 55 home-config trees after the prune, whose PRs are on Forgejo, not the
-# GitHub mirror; 2026-12-08: two detached review trees, archived as 160 MB bundles).
+# GitHub mirror; 2026-12-08: two detached review trees, archived as 160 MB bundles; 2026-12-13:
+# four validate trees whose PR took more commits after the cut, ar-9558).
 #
 # A fourth: HEAD is on any remote branch, whatever the local branch tracks. A tree cut with
 # `worktree add -b <b> origin/main` tracks origin/main, and a plain `git push origin <b>` never
@@ -187,13 +189,14 @@ wt_landed() {
 # wt_nothing_only_here <path> <rev>... -- true when every commit HEAD reaches past the remote
 # refs and the <rev>s is a merge whose combined diff is empty. A clean merge adds nothing; a
 # conflict resolution or an edit made in the merge does, and `--cc` shows it. A <rev> this repo
-# lacks is ignored, which only keeps the tree. With HEAD at a <rev> the walk is empty: landed.
+# lacks is ignored, which only keeps the tree. With HEAD in a <rev> the walk is empty: landed.
+# The <rev>s reach git on stdin, since the head pass passes every merged PR head the store holds.
 wt_nothing_only_here() {
   local dir="$1" out c parents diff
   shift
   # --ignore-missing would drop an unborn HEAD too, and an empty walk reads as landed.
   git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null || return 1
-  out=$(git -C "$dir" rev-list --ignore-missing --parents HEAD --not --remotes "$@" 2>/dev/null) || return 1
+  out=$(wt_revs_not "$@" | git -C "$dir" rev-list --ignore-missing --stdin --parents HEAD --not --remotes 2>/dev/null) || return 1
   while read -r c parents; do
     [ -n "$c" ] || continue
     [[ "$parents" == *' '* ]] || return 1
@@ -202,6 +205,12 @@ wt_nothing_only_here() {
     [ -z "$diff" ] || return 1
   done <<<"$out"
   return 0
+}
+
+# wt_revs_not <rev>... -- each <rev> as a `^<rev>` line, the exclusions `rev-list --stdin` reads.
+# Stdin starts with no --not in force whatever the command line holds, so `^` always excludes.
+wt_revs_not() {
+  [ "$#" -eq 0 ] || printf '^%s\n' "$@"
 }
 
 # wt_fetch <main> <secs> <fetch-arg>... -- one fetch in <main> over the host's own credentials, killed
@@ -275,36 +284,42 @@ wt_work_reason_fetched() {
   return "$rc"
 }
 
-# wt_merged_pr_heads <dir> <branch> [<head>] -- the head oid of each MERGED PR from <branch>, one a line,
+# wt_merged_pr_heads <dir> <branch> -- the head oid of each MERGED PR from <branch>, one a line,
 # read from the PR store (pr_store) under the key of the forge <dir> lands on (so_checkout_store_key:
-# Forgejo for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18), plus <head>
-# (default <dir>'s HEAD) when the branch read finds none and any repo's store has a MERGED PR with that
-# head. The head pass is what answers for a PR whose branch the store lacks (a Forgejo PR first read
-# after the merge deleted it, fj_pr_row) and for a detached tree, whose PR may be another repo's: a
-# review checkout in the wrong repo's slot (2026-12-08). A merged PR's head is on its forge, as the
-# branch read already trusts. It reads every repo's rows, a stale repo's too (pr_store --partial): a
-# merge the store holds stays true. Fails closed: no jq, a store that cannot answer or an oid that is
-# not hex prints nothing, which keeps a tree; a merge the store has not read yet keeps it until the next gc.
+# Forgejo for home-config, whose origin is the GitHub mirror with no PRs, 2026-11-18), or, when the
+# branch read finds none, every MERGED PR head the store holds, any repo's: the caller walks HEAD
+# against them, so a tree whose HEAD is in a merged PR's history reads landed. That head pass answers
+# for a PR whose branch the store lacks (a Forgejo PR first read after the merge deleted it, fj_pr_row),
+# for a detached tree, whose PR may be another repo's (a review checkout in the wrong repo's slot,
+# 2026-12-08), and for a validate tree cut from a PR head that took more commits before the merge
+# (ar-9558). A merged PR's head is on its forge, as the branch read already trusts. It reads every
+# repo's rows, a stale repo's too (pr_store --partial): a merge the store holds stays true. Fails
+# closed: no jq, a store that cannot answer or an oid that is not hex prints nothing, which keeps a
+# tree; a merge the store has not read yet keeps it until the next gc.
 wt_merged_pr_heads() {
-  local key head heads=''
+  local key heads=''
   panel_have jq || return 1
-  head=${3:-$(git -C "$1" rev-parse -q --verify HEAD)} || return 1
   if [ -n "$2" ] && key=$(so_checkout_store_key "$1" 2>/dev/null); then
     heads=$(pr_store "$key" --state merged --branch "$2" 2>/dev/null |
       jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null |
       grep -E '^[0-9a-f]{40,64}$')
   fi
   [ -n "$heads" ] || heads=$(pr_store --partial all --state merged 2>/dev/null |
-    jq -r --arg h "$head" 'first(.[] | select(.state == "MERGED" and .head_sha == $h)) | .head_sha' 2>/dev/null |
-    grep -E '^[0-9a-f]{40,64}$')
+    jq -r '.[] | select(.state == "MERGED") | .head_sha // empty' 2>/dev/null |
+    grep -E '^[0-9a-f]{40,64}$' | sort -u)
   [ -z "$heads" ] || printf '%s\n' "$heads"
   return 0
 }
 
-# wt_pr_merged_at <dir> <branch> <head> -- true when a MERGED PR on <branch>, or any MERGED PR, has
-# <head> as its head, by wt_merged_pr_heads' fail-closed answer.
-wt_pr_merged_at() {
-  wt_merged_pr_heads "$1" "$2" "$3" | grep -qxF "$3"
+# wt_in_merged_pr <dir> <branch> <rev> -- true when every commit <rev> reaches past the remote refs
+# is in the head of a MERGED PR on <branch>, or of any MERGED PR (wt_merged_pr_heads), by its
+# fail-closed answer. bundle-state's question, asked of a rev that is not <dir>'s HEAD.
+wt_in_merged_pr() {
+  local heads out
+  heads=$(wt_merged_pr_heads "$1" "$2") && [ -n "$heads" ] || return 1
+  # shellcheck disable=SC2086 # one oid a word, each checked to be hex
+  out=$(wt_revs_not $heads | git -C "$1" rev-list -n 1 --ignore-missing --stdin "$3" --not --remotes 2>/dev/null) || return 1
+  [ -z "$out" ]
 }
 
 # wt_submodule_list <path> -- `<name><TAB><path>` for each submodule in <path>'s .gitmodules.

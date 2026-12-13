@@ -210,6 +210,29 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+@test "a validate tree cut from a PR head that took more commits before the squash merge is reapable, and its own commit pins it" {
+  # 2026-12-13 razer (ar-9558): validate trees on their own agent-N branch at an early head of
+  # another branch's PR read "no upstream" after the squash, since the merged head was a later commit.
+  make_squash_candidate
+  local later
+  later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  # NEGATIVE CONTROL: the same PR still open keeps it
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"OPEN","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"MERGED","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # a commit made in the validate tree is in no PR
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
 @test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
   make_squash_candidate
   git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach

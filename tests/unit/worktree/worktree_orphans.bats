@@ -833,6 +833,13 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   run cmd_bundle_state "$BUNDLE"
   assert_success
   assert_output 'landed'
+  # a merged PR whose head went on past the archived commit lands it too (ar-9558)
+  local later
+  later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$later")"
+  run cmd_bundle_state "$BUNDLE"
+  assert_success
+  assert_output 'landed'
 }
 
 @test "bundle-state keeps a bundle holding uncommitted work even when its HEAD has landed, and reads a file that is no archive as unknown" {
