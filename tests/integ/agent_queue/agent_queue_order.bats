@@ -592,10 +592,20 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_equal "$(queued)" 'b1 f1'
   rm "$f"
   assert_equal "$(queued)" 'f1 b1'
+  # A kept file whose counts line is not a flat object of counts, or that holds another class config, is read live and rewritten.
+  sed -i '3s/.*/{"bug":/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  sed -i '2s/.*/{}/;3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
   # Into a kept day: two more features finish on day two, feature is at 3/10 and goes after bug.
   for i in 2 3; do mix_done "$two" "dfd$i" shepherd "feat: done $i" 1; done
   assert_equal "$(live)" 'b1 f1'
+  # A day changed in the last second (here a minute ahead, so a slow run cannot age it) is counted and not kept.
+  touch -d '1 minute' "$AGENT_QUEUE_DIR/done/$two"
   assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"requested":1}'
   age
   assert_equal "$(queued)" 'b1 f1'
   assert_equal "$(kept "$two")" '{"feature":2,"requested":1}'
@@ -604,6 +614,10 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   mv "$AGENT_QUEUE_DIR/done/$two"/x-dfd*.md "$AGENT_QUEUE_DIR/done/$old/"
   assert_equal "$(live)" 'f1 b1'
   assert_equal "$(queued)" 'f1 b1'
+  # A day that left the window, and a temp file of one, are removed.
+  touch "${f%/*}/$old" "${f%/*}/.$old.abc123"
+  assert_equal "$(queued)" 'f1 b1'
+  [ ! -e "${f%/*}/$old" ] && [ ! -e "${f%/*}/.$old.abc123" ] || fail "an old day's cache files were kept"
 }
 
 @test "a done item whose after: closed before --since still gets that finish as its ready time: the done index reads the slugs a listed item waits on (ar-7521, ar-7706)" {

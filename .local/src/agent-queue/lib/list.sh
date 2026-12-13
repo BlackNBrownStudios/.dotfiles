@@ -694,7 +694,7 @@ mix_json() {
 # racy-clean rule). The read was 0.4 s of a 1.3 s queued listing on hp-victus, 3.5k done headers (ar-9164).
 # An empty AGENT_QUEUE_MIX_CACHE reads every day live.
 class_window() {
-  local FILES fs cfg=$1 since d m k c v key now out line dir="" tmp keep="" kept=""
+  local FILES fs cfg=$1 since d m k n c v key now out line dir="" tmp keep="" kept=""
   local -A keys=()
   FILES=()
   since="$(window_day "$cfg")" || return
@@ -706,7 +706,8 @@ class_window() {
     [ -e "${fs[0]-}" ] || fs=()
     key="$AQ_DIR"$'\t'"$d $m ${#fs[@]}"
     if [ -n "$dir" ] && [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-      if { IFS= read -r k && IFS= read -r c && IFS= read -r v; } 2>/dev/null <"$dir/$d" && [ "$k" = "$key" ] && [ "$c" = "$cfg" ]; then
+      if { IFS= read -r k && IFS= read -r c && IFS= read -r v; } 2>/dev/null <"$dir/$d" && [ "$k" = "$key" ] && [ "$c" = "$cfg" ] &&
+        [[ "$v" =~ ^\{(\"[^\"]+\":[0-9]+(,\"[^\"]+\":[0-9]+)*)?\}$ ]]; then
         kept+="${kept:+,}$v"
         continue
       fi
@@ -724,6 +725,9 @@ class_window() {
         live: \$all.live}),
       (\$keep[] | [., (\$days[.] // {})])" "${FILES[@]}")" || return
   printf '%s\n' "${out%%$'\n'*}"
+  [ -n "$dir" ] || return 0
+  # A day that left the window is never read again, nor a temp file of one (a listing killed mid-write).
+  for k in "$dir"/* "$dir"/.2*; do n=${k##*/}; [ -e "$k" ] && [[ "${n#.}" < "$since" ]] && rm -f -- "$k"; done
   [ -n "$keep" ] && mkdir -p "$dir" 2>/dev/null || return 0
   while IFS= read -r line; do
     [[ "$line" =~ ^\[\"([0-9-]{10})\",(.*)\]$ ]] || continue
@@ -732,8 +736,6 @@ class_window() {
     tmp="$(mktemp "$dir/.$d.XXXXXX" 2>/dev/null)" || continue
     printf '%s\n%s\n%s\n' "${keys[$d]}" "$cfg" "$v" >"$tmp" && mv -f -- "$tmp" "$dir/$d" || rm -f -- "$tmp"
   done < <(tail -n +2 <<<"$out")
-  # A day that left the window is never read again.
-  for k in "$dir"/*; do [[ ! "${k##*/}" < "$since" ]] || rm -f -- "$k"; done
 }
 
 # order_filter <states...> -> ORDER with $rowprio (row_prios), $agestep and $agenow bound. A listing with
