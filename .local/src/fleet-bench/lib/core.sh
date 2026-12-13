@@ -81,13 +81,14 @@ outcomes_by_session() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_latest -> {session_id: the newest outcome row, cut to what models_json reads}. prs keeps each PR's
+# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
+# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
 # escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
 # that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
 # read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
 # other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_by_session '{harness, cost_usd, cost_by_model, models, class, system,
+  outcomes_newest "" '{session_id, harness, cost_usd, cost_by_model, models, class, system,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 

@@ -639,6 +639,24 @@ esac'
   assert_failure 2
 }
 
+@test "models --by role: an item finished before the window still names its role to a run in it, though models cuts such an item when no role is asked (ar-9434)" {
+  # NEGATIVE CONTROL: cut like the default view, the old item would be gone and its run would read the role it logged, ci.
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  echo '{"session_id":"s1","cost_usd":4,"system":"deploy"}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  echo "{\"slug\":\"old\",\"model\":\"sonnet\",\"status\":\"failed\",\"sessions\":\"s1\",\"outcome\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 20 * 86400))" +%FT%TZ)\"}" > "$ITEMS"
+  echo "{\"id\":\"r1\",\"ts\":\"$(date -u -d "@$T0" +%FT%T+00:00)\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"item\":\"old\",\"role\":\"ci\",\"outcome\":\"redo\"}" > "$BENCH_LANE_LOG"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .done, .rated, .redo]]' <<<"$output")" '[["deploy",0,1,1]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
+}
+
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
