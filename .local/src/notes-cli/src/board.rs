@@ -1299,6 +1299,8 @@ enum Closed {
     Last(i64),
     /// Every rolled `versions/` row, whatever the day, and no sheet row.
     Rolled,
+    /// The `Sheet` rows that are epics, the rest skipped before they are built (`--epics`).
+    SheetEpics,
 }
 
 /// One lane's task sheet as read: its path, its text and its open version; `None` when the lane
@@ -1322,6 +1324,7 @@ fn done_for_dir(
 ) -> Vec<FeedRow> {
     let recent = |line: &str| match days {
         Closed::Sheet | Closed::Rolled => true,
+        Closed::SheetEpics => is_epic(line),
         Closed::Last(n) => {
             project_tasks::done_on(line).is_some_and(|d| (0..n).contains(&(today - d).num_days()))
         }
@@ -1383,7 +1386,7 @@ fn done_for_dir(
         }
     }
     let notes = match days {
-        Closed::Sheet => Vec::new(),
+        Closed::Sheet | Closed::SheetEpics => Vec::new(),
         Closed::Last(_) | Closed::Rolled => {
             crate::projects::version_notes(&crate::projects::agent_dir(dir).join("versions"))
         }
