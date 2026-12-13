@@ -405,15 +405,14 @@ impl<'a> Eval<'a> {
         if out.is_empty() {
             return out;
         }
-        // Written whole, then renamed in: a concurrent listing never reads half a file.
+        // Written whole, then renamed in: a concurrent listing never reads half a file. Mode 0600: it
+        // names every vault entry.
         let _ = fs::create_dir_all(&self.w.pr_cache);
         let tmp = self
             .w
             .pr_cache
             .join(format!("_rbw_listing.{}", std::process::id()));
-        if fs::write(&tmp, &out).is_err() || fs::rename(&tmp, &f).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = agent_core::files::replace_private(&tmp, &f, out.as_bytes());
         out
     }
 
@@ -1188,6 +1187,12 @@ mod tests {
         assert_eq!(second, live);
         // Past the TTL the file is read again; an Eval that did not ask for the cache never uses it.
         let f = w.pr_cache.join("_rbw_listing");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "the listing names every vault entry, so only its owner reads it"
+        );
         fs::File::options()
             .write(true)
             .open(&f)
