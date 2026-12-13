@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# agent-web-exit - one JSON line per agent-web start and stop, so a restart's cause outlives the journal.
+# agent-web.service runs it as ExecStartPre (start) and ExecStopPost (stop); only the fleet lease's holder
+# runs agent-web, so the record is the holder's.
+#
+#   agent-web-exit start   append {at, event: "start"}
+#   agent-web-exit stop    append {at, event: "stop", result, code, status, reason}
+#
+# result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when unset).
+# reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh), which a
+# planner writes just before its systemctl call; the file is removed once read. A null reason is a stop
+# nobody planned: result "signal" for a kill, "oom-kill" for the kernel's.
+# The record keeps its last 500 lines. AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the unit name.
+
+set -uo pipefail
+
+# shellcheck source=../lib/unit-stop-reason.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"
+LOG="${AGENT_WEB_EXITS:-$HOME/.agent/state/agent-web/exits.jsonl}"
+UNIT="${AGENT_WEB_UNIT:-agent-web.service}"
+KEEP=500
+
+at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+case "${1:-}" in
+  start) line=$(jq -nc --arg at "$at" '{at: $at, event: "start"}') ;;
+  stop)
+    f=$(stop_reason_file "$UNIT") reason=""
+    if [ -f "$f" ]; then
+      IFS= read -r reason <"$f" || true
+      rm -f "$f"
+    fi
+    line=$(jq -nc --arg at "$at" --arg result "${SERVICE_RESULT:-}" --arg code "${EXIT_CODE:-}" \
+      --arg status "${EXIT_STATUS:-}" --arg reason "$reason" \
+      'def n: if . == "" then null else . end;
+       {at: $at, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
+    ;;
+  *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;;
+esac
+[ -n "$line" ] || exit 1
+
+mkdir -p "$(dirname "$LOG")" || exit 1
+printf '%s\n' "$line" >>"$LOG" || exit 1
+if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
+  tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+fi
