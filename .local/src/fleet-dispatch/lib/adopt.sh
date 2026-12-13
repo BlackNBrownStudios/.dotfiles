@@ -130,16 +130,18 @@ regate_wait() {
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
-# reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
+# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
+# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
+# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
 pr_twin_owner() {
   local refs
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" "$LAND_STEP_JQ"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
+      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'

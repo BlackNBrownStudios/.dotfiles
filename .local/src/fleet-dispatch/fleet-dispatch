@@ -206,6 +206,8 @@ esac
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
+# LAND_STEP_JQ: lands_pr, a queued land step that owns an open PR's landing (.local/lib/land-step.jq), for pr_twin_owner.
+LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh

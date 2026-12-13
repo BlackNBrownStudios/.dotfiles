@@ -18,7 +18,7 @@
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session, here:<slug> waiting here,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), handed:row:<id> pr <n>
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
@@ -771,27 +771,37 @@ handed_off() {
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
 # <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> the item the bucket reads:
-# handed:<slug> pr <n> when the PR is open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a
-# re-gate item it was handed to), and handed_off passes on it, so the row reads the PR as that item's (ar-5184);
+# handed:<slug> pr <n> when the PR is open, pr_owner names an open item that owns it, and handed_off passes on it, so the
+# row reads the PR as that item's: with the answer - or moved:, an item whose pr: lists it (a re-gate item it was handed
+# to, ar-5184) or a land step of it; with own: or here:, a land step of it only, the follow-up the session filed to land
+# its item's PR behind a blocker (agent-land <N> --item <slug>, held after: it; landing.md "Blocked on another queue
+# item"), while a re-gate item beside a running item is still that item's work. agent-33 sat keep on #5733 with
+# ar-9360 waiting here and land-ar-9360-once-git-kblab-me-answers queued behind hold:forgejo (ar-9523);
 # handed:row:<id> pr <n> when no item does, the answer is moved: and the item's own board row is gated and names the PR
 # (gated_row_owner: the item was returned to its row with the PR, ar-8167); else the answer, so a moved: one keeps its
 # relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
 handed_item() {
   local h="" repo
-  if [ "$3" = OPEN ] && { [ "$2" = - ] || [ "$2" = moved ]; }; then h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")"; fi
+  if [ "$3" = OPEN ]; then
+    case "$2" in
+      - | moved) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")" ;;
+      own | here) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}" '')" ;;
+    esac
+  fi
   if [ -z "$h" ] && [ "$3" = OPEN ] && [ "$2" = moved ] && [ "${13:--}" != - ] && repo="$(pr_repo "$5" "$6")"; then h="$(gated_row_owner "${13}" "$repo" "$7")"; fi
   if [ -n "$h" ] && handed_off "handed:$h pr $7" "$7" "$8" "$9" "${10}"; then echo "handed:$h pr $7"; else echo "$1"; fi
 }
 
-# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
-# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>: pr_repo), else nothing. A bare pr:
+# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
+# none>]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
+# pr_repo), or that is a land step of it (its title, lands_pr), else nothing. A bare pr:
 # number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
 # session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
 # A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
 pr_owner() {
   local repo
   [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
-  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
+  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" - "${5:-}" "${6:-}" "$1" 1
 }
 
 # pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else
