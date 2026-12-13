@@ -1137,7 +1137,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Keyed like the notes binary: the crates, plus each file outside them that an include_str! or
-      # build.rs reads (ci_gate.bats checks the list).
+      # build.rs reads (unit/ci_bin_keys.bats checks the list).
       - name: Restore the front binaries
         id: bin
         uses: actions/cache/restore@v4
@@ -1264,8 +1264,8 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
       # dependencies; ci_gate.bats checks that list against Cargo.toml), plus each file outside them
-      # that an include_str! or build.rs of theirs reads (ci_gate.bats checks that list too). Only main
-      # saves it.
+      # that an include_str! or build.rs of theirs reads (unit/ci_bin_keys.bats checks that list).
+      # Only main saves it.
       - name: Restore the notes binary
         id: bin
         uses: actions/cache/restore@v4
