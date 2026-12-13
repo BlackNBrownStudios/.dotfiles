@@ -344,20 +344,7 @@ def quarantine_report(repo, base, old, t):
     cached = dict(old.get("files") or {})  # {repo path: the sha its cache file holds}
     # a lane from before the repo paths kept bare names: drop them
     files = {p: s for p, s in cached.items() if os.path.dirname(p) in QUARANTINE_DIRS}
-
-    def fetch(path, sha):
-        """`path`'s bytes at `sha`, read through gh only when the cache lacks that sha."""
-        dest = os.path.join(root, path)
-        if cached.get(path) == sha and os.path.isfile(dest):
-            with open(dest, "rb") as f:
-                return f.read()
-        data = blob_bytes(repo, sha)
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with open(dest, "wb") as f:
-            f.write(data)
-        cached[path] = sha
-        return data
-
+    fetch = lambda path, sha: cached_blob(repo, root, cached, path, sha)  # noqa: E731
     today = t.astimezone().date().isoformat()
     changed = False
     for d in QUARANTINE_DIRS:
@@ -394,6 +381,21 @@ def quarantine_report(repo, base, old, t):
         why = (p.stderr or p.stdout).strip().splitlines()
         raise GhError(f"quarantine.py report: {why[-1] if why else f'exit {p.returncode}'}")
     return report, etags, files
+
+
+def cached_blob(repo, root, cached, path, sha):
+    """`path`'s bytes at `sha` from the cache under `root`, read through gh and written there only
+    when `cached` ({repo path: the sha its cache file holds}, updated here) lacks that sha."""
+    dest = os.path.join(root, path)
+    if cached.get(path) == sha and os.path.isfile(dest):
+        with open(dest, "rb") as f:
+            return f.read()
+    data = blob_bytes(repo, sha)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    cached[path] = sha
+    return data
 
 
 def import_closure(start, listing, read):
