@@ -275,7 +275,7 @@ lrow() {
 
 @test "pending finds a night title with a quote or non-ASCII, escaped or raw in the ledger" {
   export TZ=America/Los_Angeles
-  pstate 2026-11-06T16:55:00Z '{"night": {"test.yml": "Tests \\"all\\" \\u00e9"}, "wide": {}, "held": {}}'
+  pstate 2026-11-06T16:55:00Z '{"night": {"test.yml": "Tests \"all\" \u00e9"}, "wide": {}, "held": {}}'
   # jq writes the title raw (UTF-8), where the ledger writer escapes it: both must be found.
   lrun 1 test.yml "Tests \"all\" "$'\u00e9' main 2026-11-06T06:00:00Z in_progress
   SCHEDULES_NOW="$(pnow '2026-11-06 09:00')" run "$SUBJECT" pending game
