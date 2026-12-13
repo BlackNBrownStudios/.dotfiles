@@ -150,16 +150,22 @@ push_step() {
   assert_output $'push img:abc\npush img:abc\npush img:latest'
 }
 
-@test "the image push retries an upload the connection dropped: closed connection, broken pipe (ar-9378)" {
-  for err in closed pipe; do
-    : >"$DOCKER_LOG"
-    push_plan "$err" ok ok
-    PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/push.sh" img:abc img:latest
-    assert_success
-    assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
-    run grep '^push ' "$DOCKER_LOG"
-    assert_output $'push img:abc\npush img:abc\npush img:latest'
-  done
+# push_retries <outcome> -- the first push of the sha tag fails with <outcome>; push.sh retries it.
+push_retries() {
+  push_plan "$1" ok ok
+  PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/push.sh" img:abc img:latest
+  assert_success
+  assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
+  run grep '^push ' "$DOCKER_LOG"
+  assert_output $'push img:abc\npush img:abc\npush img:latest'
+}
+
+@test "the image push retries an upload ghcr dropped: use of closed network connection (ar-9378)" {
+  push_retries closed
+}
+
+@test "the image push retries an upload ghcr dropped: broken pipe (ar-9378)" {
+  push_retries pipe
 }
 
 @test "the image push fails at once on a denied push and never moves latest" {
