@@ -1110,8 +1110,37 @@ fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
     )
     .unwrap_err()
     .to_string();
-    assert!(err.contains("sc-2 under sc-1 is queued"), "{err}");
+    assert!(err.contains("sc-2 under sc-1 is started"), "{err}");
     assert_eq!(v.read(), before, "the queued child stays open");
+}
+
+// From review of ar-9526: a parent a queued item holds stays open when its last child closes.
+#[test]
+fn a_queued_parent_stays_open_when_its_last_child_closes() {
+    let v = vault(
+        "queued-parent",
+        "",
+        "- [/] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-2 -->\n",
+    );
+    let pick = Pick::Id("sc-2".into());
+    done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        Some("pr:7"),
+        None,
+        None,
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    assert!(row_of(&v, "sc-2").starts_with("- [x]"), "the child closes");
+    assert!(
+        row_of(&v, "sc-1").starts_with("- [/]"),
+        "its item closes the parent"
+    );
 }
 
 #[test]

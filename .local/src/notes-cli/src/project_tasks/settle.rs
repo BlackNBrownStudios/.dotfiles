@@ -197,14 +197,8 @@ pub(super) fn settle_children(
             let mut ids: HashSet<String> = ix.descendants(&id).into_iter().collect();
             ids.insert(id.clone());
             for row in live_rows(p, name)?.iter().filter(|l| child_of(l, &ids)) {
-                // A started row has a queue item, queued or running: that item closes it.
-                if md::is_in_progress(row) {
-                    let state = if is_running(row) { "running" } else { "queued" };
-                    bail!(
-                        "{} under {id} is {state} as a queue item, so its session closes it; \
-                         pass --children <id> to move the open children instead",
-                        md::row_id(row).unwrap_or_else(|| md::task_text(row))
-                    );
+                if let Some(why) = started_refusal(row, &id) {
+                    bail!("{why}");
                 }
                 check(row)?;
                 refuse_row_edit(row, &written(row, close(row)))?;
@@ -215,11 +209,27 @@ pub(super) fn settle_children(
     Ok(())
 }
 
+/// Why `--children drop` under `parent` leaves `row` open: a started row (`[/]`) is closed by
+/// whoever started it, its queue item (queued, or running with `run:`) or a person's `start`.
+fn started_refusal(row: &str, parent: &str) -> Option<String> {
+    let who = if is_running(row) {
+        "is running as a queue item, so its session closes it"
+    } else {
+        "is started (its queue item is queued, or a person started it), so its starter closes it"
+    };
+    md::is_in_progress(row).then(|| {
+        format!(
+            "{} under {parent} {who}; pass --children <id> to move the open children instead",
+            md::row_id(row).unwrap_or_else(|| md::task_text(row))
+        )
+    })
+}
+
 /// Close each open parent, from `parent` up, whose last open child just closed: a parent whose
 /// children carry its work is done when they are, so it is never the reason a finished or
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
-/// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
-/// queue item is running (its session closes it).
+/// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a started
+/// row (`[/]`): its queue item, queued or running, or whoever started it closes it.
 pub(super) fn close_spent_parents(
     p: &Profile,
     log: &Logger,
@@ -237,7 +247,7 @@ pub(super) fn close_spent_parents(
         let Some(spent) = ix.spent(&id) else {
             break;
         };
-        let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
+        let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !md::is_in_progress(l);
         let rows = if spent.done == 0 {
             let stamp = "dropped: every child was dropped or moved";
             rewrite_rows(p, log, name, "dropped", stamp, hit, |l| {

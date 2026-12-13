@@ -5,7 +5,7 @@
 # close that notes refused for open children (settle_children: "<id> has N open child row(s) (<ids>);
 # ...") un-starts the row and prints "<slug>: board row <key> un-started, it closes with its open
 # children (<ids>)"; fails on any other error or a failed un-start. notes closes a parent with the last
-# of its children (close_spent_parents), but never while it is started with run: on it, and dispatch
+# of its children (close_spent_parents), but never while it is started (queued or running), and dispatch
 # skips a parent with open children (fleet-dispatch row_off_set), so un-started is where it waits.
 # Left started, no item named it and it read as board_orphan_started (ar-6517: ar-5639 under its
 # running child ar-5867). agent-queue reclose and fleet-dispatch's orphan pass take the line as handled.
