@@ -618,10 +618,12 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
 @test "quarantine: a report that imports siblings, which read a table by its repo-root path, runs from the cache" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   # as the playground's: quarantine.py imports flake_patterns.py, which reads config/ci/flake-causes.json
-  # at the path config_paths.py gives, from the repo root two levels above itself
+  # at the path config_paths.py gives, from the repo root two levels above itself, and imports
+  # playmode_dirs.py, which reads playmode-dirs.txt beside itself (ar-9503)
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
 [{"name":"quarantine.py","sha":"q4","type":"file"},{"name":"flake_patterns.py","sha":"q5","type":"file"},
- {"name":"config_paths.py","sha":"q8","type":"file"}]
+ {"name":"config_paths.py","sha":"q8","type":"file"},{"name":"playmode_dirs.py","sha":"q9","type":"file"},
+ {"name":"playmode-dirs.txt","sha":"q10","type":"file"}]
 EOF
   serve 'repos/o/game/contents/config/ci?ref=main' <<'EOF'
 [{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"flake-causes.json","sha":"q6","type":"file"}]
@@ -632,17 +634,22 @@ a = sys.argv
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [], "causes": flake_patterns.names()}))'
   blob o/game q5 'import json
 import config_paths
+from playmode_dirs import PLAYMODE
 def names():
     with open(config_paths.FLAKE_CAUSES) as f:
         return [c["name"] for c in json.load(f)["causes"]]'
   blob o/game q8 'import os
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
+  blob o/game q9 'import os
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "playmode-dirs.txt")) as f:
+    PLAYMODE = tuple(s for s in f.read().split() if s)'
+  blob o/game q10 'Assets/Tests/PlayMode'
   blob o/game q6 '{"causes":[{"name":"frame-timing"}]}'
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos[0] | [.error, .report.causes, (.files | keys)]' "$QUAR"
-  assert_output '[null,["frame-timing"],["config/ci/flake-causes.json","config/ci/quarantine.txt","scripts/test/config_paths.py","scripts/test/flake_patterns.py","scripts/test/quarantine.py"]]'
+  assert_output '[null,["frame-timing"],["config/ci/flake-causes.json","config/ci/quarantine.txt","scripts/test/config_paths.py","scripts/test/flake_patterns.py","scripts/test/playmode-dirs.txt","scripts/test/playmode_dirs.py","scripts/test/quarantine.py"]]'
 
   # a day later both listings are a 304: the report runs again from the cached siblings, no blob read
   : > "$GHD/calls"
