@@ -450,16 +450,19 @@ row_item_tags() {
   printf '%s\n' "$tags"
 }
 
-# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed ("<type>: land or close stranded
-# PR <owner>/<repo>#<N>") whose PR the forge reads MERGED, and whose merge commit is proven on the default branch as
-# reap proves an item's (merge_proof), is closed done with that commit as proof, and succeeds, so promote starts
-# nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only to record it (ar-9574). Any
-# other state, a read or proof that fails, or a close the board refuses, fails with a log line, so the row promotes as before.
+# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed, titled (`notes row parse`, the
+# grammar's home) "land or close stranded PR <owner>/<repo>#<N>", whose PR the forge reads MERGED, and whose merge
+# commit is proven on the default branch as reap proves an item's (merge_proof), is closed done with that commit as
+# proof, and succeeds, so promote starts nothing: ar-9348 was promoted 3.5h after its PR merged and a session started
+# only to record it (ar-9574). Any other state, a read or proof that fails, or a close the board refuses, fails with a
+# log line, so the row promotes as before.
 stranded_merged() {
   local MERGE_PROOF_REMOTE=origin prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc
-  local ere='^- \[.\] (#[^ ]+ )*[a-z]+(\([^)]*\))?: land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
-  [[ "${5%%<!--*}" =~ $ere ]] || return 1
-  ref=${BASH_REMATCH[3]} dir=$(so_pr_dir "$ref" "$project")
+  local ere='^land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)[[:space:]]*$' title ok
+  [[ "$5" == *"land or close stranded PR "* ]] || return 1
+  IFS=$'\t' read -r _ _ title ok < <(r=${5%%<!--*} && printf '%s\n' "${r//$'\n'/ }" | notes row parse 2>/dev/null)
+  [ "$ok" = 1 ] && [[ "$title" =~ $ere ]] || return 1
+  ref=${BASH_REMATCH[1]} dir=$(so_pr_dir "$ref" "$project")
   info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
     { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
   read -r state oid _ <<<"$info"; oid=${oid#-}
