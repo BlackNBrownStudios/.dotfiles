@@ -1,8 +1,8 @@
 //! The one order open rows are worked in: what the sheet's sections are cut from, and what
 //! every reader of `notes board --json` sorts by instead of deriving its own.
 //!
-//! Smaller is sooner: a row due soon, then the priority tag, then a fault (a `fix(area):` row, or one tagged with a
-//! [`FAULT_WHYS`] reason) before any other row of its priority, then a row the human asked for (`#requested`), then
+//! Smaller is sooner: a row due soon, then the priority tag, then a fault (one tagged with a [`FAULT_WHYS`]
+//! reason, or a `fix(area):` row with no `#why/`) before any other row of its priority, then a row the human asked for (`#requested`), then
 //! the oldest `#cMMDD`. Ties keep file order (callers sort stably).
 //! Counted from the row's own tags, so the order explains itself and no model scores it.
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
@@ -106,9 +106,9 @@ impl Aim {
 /// The tag the human's own asks carry (`ptask add --want`).
 const REQUESTED: &str = "#requested";
 
-/// The row type of a fault: a `fix(area):` row ranks before every other row of its priority
-/// (the hc-1341 rule "faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same
-/// kind first).
+/// The row type of a fault: a `fix(area):` row with no `#why/` ranks before every other row of its
+/// priority (the hc-1341 rule "faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks
+/// the same kind first). A row with a `#why/` is a fault only by [`FAULT_WHYS`].
 const FAULT_TYPE: &str = "fix";
 
 /// The `#why/` reasons that make a row a fault whatever its type (hc-1840): a `chore(...)` row
@@ -199,8 +199,17 @@ pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
     };
     let prio = md::priority_index(line).unwrap_or(md::DEFAULT_PRIORITY) as u8;
     let head = line.split("<!--").next().unwrap_or(line);
-    let is_fault = projects::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
-        || head.split_whitespace().any(|t| FAULT_WHYS.contains(&t));
+    // A `#why/` is the reason triage gave, so it decides; the `fix(area):` type only counts on a
+    // row with none (ar-9449: a `fix(look):` row tagged `#why/feature` ranked as a fault).
+    let whys: Vec<&str> = head
+        .split_whitespace()
+        .filter(|t| t.starts_with("#why/"))
+        .collect();
+    let is_fault = if whys.is_empty() {
+        projects::row_type_area(line).is_some_and(|(ty, _)| ty == FAULT_TYPE)
+    } else {
+        whys.iter().any(|t| FAULT_WHYS.contains(t))
+    };
     let fault = u8::from(!is_fault);
     let req = u8::from(!head.split_whitespace().any(|t| t == REQUESTED));
     let created = md::find_created(line, today).unwrap_or(today);
@@ -399,6 +408,45 @@ mod tests {
         assert_eq!(
             of("- [ ] chore(a): x #high <!-- #why/fault -->", d(TODAY)).fault,
             1
+        );
+    }
+
+    #[test]
+    fn a_why_decides_over_the_fix_type() {
+        // ar-9449: a fix(look): row tagged #why/feature ranked as a fault, above the faults after it.
+        assert_eq!(
+            of("- [ ] fix(look): x #normal #why/feature", d(TODAY)).fault,
+            1
+        );
+        assert_eq!(
+            of("- [ ] fix(ci): x #normal #why/epic-turn", d(TODAY)).fault,
+            1
+        );
+        assert_eq!(of("- [ ] fix(ci): x #normal #why/fault", d(TODAY)).fault, 0);
+        assert_eq!(
+            of(
+                "- [ ] fix(ci): x #normal #why/feature #why/red-main",
+                d(TODAY)
+            )
+            .fault,
+            0
+        );
+        // No #why: the type still decides, and a #why inside the marker is no #why.
+        assert_eq!(of("- [ ] fix(ci): x #normal", d(TODAY)).fault, 0);
+        assert_eq!(
+            of("- [ ] fix(ci): x #normal <!-- #why/feature -->", d(TODAY)).fault,
+            0
+        );
+        let out = sorted(&[
+            "- [ ] fix(look): feature #normal #why/feature #c1101",
+            "- [ ] fix(ci): fault #normal #why/fault #c1105",
+        ]);
+        assert_eq!(
+            out,
+            [
+                "fix(ci): fault #why/fault",
+                "fix(look): feature #why/feature"
+            ]
         );
     }
 

@@ -55,11 +55,7 @@ pub(crate) struct Ctx {
 /// A phase behind an unstarted one cannot run today, so it takes a slot like any row; starting
 /// the predecessor writes the sheet, and that write's sweep pins the phase.
 fn gate_open(line: &str, waiting: &HashSet<String>) -> bool {
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    let mut gates = head
-        .split_whitespace()
-        .filter_map(|w| w.strip_prefix("#after/"))
-        .peekable();
+    let mut gates = after_ids(line).peekable();
     gates.peek().is_some() && gates.all(|id| !waiting.contains(id))
 }
 
@@ -374,6 +370,61 @@ pub(crate) fn section_of(line: &str, tiered: bool) -> Section {
     }
 }
 
+/// The `#after/<id>` ids of `line`, read before its marker comment.
+fn after_ids(line: &str) -> impl Iterator<Item = &str> {
+    let head = line.find("<!--").map_or(line, |i| &line[..i]);
+    head.split_whitespace()
+        .filter_map(|w| w.strip_prefix("#after/"))
+}
+
+/// One section's ranked `rows` with each row held by `#after/<id>` moved directly under that
+/// row when it is in the same section, below the rows already under it, so a chain reads top
+/// down (ar-9449). A row gated on several rows here goes under the lowest ranked of them; a
+/// blocker elsewhere, or a cycle, leaves the row at its rank. The rank itself is unchanged:
+/// a gated row cannot start before its blocker, so only where it is read moves.
+fn chained(rows: Vec<Block>) -> Vec<Block> {
+    let ids: Vec<Option<String>> = rows.iter().map(|b| md::row_id(&b[0])).collect();
+    let at = |id: &str| ids.iter().position(|x| x.as_deref() == Some(id));
+    let mut parent: Vec<Option<usize>> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, b)| after_ids(&b[0]).filter_map(at).filter(|&p| p != i).max())
+        .collect();
+    // A cycle has no top to hang from: its highest ranked row stays at its rank and the rest
+    // hang under it.
+    for i in 0..rows.len() {
+        let mut p = parent[i];
+        for _ in 0..rows.len() {
+            match p {
+                Some(q) if q == i => {
+                    parent[i] = None;
+                    break;
+                }
+                Some(q) => p = parent[q],
+                None => break,
+            }
+        }
+    }
+    let mut under: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    for (c, p) in parent.iter().enumerate() {
+        if let Some(p) = p {
+            under[*p].push(c);
+        }
+    }
+    fn emit(i: usize, under: &[Vec<usize>], order: &mut Vec<usize>) {
+        order.push(i);
+        for &c in &under[i] {
+            emit(c, under, order);
+        }
+    }
+    let mut order = Vec::with_capacity(rows.len());
+    for i in (0..rows.len()).filter(|&i| parent[i].is_none()) {
+        emit(i, &under, &mut order);
+    }
+    let mut slots: Vec<Option<Block>> = rows.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
 /// Lay one `## Tasks` body out in its sections. A heading is emitted only over rows, except
 /// `### Done`, which is always there. On the human sheet the empty `- [ ] ` slot closes the open
 /// sections, a line to type the next row on; the agent board gets none, since only tools write
@@ -395,6 +446,9 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
         by[section_of(&b[0], ctx.tiered) as usize].push(b);
     }
     by[Section::Epics as usize].sort_by_cached_key(|b| epic_order(&b[0], &ctx.systems));
+    for rows in by.iter_mut().skip(Section::Now as usize) {
+        *rows = chained(std::mem::take(rows));
+    }
     // Newest close first, undated last; equal days keep file order.
     done.sort_by_key(|b| std::cmp::Reverse(crate::project_tasks::done_on(&b[0])));
 
@@ -975,6 +1029,32 @@ Version: v0.12.1
         let human = sweep(&out);
         assert!(!human.contains("### Board"), "{human}");
         assert_eq!(human.matches("### Backlog").count(), 1, "{human}");
+    }
+
+    // ar-9449: a row held by #after/ sits directly under its blocker when both are in one
+    // section, a chain top down; a blocker elsewhere or a cycle leaves a row at its rank.
+    #[test]
+    fn a_gated_row_sits_under_its_blocker() {
+        let s = "# d\nVersion: v0.12.1\n\n## Tasks\n\
+- [ ] chore(a): gated #high #after/dm-3 <!-- id:dm-1 -->\n\
+- [ ] chore(b): plain #normal <!-- id:dm-2 -->\n\
+- [ ] chore(c): blocker #low <!-- id:dm-3 -->\n\
+- [ ] chore(d): gated on gated #high #after/dm-1 <!-- id:dm-4 -->\n\
+- [ ] chore(e): blocker elsewhere #high #after/zz-9 <!-- id:dm-5 -->\n\
+- [ ] chore(f): cycle #normal #after/dm-7 <!-- id:dm-6 -->\n\
+- [ ] chore(g): cycle #normal #after/dm-6 <!-- id:dm-7 -->\n";
+        let order = |c: &str| -> String {
+            c.lines()
+                .filter(|l| l.starts_with("- [ ] chore("))
+                .map(|l| &l[12..13])
+                .collect()
+        };
+        let out = sweep(s);
+        assert_eq!(order(&out), "ebfgcad", "{out}");
+        assert!(sweep_sheet(&out, &ctx()).is_none(), "settles:\n{out}");
+        // NEGATIVE CONTROL: with no gate the same rows keep their rank.
+        let free = s.replace(" #after/dm-3", "").replace(" #after/dm-1", "");
+        assert_eq!(order(&sweep(&free)), "adebfgc");
     }
 
     #[test]
