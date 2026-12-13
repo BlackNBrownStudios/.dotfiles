@@ -706,6 +706,25 @@ _file_change() {
   assert_output "$(printf '%s\n' "${code[@]}")"
 }
 
+# The shapes the data rules must not swallow: a shell run on a line with a `$(`, a quote reopened as
+# shell code, a `-c` on a continuation line, a call that closes a subshell. Its own case: one more
+# sourcer would make l.sh hot (_TEST_PICK_HOT) and cut the depth the case above needs.
+@test "picker: a quote a shell runs, or a call that closes a subshell, stays a call (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t code=() i=0
+  for f in "x=\$(date); bash -c ${q}l_two a$q" "jq -n $q@  .a@$q | bash -c $q@  l_two@$q" \
+    "flock -w 1 f \\@  -c $q@  l_two@$q" '(@  cd /tmp@  l_two)'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
 # A lib in the change that few files source keeps the whole closure, even next to a hot one.
 @test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"

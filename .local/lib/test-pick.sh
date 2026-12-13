@@ -523,8 +523,9 @@ _TEST_PICK_CLOSE_AWK='
     # runs(s): whether a line can run the text of its quotes: a `$(`, a backtick, trap, eval or a `-c`.
     function runs(s) { return s ~ /\$\(|`/ || execs(s) }
     # execs(s): the line hands a string to a shell to run (trap, eval, `-c`), so its quotes are code.
-    # A `-c` counts after a shell, flock, su or script word only: `jq -c`, `stat -c` and `wc -c` run none.
-    function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ }
+    # A `-c` counts after a shell, flock, su or script word only: `jq -c`, `stat -c` and `wc -c` run none;
+    # a line led by a `-c` that opens a quote continues a command it cannot see, so it counts too.
+    function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ || s ~ /^[[:space:]]*-[A-Za-z]*c[[:space:]]+["\047]/ }
     # code(s): the line with the words that call nothing blanked (ar-9354). Those are: a word in a quote
     # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
     # a jq program); a name a declaration or read lists; and an argument of a command whose name holds
@@ -532,7 +533,7 @@ _TEST_PICK_CLOSE_AWK='
     # word stays, as a callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a
     # command of its own, in a quote too. A line with a backtick, trap, eval or -c is left whole.
     function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, pd, r, j, w, a) {
-      if (s ~ /`/ || runs(s) && s !~ /\$\(/) return s
+      if (s ~ /`/ || execs(s)) return s
       n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
@@ -643,7 +644,8 @@ _TEST_PICK_CLOSE_AWK='
           for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "a") i++; else if (c == "\047") break }
           if (i > n) return
           rest = substr(pq[f], 1, length(pq[f]) - 1); rest = substr(rest, length(rest))
-          index_line(k, substr(s, i + 1), rest != "" && rest != "("); return
+          w = substr(s, i + 1); tl[f] = !runs(w); ex[f] = execs(w)
+          index_line(k, w, rest != "" && rest != "("); return
         }
         if (ph[f] != "" || !tl[f] || runs(s)) { index_line(k, s, 1); return }
         # The body of a quote a line opened as data: only the code after its closing quote is read.
@@ -652,11 +654,15 @@ _TEST_PICK_CLOSE_AWK='
         if (q != "\"" && q != "\047") { index_line(k, s, 1); return }
         n = length(s)
         for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "\"") i++; else if (c == q) break }
-        index_line(k, substr(s, i + 1), 0); return
+        w = substr(s, i + 1); tl[f] = !runs(w); ex[f] = execs(w)
+        index_line(k, w, 0); return
       }
       tl[f] = !runs(s); ex[f] = execs(s)
-      # A case label (`gate)`) names a value, not a call; a `)` that closes a `$(` is not one.
-      if (ds[f] != 1 && substr(pq[f], length(pq[f])) != "(" && match(s, /^[[:space:]]*[A-Za-z0-9_.*-]+([[:space:]]*\|[[:space:]]*[A-Za-z0-9_.*-]+)*\)/) && substr(s, RLENGTH + 1, 1) != ")")
+      if (s ~ /(^|[[:space:];&|(])case[[:space:]].*[[:space:]]in([[:space:]]|$)/) cz[f]++
+      if (cz[f] && s ~ /(^|[[:space:];&|])esac([[:space:];)]|$)/) cz[f]--
+      # A case label (`gate)`) names a value, not a call, inside an open case (cz[f]) only: a `)` that
+      # closes a `$(` or a subshell is not one.
+      if (cz[f] && ds[f] != 1 && substr(pq[f], length(pq[f])) != "(" && match(s, /^[[:space:]]*[A-Za-z0-9_.*-]+([[:space:]]*\|[[:space:]]*[A-Za-z0-9_.*-]+)*\)/) && substr(s, RLENGTH + 1, 1) != ")")
         s = substr(s, RLENGTH + 1)
       if (ds[f] == 0) {
         if ((key !~ /^T/ && fname[key] !~ /(^| )main( |$)/) || !match(s, /(^|[[:space:];&|{(])case[[:space:]]+"?\$\{?1(:?[-=][^}" ]*)?\}?"?[[:space:]]+in([[:space:]]|$)/)) { index_line(key, s, 0); return }
@@ -728,7 +734,8 @@ _TEST_PICK_CLOSE_AWK='
 # a call, nor one a line carries as data (code(): a multi-word quote, a single-quoted program no shell
 # runs, the names after local or read, a hyphenated command's arguments, a case label). <depth> is
 # how many files out a call is followed (default no limit). Limit: a name held in a variable set
-# elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to origin-repo.sh
+# elsewhere, or built for eval, is not seen, nor one run from a multi-word string (`c="f -x"; $c`) or
+# handed to a hyphenated wrapper (`with-lock f`); the tree had neither at ar-9354. Why: ar-8039 (a one-function change to origin-repo.sh
 # picked 235 of 363 unit files); ar-9354 (jq comments and strings that said `gate` tied most
 # fleet-dispatch functions to it).
 _test_pick_close() {
