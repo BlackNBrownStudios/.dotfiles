@@ -1095,6 +1095,18 @@ KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" &
 shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
 set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
 
+# JQ_KICK_LAG: kick_lag's jq defs. nearest is the nearest-rank percentile of a sorted list. kick_split takes the
+# starts and splits the lag of each whose line names its kick's begin epoch (`[kick <epoch>]`, settle, ar-9151;
+# split_starts counts them, older lines count in the totals only): before_kick is the kick's begin minus the wake (the
+# store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of the two, so a wake a
+# later round served, which landed inside the kick, is all in_kick. Per start the two sum to its lag; their percentiles
+# are each list's own and need not sum to p50_s or p90_s.
+JQ_KICK_LAG='
+def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+def kick_split: [.[] | (.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | tonumber) as $k | . + {k: $k}] as $s
+  | ($s | map([.k - .w, 0] | max) | sort) as $b | ($s | map(.t - ([.k, .w] | max)) | sort) as $i
+  | {split_starts: ($s | length), before_kick: {p50_s: nearest($b; 0.5), p90_s: nearest($b; 0.9)}, in_kick: {p50_s: nearest($i; 0.5), p90_s: nearest($i; 0.9)}};'
+
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
 # epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
 # in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
@@ -1113,11 +1125,7 @@ set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || g
 # round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
 # rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
 # seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
-# before_kick and in_kick split the lag of each start whose line names its kick's begin epoch (`[kick <epoch>]`,
-# settle, ar-9151; split_starts counts them, older lines count in the totals only): before_kick is the kick's begin
-# minus the wake (the store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of
-# the two, so a wake a later round served, which landed inside the kick, is all in_kick. Per start the two sum to its lag;
-# their percentiles are each list's own and need not sum to p50_s or p90_s.
+# split_starts, before_kick and in_kick come from kick_split (JQ_KICK_LAG).
 kick_lag() {
   local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
@@ -1147,30 +1155,23 @@ kick_lag() {
   fi
   local lag rounds='{"rounds": 0}'
   # bounded: an epoch second or a count; a number, flag or timestamp
-  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" --args "$JQ_EPOCH"'
-    def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" --args "$JQ_EPOCH$JQ_KICK_LAG"'
     ($now - $days * 86400) as $from
     | [split("\n")[] | capture("^(?<h>\\S+) \\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {h, t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item ")),
-           k: ((.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | tonumber) // null)}] as $all
+        | {h, t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item ")), msg}] as $all
     | [$all[] | select(.t >= $from)] as $ev
     | [$ev[] | select(.o == "WORKED" and .start)] as $st
     | [$st[] | .t - .w] | sort as $lag
-    | [$st[] | select(.k != null)] as $split
-    | ($split | map([.k - .w, 0] | max) | sort) as $before
-    | ($split | map(.t - ([.k, .w] | max)) | sort) as $in
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
-       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length), split_starts: ($split | length),
-       before_kick: {p50_s: nearest($before; 0.5), p90_s: nearest($before; 0.9)}, in_kick: {p50_s: nearest($in; 0.5), p90_s: nearest($in; 0.9)},
+       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
        wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end),
-       hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional}
+       hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional} + ($st | kick_split)
     | . + {full_window: (.covered_days >= $days and (.unread | length) == 0)}' "${unread[@]}" <"$dir/all") || return
   # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
   # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
   if [ -r "$ROUND_STEPS_LOG" ]; then
     # bounded: an epoch second or a count
-    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
-      def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH$JQ_KICK_LAG"'
       def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
       [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
       | [$r[] | select(.nested | not)] as $o
