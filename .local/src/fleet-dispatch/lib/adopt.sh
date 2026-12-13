@@ -132,11 +132,23 @@ regate_wait() {
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
 # ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
 # reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
+# found there that has since closed sends it to a live read.
 pr_twin_owner() {
-  local refs
+  local refs twin
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  if [ -n "${REAP_SNAP+x}" ]; then
+    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
+    [ -n "$twin" ] || return 0
+    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
+  fi
+  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
+}
+
+# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
+pr_twin_pick() {
+  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" '
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
       | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on

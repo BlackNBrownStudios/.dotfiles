@@ -876,7 +876,8 @@ start_item_prep() {
   ! short_item "$it" || SHORT_PASS=1
   # Asked again here, as launch does: the gate's answer may be minutes old. ACCT_WHY names the
   # closest account and why its verdict refuses, as in gate. ACCT_ROWS is local, so a later gate
-  # asks afresh after this start.
+  # asks afresh after this start. A start reads its own answer, never the picks' shared one (acct_rows_shared).
+  ACCT_SHARED=''
   acct_room || ACCT_RC=$?
   # A trainee floor start spends no account: an account it cannot read holds it only when claude-acct
   # gave no answer at all, as then no source's room can be read either.

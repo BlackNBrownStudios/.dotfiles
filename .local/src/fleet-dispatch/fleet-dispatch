@@ -219,6 +219,8 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
+# shellcheck source=../lib/watch-item.sh
+. "$HERE/../lib/watch-item.sh"   # json_watch, watch_close_held: reap_close_ok's red item whose watch still trips
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -880,6 +882,9 @@ CPU_SPAN_MIN=30 CPU_SPAN_MAX=300
 # time more (p50 15 s, p90 near 60 s), as a round launches them at once (start_items), so a kick ends well under it
 # (ar-5068).
 KICK_WAIT_S=${KICK_WAIT_S:-120}
+# How long one `claude-acct room --json` answer serves the picks while nothing starts (acct_rows_shared): a pass's
+# start phase reads it again within it, so another machine's start or a session's end shows by the next read.
+ACCT_SHARE_S=${ACCT_SHARE_S:-60}   # mechanism: how long a cached read stays current, no operator choice
 # The longest a reap waits for another to finish (cmd_reap); a reap takes seconds to minutes, so this
 # is the guard against a wedged holder, not a timing.
 REAP_WAIT_S=${REAP_WAIT_S:-300}

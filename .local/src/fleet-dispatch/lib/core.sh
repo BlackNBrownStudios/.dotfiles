@@ -483,11 +483,19 @@ item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
 # field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
 # field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
+# Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
+# validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
+LIVE_STATES='^(queued|running|waiting|review)$'
+VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 live_validate() {
   local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
-  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then printf '%s\n' "$v"; return 0; fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" \
-    'map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
+  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
+  if [ -n "${REAP_SNAP+x}" ]; then
+    v=$(jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ" <<<"$REAP_SNAP" 2>/dev/null)
+    [ -n "$v" ] || return 0
+    if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
+  fi
+  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept

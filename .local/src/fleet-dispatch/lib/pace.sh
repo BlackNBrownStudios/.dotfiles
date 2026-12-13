@@ -492,9 +492,23 @@ human_floor_start() {
 # acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
 acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
 
+# acct_rows_shared -- set ACCT_ROWS, when the caller has not, to one `claude-acct room --json` answer this process's
+# picks share until a start moves the burn (STARTED) or ACCT_SHARE_S passes; an empty answer is not kept. Why: each
+# pick asked afresh, 0.5 to 12 s a read, 45 reads and 37 s of an 88 s queue step, and a pick that launches nothing
+# moves no burn (2026-12-12, ar-9334). In this shell, never in $(...): a subshell's answer is lost.
+ACCT_SHARED='' ACCT_SHARED_KEY='' ACCT_SHARED_AT=0
+acct_rows_shared() {
+  [ -z "${ACCT_ROWS:-}" ] || return 0
+  # mechanism: no start counted yet is none
+  if [ -z "$ACCT_SHARED" ] || [ "$ACCT_SHARED_KEY" != "${STARTED:-0}" ] || (( SECONDS - ACCT_SHARED_AT >= ACCT_SHARE_S )); then
+    ACCT_SHARED=$(claude-acct room --json 2>/dev/null) ACCT_SHARED_KEY=${STARTED:-0} ACCT_SHARED_AT=$SECONDS   # mechanism: no start counted yet is none
+  fi
+  ACCT_ROWS=$ACCT_SHARED
+}
+
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
-# `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
-# start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
+# `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it), read again only once a
+# start moves the burn (acct_rows_shared). Its pick, the best account with room; while a
 # floor is open and there is none, the best refused for its pace alone (room.reasons == ["pace"]):
 # the reserve, its 5h window and committed burn still refuse. Sets ACCT_DIR (empty for the main
 # account), ACCT_WHY (claude-acct's own refusal sentence, plus why an open floor lifted none) when none may, and ACCT_PAST_PACE=1 when
@@ -503,9 +517,9 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)
 acct_room() {
   local lift=false floor='' pick unread
   ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
-  ACCT_ROWS=$(acct_rows)
+  acct_rows_shared
   if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
-    ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
+    ACCT_ROWS='' ACCT_SHARED='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
   if human_floor_open; then floor=human; elif short_floor_open; then floor=class; fi
   [ -z "$floor" ] || lift=true

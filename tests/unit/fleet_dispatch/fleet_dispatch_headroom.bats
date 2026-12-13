@@ -22,6 +22,30 @@ load 'main'
   assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 1
 }
 
+@test "acct_room: picks share one room read until a start lands or ACCT_SHARE_S passes; an empty answer is not kept (ar-9334)" {
+  acct main:ok
+  # Each pick holds ACCT_ROWS local, as pick_item does, so only the shared answer can carry over.
+  pick() { local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0; acct_room; }
+  STARTED=0 ACCT_SHARE_S=600
+  pick; pick; pick
+  assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 1
+  STARTED=1
+  pick; pick
+  assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 2
+  ACCT_SHARE_S=0
+  pick
+  assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 3
+  # NEGATIVE CONTROL: no answer is kept, so the next pick asks again.
+  ACCT_SHARE_S=600 STARTED=2
+  echo '{}' > "$NOTES_FIXTURE/acct.3.json"
+  local rc=0
+  pick || rc=$?
+  assert_equal "$rc" 2
+  assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 4
+  pick; pick
+  assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 5
+}
+
 @test "starved names a board row gated on a cancelled ask, which no answer can release" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$HOME/.agent/asks/game"
