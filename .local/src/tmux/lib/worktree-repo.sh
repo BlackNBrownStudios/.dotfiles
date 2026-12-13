@@ -152,18 +152,31 @@ wt_dirty_count() {
 #
 # wt_srt_masks -- set WT_SRT_MASKS to srt's mask names, one per line, relative to the cwd.
 # They come from srt's own package, never a copy, so an srt upgrade cannot leave the list
-# stale. With no srt, or a failed import, the list is empty and every placeholder counts as
-# work again (fails closed). Set once per shell, so callers read the variable rather than a
-# subshell's output; a value set beforehand (tests) is used as is.
+# stale. With no srt, or a failed import (said on stderr), the list is empty and every
+# placeholder counts as work again (fails closed). Callers run in subshells, so the list is
+# kept in a cache file keyed by the module's path, inode, size and mtime (npm gives every
+# file the same mtime, so the inode is what an upgrade changes); node runs once per install.
+# A value set beforehand (tests) is used as is.
 wt_srt_masks() {
-  if [ -z "${WT_SRT_MASKS+set}" ]; then
-    local pkg
-    WT_SRT_MASKS=''
-    if pkg=$(realpath -e "$(command -v srt)" 2>/dev/null); then
-      # shellcheck disable=SC2016 # JavaScript, not shell
-      WT_SRT_MASKS=$(node --input-type=module -e 'const m = await import(process.argv[1] + "/dist/sandbox/sandbox-utils.js"); console.log([...m.DANGEROUS_FILES, ...m.getDangerousDirectories()].join("\n"))' "${pkg%/dist/*}" 2>/dev/null) || WT_SRT_MASKS=''
-    fi
+  [ -z "${WT_SRT_MASKS+set}" ] || return 0
+  local pkg src key cache="${XDG_CACHE_HOME:-$HOME/.cache}/wt/srt-masks" lines=()
+  WT_SRT_MASKS=''
+  pkg=$(realpath -e "$(command -v srt)" 2>/dev/null) || return 0
+  src="${pkg%/dist/*}/dist/sandbox/sandbox-utils.js"
+  key="$src $(stat -c '%i %s %Y' "$src" 2>/dev/null)"
+  [ ! -f "$cache" ] || mapfile -t lines <"$cache"
+  if [ "${lines[0]:-}" = "$key" ] && [ "${#lines[@]}" -gt 1 ]; then
+    printf -v WT_SRT_MASKS '%s\n' "${lines[@]:1}"
+    WT_SRT_MASKS=${WT_SRT_MASKS%$'\n'}
+    return 0
   fi
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  WT_SRT_MASKS=$(node --input-type=module -e 'const { pathToFileURL } = await import("node:url"); const m = await import(pathToFileURL(process.argv[1])); console.log([...m.DANGEROUS_FILES, ...m.getDangerousDirectories()].join("\n"))' "$src" 2>/dev/null) || WT_SRT_MASKS=''
+  if [ -z "$WT_SRT_MASKS" ]; then
+    printf 'wt: no mask list from srt at %s; its placeholders count as work\n' "$src" >&2
+    return 0
+  fi
+  mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$WT_SRT_MASKS" >"$cache.$$" && mv -f "$cache.$$" "$cache" || :
 }
 
 # wt_srt_placeholder <tree> <rel> -- rc 0 when <rel> is an srt placeholder: an empty regular
@@ -200,7 +213,7 @@ wt_srt_unmask() {
     rel=${rel%/}
     wt_srt_placeholder "$1" "$rel" || continue
     find "$1/$rel" -depth -empty -delete 2>/dev/null || :
-  done < <(git -C "$1" ls-files -z --others --exclude-standard --directory 2>/dev/null)
+  done < <(git -C "$1" ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null)
 }
 
 # wt_submodule_pushed <dir> [<rev>] -- true when <rev> (default: the submodule's checked-out

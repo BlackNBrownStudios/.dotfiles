@@ -83,7 +83,9 @@ stub_srt() {
   : >"$pkg/dist/cli.js"
   chmod +x "$pkg/dist/cli.js"
   ln -sf "$pkg/dist/cli.js" "$SANDBOX/bin/srt"
-  printf '%s\n' "$1" >"$pkg/dist/sandbox/sandbox-utils.js"
+  printf '{"type":"module"}\n' >"$pkg/package.json"
+  printf '%s\n' "$1" >"$pkg/dist/sandbox/sandbox-utils.js.new"
+  mv "$pkg/dist/sandbox/sandbox-utils.js.new" "$pkg/dist/sandbox/sandbox-utils.js" # a new inode, as an upgrade gives
 }
 
 @test "the mask list is read from srt's own package" {
@@ -101,4 +103,25 @@ export function getDangerousDirectories() { return [".idea", ".claude/commands"]
   unset WT_SRT_MASKS
   wt_srt_masks
   [ -z "$WT_SRT_MASKS" ]
+}
+
+@test "the list is read from the cache until srt's module is replaced" {
+  command -v node >/dev/null 2>&1 || skip "node not installed"
+  stub_srt 'export const DANGEROUS_FILES = [".profile"];
+export function getDangerousDirectories() { return []; }'
+  unset WT_SRT_MASKS
+  wt_srt_masks
+  [ "$WT_SRT_MASKS" = .profile ]
+  # Same module, so the cache answers: a node that fails is never asked.
+  mkdir -p "$SANDBOX/broken-node"
+  printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/broken-node/node"
+  chmod +x "$SANDBOX/broken-node/node"
+  unset WT_SRT_MASKS
+  PATH="$SANDBOX/broken-node:$PATH" wt_srt_masks
+  [ "$WT_SRT_MASKS" = .profile ]
+  stub_srt 'export const DANGEROUS_FILES = [".mcp.json"];
+export function getDangerousDirectories() { return []; }'
+  unset WT_SRT_MASKS
+  wt_srt_masks
+  [ "$WT_SRT_MASKS" = .mcp.json ]
 }
