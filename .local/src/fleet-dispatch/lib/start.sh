@@ -435,6 +435,15 @@ start_hand_host_check() {
   [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
 }
 
+# start_wt_failed <item> <cwd> <host> <wt exit> -- say why wt new opened no session for <item>. wt's EX_TEMPFAIL, here or
+# carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
+# (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
+start_wt_failed() {
+  local repo=${2##*/}
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1; it stays queued"; return 1; }
+  say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
+}
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -468,18 +477,9 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  local wrc=0 repo
+  local wrc=0
   session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
-  if [ -z "$session" ]; then
-    exec 8>&-
-    # wt's EX_TEMPFAIL, here or carried back over ssh: every slot of the repo there is taken, a hold for a
-    # slot to free, not a failed launch (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531).
-    if [ "$wrc" -eq "$EX_TEMPFAIL" ]; then
-      repo=${cwd##*/}; repo=${repo#.}
-      say "start: $item stays queued: no free $repo slot on ${host:-${FLEET_HOST:-this machine}}"; return 8
-    fi
-    say "wt new failed for queue item $item; it stays queued"; return 1
-  fi
+  [ -n "$session" ] || { exec 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`

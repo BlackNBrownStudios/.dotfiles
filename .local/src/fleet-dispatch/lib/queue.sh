@@ -582,7 +582,7 @@ pick_holds() {
   [ -z "$why" ] || { jq -e '(.stacked_on // "") != ""' <<<"$1" >/dev/null || why+=", and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout; return; }
   why=$(here_harness_why "$1")
   [ -z "$why" ] || { why+=", and no fleet worker that runs it takes it now"; cause='harness login elsewhere' kind=harness; return; }
-  [ "${#SLOT_FULL[@]}" -gt 0 ] || return 0
+  slot_full || return 0
   local dir repo; dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   slot_full '' "$dir" || return 0
   repo=${dir##*/}; repo=${repo#.}

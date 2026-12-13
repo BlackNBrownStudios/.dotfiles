@@ -547,15 +547,18 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
-# slot_full_mark <host> <dir>, slot_full <host> <dir> -- a start this process found no free worktree slot of the repo at
+# slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
 # <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the
 # pass place_host passes that worker over and pick_holds holds a start here, so a full slot pool costs one launch, not
-# one a round until fail_run ends it (ar-9531). A pass or kick is one process, so the next one tries again.
-declare -gA SLOT_FULL=()
-slot_full_mark() { SLOT_FULL[${1:-.}]+="$2"$'\n'; }
+# one a round until fail_run ends it (ar-9531). A pass or kick is one process, so the next one tries again. With no
+# arguments slot_full says whether any start found a full pool, so a caller skips its lookups in the usual pass.
+# The map is these two functions' own memo, as _liveness_memo is run_liveness's: nothing else reads or writes it.
+declare -gA _slot_full=()
+slot_full_mark() { _slot_full[${1:-.}]+="$2"$'\n'; }
 slot_full() {
-  [ "${#SLOT_FULL[@]}" -gt 0 ] || return 1
-  case $'\n'"${SLOT_FULL[${1:-.}]:-}" in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
+  [ "${#_slot_full[@]}" -gt 0 ] || return 1
+  [ $# -gt 0 ] || return 0
+  case $'\n'"${_slot_full[${1:-.}]:-}" in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
 # here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
@@ -667,7 +670,7 @@ place_host() {
   local name need share best='' top=-1 ws dir=''
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
-  [ "${#SLOT_FULL[@]}" -eq 0 ] || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
+  ! slot_full || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
     case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
