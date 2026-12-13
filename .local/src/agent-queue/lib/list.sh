@@ -573,18 +573,21 @@ item_side() {
   [ -z "$HOLD$WEIGHT$8$HOLD_STACK" ] || printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1e' "$1" "$HOLD" "$WEIGHT" "$8" "$HOLD_STACK"
 }
 
-# heads_build <keys> -> sets HEADS_BUILD to the --heads program (REC_JQ, DERIVE_JQ, heads_derive, HEADS_BODY): `heads_derive` is bound as: `by` and `row` named in the keys are derived as ITEM_JQ derives
-# them (DERIVE_JQ), and the header keys they read (origin; row, from) are read and dropped again when not named. Sets
-# HEADS_ADDED to those keys, which the caller reads too (globals: a $(...) would keep them from it).
+# heads_need <keys> -> the header keys that deriving `by` and `row` read (origin; row, from) and the keys omit, one line.
+heads_need() {
+  local want=" $1 " k
+  [[ "$want" != *" by "* ]] || [[ "$want" == *" origin "* ]] || printf ' origin'
+  [[ "$want" != *" row "* ]] || for k in row from; do [[ "$want" == *" $k "* ]] || printf ' %s' "$k"; done
+}
+
+# heads_build <keys> -> the --heads program (REC_JQ, DERIVE_JQ, heads_derive, HEADS_BODY): `by` and `row` named in the keys are derived
+# as ITEM_JQ derives them (DERIVE_JQ), and the header keys they read (heads_need) are dropped again.
 heads_build() {
   local want=" $1 " d="." drop="" k
-  HEADS_ADDED=""; HEADS_BUILD=""
-  if [[ "$want" == *" by "* ]]; then d+=" | derive_by"; [[ "$want" == *" origin "* ]] || { HEADS_ADDED+=" origin"; drop+=" | del(.origin)"; }; fi
-  if [[ "$want" == *" row "* ]]; then
-    d+=" | derive_row"
-    for k in row from; do [[ "$want" == *" $k "* ]] || { HEADS_ADDED+=" $k"; drop+=" | del(.$k)"; }; done
-  fi
-  printf -v HEADS_BUILD '%s%sdef heads_derive: %s%s; %s' "$REC_JQ" "$DERIVE_JQ" "$d" "$drop" "$HEADS_BODY"
+  [[ "$want" != *" by "* ]] || d+=" | derive_by"
+  [[ "$want" != *" row "* ]] || d+=" | derive_row"
+  for k in $(heads_need "$1"); do drop+=" | del(.$k)"; done
+  printf '%s%sdef heads_derive: %s%s; %s' "$REC_JQ" "$DERIVE_JQ" "$d" "$drop" "$HEADS_BODY"
 }
 
 # items_json [--brief] [--rows | --heads] <jq filter> <file>... -> these items as one JSON array (ITEM_JQ) through the filter.
@@ -607,7 +610,7 @@ items_json() {
     --rows) rows=1; shift ;;
     --heads) rows=1 keys="${2:?}"; shift 2 ;;
   esac
-  [ -z "$keys" ] || { heads_build "$keys"; build="$HEADS_BUILD" keys="$keys$HEADS_ADDED"; }
+  [ -z "$keys" ] || { build=$(heads_build "$keys"); keys="$keys$(heads_need "$keys")"; }
   filter="$1"
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
