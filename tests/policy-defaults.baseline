@@ -14,9 +14,6 @@
 .local/bin/agentctl-inbox-triage INBOX_RETRY_S
 .local/bin/agentctl-inbox-triage INBOX_SIMILAR_TOP
 .local/bin/agentctl-inbox-triage INBOX_TRIAGE_PASSES
-.local/bin/agentctl-session-outcomes LF_DELETED
-.local/bin/agentctl-session-outcomes LF_SENT
-.local/bin/agentctl-session-outcomes LF_SENT
 .local/bin/agentctl-session-outcomes SO_FINAL_DAYS
 .local/bin/agentctl-session-outcomes SO_LESSON_HELD_RATIO
 .local/bin/agentctl-session-outcomes SO_LESSON_MIN_SESSIONS
