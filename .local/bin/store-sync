@@ -11,7 +11,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
-#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask (below), `hold` for a hold
+#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (each in src/store-sync/)
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
@@ -221,7 +221,7 @@ apply_merge_drivers() {
   [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask' 'holds/* merge=hold')   # a hold: src/store-sync/merge-hold.sh
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask' 'holds/* merge=hold')   # src/store-sync/merge-ask.sh, merge-hold.sh
   # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
   # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
@@ -285,12 +285,18 @@ apply_merge_drivers() {
 # When neither side requeued and both moved `status:` to one value (two closes), every key set two ways takes the value of
 # the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
 # 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439). Equal `finished:` stamps conflict.
+# An open item that neither side requeued or closed, where both sides set its state's move stamp differently
+# (`started:` in running/, `waiting:` in waiting/, `review:` in review/, each written by agent-queue's move with
+# now_utc), takes every key set two ways from the later stamp, and sync.log names it: that move is the run now in
+# force, and its session-end keys (note:, end_reason:, handoffs:) go with it; an edit to the older run loses as a requeue's does.
+# Why: ar-9053 moved to review on two hosts 80 s apart and bnb-168 started twice, and 25 lost copies kept
+# store-sync-fresh red after #5163 (2026-12-11, ar-9190). One stamp on both sides (two edits inside one move) still conflicts.
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
-  local tmp f ro rt so st sb
+  local tmp f ro rt so st sb mk=
   tmp=$(mktemp -d) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"; then
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
@@ -307,8 +313,9 @@ cmd_merge_item() {
   grep -qx -- '---' "$2" && grep -qx -- '---' "$3" && { [ ! -s "$1" ] || grep -qx -- '---' "$1"; } ||
     { rm -rf "$tmp"; keep_ours "$3" "$4"; return; }
   for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
+  case "$4" in queue/running/*) mk=started ;; queue/waiting/*) mk=waiting ;; queue/review/*) mk=review ;; esac
   # An empty base has no lines, so each file is told by its name.
-  if awk 'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
+  if awk -v mk="$mk" -v won="$tmp/won" 'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
           end[s] { next }
           $0 == "---" { end[s] = 1; next }
           { i = index($0, ":"); k = substr($0, 1, i - 1)
@@ -325,6 +332,8 @@ cmd_merge_item() {
                 if (!ro && !rt) {
                   ro = (2, "status") in v && v[2, "status"] != sb
                   rt = (3, "status") in v && v[3, "status"] != sb }
+                if (!e && !ro && !rt && mk != "" && (2, mk) in v && (3, mk) in v && v[2, mk] != v[3, mk]) {
+                  e = v[2, mk] > v[3, mk] ? 2 : 3; print (e == 2 ? "here" : "there") > won }
                 for (j = 1; j <= n; j++) {
                   k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
@@ -333,31 +342,10 @@ cmd_merge_item() {
                   else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
                   if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
+    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 moved to one state on two hosts; kept the later $mk: stamp's keys, the one $(cat "$tmp/won")"
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
   rm -rf "$tmp"
-  keep_ours "$3" "$4"
-}
-
-# cmd_merge_ask <base> <ours> <theirs> <path>: the driver for an ask (`key: value` lines, no `---`),
-# leaving the result in <ours>. A clean text merge stands. Otherwise a side that settled the ask
-# (`status:` answered or cancelled, agent-ask's lifecycle) wins whole over a side still pending: what the
-# pending side wrote, a judge pass or a delivery try, was about a question already answered or
-# cancelled. Any other clash (two settles, two pending edits, a status it does not know) keeps this side and the other as a lost
-# file (keep_ours), which store-sync-age reads as red, so the store goes on syncing.
-cmd_merge_ask() {
-  [ $# -eq 4 ] || die "merge-ask needs <base> <ours> <theirs> <path>"
-  local tmp o t
-  tmp=$(mktemp) || return 1
-  if git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
-    cat "$tmp" > "$2"; rm -f "$tmp"; return 0
-  fi
-  rm -f "$tmp"
-  o=$(sed -n '/^status: /{s///p;q;}' "$2"); t=$(sed -n '/^status: /{s///p;q;}' "$3")
-  case "$o:$t" in
-    answered:pending|cancelled:pending) return 0 ;;
-    pending:answered|pending:cancelled) cat "$3" > "$2"; return 0 ;;
-  esac
   keep_ours "$3" "$4"
 }
 
@@ -875,9 +863,11 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
 # - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
-#   furthest state wins whole (done > review > running > queued), as a close does above; a waiting
-#   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
-#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188).
+#   furthest state wins (done > review > running > queued): a close whole, as above; an open copy through
+#   merge-item as ours, so the header keys only the nearer move set (dispatch's session:, sessions:) stay.
+#   A waiting copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
+#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
+#   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
@@ -949,9 +939,9 @@ settle_closes() {
 # path> <losing side> <its path> <base path>` for the queue item <file name> that HEAD and <ref> each
 # hold once, at two paths, with every conflict path of it among those and the base's; rc 1 otherwise.
 # A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
-# the furthest state, whole (ar-7188).
+# the furthest state (ar-7188), whole when it is a close, merged when both are open (ar-9075).
 move_winner() {
-  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q
+  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q how
   shift 3
   hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
   [ "$hp" != "$rp" ] || return 1
@@ -964,7 +954,8 @@ move_winner() {
     # Both moves go forward from the base (queued < running < review < done); a move back, or any waiting copy, is a decision.
     rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
     [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
-    if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
+    how=merge; [ "$rh" != 3 ] && [ "$rr" != 3 ] || how=whole
+    if [ "$rh" -gt "$rr" ]; then echo "$how HEAD $hp $ref $rp $bp"; else echo "$how $ref $rp HEAD $hp $bp"; fi
   fi
 }
 
@@ -1409,13 +1400,12 @@ cmd_sync() {
 }
 
 case "${1:-}" in
-  join | fresh | merge-hold) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
+  join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
   merge-lesson) shift; cmd_merge_lesson "$@" ;;
   merge-plan) shift; cmd_merge_plan "$@" ;;
-  merge-ask) shift; cmd_merge_ask "$@" ;;
   merge-overrides) shift; cmd_merge_overrides "$@" ;;
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
