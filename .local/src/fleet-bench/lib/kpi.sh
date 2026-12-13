@@ -281,14 +281,13 @@ lane_runs() {
 }
 
 models_json() {
-  local since qday eday by="${2:-}" rt; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1
-  # bounded: a numeric setting; a number, flag or timestamp; an epoch second or a count
-  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" \
+  local since qday eday by="${2:-}" rt mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1; mv=$(bench_read ci_moved)
+  # bounded: a numeric setting; a number, flag or timestamp; an epoch second or a count; the ci_moved map, one pair per moved repo
+  jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" --argjson mv "$mv" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null) \
      --slurpfile outcomes <(outcomes_latest) \
      --slurpfile runs <(lane_runs) \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
-     --argjson mv "$(bench_read ci_moved || echo '{}')" \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
@@ -498,7 +497,7 @@ skills_json() {
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
      --slurpfile o <(outcomes_by_session '{uses, prs}') \
      --slurpfile reds <(printf '%s\n' "$reds" | jq -cs 'map(select(.slug and (.cleanup | not)) | {key: .slug, value: .outcome}) | from_entries') \
-     --argjson mv "$(bench_read ci_moved || echo '{}')" \
+     --argjson mv "$(bench_read ci_moved)" \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) "$JQ_LIB"'
     def bare: sub("^[^:]+:"; "");
     ($o[0] // {}) as $o | ($reds[0] // {}) as $r | ($ci | INDEX(itemkey | canon($mv))) as $cix
