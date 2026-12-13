@@ -340,11 +340,15 @@ async function panelCheck(browser, page0, css) {
     await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-    const v = await page.evaluate((box) => {
+    const v = await page.evaluate(async (box) => {
+      document.querySelector(box).scrollTop = 1e9;
+      // The head is read in the frame the scroll draws, not in the task that set it: read there, it once
+      // measured at its unscrolled 13px on unchanged code (ar-9443). A live repaint in that frame keeps the
+      // place (ui.js paint), so the panel is looked up again.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const p = document.querySelector(box), head = p.querySelector("th[data-role]");
-      p.scrollTop = p.scrollHeight;
       const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
-      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap, top: p.scrollTop };
       // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
       p.scrollTop = 200;
       const body = p.parentNode;
@@ -353,7 +357,7 @@ async function panelCheck(browser, page0, css) {
     }, box);
     if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
     if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
-    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled to ${v.top}px, not pinned`);
     if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
