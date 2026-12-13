@@ -832,6 +832,22 @@ head_run_replaces() {
   esac
 }
 
+# overlap_exit <behind> <waits> <shared>: catch_up's bounded exit 3 for a base that still changes the
+# head's files after <waits> checks runs; the lander merges and pushes, so a queued PR leaves the queue first.
+overlap_exit() {
+  pr_dequeue || true
+  printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$1" "$2" "$3" >&2
+  land_failed behind "behind $remote/$base by $1 after $2 checks runs, and $3"
+  exit 3
+}
+
+# push_ready: the head can take catch_up's merge-up push, or the lander's after a conflict: it is
+# not a fork head (that is the fork's branch), and it is out of any merge queue (pr_dequeue, GH006).
+push_ready() {
+  [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
+  pr_dequeue || fail push "#$pr is in $base's merge queue and the dequeue failed, so no merge-up can be pushed"
+}
+
 # catch_up before|after [<waits>]|workflow: merge <remote>/<base> into a head behind it and push, status 1 once pushed,
 # 0 when nothing was merged. before and after may land or wait behind a move that cannot touch the head;
 # workflow (stale_workflow_run) always merges, since the head's run cannot start without the base's fix.
@@ -876,20 +892,13 @@ catch_up() {
       fi
       return 0
     fi
-    if [ "${2:-0}" -ge "$CATCHUP_OVERLAP_WAITS" ]; then
-      pr_dequeue || true
-      printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$behind" "$2" "$shared" >&2
-      land_failed behind "behind $remote/$base by $behind after $2 checks runs, and $shared"
-      exit 3
-    fi
+    [ "${2:-0}" -lt "$CATCHUP_OVERLAP_WAITS" ] || overlap_exit "$behind" "$2" "$shared"
     echo "fetch: $remote/$base moved on by $behind $why, but $shared; merging it up and re-checking"
     mark=(-m "Merge $remote/$base into $head_ref" -m "$LANDING_TRAILER")
   fi
   ! landing_turn merge-up || { catch_up "$@"; return; }
   # Before the merge, so a refusal leaves the checkout as it was. A fork head is not origin's branch.
-  [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
-  # A queued head takes no push, this one or the lander's after a conflict, so it leaves the queue first.
-  pr_dequeue || fail push "#$pr is in $base's merge queue and the dequeue failed, so no merge-up can be pushed"
+  push_ready
   local pre
   pre=$(git rev-parse HEAD)
   if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
