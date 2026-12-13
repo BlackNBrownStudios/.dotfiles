@@ -8,21 +8,21 @@ load 'common'
 
 MASKS=$'.gitconfig\n.bashrc\n.bash_profile\n.profile\n.ripgreprc\n.mcp.json\n.vscode\n.idea\n.claude/commands\n.claude/agents'
 
-# The shape one dead replay viewer left in eight razer-laptop trees (ar-9559), plus the
-# .claude/ directory srt makes on the way to its two deeper masks.
-leave_placeholders() {
+# A worktree $WT holding the shape one dead replay viewer left in eight razer-laptop trees
+# (ar-9559), plus the .claude/ directory srt makes on the way to its two deeper masks.
+make_placeholder_tree() {
   local f
+  make_repo
+  WT="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
   for f in .bash_profile .profile .ripgreprc .mcp.json .idea .vscode .claude/commands .claude/agents; do
-    mkdir -p "$1/$(dirname "$f")"
-    : >"$1/$f"
+    mkdir -p "$WT/$(dirname "$f")"
+    : >"$WT/$f"
   done
 }
 
 @test "srt placeholders alone do not make a worktree dirty, so it is reapable" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
+  make_placeholder_tree
   WT_SRT_MASKS=$MASKS
   run wt_dirty_count "$WT"
   assert_output 0
@@ -31,19 +31,13 @@ leave_placeholders() {
 }
 
 @test "with no mask list the same files count as work (fails closed)" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
+  make_placeholder_tree
   run wt_dirty_count "$WT"
   assert_output 7 # six files plus the untracked .claude/ directory
 }
 
 @test "a mask name holding content, a symlink, or a stray file beside the placeholders is work" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
+  make_placeholder_tree
   printf 'export X=1\n' >"$WT/.profile"
   rm "$WT/.mcp.json"
   ln -s /dev/null "$WT/.mcp.json"
@@ -54,11 +48,8 @@ leave_placeholders() {
 }
 
 @test "reap removes a tree that holds only srt placeholders" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
-  export WT_SRT_MASKS=$MASKS
+  make_placeholder_tree
+  WT_SRT_MASKS=$MASKS
   run cmd_reap "$WT"
   assert_success
   assert_output --partial 'reaped repo-agent-1'
@@ -66,12 +57,9 @@ leave_placeholders() {
 }
 
 @test "reap keeps a tree whose mask-named file has content, and the file with it" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
+  make_placeholder_tree
   printf 'export X=1\n' >"$WT/.profile"
-  export WT_SRT_MASKS=$MASKS
+  WT_SRT_MASKS=$MASKS
   run cmd_reap "$WT"
   assert_failure
   assert_output --partial 'dirty (1 uncommitted)'
@@ -79,10 +67,7 @@ leave_placeholders() {
 }
 
 @test "a recycle removes srt placeholders, so the next session starts on a clean status" {
-  make_repo
-  WT="$WT_ROOT/repo-agent-1"
-  git -C "$MAIN" worktree add --quiet "$WT" -b agent-1 origin/main
-  leave_placeholders "$WT"
+  make_placeholder_tree
   WT_SRT_MASKS=$MASKS
   run wt_recycle "$WT" 1 origin/main
   assert_success

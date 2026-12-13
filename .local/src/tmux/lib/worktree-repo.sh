@@ -168,45 +168,38 @@ wt_srt_masks() {
 
 # wt_srt_placeholder <tree> <rel> -- rc 0 when <rel> is an srt placeholder: an empty regular
 # file at a mask name, or a directory above a mask name that holds only placeholders. Never a
-# symlink. The file tests run first, so only an empty file or an untracked directory reads
-# the mask list.
+# symlink. The file tests run first, so the mask list is read only for an empty file or a
+# directory holding nothing but empty files and directories.
 wt_srt_placeholder() {
-  local rel="${2%/}" p m e want
+  local rel="${2%/}" p e
   p="$1/$rel"
-  [ ! -L "$p" ] || return 1
-  if [ -f "$p" ]; then
+  if [ -L "$p" ]; then
+    return 1
+  elif [ -f "$p" ]; then
     [ ! -s "$p" ] || return 1
-    want=file
+    wt_srt_masks
+    [[ $'\n'"$WT_SRT_MASKS"$'\n' == *$'\n'"$rel"$'\n'* ]]
   elif [ -d "$p" ]; then
-    want=dir
+    [ -z "$(find "$p" -mindepth 1 \( -type f ! -empty -o ! -type f ! -type d \) -print -quit)" ] || return 1
+    wt_srt_masks
+    [[ $'\n'"$WT_SRT_MASKS" == *$'\n'"$rel"/* ]] || return 1
+    while IFS= read -r -d '' e; do
+      wt_srt_placeholder "$1" "$rel/${e##*/}" || return 1
+    done < <(find "$p" -mindepth 1 -maxdepth 1 -print0)
   else
     return 1
   fi
-  wt_srt_masks
-  while IFS= read -r m; do
-    case "$want:$m" in
-    "file:$rel" | "dir:$rel"/*)
-      want=ok
-      break
-      ;;
-    esac
-  done <<<"$WT_SRT_MASKS"
-  [ "$want" = ok ] || return 1
-  [ -d "$p" ] || return 0
-  while IFS= read -r -d '' e; do
-    wt_srt_placeholder "$1" "$rel/${e##*/}" || return 1
-  done < <(find "$p" -mindepth 1 -maxdepth 1 -print0)
 }
 
 # wt_srt_unmask <tree> -- delete the untracked srt placeholders in <tree>, so `git worktree
 # remove` and `git switch` meet no untracked file. Only empty files and empty directories are
-# ever deleted, the same rule srt's own cleanup follows. Callers run it only on a tree no
-# process is inside (wt_occupied_reason), so a live sandbox's mount point is never touched.
+# ever deleted, the same rule srt's own cleanup follows.
 wt_srt_unmask() {
   local rel
   while IFS= read -r -d '' rel; do
+    rel=${rel%/}
     wt_srt_placeholder "$1" "$rel" || continue
-    find "$1/${rel%/}" -depth \( -type f -empty -o -type d -empty \) -delete 2>/dev/null || :
+    find "$1/$rel" -depth -empty -delete 2>/dev/null || :
   done < <(git -C "$1" ls-files -z --others --exclude-standard --directory 2>/dev/null)
 }
 

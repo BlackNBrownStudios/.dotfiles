@@ -183,12 +183,10 @@ wt_next_slot() {
 # per agent. The branch it was on goes the way `reap` sends it -- `-d`, never `-D`.
 wt_recycle() {
   local path="$1" branch base="$3" old main
-  wt_end_orphans "$path" || return 1
+  wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
   main=$(wt_main_repo "$path") || return 1
   branch=$(wt_branch_name "$main" "$2")
-  # Left in place, srt placeholders would ride into the next session's tree as untracked files.
-  wt_srt_unmask "$path"
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
   # through a stale one as idle, so this is where it stops being stale. A failure that leaves a

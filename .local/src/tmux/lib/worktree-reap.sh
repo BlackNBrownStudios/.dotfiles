@@ -43,7 +43,7 @@ cmd_reap() {
   else
     panel_fail "kept $(basename "$path"): $reason" || return 1
   fi
-  wt_end_orphans "$path" || return 1
+  wt_end_leftovers "$path" || return 1
 
   name="$(basename "$path")"
   # A husk has no worktree for git to remove, and wt_reap_reason has just proved it holds
@@ -73,8 +73,6 @@ cmd_reap() {
   # stays on even if it appeared after the policy check, so git refuses the removal below.
   local out dirty
   wt_foreign_lock "$path" >/dev/null || git -C "$main" worktree unlock "$path" 2>/dev/null || :
-  # The policy waved srt placeholders through as not work; git would refuse them as untracked.
-  wt_srt_unmask "$path"
   if ! out=$(git -C "$main" worktree remove "$path" 2>&1); then
     case "$out" in
     *'containing submodules'*)
