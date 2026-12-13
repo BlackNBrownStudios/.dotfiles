@@ -454,6 +454,34 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'done ship it --proof pr:o/p#43'
 }
 
+@test "a final landing keeps the earlier PR's merge it read when another writer drops merged: meanwhile (ar-9003)" {
+  # NEGATIVE CONTROL: before ar-9003 this merged #43, then failed "no merge recorded for o/r#42", and only a
+  # re-run closed the item (ar-8865: .dotfiles#5558 merged --partial, .dotfiles-private#418's first landing).
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  echo OPEN >"$NOTES_FIXTURE/state"
+  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
+  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
+  # A writer lists #43 in pr: as it merges, with no merged=, so agent-queue set drops #42's merge. Appended to
+  # the gh body here, not common.bash: fail-before runs this file against the base's helpers.
+  cat >>"$NOTES_FIXTURE/gh.script" <<'EOF'
+rc=$?
+[ "$1 $2" != 'pr merge' ] || AQ_PR_PROVEN=1 agent-queue set ship 'pr=o/r#42 o/p#43' >/dev/null || exit 1
+return "$rc"
+EOF
+  : >"$LOG"
+  run "$LAND" 43 --item ship
+  assert_success
+  assert_line 'landed #43'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.partial // ""), .pr, .merged] | join("|")' <<<"$output")" \
+    'done||o/r#42 o/p#43|fedcba9876543210fedcba9876543210fedcba98 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  # #42's merge comes from the start's read, never a forge lookup.
+  run grep -c 'state,mergeCommit' "$LOG"
+  assert_output 0
+}
+
 @test "an earlier PR recorded with no merge takes its merge commit from gh, so this PR is recorded beside it" {
   # NEGATIVE CONTROL: before ar-781 this merged #42, then failed "no merge recorded for o/p#1794"
   # and left #42 off the item (private #762, 2026-11-11).
