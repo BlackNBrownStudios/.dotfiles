@@ -37,12 +37,41 @@ item_restarted() {
 # run for minutes: an item requeued and started again since then belongs to its new session, so it is left with
 # its miss mark cleared (ar-8374: nc-157 failed on its ended trainee session while its next run was live). This
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
+# <host> is the item's (empty: this machine), where reap_archive finds the gone run's tree; a lost host's is left to wt gc.
 reap_settle() {
   if item_restarted "$1" "$2" "$3" "$4"; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
   settle_item "$1" "$5" "${6:-}" "$(lost_why "${6:-}" "$1" "$4")"
   settle_row "$1"
+  [ -n "${6:-}" ] || reap_archive "$1" "$2" "$3" "${7:-}"
+}
+
+# reap_archive <slug> <server> <tmux session> <host> -- once settle_item has moved the item out of running, waiting and
+# review (requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
+# which keeps a landed, occupied or submodule-holding tree and removes one only after its bundle verifies; the journal
+# names the bundle. The note is left as settle_item wrote it: epics and the requeue guards match its head.
+# A dispatched session is named after its wt slot (`<repo>-agent-<n>`); any other name has no tree, and a slot
+# another open item now names (recycled) is that item's. Waiting and review keep the tree: ask-resume reopens a
+# waiting run in it, and a review item's PR head is pushed.
+# Why: a run that died mid-work was requeued, a later run in another slot closed it ok, and the dead run's tree sat
+# held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532).
+reap_archive() {
+  local slug=$1 sess=$3 host=$4 out rc
+  [[ "$sess" =~ -agent-[0-9]+$ ]] || return 0
+  case $(item_state "$slug") in running | waiting | review) return 0 ;; esac
+  out=$(agent-queue list --json --state active 2>/dev/null |
+    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
+      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
+    { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
+  [ -z "$out" ] || { logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
+  out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && [[ "$out" =~ archived\ [^[:space:]]+\ to\ ([^[:space:]]+) ]]; then
+    logline "reaped $sess: queue item $slug's tree archived${host:+ on $host} to ${BASH_REMATCH[1]}; wt revive puts it back"
+  else
+    out=$(tail -n1 <<<"$out")
+    logline "reaped $sess: queue item $slug's tree not archived${host:+ on $host} (wt archive rc $rc): ${out:-no output}"
+  fi
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -1382,7 +1411,7 @@ reap_once() {
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
-      reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost"
+      reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
       # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
       [ "$(item_state "$slug")" != "done" ] || reap_seen "$slug"
       continue

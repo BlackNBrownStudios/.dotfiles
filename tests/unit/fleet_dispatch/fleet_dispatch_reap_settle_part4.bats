@@ -206,3 +206,56 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-a.md)" status)" ok
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b.md)" status)" failed
 }
+
+
+# The exit that held about 20 of razer's 36 dotfiles trees (ar-9532): a run's session died mid-work, reap
+# settled its item and left the tree. Reap archives it once the item is out of running, waiting and review.
+@test "reap archives a gone run's tree once its item leaves running, and keeps the note settle wrote" {
+  project game beta "$SANDBOX/repos/game"
+  started_item fix-crash lab:game-agent-1
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" != archive ] || echo "archived $2 to /x/archive/$2@T.bundle"'
+  run cmd_reap
+  assert_success
+  [ -z "$(qitem running fix-crash)" ] || fail "the gone session's item stayed running"
+  grep -qxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap did not archive the gone run's tree"
+  f=$(find "$AGENT_QUEUE_DIR" -name "*-fix-crash.md" -print -quit)
+  [[ "$(qfield "$f" note)" == *"$REAP_DIED_NOTE"* && "$(qfield "$f" note)" != *archived* ]] ||
+    fail "the archive rewrote the note settle wrote: $(qfield "$f" note)"
+  grep -qF "reaped game-agent-1: queue item fix-crash's tree archived to /x/archive/game-agent-1@T.bundle; wt revive puts it back" "$FLEET_DISPATCH_JOURNAL" ||
+    fail "the journal does not name the bundle"
+}
+
+
+@test "reap leaves a gone run's tree in review or in a slot another item holds, and logs a refused archive" {
+  pr_item OPEN
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem review fix-crash)" ] || fail "the open PR did not park the item in review"
+  if grep -q '^wt archive' "$NOTES_FIXTURE/calls.log"; then fail "reap archived the tree of an item in review"; fi
+  # A tree wt keeps (landed, occupied) stays, with wt's reason in the journal.
+  started_item other lab:game-agent-2
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "wt: game-agent-2 is landed; nothing to archive" >&2; exit 1'
+  run cmd_reap
+  assert_success
+  grep -qxF 'wt archive game-agent-2' "$NOTES_FIXTURE/calls.log" || fail "reap did not try the second tree"
+  grep -qF "reaped game-agent-2: queue item other's tree not archived (wt archive rc 1): wt: game-agent-2 is landed; nothing to archive" "$FLEET_DISPATCH_JOURNAL" ||
+    fail "the journal does not give wt's reason"
+  # A recycled slot: game-agent-3 is live with a later item's Claude, so the earlier item's run is gone but the tree is the later one's.
+  started_item early lab:game-agent-3
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old/' "$AGENT_QUEUE_DIR"/running/*-early.md
+  started_item later lab:game-agent-3
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-new/' "$AGENT_QUEUE_DIR"/running/*-later.md
+  printf 'game-agent-3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-3:1\",\"status\":\"busy\",\"session_id\":\"conv-new\"}"'
+  stub agent-ask 'exit 0'
+  export DISPATCH_REAP_CONFIRM=0
+  run cmd_reap; run cmd_reap
+  assert_success
+  [ -z "$(qitem running early)" ] || fail "the earlier item's gone Claude was not reaped"
+  [ -n "$(qitem running later)" ] || fail "reaped the item whose Claude is live"
+  if grep -qxF 'wt archive game-agent-3' "$NOTES_FIXTURE/calls.log"; then fail "reap archived a slot a running item holds"; fi
+  grep -qF "reaped game-agent-3: queue item early's tree not archived: queue item later holds that slot now" "$FLEET_DISPATCH_JOURNAL" ||
+    fail "the journal does not say which item holds the slot"
+}
