@@ -126,9 +126,10 @@ dependents() {
 # fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
 # .local/src/<crate>/target/, today the four fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
-# names as a path dependency, at any depth, or a file line of the crate's own rust-inputs.txt
-# entries (board-keys.sh, whose EREs build.rs embeds). A directory line is a bash tool tree the
-# build only hashes, whose own tests the picker finds by verb (ar-8506). Why: a test names
+# names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
+# (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
+# directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
+# in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
 # agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
 # went green while two agent_queue_holds.bats tests failed (ar-9382).
 fronts() {
@@ -147,10 +148,9 @@ fronts() {
     for c in $crates; do
       awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
     done
-    for c in $(cut -d' ' -f1 <<<"$links" | sort -u); do
-      awk -v c="$c" 'NR == FNR { if ($1 == c && $2 !~ /\/$/) in_[$2]; next } ($0 in in_) { f = 1 } END { exit !f }' \
-        "$DIR/rust-inputs.txt" - <<<"$1" && echo "$c"
-    done
+    # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
+    awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
+      ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n'
   )
   [ -n "$seed" ] || return 0
   crates=$(dependents "$crates" "$(sort -u <<<"$seed")")

@@ -160,9 +160,11 @@ load 'pick'
   [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
-  # A path dependency (agent-core) and an input build.rs embeds (board-keys.sh) rebuild the fronts too.
-  for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh; do
+  # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
+  # dependency embeds (agent-core's priorities.json) rebuild the fronts too.
+  for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh .config/priority/priorities.json; do
     PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
+    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
     assert_line integ/agent_queue/agent_queue_holds.bats
   done
   PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
