@@ -324,10 +324,11 @@ async function heightOf(browser, spec, page0) {
 }
 
 // One row, one height (ui.md rule 9): at 1280px a data row of Home, Sessions and Releases is at most two
-// lines of text, however long its cells are, so 50 rows still fit a screen. ROW_MAX_PX is two 13px lines at 1.5
-// plus the cell padding and the hairline, with a little room. `css` is the --control breakage: the clamp of a
-// long cell taken off, which must be reported.
-const ROW_MAX_PX = 58;
+// lines of text, however long its cells are, so 50 rows still fit a screen. A row's cap is read from its first
+// cell's computed style, so it follows the kit's spacing scale: two lines at the cell's line-height, plus its
+// padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
+// which must be reported.
+const ROW_ROOM_PX = 1;
 const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
@@ -413,10 +414,14 @@ async function rowsCheck(browser, page0, css) {
       await page.waitForSelector(row, { state: "visible", timeout: WAIT_MS });
       if (css) await page.addStyleTag({ content: css });
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-      const tall = await page.evaluate(({ row, max }) => [...document.querySelectorAll(row)]
-        .map((tr) => ({ px: Math.round(tr.getBoundingClientRect().height), what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) }))
-        .filter((r) => r.px > max), { row, max: ROW_MAX_PX });
-      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than ${ROW_MAX_PX}px at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
+      const tall = await page.evaluate(({ row, room }) => [...document.querySelectorAll(row)]
+        .map((tr) => {
+          const c = getComputedStyle(tr.cells[0]), px = (k) => parseFloat(c[k]);
+          const max = Math.round(2 * px("lineHeight") + px("paddingTop") + px("paddingBottom") + px("borderBottomWidth") + room);
+          return { px: Math.round(tr.getBoundingClientRect().height), max, what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) };
+        })
+        .filter((r) => !(r.px <= r.max)), { row, room: ROW_ROOM_PX });
+      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than two lines (${tall[0].max}px) at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
     } catch (e) {
       errors.push(`${tab}: ${e.message.split("\n")[0]}`);
     }
@@ -901,7 +906,7 @@ async function main() {
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
+  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay within two lines at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);
   else if (!control && !wide) console.log(`dialog ok: ${DLGS.map((d) => d.name).join(", ")} each open a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
   writeFileSync(join(out, "numbers.json"), JSON.stringify(results, null, 2) + "\n");

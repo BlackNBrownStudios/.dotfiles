@@ -323,7 +323,7 @@ function needRow(n) {
   const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
   const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
     `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
-    `<td class="wrap muted">${esc(n.holds) || "-"}</td><td class="wrap">${esc(n.text)}</td></tr>`;
+    `<td class="wrap muted">${n.holds ? clamp2(esc(n.holds), n.holds) : "-"}</td><td class="wrap">${clamp2(esc(n.text), n.text)}</td></tr>`;
   return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
 }
 

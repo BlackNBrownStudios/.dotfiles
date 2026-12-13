@@ -133,7 +133,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.match(html, /data-ts="Question"><span class="tl">Question<\/span><span class="tv">1</);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
-  const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted">session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/.exec(html);
+  const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted"><div class="c2" title="session, 2 phases">session, 2 phases<\/div><\/td><td class="wrap"><div class="c2" title="Ship it\?">Ship it\?<\/div><\/td><\/tr>/.exec(html);
   assert.ok(row, html);
   assert.ok(Math.abs(Date.parse(row[1]) / 1000 - (now() - 3900)) < 5, "the hover is the exact time");
   assert.match(html, /data-need="nightly:unity-core"><td class="n">2<\/td><td>Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so");
@@ -188,7 +188,7 @@ test("the opened record says what the row holds and how long it waited, exactly"
   ];
   const html = draw(home({ needs }), [], needs.map((n) => `${n.kind}:${n.id}`));
   assert.match(html, /<span class="nkind">Blocked<\/span>.*<span>holds 2 queued<\/span>/s);
-  assert.match(html, /<td class="wrap muted">#high<\/td>/);
+  assert.match(html, /<td class="wrap muted"><div class="c2" title="#high">#high<\/div><\/td>/, "a long cell is clamped to two lines (ui.md rule 9)");
   assert.match(html, /<span class="nkind">To do<\/span>.*<span>#high<\/span>/s);
   assert.match(html, /need k-stopped.*<span class="nkind">Stopped<\/span><span>dispatch<\/span><span>13h05m<\/span><\/div><div class="ntitle">Dispatch stopped 13h/s, html);
   assert.doesNotMatch(html, /stopped:fleet-dispatch<\/span>/);
