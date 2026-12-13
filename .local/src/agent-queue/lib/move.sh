@@ -441,10 +441,13 @@ cmd_handoff() {
   # An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
   if [ -n "$sv" ]; then fm_set "$f" salvage "$sv"; else header_del "$f" salvage; fi
   # The awaited PR is the item's PR for the owner pass; an item already recording PRs keeps them, the awaited one added.
+  # An open PR has no merge to list, so merged: goes with it, as set drops it on a new pr: and agent-land's partial
+  # record leaves it empty beside an open ref: a partial's merge kept beside the open PR put the lists out of step,
+  # and the final landing died in settle_prior (ar-9229); that landing reads each merge from the forge instead.
   if [ -n "$await" ]; then
     fm_set "$f" awaiting "$await"
     local cur; cur="$(fm_get "$f" pr)"
-    case " $cur " in *" $await "*) ;; *) fm_set "$f" pr "${cur:+$cur }$await" ;; esac
+    case " $cur " in *" $await "*) ;; *) fm_set "$f" pr "${cur:+$cur }$await"; header_del "$f" merged ;; esac
   else header_del "$f" awaiting; fi
   fm_set "$f" handoff "$note"
   fm_set "$f" handoffs "$((n + 1))"

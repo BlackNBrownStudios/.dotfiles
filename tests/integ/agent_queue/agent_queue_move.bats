@@ -696,10 +696,11 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .pr, .handoffs, (.salvage // "")] | join("|")' <<<"$it")" "review|handoff|o/game#12|o/game#12|1|"
   # An item that already records PRs keeps them; the awaited one is added once.
   "$AQ" move a running >/dev/null
-  "$AQ" set a pr=o/game#7 >/dev/null
+  "$AQ" set a pr=o/game#7 merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
   assert_success
-  assert_equal "$(jq -r '.pr' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12"
+  # merged: goes with the open PR's add, so the lists never read two refs and one merge (ar-9229).
+  assert_equal "$(jq -r '[.pr, (.merged // "")] | join("|")' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12|"
   # NEGATIVE CONTROL: two handoffs spent, a third is refused, awaiting or not, and the item stays running.
   "$AQ" move a running >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12

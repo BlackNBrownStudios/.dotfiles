@@ -859,6 +859,33 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'done ship it --proof pr:o/p#43'
 }
 
+@test "a partial landed, then handed off --await on the final PR, lands that PR with both merges in step (ar-9229)" {
+  # NEGATIVE CONTROL: before ar-9229 the handoff added o/p#43 to pr: beside #42's merged: sha, so the lists
+  # read two refs and one merge and the final landing died "out of step" in settle_prior (ar-9096's #5683).
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.partial, .pr, .merged] | join("|")' <<<"$output")" 'yes|o/r#42|fedcba9876543210fedcba9876543210fedcba98'
+  echo 'final landing waits on its checks' >"$HOME/handoff-note.md"
+  MERGE_PROOF_BRANCH=main run agent-queue handoff ship --note "$HOME/handoff-note.md" --dir "$SANDBOX" --await o/p#43
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .partial, .awaiting, .pr, (.merged // "")] | join("|")' <<<"$output")" 'review|yes|o/p#43|o/r#42 o/p#43|'
+  # The lander dispatch starts for the green PR: the final landing reads #42's merge from gh and records both.
+  echo '{"state":"MERGED","mergeCommit":{"oid":"fedcba9876543210fedcba9876543210fedcba98"}}' >"$NOTES_FIXTURE/prior.json"
+  echo OPEN >"$NOTES_FIXTURE/state"
+  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
+  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
+  run "$LAND" 43 --item ship
+  assert_success
+  refute_output --partial 'out of step'
+  assert_line 'landed #43'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.partial // ""), .pr, .merged, .closing_pr] | join("|")' <<<"$output")" \
+    'done||o/r#42 o/p#43|fedcba9876543210fedcba9876543210fedcba98 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|o/p#43'
+}
+
 @test "an earlier PR closed unmerged, or lists out of step, refuse before the merge with the way out" {
   agent-queue set ship pr=o/p#1794 >/dev/null
   echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
