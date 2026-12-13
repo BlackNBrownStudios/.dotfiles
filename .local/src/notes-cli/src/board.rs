@@ -1419,6 +1419,8 @@ fn done_for_dir(
 }
 
 #[cfg(test)]
+mod epics_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod tests;
