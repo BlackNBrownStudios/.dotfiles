@@ -474,8 +474,7 @@ jobs:
 
   # The rust, notes, ui and fail-before jobs' picks, apart from weights so rust (the critical chain
   # of most slow runs) does not wait on the shard matrix step (ar-8325). The price is one short pool
-  # pod per run beside weights. The timeout is weights' (a loaded pod, ar-9094), a hang guard:
-  # these picks read p99 45 s, max 85 s.
+  # pod per run beside weights. The timeout is weights' (a loaded pod, ar-9094), a hang guard.
   picks:
     name: job picks
     needs: queue-guard
