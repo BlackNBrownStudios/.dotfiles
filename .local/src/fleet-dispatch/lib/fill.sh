@@ -489,7 +489,7 @@ stranded_merged() {
 # row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
 # from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
 promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=()
+  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() restart='' closed=''
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
@@ -497,7 +497,6 @@ promote() {
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
-  local restart='' closed=''
   if [[ "$line" != '- [ ]'* ]]; then
     [ -n "${PROMOTE_RESTART:-}" ] && [[ "$line" == '- [/]'* ]] && restart=$(row_restart "$project" "$line" "$repeat") ||
       { say "skip $project: ${restart:-row no longer open: $key}"; return 1; }
