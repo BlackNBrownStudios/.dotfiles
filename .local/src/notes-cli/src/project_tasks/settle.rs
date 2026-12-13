@@ -197,9 +197,11 @@ pub(super) fn settle_children(
             let mut ids: HashSet<String> = ix.descendants(&id).into_iter().collect();
             ids.insert(id.clone());
             for row in live_rows(p, name)?.iter().filter(|l| child_of(l, &ids)) {
-                if is_running(row) {
+                // A started row has a queue item, queued or running: that item closes it.
+                if md::is_in_progress(row) {
+                    let state = if is_running(row) { "running" } else { "queued" };
                     bail!(
-                        "{} under {id} is running as a queue item, so its session closes it; \
+                        "{} under {id} is {state} as a queue item, so its session closes it; \
                          pass --children <id> to move the open children instead",
                         md::row_id(row).unwrap_or_else(|| md::task_text(row))
                     );
