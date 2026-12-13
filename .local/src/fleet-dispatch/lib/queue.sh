@@ -143,9 +143,7 @@ start_items() {
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
     # A full slot pool is a fault for wt gc to clear, so it is BLOCKED (amber) as pick_stop settles a pick it holds, never a green NOOP.
-    if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"
-    elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$why; say "$why"
-    else settle BLOCKED "$why"; fi
+    if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"; else held_settle "$why"; fi
   fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
@@ -257,9 +255,13 @@ pick_stop() {
   # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
   elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* || "$PICK_WHY" == "no checkout here"* ]]; then
     if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
-  # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
-  elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
-  else settle BLOCKED "$PICK_WHY"; fi
+  else held_settle "$PICK_WHY"; fi
+}
+
+# held_settle <why> -- a pass held a queue item it could start: under HELD_FALLS_THROUGH cmd_run goes on to the board
+# and settles the pass there, BLOCKED by this unless a row starts; otherwise it is BLOCKED now.
+held_settle() {
+  if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$1; say "$1"; else settle BLOCKED "$1"; fi
 }
 
 # start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
