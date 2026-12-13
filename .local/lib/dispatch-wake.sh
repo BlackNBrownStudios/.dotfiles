@@ -70,7 +70,7 @@ dispatch_rewake() {
 # stderr. It writes no .wake, so the words stay the writer's and the kick's lines still join its close.
 dispatch_kick_start() {
   local w=''
-  IFS= read -r w < "$1/.wake" 2>/dev/null || true
+  IFS= read -r w 2>/dev/null < "$1/.wake" || true
   printf 'dispatch_kick_start: %s (%s); starting a kick\n' "$2" "${w:0:160}" >&2
   agentctl start fleet-dispatch-kick --no-block >/dev/null 2>&1 || true
 }
