@@ -150,7 +150,7 @@ cmd_gc() {
     esac
   done
 
-  local -a candidates=()
+  local -a candidates=() mains=()
   local d line path
   if [ -n "$repo" ]; then
     [ -d "$repo" ] || panel_die "not a directory: $repo"
@@ -195,7 +195,7 @@ cmd_gc() {
   # One pruned fetch per repo before any tree is judged, so wt_landed's remote-branch rule
   # reads the servers' branches as they are now. Never through a symlink: gc skips those, so it
   # does not fetch in the repo one points into.
-  local main
+  local main WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ=''
   for path in "${candidates[@]}"; do
     [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(wt_main_repo "$path" 2>/dev/null) || continue
     wt_fetch_pruned "$main"
@@ -207,8 +207,6 @@ cmd_gc() {
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
-  local -a mains=()
-  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ=''
   wt_merged_heads_warm # one store read for every tree's head pass, not one a tree
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
