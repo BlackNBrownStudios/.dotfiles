@@ -35,7 +35,7 @@ Use this skill when investigating VR performance issues on Meta VR devices:
 
 Not for CPU hotspots from sampling (`hz-simpleperf-debug`) or for logs, crashes and screenshots (`hz-vr-debug`). Not for our own games' perf pass: `game-eval`.
 
-Only the PC the Quest is plugged into has `metavr`, installed per user; where it comes from: `metavr-cli`, section `On this fleet`.
+Which host has `metavr`, and how it is installed: `metavr-cli`, section `On this fleet`.
 
 ## VR Frame Time Targets
 
