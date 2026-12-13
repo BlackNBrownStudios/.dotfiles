@@ -321,16 +321,22 @@ unowned_both() {
   return 0
 }
 
-# unowned_last -> one line: the newest UNOWNED_LOG record's count, its time and age, or that there is none. row-state
-# off the lease holder prints it when the hop cannot reach the holder (holder_hop): the log is the holder's, synced to
-# every machine, so a worker with no ssh to the holder still has a count (verify-ar-4364 on hp-victus, ar-9268).
+# unowned_last -> one line: the newest usable record of UNOWNED_LOG (of its last 20 lines, so a torn last append still
+# leaves one), its count, time and age ("stale" past DISPATCH_STARVED_MIN, "age unknown" on an unparsed ts), or that there is
+# none. row-state off the lease holder prints it when the hop cannot reach the holder (holder_hop): the passes that write the
+# log run on the holder and it syncs to every machine, so a worker with no ssh to the holder still has a count
+# (verify-ar-4364 on hp-victus, ar-9268).
 unowned_last() {
   local line
-  # bounded: an epoch
-  line=$(tail -n 1 "$UNOWNED_LOG" 2>/dev/null | jq -r --argjson now "$(date +%s)" --arg log "$UNOWNED_LOG" '
-    select(.board_unowned_rows | type == "number")
-    | "last pass: board_unowned_rows=\(.board_unowned_rows) at \(.ts), \(($now - ((.ts | fromdateiso8601?) // $now)) / 60 | floor) min ago\(if .over then ", above its bar" else "" end) (the holder'"'"'s record, \($log))"' 2>/dev/null)
-  echo "${line:-no last-pass count either: $UNOWNED_LOG holds no record}"
+  line=$(tail -n 20 "$UNOWNED_LOG" 2>/dev/null | jq -Rr 'fromjson? // empty' 2>/dev/null |
+    # bounded: an epoch and a minute count
+    jq -rs --argjson now "$(date +%s)" --argjson stale "$DISPATCH_STARVED_MIN" --arg log "$UNOWNED_LOG" '
+    map(select(type == "object" and (.board_unowned_rows | type) == "number")) | last // empty
+    | ((.ts // "" | tostring | fromdateiso8601?) // null) as $t
+    | (if $t == null then "age unknown" else ([($now - $t) / 60 | floor, 0] | max) as $m
+       | "\($m) min ago\(if $m > $stale then ", stale" else "" end)" end) as $age
+    | "last pass: board_unowned_rows=\(.board_unowned_rows) at \(.ts), \($age)\(if .over then ", above its bar" else "" end) (the synced KPI log \($log))"' 2>/dev/null)
+  echo "${line:-no last-pass count either: $UNOWNED_LOG has no usable record}"
 }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
