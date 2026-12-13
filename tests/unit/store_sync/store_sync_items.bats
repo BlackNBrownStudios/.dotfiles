@@ -744,7 +744,7 @@ EOF
     on "$1" --now >/dev/null
   }
   # to <machine> <slug> <state> <header lines>: agent-queue's move, the lines added before `---`.
-  to() { mkdir -p "$SANDBOX/$1/queue/$3"; sed "s/^---$/$4\n---/" "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/$3/$2.md"; rm "$SANDBOX/$1/queue/queued/$2.md"; }
+  to() { mkdir -p "$SANDBOX/$1/queue/$3"; awk -v add="$4" '$0 == "---" && !d { print add; d = 1 } 1' "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/$3/$2.md"; rm "$SANDBOX/$1/queue/queued/$2.md"; }
   for pair in "a b" "b a"; do
     set -- $pair
     peer "h$1$2"; item "h$1$2" "s$1$2"; peer "w$1$2"
