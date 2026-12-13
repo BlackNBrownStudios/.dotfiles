@@ -66,7 +66,7 @@ watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; print
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
 watch_uncovered() {
   local q
-  q="$(watch_quarantine_dir)" || return 0
+  q="$(watch_quarantine_dir)" || return 2   # could not read, as watch_quarantined
   _watch_store watch-uncovered "$1" "$2" --quarantine "$q"
 }
 

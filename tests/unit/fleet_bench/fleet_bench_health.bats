@@ -279,7 +279,9 @@ watch() {
   run env BENCH_LIB_DIR="$d" "$SUBJECT" health
   assert_failure
   assert_line --regexp '^Runners +ERROR +runner-watch=UNKNOWN$'
-  # a TRIP whose quarantine could not be read is not downgraded to TRIP/Q, nor shown a plain TRIP
+  # a TRIP whose quarantine could not be read is not downgraded to TRIP/Q, nor shown a plain TRIP: only
+  # watch-quarantined fails here and watch-stale reads fresh (1), so this reaches the quarantine branch
+  printf '. %q\n_WATCH_BIN=q_fails\nq_fails() { [ "$2" = watch-quarantined ] && return 3; return 1; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$d/sentinel-watch.sh"
   printf TRIP > "$TRIAGE_WATCH_STATE/runner-watch.state"
   printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/runner-watch.quarantine"
   run env BENCH_LIB_DIR="$d" "$SUBJECT" health

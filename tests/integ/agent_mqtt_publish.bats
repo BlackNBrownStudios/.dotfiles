@@ -611,6 +611,15 @@ sessions_figures() {
   assert_equal "$(jq -c '[.state, .stale, .quarantined, .severity, .severity_rank]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["TRIP",null,null,null,null]'
 }
 
+@test "a paused watch with a leftover TRIP state publishes quarantined false even when lib calls fail (ar-8863)" {
+  local lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
+  mv "$WATCH_DIR/skill-drift.yaml" "$WATCH_DIR/skill-drift.yaml.paused"
+  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
+  assert_success
+  assert_equal "$(jq -c '[.state, .paused, .stale, .quarantined]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["PAUSED",true,false,false]'
+}
+
 # The command-center catch-all weights a tripped watch by this rank: a low watch warns,
 # any other goes red (ar-2795: a low fyi watch held cc:overall_status red for months).
 @test "a watch carries its manifest severity and a numeric rank; missing or unknown is normal" {

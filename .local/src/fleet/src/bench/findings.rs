@@ -813,7 +813,7 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
 }
 
 /// health_rows' join: `parts` (sentinel-manifest parts, one a line) and `tags` (`watch TAB part TAB
-/// state` lines, the state already read STALE or TRIP/Q by the bash) as `part TAB verdict TAB
+/// state` lines, the state already read STALE, UNKNOWN or TRIP/Q by the bash) as `part TAB verdict TAB
 /// watch=STATE, ...` per part in its order, the worst reading deciding (a STALE or UNKNOWN reading counts
 /// as ERROR; a watch with no reading yet shows beside its part but does not cover it), then `! TAB
 /// watch TAB name` for a `flows:` name that is no part.
