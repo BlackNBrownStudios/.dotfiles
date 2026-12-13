@@ -526,10 +526,15 @@ impl Index {
         self.kids.contains_key(id)
     }
 
-    /// Whether a row counts toward its version's totals: only a leaf does. A parent weighs
-    /// what its children weigh, and an untagged epic is scope not yet aimed at any release.
+    /// Whether a row counts toward its version's totals: only a leaf ([`Index::is_leaf`]) does.
+    /// A parent weighs what its children weigh, and an untagged epic is scope not yet aimed at
+    /// any release.
     pub(crate) fn counts(&self, line: &str) -> bool {
-        if !self.kids.is_empty() && md::row_id(line).is_some_and(|id| self.is_parent(&id)) {
+        if !self.kids.is_empty()
+            && md::row_id(line).is_some_and(|id| {
+                self.is_parent(&id) && self.by_id.get(&id).is_none_or(|&i| !self.is_leaf(i))
+            })
+        {
             return false;
         }
         in_some_version(line)
@@ -653,21 +658,35 @@ impl Index {
         })
     }
 
-    /// The leaves under node `i`, each node walked once, so a loop cannot hang a read. The
-    /// same leaves [`Index::counts`] counts at any depth: an over-deep chain is a doctor
-    /// finding, never a second answer to which rows are leaves.
+    /// Is node `j` a leaf, the one rule [`Index::leaves`] and [`Index::counts`] share: a row
+    /// with no child that is not dropped, or an open row that is not an epic with nothing open
+    /// under it, whose own work is what is left of it (a `[/]` row whose child closed). An epic
+    /// closes on proof of its outcome, never on its rows, so it is never a leaf over closed
+    /// children. Why: ar-8999 stayed `[/]` after its child ar-9104 closed, and its epic
+    /// ar-7221 read open 0 and queued a verify with a gap live (ar-9554).
+    fn is_leaf(&self, j: usize) -> bool {
+        let n = &self.nodes[j];
+        let Some(id) = n.id.as_deref().filter(|id| self.is_parent(id)) else {
+            return true;
+        };
+        n.open && n.title.is_none() && !self.under(id).iter().any(|&k| self.nodes[k].open)
+    }
+
+    /// The leaves under node `i` ([`Index::is_leaf`]), each node walked once, so a loop cannot
+    /// hang a read. The same leaves [`Index::counts`] counts at any depth: an over-deep chain
+    /// is a doctor finding, never a second answer to which rows are leaves.
     fn leaves(&self, i: usize) -> Vec<usize> {
         let mut out = Vec::new();
         let mut seen = HashSet::from([i]);
         let mut stack = vec![i];
         while let Some(j) = stack.pop() {
+            if self.is_leaf(j) {
+                out.push(j);
+            }
             let kids = self.nodes[j]
                 .id
                 .as_deref()
                 .map_or(&[][..], |id| self.children(id));
-            if kids.is_empty() {
-                out.push(j);
-            }
             stack.extend(kids.iter().copied().filter(|&k| seen.insert(k)));
         }
         out
@@ -963,6 +982,56 @@ Version: v1.4.0 #alpha
         );
         assert_eq!(ix.open_under("dm-2"), vec!["dm-3 (agent board line 4)"]);
         assert!(ix.open_under("dm-3").is_empty(), "a leaf closes freely");
+    }
+
+    #[test]
+    fn a_started_row_whose_child_closed_holds_its_epic_open() {
+        // ar-9554: ar-8999 stayed [/] under ar-7221 after its child ar-9104 closed into a
+        // version note; the rollup walked past it to the done child and read open 0.
+        let sheet = "# demo\nVersion: v1.4.0\n\n## Tasks\n\
+                     - [ ] epic(dispatch): every row moves <!-- id:dm-1 -->\n\
+                     - [x] fix(dispatch): landed #size/s #of/dm-1 <!-- id:dm-2 pr:1 -->\n";
+        let note = "# v1.4.0\n\
+                    - [x] fix(dispatch): settle it #size/s #of/dm-3 <!-- id:dm-4 pr:2 -->\n";
+        let tree = |tag: &str, mark: &str, open_kid: bool| {
+            let kid = if open_kid {
+                "- [ ] fix(dispatch): settle more #size/s #of/dm-3 <!-- id:dm-5 -->\n"
+            } else {
+                ""
+            };
+            let board = format!(
+                "# demo\n\n## Tasks\n\
+                 - [{mark}] fix(dispatch): a pass leaves rows #size/m #of/dm-1 <!-- id:dm-3 -->\n{kid}"
+            );
+            let dir = project(
+                tag,
+                &[
+                    ("README.md", sheet),
+                    ("agent/README.md", &board),
+                    ("agent/versions/v1.4.0.md", note),
+                ],
+            );
+            let ix = Index::of(&dir, V14);
+            (dir, ix)
+        };
+        let (dir, ix) = tree("spent", "/", false);
+        let e = &ix.epics()[0];
+        assert_eq!(
+            (e.open, e.done, e.open_weight),
+            (1, 2, 3),
+            "the started row is open work"
+        );
+        let p = projects::progress_of(&dir, V14, V14, &ix, today());
+        assert_eq!(p.open, 1, "version totals count it the same way");
+        // NEGATIVE CONTROL: with an open child the row weighs its children again, counted once.
+        let (_, ix) = tree("spent-kid", "/", true);
+        let e = &ix.epics()[0];
+        assert_eq!((e.open, e.done, e.open_weight), (1, 2, 1));
+        // NEGATIVE CONTROL: closed, the row is a done parent and adds nothing; the epic with
+        // every leaf done reads open 0, so its verify queues.
+        let (_, ix) = tree("spent-closed", "x", false);
+        let e = &ix.epics()[0];
+        assert_eq!((e.open, e.done), (0, 2));
     }
 
     #[test]
