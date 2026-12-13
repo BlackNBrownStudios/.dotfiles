@@ -537,6 +537,8 @@ pub enum Msg {
     Acted(Result<String, String>),
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
+    /// The held queue memo's kept list lapses now, so a write it has not seen shows (`queue_files`).
+    QueueDue,
     Queue(Box<Queue>),
     /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
@@ -833,6 +835,8 @@ pub struct App {
     reports_read: Read,
     sessions_read: Read,
     queue_read: Read,
+    /// A `Msg::QueueDue` is on its way, so another write arms none (`queue_files`).
+    queue_due: bool,
     candidates_read: Read,
     tasks_read: Read,
     proposals_read: Read,
@@ -1010,6 +1014,7 @@ impl App {
             reports_read: Read::default(),
             sessions_read: Read::default(),
             queue_read: Read::default(),
+            queue_due: false,
             candidates_read: Read::default(),
             tasks_read: Read::default(),
             proposals_read: Read::default(),

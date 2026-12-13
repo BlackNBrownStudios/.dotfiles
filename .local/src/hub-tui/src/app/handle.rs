@@ -44,7 +44,11 @@ impl App {
                     self.read_shepherd();
                 }
             }
-            Msg::QueueFiles => self.read_queue(),
+            Msg::QueueFiles => self.queue_files(),
+            Msg::QueueDue => {
+                self.queue_due = false;
+                self.queue_files();
+            }
             m => self.handle_boards(m),
         }
     }
@@ -690,6 +694,9 @@ impl App {
         self.read_infra();
         self.read_jobs();
         self.read_boards();
+        if let Some(memo) = self.runner.memo() {
+            memo.forget();
+        }
         self.read_queue();
         if self.tab == Tab::Alerts {
             self.read_reds();

@@ -1113,6 +1113,71 @@ fn a_twice_confirmed_cancel_runs_agent_queue_through_the_action_table() {
     assert_eq!(ran.iter().filter(|c| c.contains("cancel")).count(), 1);
 }
 
+/// A runner over a held memo, as `tui` sets up `System`, its lists empty.
+struct Held(hub_core::queue::Memo);
+
+impl Runner for Held {
+    fn run(&self, _: &[String]) -> Result<String, String> {
+        Ok(String::new())
+    }
+
+    fn memo(&self) -> Option<&hub_core::queue::Memo> {
+        Some(&self.0)
+    }
+}
+
+#[test]
+fn a_queue_write_the_held_memo_has_not_seen_waits_for_its_lapse_not_a_list_per_write() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    let dir = std::env::temp_dir().join(format!("hub-tui-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("queued")).unwrap();
+    let memo =
+        hub_core::queue::Memo::new(dir.clone(), vec![], std::time::Duration::from_secs(3600));
+    memo.hold();
+    let held = Arc::new(Held(memo));
+    hub_core::queue::list(held.as_ref(), "active").unwrap();
+    a.runner = held.clone();
+    a.handle(Msg::QueueFiles);
+    assert!(
+        a.queue_read.busy,
+        "a write the kept list already holds reads now"
+    );
+    // The read replies when it ends: wait for it, not a timer, so no read holds the memo below.
+    loop {
+        let m = rx.recv().unwrap();
+        let done = matches!(m, Msg::Queue(_));
+        a.handle(m);
+        if done {
+            break;
+        }
+    }
+    assert!(!a.queue_read.busy);
+    let item = dir.join("queued/q.md");
+    std::fs::write(&item, "x").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+    std::fs::File::options()
+        .write(true)
+        .open(&item)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    for _ in 0..3 {
+        a.handle(Msg::QueueFiles);
+        assert!(
+            !a.queue_read.busy,
+            "a write the kept list is older than waits for its lapse"
+        );
+        assert!(a.queue_due);
+    }
+    held.0.forget();
+    a.handle(Msg::QueueDue);
+    assert!(!a.queue_due);
+    assert!(a.queue_read.busy, "after forget a write reads at once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_queue_tab_reads_candidates_and_p_promotes_through_fleet_dispatch() {
     let (tx, rx) = std::sync::mpsc::channel();
