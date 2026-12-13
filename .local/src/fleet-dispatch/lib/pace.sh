@@ -253,6 +253,16 @@ active_items() {
   else agent-queue list --json --state active 2>/dev/null; fi
 }
 
+# active_share <dir> -> the active queue items, one listing a run reads as ACTIVE_SNAP, also kept in
+# <dir>/active.json for the claude-acct calls it makes (CLAUDE_ACCT_QUEUE: source_live, the paced route). A
+# trainee-pool run listed the queue 17 times, 14 under claude-acct room (ar-9442). Fails, keeping nothing,
+# when the queue cannot be listed, and then each reader lists its own.
+active_share() {
+  local q
+  q=$(active_items) || return 1
+  printf '%s\n' "$q" >"$1/active.json" && printf '%s\n' "$q"
+}
+
 # room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc
 # session_live's answer. pass_room keeps them in SESSION_SNAP for every count of one room (ar-7539). One ssh a
 # worker asks tmux about each of its sessions (host_sessions): one ssh a session was 12.4 s of every kick round

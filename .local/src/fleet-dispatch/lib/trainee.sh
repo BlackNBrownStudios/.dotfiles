@@ -756,18 +756,13 @@ trainee_route_holds() {
 # gives it, else the board row trainee_board_pick does, each taken off the lists as the floor does, the
 # harnesses in the floor's order (trainee_harnesses), and none for one the floor passes over, with its why.
 cmd_trainee_pool() {
-  local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms q ACTIVE_SNAP
-  local -x CLAUDE_ACCT_QUEUE
+  local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms
+  local ACTIVE_SNAP; local -x CLAUDE_ACCT_QUEUE
   trainee_load; load_kinds
   mapfile -t hs < <(trainee_harnesses)
   dir=$(mktemp -d) || return 1
-  # One read of the active queue serves the run: busy_areas and ladder_counts (active_items), and each
-  # claude-acct room it starts (source_live and route pacing read $CLAUDE_ACCT_QUEUE/active.json). A run
-  # listed it 17 times, 14 of them under claude-acct room (ar-9442). Unread, each reader lists its own.
-  if q=$(agent-queue list --json --state active 2>/dev/null); then
-    ACTIVE_SNAP=$q
-    printf '%s\n' "$q" >"$dir/active.json" && CLAUDE_ACCT_QUEUE=$dir
-  fi
+  # One active listing serves the run's readers and each claude-acct it starts (active_share, ar-9442).
+  if ACTIVE_SNAP=$(active_share "$dir"); then CLAUDE_ACCT_QUEUE=$dir; else unset ACTIVE_SNAP; fi
   trainee_rows >"$dir/rows" || { rm -rf "$dir"; return 1; }
   sed -i '/^$/d' "$dir/rows"
   n=$(wc -l <"$dir/rows")
