@@ -623,12 +623,14 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String
 }
 
 /// How a sample stands in an unbroken run of `bucket` now (`unbroken_now`): `Some(true)` a plain one,
-/// nobody else's: not held open by the human, not fed by a failed source, not paged to the human after a
-/// failed takeover; `Some(false)` a blind one, whose bucket rests on a failed read, so it neither ends the
+/// nobody else's: not held open by the human, not fed by a failed source, and for a stall not paged to the
+/// human after a failed takeover (a page hands a stall to the human; a wait is the human's already, so a paged
+/// wait still counts); `Some(false)` a blind one, whose bucket rests on a failed read, so it neither ends the
 /// run nor adds to it; `None` anything else, which ends it.
 fn now_kind(r: &Value, bucket: &str) -> Option<bool> {
     let on = |k: &str| *r.at(k) == Value::Bool(true);
-    if *r.at("bucket") != Value::Str(bucket.into()) || on("held") || on("paged") {
+    let paged = bucket == "STALLED" && on("paged");
+    if *r.at("bucket") != Value::Str(bucket.into()) || on("held") || paged {
         None
     } else {
         Some(!on("blind"))
@@ -1105,11 +1107,19 @@ mod tests {
 {"epoch":2400,"session_id":"s","bucket":"NEEDS"}"#),
             (20.0, 0.0)
         );
-        // a session the human holds open waits on nobody's fix
+        // a session the human holds open waits on nobody's fix; a paged wait is still a wait
         assert_eq!(
             at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true}
 {"epoch":600,"session_id":"s","bucket":"NEEDS","held":true}"#),
             (0.0, 0.0)
+        );
+        assert_eq!(
+            at(
+                r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","paged":true}
+{"epoch":600,"session_id":"s","bucket":"NEEDS","paged":true}
+{"epoch":1200,"session_id":"s","bucket":"NEEDS","paged":true}"#
+            ),
+            (20.0, 0.0)
         );
         assert_eq!(
             at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}

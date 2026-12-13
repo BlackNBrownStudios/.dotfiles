@@ -103,7 +103,7 @@
 #                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
 #                                the human (NEEDS) in the newest sample has waited, unbroken, past
 #                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
-#                                sampler, no bound or one not under the window;
+#                                sampler, no bound or one not under the window (stalled too);
 #                                --check pools (the pool-wait watch) exits 1 when any pool's waited job-hours
 #                                over the window pass pool_wait_hours_max, naming each pool, 2 on no bound or
 #                                no pool series;

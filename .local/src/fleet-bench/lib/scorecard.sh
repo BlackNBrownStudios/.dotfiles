@@ -284,7 +284,7 @@ bottleneck_bound() {
 # <check>_session_hours_max in KPI_THRESHOLDS, from the `fleet-bench store bottleneck-<check>` op over
 # window_stats. stalled (the fleet-bottleneck watch) is a session STALLED, not held by the human, not blind and
 # not paged to the human after a failed takeover (stalled_now_min); waiting (the fleet-waiting watch, ar-9452)
-# one waiting on the human, NEEDS (an ask, a prompt or permission, a plan to approve), not held (waiting_now_min).
+# one waiting on the human, NEEDS (an ask, a prompt or permission, a plan to approve), not held, paged or not (waiting_now_min).
 # One line naming them, longest first, and exit 1; exit 2 when the sampler is stale (its newest sample older
 # than two cadences, so a dead sampler cannot read as clear) or the bound is unset or not under the window.
 # Why a run now and not hours summed over the window: a sum is a rate, so every new stall from any cause

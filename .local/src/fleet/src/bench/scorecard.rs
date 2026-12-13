@@ -702,9 +702,9 @@ fn bottleneck_table(d: &Value) -> String {
     lines(out)
 }
 
-/// The window field each now-read checks and the words its line says: `bottleneck --check stalled` and
-/// `--check waiting`.
+/// `bottleneck --check stalled`: the window field it checks and the words its line says.
 const STALLED: (&str, &str) = ("stalled_now_min", "stalled now, unmoved");
+/// `bottleneck --check waiting`: the window field it checks and the words its line says.
 const WAITING: (&str, &str) = ("waiting_now_min", "waiting on you now, unanswered");
 
 /// The now-check line over the window's session rows: each session in the newest sample whose unbroken
