@@ -741,6 +741,68 @@ PY
   assert_output 'timeout-minutes is 15, not 10'
 }
 
+# embed_misses <wf> <job> <crate>: each file that <crate> or a path dependency of it, at any depth,
+# embeds with include_str! or include_bytes! and the job's binary key (its step with id bin) does not
+# hash, one a line (ar-8588): a change to such a file would restore a stale binary. A path resolves
+# from its source file, as rustc reads it; a key pattern is a hashFiles glob, and its last match wins.
+embed_misses() {
+  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<'PY'
+import os, re, sys, yaml
+wf, job, crate, root = sys.argv[1:]
+steps = yaml.safe_load(open(wf))["jobs"][job]["steps"]
+key = next(s["with"]["key"] for s in steps if s.get("id") == "bin")
+def rx(p):
+    g = re.escape(p).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*").replace(r"\?", "[^/]")
+    return re.compile(g + r"\Z")
+pats = [(p.startswith("!"), rx(p.lstrip("!"))) for call in re.findall(r"hashFiles\(([^)]*)\)", key)
+        for p in re.findall(r"'([^']*)'", call)]
+crates, todo = [], [crate]
+while todo:
+    c = os.path.normpath(todo.pop())
+    if c in crates:
+        continue
+    crates.append(c)
+    text = re.sub(r"#.*", "", open(os.path.join(root, c, "Cargo.toml")).read())
+    todo += [d for p in re.findall(r'path *= *"([^"]*)"', text)
+             if os.path.isfile(os.path.join(root, d := os.path.join(c, p), "Cargo.toml"))]
+embeds = set()
+for c in crates:
+    for d, subs, files in os.walk(os.path.join(root, c)):
+        subs[:] = [s for s in subs if s != "target"]
+        for f in (f for f in files if f.endswith(".rs")):
+            for p in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]*)"', open(os.path.join(d, f)).read()):
+                embeds.add(os.path.relpath(os.path.normpath(os.path.join(d, p)), root))
+for e in sorted(embeds):
+    hashed = False
+    for neg, r in pats:
+        if r.match(e):
+            hashed = not neg
+    if not hashed:
+        print(e)
+PY
+}
+
+@test "the notes and front binary keys hash every file their crates embed" {
+  run embed_misses "$WF" notes .local/src/notes-cli
+  assert_success
+  assert_output ''
+  run embed_misses "$WF" queue-bin .local/src/fleet
+  assert_success
+  assert_output ''
+  # Negative controls: an embedded conf dropped from the notes key, the target of a multi-line
+  # include dropped from it, and the agent-panel glob dropped from the front key.
+  sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/priority/priorities.json'##" "$WF" >"$BATS_TEST_TMPDIR/conf.yml"
+  run embed_misses "$BATS_TEST_TMPDIR/conf.yml" notes .local/src/notes-cli
+  assert_success
+  assert_output '.config/priority/priorities.json'
+  sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/inbox-triage/rules/priority-reasons.tsv'##" "$WF" >"$BATS_TEST_TMPDIR/multi.yml"
+  run embed_misses "$BATS_TEST_TMPDIR/multi.yml" notes .local/src/notes-cli
+  assert_output '.config/inbox-triage/rules/priority-reasons.tsv'
+  sed "/^  queue-bin:\$/,/^  [a-z]/ s#, '.config/agent-panel/\*.conf'##" "$WF" >"$BATS_TEST_TMPDIR/glob.yml"
+  run embed_misses "$BATS_TEST_TMPDIR/glob.yml" queue-bin .local/src/fleet
+  assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
+}
+
 # bin_keys <wf> <action>: the notes binary's path and key, then the cargo cache's key and restore-keys,
 # of the notes job, then of the notes-bin action the fail-before job uses (ar-7956), one a line
 bin_keys() {
