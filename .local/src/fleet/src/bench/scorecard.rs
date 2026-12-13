@@ -763,7 +763,7 @@ fn bottleneck_stalled(w: &[Value], max: &Value) -> String {
 }
 
 /// bottleneck_check_pools' line: every pool past `max`, the longest first, each with its row's
-/// detail (jobs, mean wait, what waits now), or nothing; an error when a row has no hours
+/// detail (jobs, mean wait, the workflow whose finished jobs waited most), or nothing; an error when a row has no hours
 /// (Prometheus gave no pool series).
 fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
     let rows = d.at("rows").items();
@@ -1338,6 +1338,12 @@ mod tests {
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
             "pool waits past 1.5 job-hours over the last 24h: b 4h (12 jobs in 24h waited a mean 20m; most: .dotfiles shell tests 3.2h), a 2h (6 jobs in 24h waited a mean 20m)\n"
+        );
+        // Hours with no job count read (a count of 0 or missing) keep the hours and drop the mean.
+        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "null", "");
+        assert_eq!(
+            bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
+            "pool waits past 1.5 job-hours over the last 24h: a 2h (finished jobs' waits over 24h)\n"
         );
         let d = bottleneck("pools", "null", "null", "");
         assert!(

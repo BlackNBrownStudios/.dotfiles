@@ -35,7 +35,7 @@ prom_map() {
 pool_top() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   prom_q "topk by (pool) (1, $W (github_job_queue_seconds_sum{workflow!=\"\"}))" "$1" |
-    jq -c '[.data.result[] | {key: .metric.pool, value: {what: "\(.metric.repo) \(.metric.workflow)", h: (.value[1] | tonumber / 3600)}}] | from_entries'
+    jq -c '[.data.result[] | select(.metric.pool and .metric.repo) | {key: .metric.pool, value: {what: "\(.metric.repo) \(.metric.workflow)", h: (.value[1] | tonumber / 3600)}}] | from_entries'
 }
 
 # spend_by_session <now> -> {session id: dollars in the window}, the fleet cost's session rows (billed
@@ -312,12 +312,13 @@ bottleneck_check_stalled() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
+POOL_WAIT_WINDOW_H=24   # the runner exporter's finished-job list, which the pool rows read, is the last 24h
+
 # bottleneck_check_pools <now>: every pool's waited job-hours (its finished jobs' queue waits over the
 # last 24h, bottleneck_data) against the one bound pool_wait_hours_max. One line naming each pool past
 # it, the longest first, with its jobs, their mean wait and the workflow that waited most, and exit 1;
 # exit 2 when the bound is unset or Prometheus gave no pool series. A pool under 0.1 job-hours has no row, so a
 # bound under 0.1 would never trip for it.
-POOL_WAIT_WINDOW_H=24   # the runner exporter's finished-job list, which the pool rows read, is the last 24h
 bottleneck_check_pools() {
   local t="$1" max data out rc
   max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
