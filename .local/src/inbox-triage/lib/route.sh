@@ -47,14 +47,47 @@ file_routed() {
 }
 
 # file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
-# filed as written instead: a dup of a line this sweep filed (dup_filed), or an improvement verdict
-# on board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
-# same admission rows) and a line left on that refusal is skipped by every later sweep.
+# filed as written instead: a dup of a line this sweep filed (dup_filed), an improvement verdict on
+# board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep, or an
+# improvement or skip verdict on a blocker (blocker_of): kept or dropped, its gated row reads the
+# outbox gate dead and re-dispatches with the blocker unowned (ar-8824 ran twice in 35 minutes, 2026-12-11).
 file_instead() {
-  local rw
+  local rw blk
   if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
+  if { [ "$2" = improvement ] || [ "$2" = skip ]; } && blk="$(blocker_of "$5" "$6")"; then
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "${7:-${blk%% *}}" agent "$5" "blocks row ${blk#* }, filed as its #after gate; ${10}"
+    return 0
+  fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
   printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+}
+
+# blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on
+# <text>'s item (`agent-queue return <item> --gate outbox/<item>`), or rc 1 when none waits on it.
+blocker_of() {
+  local slug
+  slug="$(from_item "$1")"
+  [ -n "$slug" ] && jq -er --arg g "outbox/$slug" \
+    'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
+}
+
+# blocker_row <row> <text> <board>: <row> (row_checked's) as it files when <text> is a blocker
+# (blocker_of), past the intake gate: its own urgent or high reason stands (the gate admits it), any
+# other reason gives way to `#why/blocks-work` at `#high`, or `#urgent` when the row said so. Any
+# other row, or none, as it is.
+blocker_row() {
+  local r="$1" slug='' lvl='' t pri='#high'
+  local -a words out=()
+  [ -n "$r" ] && blocker_of "$2" "$3" >/dev/null || { printf '%s\n' "$r"; return 0; }
+  [[ " $r " =~ [[:space:]]#why/([a-z0-9-]+) ]] && slug="${BASH_REMATCH[1]}"
+  [ -z "$slug" ] || lvl="$(reason_priority "$slug")"
+  case "$slug:$lvl" in requested:* | quick-fault:*) ;; *:urgent | *:high) printf '%s\n' "$r"; return 0 ;; esac
+  read -r -a words <<<"$r"
+  for t in "${words[@]}"; do
+    case "${t,,}" in '#urgent') pri='#urgent' ;; '#why/'* | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
+  done
+  printf '%s %s #why/blocks-work\n' "${out[*]}" "$pri"
 }
 
 # board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
@@ -315,7 +348,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")"
+            r="$(blocker_row "$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
