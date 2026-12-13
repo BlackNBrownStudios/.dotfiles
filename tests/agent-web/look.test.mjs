@@ -52,9 +52,10 @@ test("a radius is a control's, a card's or a pill's; only a chart mark keeps its
 });
 
 test("every padding, margin and gap is a step of the 4px spacing scale (rule 10)", () => {
-  // A length in px or rem other than 0 is a literal; em and ch stay, since they follow the text (a list's indent).
+  // scroll-margin, scroll-padding and grid-gap count too. A length in px or rem other than 0 is a literal; em and ch
+  // stay, since they follow the text (a list's indent). A centring offset is a translate, not a margin.
   const literal = /(?<![\w.-])-?(?!0+(\.0+)?(px|rem)\b)\d*\.?\d+(px|rem)\b/;
-  const hits = ALL.filter(([, , body]) => [...body.matchAll(/(?<![\w-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z-]+)?\s*:\s*([^;]+)/g)]
+  const hits = ALL.filter(([, , body]) => [...body.matchAll(/(?<![\w-])(?:scroll-)?(?:padding|margin|(?:grid-)?(?:row-|column-)?gap)(?:-[a-z-]+)?\s*:\s*([^;]+)/g)]
     .some((m) => literal.test(m[1])));
   assert.equal(hits.length, 0, `use var(--sp-half) to var(--sp-8) from tokens.css, or n * var(--sp-1) past it:\n${where(hits)}`);
 });

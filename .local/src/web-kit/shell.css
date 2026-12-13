@@ -28,7 +28,7 @@ kb-shell { display: flex; align-items: center; gap: var(--sp-3); padding: var(--
   kb-shell:not(:defined) .kb-nav { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
   kb-shell:not(:defined) .kb-group { margin: 0 var(--sp-half) 0 var(--sp-2); }
   kb-shell[open] .kb-nav { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-half); position: absolute; z-index: 20; top: 100%; left: 0; right: 0; margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-3); background: var(--panel); border-bottom: 1px solid var(--line); max-height: calc(100dvh - 56px); overflow-y: auto; }
-  kb-shell[open] .kb-nav :is(a, button) { text-align: left; padding: var(--sp-3) var(--sp-3); font-size: var(--fs-lg); border-color: transparent; }
+  kb-shell[open] .kb-nav :is(a, button) { text-align: left; padding: var(--sp-3); font-size: var(--fs-lg); border-color: transparent; }
   kb-shell[open] .kb-foot { margin-top: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-2); }
 }
 @media (min-width: 900px) {
