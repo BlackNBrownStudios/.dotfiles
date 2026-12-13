@@ -1280,3 +1280,16 @@ fake_browser() {
   [ "$(grep -c 'closed agent browser' "$SANDBOX/tick.err")" = 4 ]
   run ! grep -q "human-profile" "$SANDBOX/tick.err"
 }
+
+@test "a verb's --help prints the usage and writes no ledger entry (ar-9604)" {
+  # 2026-12-13: `fleet-sessions escalate --help` died on 'state.sh line 89: $2: unbound variable'.
+  for verb in escalate mark nudged label explain; do
+    for flag in --help -h; do
+      run "$REPO_ROOT/.local/bin/fleet-sessions" "$verb" "$flag"
+      assert_success
+      assert_output --partial 'fleet-sessions escalate <sid> <fact>'
+      refute_output --partial 'unbound variable'
+    done
+  done
+  [ ! -e "$FLEET_SHEPHERD_DIR/--help" ] && [ ! -e "$FLEET_SHEPHERD_DIR/-h" ]
+}
