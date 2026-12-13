@@ -293,7 +293,7 @@ def run(argv):
     return 0, "", ""
 page = json.loads(os.environ.get("WALK_PAGE", "{}"))
 class Page:
-    def __init__(self, m, base, rec, ready, shoot):
+    def __init__(self, m, rec, ready, shoot):
         self.rec = rec
     def open_item(self):
         return os.environ.get("WALK_SEEN", "1") == "1"
@@ -325,7 +325,7 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
 {"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok","to":"normal"}
 {"at":NOW,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}'
 
-@test "agent-web-shot --walk prints one line per control with its screenshot, the audited oks after the rest, and removes its item and row" {
+@test "agent-web-shot --walk prints one line per control with its screenshot, in the order it drove them, and removes its item and row" {
   WALK_AUDIT=$ALL_AUDITED run walk
   assert_success
   assert_line --index 0 --partial "run: agent-panel caller --json"

@@ -180,6 +180,13 @@ def whole_page(m, width, height):
     return png
 
 
+def save_page(m, width, height, path):
+    """Save whole_page's PNG at path and give the path."""
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(whole_page(m, width, height)))
+    return path
+
+
 # How long a page may take to draw before the shot is taken anyway, with a warning.
 DRAW_TIMEOUT_MS = 20000
 
@@ -396,14 +403,11 @@ def walk_main(a, bases):
     base = walk_base(bases)
     with contextlib.ExitStack() as stack:
         cookies = stack.enter_context(signed_in([base], a.cookie.split("=")[0])) if a.login else {base: a.cookie}
-        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, {}, DRAW_TIMEOUT_MS, system=True))
+        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, {}, DRAW_TIMEOUT_MS))
         sign_in(m, base, cookies[base])
 
         def shoot(name):
-            path = os.path.join(a.out, f"walk-{name}.png")
-            with open(path, "wb") as f:
-                f.write(base64.b64decode(whole_page(m, a.width, a.height)))
-            return path
+            return save_page(m, a.width, a.height, os.path.join(a.out, f"walk-{name}.png"))
 
         code = agent_web_walk.run_walk(m, base, lambda h: open_page(m, base, h, f"#{h}"), shoot, on_agent_web_host)
     sys.exit(code)
@@ -440,11 +444,7 @@ def main():
                 if miss:
                     over.append(miss)
                 continue
-            png = whole_page(m, a.width, a.height)
-            path = os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")
-            with open(path, "wb") as f:
-                f.write(base64.b64decode(png))
-            print(path)
+            print(save_page(m, a.width, a.height, os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")))
     if over:
         print(f"agent-web-shot: over {a.budget} ms: {', '.join(over)}", file=sys.stderr)
         sys.exit(1)

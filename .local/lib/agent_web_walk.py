@@ -24,7 +24,6 @@ keptWrite), so a fetch wrapped after the load can never show its not-read line: 
 path at the network layer of its own Firefox, from Marionette's chrome context, before the load.
 """
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -36,16 +35,19 @@ WALK_PROJECT = "agent-runtime"
 WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"
 WALK_WHY = "agent-web-shot --walk: its own test item"
-CONTROLS = ("return-no-why", "bump", "tag", "action-load", "return-why")
-# Which audit action an ok write leaves (hub-core audit names, prefix-matched: item.returned,
-# queue.bumped, board.tagged).
-AUDITED = {"return-why": "item.return", "bump": "queue.bump", "tag": "board.tag"}
+# Each control, in the order it runs, and the audit action its ok write leaves (hub-core audit names,
+# prefix-matched: item.returned, queue.bumped, board.tagged), or None for a control that writes nothing.
+CONTROLS = (("return-no-why", None), ("bump", "queue.bump"), ("tag", "board.tag"), ("action-load", None),
+            ("return-why", "item.return"))
 # How long a control waits in the page for its outcome before it reads as shown nothing, under
 # agent-web-shot's script timeout.
 WAIT_MS = 15000
 # The item and its row reach agent-web's host by store-sync and the notes sync, which no page event
-# names, so the record's page is opened again at this cadence until it shows the record, bounded.
-SEEN_EVERY_S, SEEN_TRIES = 5, 24
+# names, so the record's page is opened again at this cadence until it shows the record, bounded;
+# each look at a drawn page waits SEEN_WAIT_MS for the record to show.
+SEEN_EVERY_S, SEEN_TRIES, SEEN_WAIT_MS = 5, 24, 2000
+# A guard on each queue or notes call, so a hung one cannot hold the cleanup.
+CALL_TIMEOUT_S = 60
 
 
 def walk_line(word, control, reason, png):
@@ -56,8 +58,8 @@ def walk_line(word, control, reason, png):
 def run_here(argv):
     """Run argv here: (exit code, stdout, stderr)."""
     try:
-        r = subprocess.run(argv, capture_output=True, text=True)
-    except OSError as e:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=CALL_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as e:
         return 127, "", str(e)
     return r.returncode, r.stdout, r.stderr
 
@@ -105,27 +107,24 @@ class Record:
         if not i.get("row"):
             sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox)")
         self.row = i["row"]
-        return self.row
 
     def undo(self):
         """Cancel the item if still active and drop its row; each step that fails is said on stderr
         with the command to finish it by hand. Returns True when nothing was left."""
         if not self.added:
             return True
-        clean = True
+        steps = []
         if item_of(self.slug, self.run):
-            argv = ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]
-            rc, out, err = self.run(argv)
-            if rc != 0:
-                clean = False
-                print(f"agent-web-shot: --walk: could not cancel {self.slug} ({(err or out).strip()}): run {' '.join(argv)}", file=sys.stderr)
+            steps.append((f"cancel {self.slug}", ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]))
         if self.row:
             board, _, rid = self.row.partition(":")
-            argv = ["notes", "ptask", board, "--agent", "drop", rid, "--why", WALK_WHY]
+            steps.append((f"drop row {self.row}", ["notes", "ptask", board, "--agent", "drop", rid, "--why", WALK_WHY]))
+        clean = True
+        for what, argv in steps:
             rc, out, err = self.run(argv)
             if rc != 0:
                 clean = False
-                print(f"agent-web-shot: --walk: could not drop row {self.row} ({(err or out).strip()}): run {' '.join(argv)}", file=sys.stderr)
+                print(f"agent-web-shot: --walk: could not {what} ({(err or out).strip()}): run {' '.join(argv)}", file=sys.stderr)
         return clean
 
 
@@ -133,19 +132,18 @@ def _exit_on_signal(sig, _frame):
     raise SystemExit(128 + sig)
 
 
-def audit_missing(lines, since, wants):
-    """The controls in `wants` ({control: (action prefix, [names])}) with no audit line at or after
-    `since` whose action starts with the prefix and whose text names one of the names."""
-    seen = []
+def audited(lines, since, prefix, names):
+    """True when an ok audit line at or after `since` has an action starting with `prefix` and
+    names one of `names`."""
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if isinstance(e, dict) and e.get("at", 0) >= since and e.get("outcome", "ok") == "ok":
-            seen.append((str(e.get("action", "")), line))
-    return [c for c, (pre, names) in wants.items()
-            if not any(a.startswith(pre) and any(n and n in text for n in names) for a, text in seen)]
+        if (isinstance(e, dict) and e.get("at", 0) >= since and e.get("outcome", "ok") == "ok"
+                and str(e.get("action", "")).startswith(prefix) and any(n and n in line for n in names)):
+            return True
+    return False
 
 
 # Each control's page script starts with these: `until(test)` resolves with test()'s first truthy
@@ -162,6 +160,16 @@ const until = (test) => new Promise((res) => {
 const bar = () => document.querySelector(`[data-abar="item:${CSS.escape(slug)}"]`);
 const words = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
+// Return to board armed on the item's bar: {yes, why} (its confirm and why input), or {fail}.
+const armReturn = async () => {
+  const go = await until(() => bar()?.querySelector('[data-abn="item-return"]'));
+  if (!go) return { fail: `no Return to board on the item's bar (it reads "${words(bar())}")` };
+  go.click();
+  const yes = await until(() => bar()?.querySelector("[data-abgo]"));
+  const why = bar()?.querySelector('[data-abin="why"]');
+  if (!yes || !why) return { fail: `Return to board armed with no ${yes ? "why input" : "confirm"}` };
+  return { yes, why };
+};
 """
 
 # The item's bar holding its rows' buttons (read) or the failed read's line (not read): true once there.
@@ -169,15 +177,16 @@ SEEN_ITEM = PRELUDE + r"""
 until(() => bar() && (bar().querySelector("[data-abn]") || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
 """
 
+# The row's line on the Board (its id in a <code> cell): true once there.
+SEEN_ROW = PRELUDE + r"""
+const rid = arguments[2];
+until(() => [...document.querySelectorAll("tr.jr code")].some((c) => c.textContent.trim() === rid)).then((b) => done(!!b));
+"""
+
 RETURN_NO_WHY = PRELUDE + r"""
 (async () => {
-  const go = await until(() => bar()?.querySelector('[data-abn="item-return"]'));
-  if (!go) return { fail: `no Return to board on the item's bar (it reads "${words(bar())}")` };
-  go.click();
-  const yes = await until(() => bar()?.querySelector("[data-abgo]"));
-  if (!yes) return { fail: "Return to board armed no confirm" };
-  const why = bar().querySelector('[data-abin="why"]');
-  if (!why) return { fail: "Return to board armed with no why input" };
+  const { yes, why, fail } = await armReturn();
+  if (fail) return { fail };
   const label = why.getAttribute("aria-label") || why.placeholder || "";
   if (!yes.disabled) return { fail: `Yes is enabled with no why typed (the input reads "${label}")` };
   if (!/\(required\)/.test(label)) return { fail: `Yes is disabled but the input reads "${label}", not (required)` };
@@ -214,7 +223,7 @@ const to = arguments[2];
 TAG = PRELUDE + r"""
 const [, , rid, tag] = arguments;
 (async () => {
-  const line = await until(() => [...document.querySelectorAll("tr.jr")].find((tr) => [...tr.querySelectorAll("code")].some((c) => words(c) === rid)));
+  const line = await until(() => [...document.querySelectorAll("tr.jr code")].find((c) => c.textContent.trim() === rid)?.closest("tr"));
   if (!line) return { fail: `row ${rid} is not on the Board` };
   line.click();
   const btn = await until(() => document.querySelector(".bopen [data-tag]"));
@@ -231,14 +240,14 @@ const [, , rid, tag] = arguments;
     return null;
   });
   if (!out) return { fail: "Save tags said nothing" };
-  return out.said ? (/Tags saved/.test(out.said) ? { ok: "" } : { fail: `Save tags said "${out.said}"` }) : out;
+  if (!out.said) return out;
+  return /Tags saved/.test(out.said) ? { ok: "" } : { fail: `Save tags said "${out.said}"` };
 })().then(done);
 """
 
-# The kept rows of /api/action go, so the next load reads them, and that read is the one refused.
-DROP_KEPT_ACTIONS = r"""
-for (const k of Object.keys(localStorage)) if (k.startsWith("aw:kept:") && k.endsWith(":/api/action")) localStorage.removeItem(k);
-"""
+# The kept reads go (query.js keeps /api/action's rows in localStorage), so the next load reads
+# /api/action, and that read is the one refused. The profile is a scratch one: nothing else is lost.
+DROP_KEPT = "localStorage.clear();"
 
 # Chrome context: every request this browser makes for /api/action is refused, until UNBREAK.
 BREAK = r"""
@@ -269,12 +278,9 @@ RETRY = PRELUDE + r"""
 RETURN_WHY = PRELUDE + r"""
 const why = arguments[2];
 (async () => {
-  const go = await until(() => bar()?.querySelector('[data-abn="item-return"]'));
-  if (!go) return { fail: `no Return to board on the item's bar (it reads "${words(bar())}")` };
-  go.click();
-  const box = await until(() => bar()?.querySelector('[data-abin="why"]'));
-  if (!box) return { fail: "Return to board armed with no why input" };
-  type(box, why);
+  const armed = await armReturn();
+  if (armed.fail) return armed;
+  type(armed.why, why);
   const yes = await until(() => { const y = bar()?.querySelector("[data-abgo]"); return y && !y.disabled && y; });
   if (!yes) return { fail: "Yes stayed disabled with a why typed" };
   yes.click();
@@ -290,28 +296,31 @@ const why = arguments[2];
 
 
 class Walk:
-    """The controls, driven in the scratch browser `m` on `base`; `ready(hash)` loads base/#hash fresh
+    """The controls, driven in the scratch browser `m`; `ready(hash)` loads the site's #hash fresh
     and waits for its drawn mark, `shoot(name)` saves the page and gives its path."""
 
-    def __init__(self, m, base, rec, ready, shoot):
-        self.m, self.base, self.rec, self.ready, self.shoot = m, base, rec, ready, shoot
+    def __init__(self, m, rec, ready, shoot):
+        self.m, self.rec, self.ready, self.shoot = m, rec, ready, shoot
 
-    def js(self, script, *args):
+    def js(self, script, *args, wait_ms=WAIT_MS):
         try:
-            return self.m.cmd("WebDriver:ExecuteAsyncScript", script=script, args=[self.rec.slug, WAIT_MS, *args])["value"]
+            return self.m.cmd("WebDriver:ExecuteAsyncScript", script=script, args=[self.rec.slug, wait_ms, *args])["value"]
         except RuntimeError as e:
             return {"fail": f"the page script failed: {e}"}
 
-    def open_item(self):
-        """The item's page, opened again until agent-web shows it (store-sync has no event a page can
-        await); False when it never did."""
+    def seen(self, h, probe, *args):
+        """Load #h again until `probe` finds the record on it: the item and its row reach agent-web's
+        host by store-sync and the notes sync, which no page event names. False when it never did."""
         for n in range(SEEN_TRIES):
-            self.ready(f"flow/{self.rec.slug}")
-            if self.js(SEEN_ITEM) is True:
+            self.ready(h)
+            if self.js(probe, *args, wait_ms=SEEN_WAIT_MS) is True:
                 return True
             if n + 1 < SEEN_TRIES:
                 time.sleep(SEEN_EVERY_S)
         return False
+
+    def open_item(self):
+        return self.seen(f"flow/{self.rec.slug}", SEEN_ITEM)
 
     def chrome(self, script):
         self.m.cmd("Marionette:SetContext", value="chrome")
@@ -332,16 +341,12 @@ class Walk:
 
     def tag(self):
         rid = self.rec.row.partition(":")[2]
-        for n in range(SEEN_TRIES):  # the row reaches agent-web's host by the notes sync, as open_item
-            self.ready(f"projects/all?q={rid}")
-            r = self.js(TAG, rid, WALK_TAG)
-            if not (isinstance(r, dict) and str(r.get("fail", "")).endswith("is not on the Board")) or n + 1 == SEEN_TRIES:
-                break
-            time.sleep(SEEN_EVERY_S)
+        self.seen(f"projects/all?q={rid}", SEEN_ROW, rid)
+        r = self.js(TAG, rid, WALK_TAG)
         return r, self.shoot("tag")
 
     def action_load(self):
-        self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT_ACTIONS, args=[])
+        self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
         self.chrome(BREAK)
         try:
             self.ready(f"flow/{self.rec.slug}")
@@ -351,10 +356,7 @@ class Walk:
             self.chrome(UNBREAK)
         if "seen" not in seen:
             return seen, png
-        r = self.js(RETRY)
-        if "ok" in r:
-            self.shoot("action-load-retried")
-        return r, png
+        return self.js(RETRY), png
 
     def return_why(self):
         self.ready(f"flow/{self.rec.slug}")
@@ -370,39 +372,31 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
     since = int(time.time()) - 60  # the audit host's clock may run behind this one
-    fails, oks = 0, []
     try:
         rec.make()
-        walk = Walk(m, base, rec, ready, shoot)
+        walk = Walk(m, rec, ready, shoot)
         if not walk.open_item():
             print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
-        for control in CONTROLS:
+        results = []
+        for control, audit in CONTROLS:
             r, png = getattr(walk, control.replace("-", "_"))()
             r = r if isinstance(r, dict) else {"fail": f"the page answered {r!r}"}
             word = "ok" if "ok" in r else "refused" if "refused" in r else "fail"
-            fails += word == "fail"
-            if word == "ok" and control in AUDITED:
-                oks.append((control, png))
-                continue
-            print(walk_line(word, control, r.get(word) or "", png), flush=True)
-        # An ok write is said once the audit has been read for it.
-        if oks:
-            try:
-                lines = host_run("tail -n 2000 ~/.agent/audit/actions.jsonl").splitlines()
-            except SystemExit as e:
-                lines, why = None, str(e)
+            results.append([word, control, r.get(word) or "", png, audit])
+        # An ok write is an ok only once agent-web's audit has a line for it.
+        if any(w == "ok" and a for w, *_, a in results):
             names = [slug, rec.row.partition(":")[2]]
-            missing = audit_missing(lines, since, {c: (AUDITED[c], names) for c, _ in oks}) if lines is not None else [c for c, _ in oks]
-            for control, png in oks:
-                if control not in missing:
-                    print(walk_line("ok", control, "", png), flush=True)
-                    continue
-                fails += 1
-                reason = (f"the page said done, but agent-web's audit could not be read ({why})" if lines is None else
-                          f"the page said done, but actions.jsonl has no {AUDITED[control]}* line naming {slug} or {names[1]}")
-                print(walk_line("fail", control, reason, png), flush=True)
-        return 1 if fails else 0
+            try:
+                lines, unread = host_run("tail -n 2000 ~/.agent/audit/actions.jsonl").splitlines(), ""
+            except SystemExit as e:
+                lines, unread = [], f"the page said done, but agent-web's audit could not be read ({e})"
+            for res in results:
+                if res[0] == "ok" and res[4] and not audited(lines, since, res[4], names):
+                    res[0], res[2] = "fail", unread or f"the page said done, but actions.jsonl has no {res[4]}* line naming {slug} or {names[1]}"
+        for word, control, reason, png, _ in results:
+            print(walk_line(word, control, reason, png), flush=True)
+        return int(any(r[0] == "fail" for r in results))
     finally:
         if not rec.undo():
             print(f"agent-web-shot: --walk: {slug} or its row is left: see above", file=sys.stderr)
