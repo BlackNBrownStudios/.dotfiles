@@ -255,7 +255,7 @@ cmd_kick() {
   local locked=1
   if ! flock -n 9; then
     # A kick beside a pass holds .beside while it starts, taken before the mark is read: one kick at a time,
-    # and the next pass waits on it (cmd_run), so no two starters read the same room (ar-5773 /code-review high).
+    # and the next pass waits on it before its starts (beside_shut), so no two starters read the same room (ar-5773 /code-review high).
     # Its own fd: the start's record_world opens and closes fd 8.
     local beside_fd
     exec {beside_fd}>"$DIR/.beside"
@@ -577,12 +577,10 @@ cmd_run() {
   # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
   # A kick holds it for seconds: the pass waits out KICK_WAIT_S for it, never for another pass.
   flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
-  # A kick that started beside the last pass (cmd_kick) may still be starting: wait for it, as for a kick holding the lock.
-  local beside_fd
-  exec {beside_fd}>"$DIR/.beside"
-  flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
-  exec {beside_fd}>&-
-  # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
+  # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open), one that
+  # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
+  # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
+  # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
   beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
