@@ -95,25 +95,39 @@ pr_merge() {
 # pr_dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
 # (dequeuePullRequest) before catch_up merges the base into its head: GitHub refuses any push to a
 # queued PR's branch (GH006), both catch_up's own push and the lander's push of a resolved conflict
-# (#5689, ar-9376). Status 1 only when the PR is queued and the dequeue fails, naming the hand step;
-# a failed read says the hand step and returns 0, as the PR may not be queued at all.
+# (#5689, ar-9376). A conflicting head is dequeued too: it needs that push, and cannot merge from the
+# queue. Status 1 only when the PR is still queued after a failed dequeue, naming the hand step; a
+# failed read says the hand step and returns 0, as the PR may not be queued at all.
 pr_dequeue() {
   [ -z "$fj" ] && checks_policy && [ "$queue" = yes ] || return 0
   local nwo=${pr_ref%#*} out id
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
-  local hand="gh api graphql -f query='mutation { dequeuePullRequest(input: {id: \"<the PR's node id>\"}) { clientMutationId } }'"
-  if ! out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id isInMergeQueue } } }' 2>&1) ||
-    ! id=$(jq -er '.data.repository.pullRequest | if .isInMergeQueue == true then .id elif .isInMergeQueue == false then "" else error("no isInMergeQueue") end' <<<"$out" 2>/dev/null); then
-    echo "agent-land: could not read whether #$pr is in $base's merge queue ($(lastline "$out")): if it is, GitHub refuses a push to its head until it is dequeued: $hand" >&2
+  local hand="gh api graphql -f query='mutation { dequeuePullRequest(input: {id: \"<node-id>\"}) { clientMutationId } }' (<node-id>: gh pr view $pr --json id -q .id)"
+  if ! id=$(pr_queued_id); then
+    echo "agent-land: could not read whether #$pr is in $base's merge queue ($(lastline "$id")): if it is, GitHub refuses a push to its head until it is dequeued: $hand" >&2
     return 0
   fi
   [ -n "$id" ] || return 0
-  hand=${hand//"<the PR's node id>"/$id}
+  hand=${hand//"<node-id>"/$id}
   if ! out=$(gh api graphql -f id="$id" -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' 2>&1); then
+    # The queue may have merged or removed it since the read: only a PR still queued fails.
+    if id=$(pr_queued_id) && [ -z "$id" ]; then
+      echo "fetch: #$pr left $base's merge queue on its own before the dequeue"
+      return 0
+    fi
     echo "agent-land: #$pr is in $base's merge queue, which refuses a push to its head, and the dequeue failed ($(lastline "$out")): dequeue it ($hand), then re-run" >&2
     return 1
   fi
   echo "fetch: took #$pr out of $base's merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"
+}
+
+# pr_queued_id: the PR's node id when it is OPEN and in its base's merge queue, empty when it is not
+# (merged or closed reads as not queued); status 1 with gh's error or the answer on a failed read.
+pr_queued_id() {
+  local nwo=${pr_ref%#*} out
+  [ "$nwo" != "$pr_ref" ] || nwo=$repo
+  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state isInMergeQueue } } }' 2>&1) || { printf '%s\n' "$out"; return 1; }
+  jq -er '.data.repository.pullRequest | if .state != null and .state != "OPEN" then "" elif .isInMergeQueue == true then .id elif .isInMergeQueue == false then "" else error("no isInMergeQueue") end' <<<"$out" 2>/dev/null || { printf '%s\n' "$out"; return 1; }
 }
 
 # pr_queue_wait HEAD SINCE: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED (status

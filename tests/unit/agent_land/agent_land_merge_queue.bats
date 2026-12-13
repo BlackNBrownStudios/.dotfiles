@@ -238,7 +238,7 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   queue_base
   own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
   echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
   run "$LAND" 42 --item ship
   assert_failure 1
@@ -260,4 +260,18 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   refute_output --partial 'took #42 out'
   run grep -c 'dequeuePullRequest' "$LOG"
   assert_output 0
+}
+
+@test "negative control: a dequeue that fails because the queue let the PR go since the read is no failure; the conflict exits 3 as before" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/merge.conflicts"
+  printf '%s\n' "$QUEUED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "fetch: #42 left main's merge queue on its own before the dequeue"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  refute_output --partial 'dequeue failed'
 }
