@@ -53,6 +53,7 @@ settle() {
   fi
   say "$2"; SETTLED=$1
   [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  [ "${PASS_STARTED:-0}" = 1 ] || pass_stop "$1" "$2"   # mechanism: no start is none; before pass_record clears it
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
   # Run by hand it has no unit and publishes nothing (proof_runner_outcome). The unit's own outcome keeps
@@ -88,6 +89,33 @@ pass_record() {
     jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
       '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
+}
+
+# pass_stop <outcome> <why> -- on a run pass (not a kick, not dry), the limit that stopped it short: the last settle that was
+# no start, or a gate that closed after some started (start_items), in its full words. pass_result reads it (ar-9408).
+pass_stop() {
+  [ "$DRY" = 0 ] && [ "${KICK:-0}" = 0 ] || return 0   # mechanism: no kick mark is a run pass
+  PASS_STOP_OUTCOME=$1 PASS_STOP_WHY=$2
+}
+
+# pass_result -> {started, stop}, one JSON line: STARTED, the sessions this pass started, and stop, {outcome, why} from
+# pass_stop, null when nothing stopped it short. pass-steps.jsonl and headroom.json carry it, which a worker reads: the
+# settle words are the only record of which limit held a pass that started fewer than could_start, which models no
+# per-item route, source room or project share (passes.jsonl is the holder's alone, and N-masked; ar-9408).
+pass_result() {
+  local n=${STARTED:-0}   # mechanism: no start counted is none
+  # bounded: a count and one settle's words
+  jq -cn --argjson n "$n" --arg o "${PASS_STOP_OUTCOME:-}" --arg w "${PASS_STOP_WHY:-}" \
+    '{started: $n, stop: (if $o == "" then null else {outcome: $o, why: $w} end)}'
+}
+
+# headroom_write -- a run pass's HEADROOM after its starts: headroom_now plus `pass` (pass_result). Here, not in
+# headroom_now, so `headroom --live` from a shell carries no stale pass.
+headroom_write() {
+  local hr
+  hr=$(headroom_now 2>/dev/null) && [ -n "$hr" ] &&
+    # bounded: pass_result is one small object
+    jq -c --argjson p "$(pass_result)" '. + {pass: $p}' <<<"$hr" > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"
 }
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
@@ -170,15 +198,15 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
-# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
-# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
-# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
-# any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open, started, stop} line for a real pass in
+# PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, `open` the seconds since the last mark, the step still
+# running when systemd stopped it, and pass_result's started and stop. The journal holds the same words, but only on the
+# lease holder; this file syncs with the store, so any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
 pass_steps_record() {
   local line
-  # bounded: a 0 or 1 flag and two second counts
+  # bounded: a 0 or 1 flag, two second counts and pass_result's one small object
   line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
-    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+    --argjson o "$(( SECONDS - PASS_MARK ))" --argjson p "$(pass_result)" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o} + $p') || return 0
   { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }

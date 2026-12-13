@@ -43,6 +43,10 @@ load 'fleet_dispatch_run_gates'
   refute_output --partial 'started queue item fix-app'
   refute_output --partial 'under-used'
   assert_equal "$(outcome)" WORKED
+  # The gate that stopped it settles nothing, yet the synced store names it: started 1, the gate's words (ar-9408).
+  local steps; steps=$(tail -n 1 "$FLEET_DISPATCH_DIR/pass-steps.jsonl")
+  assert_equal "$(jq -r '[.started, .stop.outcome, (.stop.why | endswith(", the pass stops after 1 started"))] | @tsv' <<<"$steps")" $'1\tBLOCKED\ttrue'
+  assert_equal "$(jq -c .pass "$FLEET_DISPATCH_DIR/headroom.json")" "$(jq -c '{started, stop}' <<<"$steps")"
 }
 
 

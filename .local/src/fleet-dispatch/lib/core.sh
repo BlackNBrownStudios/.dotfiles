@@ -645,7 +645,7 @@ main() {
   esac
   case "${1:-}" in
     run)
-      PASS_TIMES='' PASS_MARK=$SECONDS
+      PASS_TIMES='' PASS_MARK=$SECONDS PASS_STOP_OUTCOME='' PASS_STOP_WHY=''
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
@@ -664,7 +664,7 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
+      [ "$DRY" = 1 ] || headroom_write
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi

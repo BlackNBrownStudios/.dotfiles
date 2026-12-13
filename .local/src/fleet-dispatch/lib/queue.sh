@@ -123,7 +123,7 @@ start_items() {
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
     [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
     [ "$usage" = 0 ] || return 0
-    [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
+    [ -z "$gated" ] || { why="$gated, the pass stops after $n started"; say "$why"; pass_stop BLOCKED "$why"; return 0; }
     [ -z "$yielded" ] || { kick_yield_end; return 0; }
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
@@ -147,7 +147,7 @@ start_items() {
   # (kick_serve), whose room counted its round's launches whole: the round's own read says what is left.
   [ "${FLOOR_QUIET:-0}" = 0 ] && [ -z "${KICK_SERVING:-}" ] || return 0
   why=$(gate)
-  [ -z "$why" ] || return 0
+  [ -z "$why" ] || { pass_stop BLOCKED "$why, the pass stops after $n started"; return 0; }   # the starts settled WORKED
   local limit="the pace target $TARGET"
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" pace
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"

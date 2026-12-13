@@ -132,3 +132,29 @@ load 'run'
   # The finished pass, then the stopped one, stopped inside its starts: its steps end before the rest of the pass.
   assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s")), (.steps | test("rest \\(")), (.open >= 0 and .open <= .secs)] | @tsv' "$log")" $'false\ttrue\ttrue\ttrue\ntrue\ttrue\tfalse\ttrue'
 }
+
+
+# 2026-12-12: headroom.json said could_start 32 while razer-laptop's passes started 0, and only the holder's own
+# passes.jsonl (N-masked) said why. The settle's full words now reach the synced store (ar-9408).
+@test "a pass that starts nothing while items are runnable names the settle that stopped it in pass-steps.jsonl and headroom.json" {
+  route_ready
+  srcs codex:reserve:1 reserve:ok:20
+  export LANE=opus
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(outcome)" BLOCKED
+  local steps why
+  steps=$(tail -n 1 "$FLEET_DISPATCH_DIR/pass-steps.jsonl")
+  assert_equal "$(jq -r '[.started, .stop.outcome] | @tsv' <<<"$steps")" $'0\tBLOCKED'
+  why=$(jq -r .stop.why <<<"$steps")
+  # The words the settle said, numbers and all, not passes.jsonl's gate with its numbers as N.
+  [[ $why == *'4 points over its weekly pace, and no queue item has a source with room it may run on: fix-menu (claude: no account has room; codex: codex: inside its reserve)' ]] ||
+    fail "stop.why is not the settle's words: $why"
+  assert_output --partial "$why"
+  assert_equal "$(jq -r '.runnable > 0' "$FLEET_DISPATCH_DIR/headroom.json")" true
+  assert_equal "$(jq -c .pass "$FLEET_DISPATCH_DIR/headroom.json")" "$(jq -c '{started, stop}' <<<"$steps")"
+  # NEGATIVE CONTROL: headroom read live from a shell carries no pass.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live --json
+  assert_success
+  assert_equal "$(jq -c .pass <<<"$output")" null
+}
