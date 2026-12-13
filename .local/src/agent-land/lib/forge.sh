@@ -92,6 +92,30 @@ pr_merge() {
   fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
 }
 
+# pr_dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
+# (dequeuePullRequest) before catch_up merges the base into its head: GitHub refuses any push to a
+# queued PR's branch (GH006), both catch_up's own push and the lander's push of a resolved conflict
+# (#5689, ar-9376). Status 1 only when the PR is queued and the dequeue fails, naming the hand step;
+# a failed read says the hand step and returns 0, as the PR may not be queued at all.
+pr_dequeue() {
+  [ -z "$fj" ] && checks_policy && [ "$queue" = yes ] || return 0
+  local nwo=${pr_ref%#*} out id
+  [ "$nwo" != "$pr_ref" ] || nwo=$repo
+  local hand="gh api graphql -f query='mutation { dequeuePullRequest(input: {id: \"<the PR's node id>\"}) { clientMutationId } }'"
+  if ! out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id isInMergeQueue } } }' 2>&1) ||
+    ! id=$(jq -er '.data.repository.pullRequest | if .isInMergeQueue == true then .id elif .isInMergeQueue == false then "" else error("no isInMergeQueue") end' <<<"$out" 2>/dev/null); then
+    echo "agent-land: could not read whether #$pr is in $base's merge queue ($(lastline "$out")): if it is, GitHub refuses a push to its head until it is dequeued: $hand" >&2
+    return 0
+  fi
+  [ -n "$id" ] || return 0
+  hand=${hand//"<the PR's node id>"/$id}
+  if ! out=$(gh api graphql -f id="$id" -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' 2>&1); then
+    echo "agent-land: #$pr is in $base's merge queue, which refuses a push to its head, and the dequeue failed ($(lastline "$out")): dequeue it ($hand), then re-run" >&2
+    return 1
+  fi
+  echo "fetch: took #$pr out of $base's merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"
+}
+
 # pr_queue_wait HEAD SINCE: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED (status
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
