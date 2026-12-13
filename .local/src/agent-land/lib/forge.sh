@@ -105,10 +105,9 @@ pr_merge() {
 # removal reason if any, never "never entered".
 # A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
-# A removal by hand (reason manual) is no red when its run is still going or ended cancelled, success,
-# neutral or skipped with no job failed or timed out: it says who removed it and the run's state (#5415, run 48902357635).
+# A removal by hand (reason manual) is no red when queue_by_hand reads it as one: it says who removed it and the run's state.
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc red hand jobs readerr gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc hand hrc jobs readerr gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -131,19 +130,19 @@ pr_queue_wait() {
           ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
           readerr=$(lastline "$runs")
         elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
-            | [.databaseId, .status // "", .conclusion // ""] | @tsv' <<<"$runs" 2>&1); then
+            | [.databaseId, .status // "", .conclusion // ""] | map(tostring) | join("|")' <<<"$runs" 2>&1); then
           readerr="unreadable answer: $(lastline "$sel")" sel=''
         else
-          IFS=$'\t' read -r run rstatus rconc <<<"$sel"
+          # "|", not a tab: IFS whitespace collapses, so an empty status would shift the conclusion into it.
+          IFS='|' read -r run rstatus rconc <<<"$sel"
           if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
         fi
         if [ -n "$run" ]; then
-          # A person emptied the queue while the run was still going, or it was cancelled with the entry,
-          # and no job of it failed: no red on the PR to fix. Any other removal of a red run is that red.
-          if [ "$why" = manual ] && { [ "$rstatus" != completed ] || [[ $rconc =~ ^(cancelled|success|neutral|skipped)$ ]]; } &&
-            red=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' 2>&1) && [ -z "$red" ]; then
-            if [ "$rstatus" = completed ]; then hand="run $run ended $rconc"; else hand="run $run still ${rstatus//_/ }"; fi
-          else
+          if [ "$why" = manual ]; then
+            hrc=0 hand=$(queue_by_hand "$run" "$rstatus" "$rconc") || hrc=$?
+            case $hrc in 1) hand='' ;; 2) sleep "$QUEUE_POLL"; continue ;; 3) readerr=$hand hand='' ;; esac
+          fi
+          if [ -z "$hand" ] && [ -z "$readerr" ]; then
             jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
             jobs="run $run, failed: ${jobs:-none listed}"
           fi
@@ -166,6 +165,22 @@ pr_queue_wait() {
   done
   echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
   return 1
+}
+
+# queue_by_hand RUN STATUS CONCLUSION: whether a removal by hand (reason manual) left no red. A person emptied
+# the queue while the run was still going, or it ended cancelled, success, neutral or skipped, and no job of it
+# failed or timed out: status 0 and the run's state (#5415, run 48902357635). Status 1 is a red run, that red.
+# A failed read of its jobs is 2 when it is the network's (read again), else 3 and the read error, never a red.
+queue_by_hand() {
+  local red
+  [ "$2" != completed ] || [[ $3 =~ ^(cancelled|success|neutral|skipped)$ ]] || return 1
+  if ! red=$(gh run view "$1" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' 2>&1); then
+    net_error "$red" && return 2
+    echo "run $1's jobs: $(lastline "$red")"
+    return 3
+  fi
+  [ -z "$red" ] || return 1
+  if [ "$2" = completed ]; then echo "run $1 ended $3"; else echo "run $1 still ${2//_/ }"; fi
 }
 
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a

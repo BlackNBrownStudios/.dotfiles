@@ -9,7 +9,7 @@ load 'common'
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
 # one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
-# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them.
+# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
@@ -23,7 +23,10 @@ case "$1 $2" in
 'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
   if [ -s "$NOTES_FIXTURE/queue.runs.err" ]; then cat "$NOTES_FIXTURE/queue.runs.err" >&2; exit 1; fi
   cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
-'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
+'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  e="$NOTES_FIXTURE/queue.jobs.err"
+  if [ -s "$e" ]; then head -1 "$e" >&2; sed -i 1d "$e"; exit 1; fi
+  cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
 EOF
@@ -212,6 +215,35 @@ MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timeline
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "a manual removal whose jobs read is lost to the network reads them again, then reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/9)' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  run grep -c '^gh run view 9 ' "$LOG"
+  assert_output 2
+}
+
+@test "a manual removal whose jobs read fails (not the network's) says the read failed, never 'fix the red' or 'by hand'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "could not be read (run 9's jobs: HTTP 403: Resource not accessible by integration)"
+  refute_output --partial 'fix the red on the PR'
   refute_output --partial 'by hand'
 }
 
