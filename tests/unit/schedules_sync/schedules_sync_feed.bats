@@ -659,6 +659,18 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "playmode-dir
   run grep -c 'blobs/q' "$GHD/calls"
   assert_output 0
 
+  # a lane cached under an older list, without playmode_dirs, lists again though both listings
+  # would be a 304, and reads only the two blobs it lacks (ar-9503)
+  jq '.repos[0] |= (del(.known) | .files |= with_entries(select(.key | test("playmode") | not)))' "$QUAR" > "$SANDBOX/q" && mv "$SANDBOX/q" "$QUAR"
+  rm "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test/playmode_dirs.py" "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test/playmode-dirs.txt"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run jq -c '.repos[0] | [.error, .report.causes, (.files | keys | map(select(test("playmode"))))]' "$QUAR"
+  assert_output '[null,["frame-timing"],["scripts/test/playmode-dirs.txt","scripts/test/playmode_dirs.py"]]'
+  run grep -o 'blobs/q[0-9a-z]*' "$GHD/calls"
+  assert_output 'blobs/q9
+blobs/q10'
+
   # the table moves: only its blob is read again
   blob o/game q6b '{"causes":[{"name":"frame-timing"},{"name":"scene-load"}]}'
   sed -i 's/"q6"/"q6b"/' "$GHD/$(key 'repos/o/game/contents/config/ci?ref=main')"

@@ -340,7 +340,8 @@ def quarantine_report(repo, base, old, t):
     so a pass where every listing is unchanged (a 304, free) asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
     known = QUARANTINE_FILES + QUARANTINE_WITH  # a lane from before the repo paths kept bare names: drop them
-    etags = dict(old.get("etags") or {})
+    # Etags taken under another list answer 304 to a listing that holds a file this one adds: list again (ar-9503).
+    etags = dict(old.get("etags") or {}) if old.get("known") == list(known) else {}
     files = {p: s for p, s in (old.get("files") or {}).items() if p in known}
     today = t.astimezone().date().isoformat()
     changed = False
@@ -351,7 +352,7 @@ def quarantine_report(repo, base, old, t):
         changed, etags[d] = True, etag
         shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
         files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
-        files.update({p: shas[p] for p in QUARANTINE_FILES + QUARANTINE_WITH if os.path.dirname(p) == d and shas.get(p)})
+        files.update({p: shas[p] for p in known if os.path.dirname(p) == d and shas.get(p)})
         if not all(files.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
             return None, None, {}
     if not changed and (old.get("report") or {}).get("today") == today:
@@ -509,7 +510,7 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
             if report is None:
                 gone[repo] = iso(t)
                 continue
-            lane.update(report=report, etags=etags, files=files)
+            lane.update(report=report, etags=etags, files=files, known=list(QUARANTINE_FILES + QUARANTINE_WITH))
             lane["nightly"], lane["no_summary"] = last_nightly(repo, base, runs_last, old)
             lane.update(synced_at=iso(t), error=None)
         except Exception as e:  # any failure stays on its lane: the run facts above are written
