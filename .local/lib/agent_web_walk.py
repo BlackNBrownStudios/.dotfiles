@@ -17,7 +17,7 @@ The controls, in the order they run (return with a why closes the item, so it ru
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
 `ok`, `refused` (the page refused and said why) or `fail` (it showed neither, or showed the wrong
 thing); any fail exits 1. An ok whose write has no line naming the item or row in agent-web's
-~/.agent/audit/actions.jsonl (read on its host) is a fail too.
+the audit store's actions.jsonl (read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
@@ -51,6 +51,8 @@ SCRIPT_TIMEOUT_MS = 4 * WAIT_MS
 SEEN_EVERY_S, SEEN_TRIES, SEEN_WAIT_MS = 5, 24, 2000
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
+# The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled.
+AUDIT_TAIL = """bash -c '. "$HOME/.local/lib/agent-store.sh" && tail -n 2000 "$(store_dir audit)/actions.jsonl"'"""
 
 
 def walk_line(word, control, reason, png):
@@ -410,7 +412,7 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
             # An ok write is an ok only once agent-web's audit has a line for it.
             if word == "ok" and audit:
                 try:
-                    lines = host_run("tail -n 2000 ~/.agent/audit/actions.jsonl").splitlines()
+                    lines = host_run(AUDIT_TAIL).splitlines()
                     if not audited(lines, since, audit, slug, rid):
                         word, reason = "fail", f"the page said done, but actions.jsonl has no {audit}* line for {slug} or {rid}"
                 except SystemExit as e:
