@@ -197,7 +197,9 @@ pub fn rpd_count(out: &str) -> Option<u64> {
 
 /// The runs in an `agent-queue list --json` stream that started at `cut` or later on the route:
 /// a harness (harnesses.json `harnesses`) spending `source` that maps its model to `model` (an
-/// opencode id less its provider). `None` when the stream is not one of items.
+/// opencode id less its provider), each slug once: a shared active snapshot joined to a later done
+/// listing can carry an item that finished in between twice (ar-9442). `None` when the stream is
+/// not one of items.
 pub fn paced_count(
     stream: &str,
     harnesses: &Value,
@@ -206,13 +208,18 @@ pub fn paced_count(
     cut: i64,
 ) -> Option<usize> {
     let (empty, none) = (Value::Str(String::new()), Value::Obj(Vec::new()));
-    let mut n = 0;
+    let (mut n, mut seen) = (0, std::collections::HashSet::new());
     for v in json::stream(stream) {
         let item = v.ok()?.0;
         match &item {
             Value::Obj(_) => {}
             Value::Null => continue,
             _ => return None,
+        }
+        if let Value::Str(slug) = item.at("slug") {
+            if !seen.insert(slug.clone()) {
+                continue;
+            }
         }
         let started = match item.at("started") {
             Value::Null => continue,
@@ -586,8 +593,8 @@ impl Probe {
     /// The queue items active now or done since `day`, as `agent-queue list --json --state all
     /// --since <day>` prints them. A caller that shares one active listing for its run (`queue`,
     /// CLAUDE_ACCT_QUEUE: fleet-dispatch trainee-pool) gives its active.json, and the done items
-    /// are listed once a run per day into done-since-<day>.json beside it, so the run's rooms make
-    /// one done listing, not one each (ar-9442).
+    /// are listed into done-since-<day>.json beside it, so the run's rooms, called one after
+    /// another, make one done listing, not one each (ar-9442).
     fn queue_since(&self, day: &str) -> Option<String> {
         let list = |state: &str| {
             stdout_of(
@@ -860,6 +867,9 @@ mod tests {
             {"agent":"go","model":"opus","started":null}
             {"model":"opus","started":"2026-11-19T11:00:00Z"}"#;
         assert_eq!(paced_count(stream, &h, "go", "glm-5.3", cut), Some(2));
+        let twice = r#"{"slug":"a","agent":"go","model":"opus","started":"2026-11-19T11:00:00Z"}
+            {"slug":"a","agent":"go","model":"opus","started":"2026-11-19T11:00:00Z","state":"done"}"#;
+        assert_eq!(paced_count(twice, &h, "go", "glm-5.3", cut), Some(1));
         assert_eq!(paced_count("", &h, "go", "glm-5.3", cut), Some(0));
         assert_eq!(paced_count("[1]", &h, "go", "glm-5.3", cut), None);
         assert_eq!(

@@ -350,8 +350,8 @@ fetch_source() {
 # when it shares one (CLAUDE_ACCT_QUEUE, a dir holding active.json: fleet-dispatch trainee-pool), else a listing.
 source_live() {
     local agents pend src=(agent-queue list --json --state running)
-    [[ -r "${CLAUDE_ACCT_QUEUE:-}/active.json" ]] && src=(cat -- "$CLAUDE_ACCT_QUEUE/active.json")
-    agents=$("${src[@]}" 2>/dev/null | jq -s '[flatten[] | select(.state == "running") | .agent // "claude"]' 2>/dev/null) || agents='[]'
+    [[ -r "${CLAUDE_ACCT_QUEUE:-}/active.json" ]] && src=(jq -c 'select(.state == "running")' -- "$CLAUDE_ACCT_QUEUE/active.json")
+    agents=$("${src[@]}" 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
     pend=$(cut -f1 <<< "${CLAUDE_ACCT_PENDING:-}" | jq -Rsc 'split("\n") | map(select(. != ""))')
     # bounded: the harness names of the running and pending queue items, a few dozen short words
     jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") --argjson p "${pend:-[]}" '[($a[0] + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
