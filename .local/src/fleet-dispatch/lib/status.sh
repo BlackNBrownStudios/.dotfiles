@@ -207,16 +207,19 @@ starved_run() {
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
   # A twin trips whatever else holds or moves the queue: no hold, load or run start clears it, since no
-  # pass can start that item until one copy goes. On a trip it goes before the probe's own lines, whose last
-  # one triage files the red under; on a clean probe it replaces the body, which said nothing starved.
-  local twins
-  twins=$(queue_twins)
-  if [ -n "$twins" ]; then
-    starve_mark twin
+  # pass can start that item until one copy goes. So does a row-state record that fails to write every pass
+  # (row_state_failing): no hold or start writes it. On a trip they go before the probe's own lines, whose last
+  # one triage files the red under; on a clean probe they replace the body, which said nothing starved.
+  local lead rsf
+  lead=$(queue_twins)
+  [ -z "$lead" ] || starve_mark twin
+  rsf=$(row_state_failing)
+  [ -z "$rsf" ] || { starve_mark rowstate; lead+="${lead:+$'\n'}$rsf"; }
+  if [ -n "$lead" ]; then
     if [ "$rc" = 0 ]; then
-      rc=1; printf '%s\n' "$twins" >"$out"
+      rc=1; printf '%s\n' "$lead" >"$out"
     else
-      printf '%s\n' "$twins" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
+      printf '%s\n' "$lead" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
     fi
   fi
   [ "$rc" -gt 1 ] || starve_record "$starve_marks"
@@ -240,7 +243,7 @@ queue_twins() {
     "${files[@]}" | sort
 }
 
-# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, twin, or row:<key>
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, twin, rowstate, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
@@ -252,7 +255,7 @@ starve_record() {
   local tmp
   mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
   jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low", "fill", "twin") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + ([("hold", "item", "unjudged", "low", "fill", "twin", "rowstate") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
     mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
@@ -269,6 +272,7 @@ starve_reason() {
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   ! grep -qx fill "$1" || why+=("the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick")
   ! grep -qx twin "$1" || why+=("a queue item in two active files, which no pass can start")
+  ! grep -qx rowstate "$1" || why+=("the row-state record failed to write on every pass, so no stuck row can be named")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 
@@ -784,16 +788,45 @@ cmd_row_state() {
 
 # row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
 # $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
-# row whose gate the two records differ on (row_skips). rc 1, said, when the report is unreadable; the records stay as they were.
+# row whose gate the two records differ on (row_skips). rc 1 when the report is unreadable or the record cannot be
+# written: the records stay as they were, and row_state_failed counts the pass, so starved pages a write that fails
+# every pass (row_state_failing) where stuck_rows and unowned_streak, reading only fresh records, go quiet (ar-9357).
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
-  [ "$rc" != 2 ] || { say "row-state: ${out##*$'\n'}"; return 1; }
-  mkdir -p "${ROW_STATE%/*}"
+  [ "$rc" != 2 ] || { row_state_failed "${out##*$'\n'}"; return 1; }
+  mkdir -p "${ROW_STATE%/*}" && printf '%s\n' "$out" > "$ROW_STATE.$$" ||
+    { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
-  printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
+  mv -f "$ROW_STATE.$$" "$ROW_STATE" || { rm -f "$ROW_STATE.$$"; row_state_failed "could not write $ROW_STATE"; return 1; }
+  rm -f "$ROW_STATE_FAIL"
   row_skips "$ROW_STATE_PREV" "$ROW_STATE"
   unowned_record "$out" "$rc"
+}
+
+# row_state_failed <why> -- say a pass's failed row_state_write and count it in ROW_STATE_FAIL, {since (epoch of the
+# first failed pass of the run), n (the failed passes in a row), why (the latest's)}. A count older than
+# DISPATCH_STARVED_MIN starts over: a pass between would have written a record or been stopped_line's.
+row_state_failed() {
+  say "row-state: $1"
+  mkdir -p "${ROW_STATE_FAIL%/*}" &&
+    # bounded: an epoch
+    jq -cn --slurpfile was <(kept_read "$ROW_STATE_FAIL" "$DISPATCH_STARVED_MIN" || echo '{}') --arg why "$1" --argjson now "$(date +%s)" \
+      '($was[0] // {}) as $w | {since: ($w.since // $now), n: (($w.n // 0) + 1), why: $why}' > "$ROW_STATE_FAIL.$$" &&
+    mv -f "$ROW_STATE_FAIL.$$" "$ROW_STATE_FAIL" || rm -f "$ROW_STATE_FAIL.$$"
+}
+
+# row_state_failing -> two lines when row_state_write failed on the last two passes or more and the latest is under
+# DISPATCH_STARVED_MIN old: the count and why, then a line that reads the same for the whole run, the last of the
+# evidence on a trip only it makes, so triage files one red for it. Else nothing. A write that fails every pass leaves
+# stuck_rows and unowned_streak no fresh record, so without this the page went quiet past DISPATCH_STARVED_MIN (ar-9357).
+# One failed pass is no page: the next one writes, as a fleet-liveness fault waits a second pass (ar-8865).
+row_state_failing() {
+  # bounded: an epoch and a count
+  kept_read "$ROW_STATE_FAIL" "$DISPATCH_STARVED_MIN" 2>/dev/null | jq -r 'select((.n // 0) >= 2)
+    | "row-state: the record failed to write on \(.n) passes in a row since \(.since | strflocaltime("%Y-%m-%d %H:%M")), the latest: \(.why)",
+      "the pass row-state record fails to write on every pass, so starved cannot name stuck or unowned board rows (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+  return 0
 }
 
 # ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
