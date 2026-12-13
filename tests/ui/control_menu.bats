@@ -97,7 +97,10 @@ gone() { ! _tm has-session 2>/dev/null; }
 
 @test "a dropdown chip's Enter runs in this window and the list comes back" {
   open_menu
-  wait_until 'screen_has "Good hover"'
+  # Type only once the live reload has landed: fzf 0.74.1 can lose the final search when a query
+  # lands while a read is in flight, so a wait-bound Enter hangs on "(..)" (ui tier, ar-6520).
+  # Test 11 covers an Enter during the load.
+  wait_until 'screen_matches "A good chip +OK 3"'
   tmux_type dropdown
   # The row shows before the query filters the list, so this Enter lands while the search for
   # "dropdown" may still run: the menu's Enter waits for it rather than act on the first row.
@@ -112,7 +115,8 @@ gone() { ! _tm has-session 2>/dev/null; }
 
 @test "typing finds a window row; its preview names the bind and Enter dispatches it" {
   open_menu
-  wait_until 'screen_has "Good hover"'
+  # The live reload lands before typing, as in the dropdown test above.
+  wait_until 'screen_matches "A good chip +OK 3"'
   tmux_type launcher
   wait_until 'screen_matches "app launcher +Super\\+D"'
   wait_until 'screen_has "wofi --show drun"'

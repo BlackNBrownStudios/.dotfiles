@@ -225,6 +225,7 @@ started_item() {
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
+# `outbox list` prints $F/outbox, the waiting lines as `line<TAB>text`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -235,6 +236,7 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
+  outbox) cat "$F/outbox" 2>/dev/null || true ;;   # an empty outbox lists nothing and succeeds, as notes does
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
