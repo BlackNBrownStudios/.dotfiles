@@ -1343,24 +1343,32 @@ reap_done_rows() {
     done | jq -r "select((.row // \"\") != \"\" and .status != \"ok\") | [.slug, ($BOARD_ROW_JQ)] | join(\"\t\")" 2>/dev/null)
 }
 
-reap_once() {
-  local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
-  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+# reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
+reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
-  # One read of the active queue for the whole loop, as pass_room reads one for its counts (ar-7539): the items
-  # listed, their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate and
-  # pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own ssh:
-  # 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists live.
+}
+
+# reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
+# never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
+reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
+
+# reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
+# listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
+# and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
+# ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
+# live. host_down is asked only for an item listed running or waiting, the only ones settle_item reads it for: its
+# journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334).
+reap_once() {
+  local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
   local REAP_SNAP q key rc; local -A SESSION_SNAP=()
-  if q=$(agent-queue list --json --state active 2>/dev/null); then
-    REAP_SNAP=$q
-    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q")
-  fi
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
+  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+  reap_steps
+  ! q=$(agent-queue list --json --state active 2>/dev/null) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -1377,8 +1385,6 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || { host_session_live "$slug" "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    # host_down is asked only for an item listed running or waiting, the only ones settle_item reads it for: its
-    # journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334).
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
@@ -1420,8 +1426,7 @@ reap_once() {
     [ "$want:$state" != running:waiting ] || [ -z "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.review // empty')" ] || want=review
     [ "$state" = "$want" ] && continue
     agent-queue move "$slug" "$want" --if "$state" >/dev/null && logline "reaped $sess: queue item $slug $state -> $want"
-  # Set in the subshell, never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
-  done < <(if [ -n "${REAP_SNAP+x}" ]; then ACTIVE_SNAP=$REAP_SNAP; fi; item_sessions)
+  done < <(reap_items)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do
