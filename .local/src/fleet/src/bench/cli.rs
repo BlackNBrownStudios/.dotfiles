@@ -335,8 +335,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? || eta::op(c)? => {}
-        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || super::reds_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
