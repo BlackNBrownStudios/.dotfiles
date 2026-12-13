@@ -607,6 +607,48 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t3'
 }
 
+@test "reap checks an epic again when its verify closed ok and no gap it filed is live, DISPATCH_FIX_TRIES runs in all (ar-6520)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
+      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2},
+      {"id": "gm-7", "title": "rank cards", "system": "ui", "open": 0, "done": 4},
+      {"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 1},
+      {"id": "gm-9", "title": "shared login", "system": "ui", "open": 0, "done": 2}]}]'
+  stub agent-ask 'cat "$NOTES_FIXTURE/asks" 2>/dev/null'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-5-3,verify-gm-6-2,verify-gm-7-4,verify-gm-8-1,verify-gm-9-2'
+  # each check closed ok and left its epic open; gm-5's gaps all closed unlanded, while gm-6's waits in the
+  # outbox, gm-7's in another project's Inbox (routed by its #p:) and gm-8 on an open ask; gm-9's was
+  # cancelled by hand. An ask naming verify-gm-5-3 does not name gm-5.
+  for s in verify-gm-5-3 verify-gm-6-2 verify-gm-7-4 verify-gm-8-1; do agent-queue move "$s" done --status ok >/dev/null; done
+  agent-queue cancel verify-gm-9-2 >/dev/null
+  printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
+  echo '- fix(ui): rank card missing #p:home #of/gm-7' > "$NOTES_FIXTURE/inbox.home"
+  printf 'Ab12Cd\tgame\tbnb\tpending\tquestion\tClose epic gm-8 as it is?\nEf34Gh\tgame\tbnb\tpending\tquestion\tWhy did verify-gm-5-3 end?\n' > "$NOTES_FIXTURE/asks"
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  run jq -r .task <<<"$(agent-queue show verify-gm-5-3-t2 --json)"
+  assert_output --partial 'Verify epic gm-5 on game'
+  assert_output --partial 'The last one (verify-gm-5-3) closed with the epic open'
+  assert_output --partial 'Do not file a closed gap again'
+  # a first check's brief carries no such line (NEGATIVE CONTROL for the line above)
+  run jq -r .task <<<"$(agent-queue show verify-gm-5-3 --json)"
+  refute_output --partial 'second check'
+  # DISPATCH_FIX_TRIES (2) runs closed ok: gm-5 is spent until its done count moves; a failed read of the asks
+  # holds the others, as a live gap would
+  agent-queue move verify-gm-5-3-t2 done --status ok >/dev/null
+  rm "$NOTES_FIXTURE/outbox" "$NOTES_FIXTURE/inbox.home" "$NOTES_FIXTURE/asks"
+  stub agent-ask 'exit 1'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # their gaps gone too, each gets its second check; the cancelled gm-9 stays spent
+  stub agent-ask 'true'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
+}
+
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/lab/game" && : > "$SANDBOX/lab/game/playtest.md"
