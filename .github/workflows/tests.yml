@@ -513,11 +513,11 @@ jobs:
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
             done
             count_flags=; [ -z "$POOL_CAP" ] || count_flags=--with-pool
-            # The count gives up by what the job's guard leaves less 30 s: the matrix below, the Set up
-            # job before the clock step, and a 5 s last attempt per call past the deadline. A fixed 90 s
-            # from the count's own start ran past the guard after a slow pick (runs 48730403368,
-            # 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
-            export HOSTED_BUSY_DEADLINE_S=$((WEIGHTS_START_S + WEIGHTS_TIMEOUT_MIN * 60 - 30 - $(date +%s)))
+            # The count gives up by its own 90 s, or sooner when the job's guard leaves less: what is
+            # left less 30 s for the matrix below, the Set up job before the clock step, and a 5 s last
+            # attempt past the deadline. 90 s alone ran past the guard after a slow pick (runs
+            # 48730403368, 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
+            export HOSTED_BUSY_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
             if counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID"); then
               read -r busy poolbusy <<<"$counts"
               if [ -n "$HOSTED_CAP" ]; then

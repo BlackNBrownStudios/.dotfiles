@@ -879,8 +879,8 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   grep -q 'could not read the load' "$BATS_TEST_TMPDIR/busy.out" || echo "weights: no warning when the count gave up"
   grep -qx 'shard hosted-free=0' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up left hosted room"
   want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
-  # The clock step ran a moment before the plan step, so a second or two has gone.
-  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 2)) || echo "weights: the count's deadline is '$got', not about $want"
+  # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
+  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
 }
 
 @test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {

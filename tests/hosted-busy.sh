@@ -45,10 +45,11 @@
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
 # every shard to the pool, and 25 waited up to 523 s). Every call shares one deadline,
-# DEADLINE_S seconds from the script's start, which tests.yml sets to what the weights job's
-# timeout-minutes leaves after its pick, less a reserve (ar-8947: a fixed 90 s after a slow pick ran
-# past the guard, runs 48730403368 and 48732841926, so the job was cut before its fallback ran). No
-# attempt or retry starts past it, and the last one gets at least 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
+# DEADLINE_S seconds from the script's start: 90, or less when tests.yml passes less, which it
+# does when the weights job's timeout-minutes leaves less after the pick (ar-8947: 90 s after a slow
+# pick ran past the guard, runs 48730403368 and 48732841926, so the job was cut before its fallback
+# ran). No attempt or retry starts past it, and the last one gets at least 5 s, so a slow API
+# cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
 # Limits: it reads the 100 newest runs (a run still waiting behind 100 newer ones is unseen; about
 # 8 start an hour) and 100 jobs per run (a tests.yml run has about 45), and a run is
@@ -72,9 +73,13 @@ skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Seconds from the script's start after which no call or retry begins; tests.yml passes what the
-# weights job has left, and 90 is for a run by hand.
-DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-90}
+# Seconds from the script's start after which no call or retry begins: at most 90, so a down API
+# holds the weights job, and every shard behind it, no longer than that; less when the caller has
+# less left (tests.yml passes what the weights job's guard leaves).
+DEADLINE_S=90
+if [ -n "${HOSTED_BUSY_DEADLINE_S:-}" ] && ((HOSTED_BUSY_DEADLINE_S < DEADLINE_S)); then
+  DEADLINE_S=$HOSTED_BUSY_DEADLINE_S
+fi
 
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
 # tests/unit/hosted_busy.bats's stub reads it. A transient failure waits and retries (the header
