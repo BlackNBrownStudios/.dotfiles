@@ -1303,6 +1303,18 @@ enum Closed {
     SheetEpics,
 }
 
+impl Closed {
+    /// Does this read keep the closed row `line`?
+    fn keeps(self, line: &str, today: chrono::NaiveDate) -> bool {
+        match self {
+            Closed::Sheet | Closed::Rolled => true,
+            Closed::SheetEpics => is_epic(line),
+            Closed::Last(n) => project_tasks::done_on(line)
+                .is_some_and(|d| (0..n).contains(&(today - d).num_days())),
+        }
+    }
+}
+
 /// One lane's task sheet as read: its path, its text and its open version; `None` when the lane
 /// has no sheet or it cannot be read.
 fn read_sheet(ldir: &std::path::Path) -> Option<(PathBuf, String, Option<V>)> {
@@ -1322,13 +1334,7 @@ fn done_for_dir(
     today: chrono::NaiveDate,
     days: Closed,
 ) -> Vec<FeedRow> {
-    let recent = |line: &str| match days {
-        Closed::Sheet | Closed::Rolled => true,
-        Closed::SheetEpics => is_epic(line),
-        Closed::Last(n) => {
-            project_tasks::done_on(line).is_some_and(|d| (0..n).contains(&(today - d).num_days()))
-        }
-    };
+    let recent = |line: &str| days.keeps(line, today);
     let mut out = Vec::new();
     let one = crate::agent_sheet::one_sheet(dir);
     let mut take = |o: &Origin, content: &str, ranges: Vec<std::ops::Range<usize>>| {
