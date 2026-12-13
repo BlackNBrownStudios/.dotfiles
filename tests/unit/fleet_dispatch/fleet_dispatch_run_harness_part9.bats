@@ -1,0 +1,97 @@
+#!/usr/bin/env bats
+# A part of fleet_dispatch_run_harness.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-9351).
+# shard-seconds: 106 (main run 49034096808's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+load 'fleet_dispatch_run_harness'
+
+
+@test "needs:workflow-scope: a worker whose kit lists ghwf takes the row" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, read:org, repo\r\n\r\n{}\n"'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # this machine is over its pace, so a worker that takes the row gets it
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  agent-queue add --project game --slug wf-pr --tags needs:workflow-scope --priority urgent "Land the workflow PR" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item wf-pr on razer-laptop'
+}
+
+
+@test "workflow_scope_held: the kit lists ghwf for a gh token whose scopes include workflow, keeps the answer, and a failed gh call keeps the last one" {
+  rm -f "$WORKFLOW_SCOPE_FILE"   # setup seeded a fresh "no"
+  stub claude 'exit 1'
+  stub gh 'printf "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo, workflow\r\n\r\n{}\n"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Kept: a second read spends no gh call.
+  stub gh 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  # Past the TTL a failed gh call keeps the last answer and is not asked again until RETRY_S; a token that lists no scopes reads as none.
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf
+  stub gh 'printf "HTTP/2.0 200 OK\r\n\r\n{}\n"'
+  DISPATCH_WORKFLOW_SCOPE_TTL_S=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial ghwf   # inside the retry wait, so gh is not asked
+  echo "1 yes" > "$WORKFLOW_SCOPE_FILE"   # the retry wait over
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  refute_output --partial ghwf
+}
+
+
+@test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {
+  worker '2.0 16 1 50' true '[]' '[ocfree, Bad_Name]'
+  # The probe runs for real here; the worker's fleet-dispatch predates harness-ready (its usage exit).
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; eval "set -- ${*: -1}"; "$@"'
+  stub fleet-dispatch 'echo "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"; exit 2'
+  stub claude 'exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  refute_output --partial 'did not answer over ssh'
+  assert_output --partial 'ocfree: no answer from its fleet-dispatch harness-ready'
+  assert_output --partial 'Bad_Name: not a harness name'
+  assert_called 'fleet-dispatch harness-ready ocfree'
+}
+
+
+@test "negative control: a harness's max_tier keeps a tier-2 item off it, pinned or routed; a tier-1 item and a tier-3 canary run on it" {
+  export ACCT_FLEET_CAP=1
+  route_ready
+  printf 'sk-nim\n' > "$SANDBOX/nim.key"; touch "$SANDBOX/eval-nim.json"
+  harness_set --arg k "$SANDBOX/nim.key" --arg c "$SANDBOX/eval-nim.json" '.harnesses.nim = {
+    launcher: "opencode", source: "nim", end_classifier: "opencode", headless: true, max_tier: 1, config: $c, key_file: $k, timeout_min: 180, models: {glm: "litellm/free-glm (glm-5.3-flash)"}}'
+  srcs nim:ok:0.1 codex:ok:5
+  # model-lane offers nim first (a trial pick); it has room at the lowest rank.
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
+case "$1" in log) echo run-9 ;; classify)
+  echo "{\"lane\":\"sonnet\",\"by\":\"llm\",\"model\":\"sonnet\",\"dispatch_model\":\"sonnet\",\"trial\":\"nim:glm\",\"candidates\":[{\"harness\":\"nim\",\"model\":\"glm\",\"fit\":0},{\"harness\":\"codex\",\"model\":\"sol\",\"fit\":1}]}" ;; esac'
+  agent-queue set fix-menu tags=tier2 >/dev/null
+  agent-queue add --project game --slug pin-nim --agent nim --priority urgent --tags tier2 "Fix the save menu" >/dev/null
+  agent-queue set pin-nim model=glm >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  # Pinned: refused with the reason, and it stays queued.
+  assert_output --partial "queue item pin-nim has no source with room it may run on: nim: it takes tier 1 work at most (max_tier in $DISPATCH_HARNESSES, until its runs score beside claude), and this is tier 2"
+  [ -n "$(qitem queued pin-nim)" ] || fail "the pinned tier-2 item left the queue"
+  # Routed: the tier-2 item skips its nim trial pick and goes to the next fit.
+  assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane'
+  assert_not_called 'opencode run'
+  # A max_tier that is no tier fails closed: a word, a quoted number, and false (no ceiling would be fail-open).
+  for bad in '"low"' '"1"' false; do
+    harness_set ".harnesses.nim.max_tier = $bad"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+    assert_output --partial "queue item pin-nim has no source with room it may run on: nim: its max_tier in $DISPATCH_HARNESSES is not 1, 2 or 3"
+  done
+  assert_not_called 'opencode run'
+  # Positive controls: the same pinned item as a tier-3 canary starts on nim (a canary opens no PR;
+  # the queue's own canaries are tier 3 by their tier3 tag), and so does a tier-1 item, so each
+  # refusal above came from max_tier alone.
+  harness_set '.harnesses.nim.max_tier = 1'
+  canary_item pin-nim c-1; agent-queue set pin-nim tags="canary tier3" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item pin-nim on nim (glm), the harness it is pinned to'
+  agent-queue add --project game --slug pin-nim-1 --agent nim --priority urgent --tags tier1 "Fix the load menu" >/dev/null
+  agent-queue set pin-nim-1 model=glm >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item pin-nim-1 on nim (glm), the harness it is pinned to'
+}
