@@ -144,18 +144,27 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   assert_equal "$(AGENT_STORE_DIR="$lead" item sessions)" th-1
 }
 
-@test "a run in which codex names no thread records end_reason refused on the item, and claims nothing" {
+@test "a run or resume in which codex names no thread records end_reason refused, claims nothing, and a later thread clears it" {
   # codex with no login on its host exits before its first event (razer-laptop, 2026-12-11).
   printf '#!/usr/bin/env bash\necho "Error: Not logged in. Run \\`codex login\\` or set CODEX_API_KEY."\nexit 1\n' > "$CODEX_BIN"
   run "$SUBJECT" run "x"
   assert_failure 1
   assert_equal "$(item end_reason)" refused
   assert_equal "$(item sessions)" ''
-  # Negative control: a run that names its thread records no end of its own.
-  agent-queue set cx end_reason= >/dev/null
+  # A resume codex turns away is refused too, and claims no thread it did not name.
+  run "$SUBJECT" resume th-0 "go on"
+  assert_failure 1
+  assert_equal "$(item end_reason) $(item sessions)" 'refused '
+  # A later call in the same run that names its thread clears the refused: its rollout says how the run ended.
   codex_stub 'exit 1'
   run "$SUBJECT" run "x"
   assert_equal "$(item end_reason) $(item sessions)" ' th-1'
+  # Negative control: a run its timeout or a signal ended before codex named a thread records nothing.
+  agent-queue set cx end_reason= >/dev/null
+  printf '#!/usr/bin/env bash\nexit 143\n' > "$CODEX_BIN"
+  run "$SUBJECT" run "x"
+  assert_failure 143
+  assert_equal "$(item end_reason)" ''
 }
 
 @test "a claim that fails while codex runs is made again when it ends; a resume claims its thread even when codex names none" {
