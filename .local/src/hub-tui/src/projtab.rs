@@ -950,7 +950,7 @@ pub fn open_lines(
             w,
         ));
         for e in &pg.errors {
-            out.extend(wrapped("  ", e, p.warn(), p, w));
+            out.extend(wrapped("  ", e.full(), p.warn(), p, w));
         }
     }
     out.push(Line::raw(""));
@@ -1243,7 +1243,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         w,
     )];
     for e in &pr.errors {
-        out.extend(wrapped("", e, p.warn(), p, w));
+        out.extend(wrapped("", e.full(), p.warn(), p, w));
     }
     out.push(clip_line(Line::from(pv.table.status(&pr.cards, p)), w));
     out.push(Line::raw(""));

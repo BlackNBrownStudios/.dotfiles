@@ -232,7 +232,8 @@ impl App {
                 &project,
                 &open,
             );
-            a.errors.extend(note);
+            a.errors
+                .extend(note.map(|n| hub_core::display::Shown::note(&n)));
             let _ = tx.send(Msg::SprintAcross(scope, Box::new(a)));
         });
     }
@@ -1355,7 +1356,7 @@ impl App {
             Ok(s) => s.as_slice(),
             Err(e) => {
                 return hub_core::projects::Projects {
-                    errors: vec![e.clone()],
+                    errors: vec![hub_core::display::Shown::note(e)],
                     ..Default::default()
                 }
             }

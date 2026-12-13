@@ -147,7 +147,7 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`Kblack0610-lab/.dotfiles` -> `dotfiles`).
+/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`).
 fn fallback(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
     last.strip_prefix('.').unwrap_or(last).to_string()

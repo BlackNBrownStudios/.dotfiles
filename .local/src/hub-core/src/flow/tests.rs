@@ -993,7 +993,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
 #[test]
 fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
     let q = Queue {
-        errors: vec![format!("{LIST_FAILED}: boom")],
+        errors: vec![crate::display::Shown::note(&format!("{LIST_FAILED}: boom"))],
         ..Queue::default()
     };
     let r = build(Some(&q), None, &stages());

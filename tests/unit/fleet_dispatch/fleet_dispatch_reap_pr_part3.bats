@@ -13,7 +13,7 @@ load 'fleet_dispatch_reap_pr'
   jq '.forges.forgejo = "git.example.test" | .trackers.audio.forgejo = "kblack0610/audio"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" &&
     mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
   started_item fix-au lab:audio-agent-1 run '' human running audio
-  agent-queue set fix-au pr=kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-au pr=kblack0610/audio#12 >/dev/null
   run cmd_reap
   assert_output --partial 'review queue item fix-au (PR kblack0610/audio#12 open'
   grep -qx 'https://git.example.test/api/v1/repos/kblack0610/audio/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
@@ -21,14 +21,14 @@ load 'fleet_dispatch_reap_pr'
   assert_output 0
   # NEGATIVE CONTROL: a ref no tracker's forgejo slug spells exactly (case is the forge's mark) is still gh's.
   started_item fix-gh lab:audio-agent-2 run '' human running audio
-  agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
   run cmd_reap
   grep -q '^gh pr view 12 -R Kblack0610/audio' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for a GitHub-cased ref"
   grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # NEGATIVE CONTROL: a map host not on SO_FORGEJO_HOSTS is never called; the ref stays gh's, as an unlisted remote's does.
   rm -f "$NOTES_FIXTURE/fj.urls"
   started_item fix-host lab:audio-agent-3 run '' human running audio
-  agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "an unlisted map host was called"
   grep -q 'queue item fix-host left: could not read PR kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"

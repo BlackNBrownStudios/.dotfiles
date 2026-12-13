@@ -52,7 +52,7 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 chain_notes() {
   local t=$1 d held orphans behind projects rc args=()
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
-  bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
+  items_owned 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
     printf '%s\n' "$orphans" >"$d/orphans"; args+=(--orphans "$d/orphans")
@@ -238,6 +238,23 @@ links_src() {
 # links_read <cmd...> -> the command's output slurped into one JSON array, and its status
 links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 
+# items_owned -> the active items, each waiting one whose ask: tag names a pending ask marked ask_pending: true. That ask is
+# its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
+# answered or cancelled ask, is not marked. Fails when the items or the asks cannot be read, so a caller reads ? and never
+# a false ownerless count off a transient ask-store fault.
+items_owned() {
+  local items asks pending
+  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
+  asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || return 1
+  pending=$(awk -F'\t' '$4 == "pending" { print $1 }' <<<"$asks")
+  jq -c --arg pending "$pending" '($pending | split("\n")) as $p
+    | if .state == "waiting" and ((.tags // "") | [scan("(?:^| )ask:([A-Za-z0-9_-]+)") | .[0]] | any(. as $a | $p | index($a)))
+      then . + {ask_pending: true} else . end' <<<"$items"
+}
+
+# items_owned_array -> items_owned slurped into one JSON array, for chain_links
+items_owned_array() { local out; out=$(items_owned) || return 1; jq -sc . <<<"$out"; }
+
 # links_ci -> the claimed merges (ci_claimed) in one array; the binary keeps those in the window
 links_ci() { ci_claimed | jq -sc .; }
 
@@ -267,7 +284,7 @@ chain_links() {
   local t=$1 since d args=() links rt; rt=$(run_type_jq) || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
   since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
   d=$(mktemp -d "$BENCH_READ_CACHE/links.XXXXXX") || return 1
-  links_src --items links_read $BENCH_ITEMS_CMD
+  links_src --items items_owned_array
   links_src --done links_read $BENCH_DONE_ITEMS_CMD --since "$since"
   links_src --feed links_feed
   links_src --projects projects_rollup
@@ -347,17 +364,22 @@ chain_pipeline() {
 # pipeline_record -> the step record ($BENCH_STEPS_CMD) as the fleet lease holder replays it. Only the holder takes
 # every worker's events in (fleet-dispatch worker_records), so another machine's own record lacks each move made
 # elsewhere since it last held the lease: on 2026-12-07 the workstation read a chain drift of 204 beside the
-# holder's 27 (ar-7910). Off the holder the command runs there; a holder that does not answer leaves the record
-# unread (drift null), never this machine's partial one, and so does a holder a worker cannot reach (the workstation, from a
-# worker). No holder known, or this machine: the record here.
-pipeline_record() {
+# holder's 27 (ar-7910). A holder that does not answer leaves the record unread (drift null), never this machine's
+# partial one (holder_run).
+# shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
+pipeline_record() { holder_run $BENCH_STEPS_CMD; }
+
+# holder_run <cmd...> -> the command's output as the fleet lease holder answers it: run there over ssh off the holder,
+# here on it or with no holder known. The chain record (notes ingest.jsonl) is each machine's own and only the holder
+# imports every worker's lines (fleet-dispatch worker_records), so a reader of it off the holder reads the holder's,
+# never this machine's partial one; a holder that does not answer (from a worker that cannot reach it) fails the call.
+holder_run() {
   local h
   h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-${HOSTNAME%%.*}}" ] ||
-    { $BENCH_STEPS_CMD; return; }
+    { "$@"; return; }
   # shellcheck source=/dev/null
   declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
-  # shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
-  fleet_host_run "$h" $BENCH_STEPS_CMD
+  fleet_host_run "$h" "$@"
 }
 
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
@@ -447,7 +469,7 @@ pipeline_src() {
 # pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
-# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns (ownerless, the
+# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns, a waiting one gated on a pending ask excepted (ownerless, the
 # ownerless_running KPI, which reap flags). Exit 2 when
 # its source cannot be read. age, mix, owner and chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
@@ -462,7 +484,7 @@ pipeline_check() {
     held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr '[.[] | select(.state == "queued" and (.hold // "") != ""
            and (.hold | test("^hold:[^ ]+ \\((behind |desk:auth waits)") | not)) | "\(.slug) (\(.hold))"]
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    owner) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
+    owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
       # bounded: one threshold per KPI
@@ -632,7 +654,7 @@ cmd_prio_defaults() {
   local pd
   case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_prio_defaults "$@"; return; }
-  pd=$(prio_defaults) && [ -n "$pd" ] || { say "prio-defaults: the board feed cannot be read"; return 1; }
+  pd=$(prio_defaults) && [ -n "$pd" ] || { say "prio-defaults: the board feed or the lease holder's chain record cannot be read"; return 1; }
   if [ "${1:-}" = --json ]; then printf '%s\n' "$pd"
   else jq -r '"prio_default \(.total)", (.origins[] | "  \(.origin) \(.n)  \(.ids | join(" "))")' <<<"$pd"; fi
 }

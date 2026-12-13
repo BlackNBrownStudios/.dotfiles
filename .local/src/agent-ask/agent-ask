@@ -30,9 +30,8 @@
 #     no hold: the ask stands for the act while the row is open (exit 2, "ask <id> stands for it" on
 #     stderr). sweep routes one post left pending. One with a resume or a blocker routes too, and
 #     a later post on that blocker or of the same question joins it (exit 2).
-#   agent-ask released <id> [<hold>]    a routed ask's sheet row is closed (or, with a <hold>, its hold
-#                                       was released): answer it `done`, once, so its resume runs
-#                                       (assume-due runs it; agent-hold release calls the hold form)
+#   agent-ask released <id>             a routed ask's sheet row is closed: answer it `done`, once, so
+#                                       its resume runs (assume-due runs it)
 #   agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
 #   agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
 #   agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
@@ -119,7 +118,7 @@
 #                                       re-checks, and every ask whose check passes on its
 #                                       host; judge once more one ask whose judge
 #                                       call post's guard ended; answer each routed ask whose sheet row
-#                                       is closed or hold gone (ask/due.rs settle_released); run `expire`; put an agent-answered ask
+#                                       is closed (ask/due.rs settle_released); run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (agent-ask-due.service,
 #                                       which fleet-state.service starts each pass)
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
@@ -309,7 +308,6 @@ ASKS_ROOT="$(ask_root)" || exit 2
 # other action is the agent's (ask/route.rs capability_unkeyed).
 : "${AGENT_ASK_CAPABILITIES_DOC:=$ASK_BIN/../src/docs/capabilities.md}"
 : "${AGENT_ASK_RBW_CMD:=rbw}"
-: "${AGENT_ASK_HOLD_CMD:=agent-hold}"
 : "${AGENT_ASK_LESSONS_CMD:=lessons}"
 AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 # STANDING ORDERS (post, after ask/route.rs route_knowledge). The human answering one ask shape the same way

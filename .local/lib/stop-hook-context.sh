@@ -10,6 +10,10 @@
 #   hook_context <payload>   sets PROJECT_DIR (CLAUDE_PROJECT_DIR, else the cwd), SID (the
 #                            payload's session_id) and TRANSCRIPT (its transcript_path); the two
 #                            payload fields are empty when there is none or no jq
+#   hook_inflight <sid>      0 while a background run of Claude session <sid> (its gate, a test run)
+#                            is still going: Claude Code points one's stdout at
+#                            <tmp>/claude-<uid>/<cwd>/<sid>/tasks/<id>.output, so a live run is a
+#                            process holding that file open; 1 for an empty sid
 #   hook_project_name        sets PROJECT_NAME from PROJECT_DIR: project-name.sh's
 #                            resolve_project_name, else the directory's basename, dot stripped
 #
@@ -34,6 +38,11 @@ hook_context() {
     SID=$(jq -r '.session_id // empty' <<<"$1" 2>/dev/null) || SID=""
     TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$1" 2>/dev/null) || TRANSCRIPT=""
   fi
+}
+
+hook_inflight() {
+  [ -n "${1:-}" ] || return 1
+  [ -n "$(find /proc/[0-9]*/fd -lname "*/$1/tasks/*.output" -print -quit 2>/dev/null)" ]
 }
 
 hook_project_name() {

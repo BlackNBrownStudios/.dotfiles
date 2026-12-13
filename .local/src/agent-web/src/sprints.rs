@@ -163,7 +163,8 @@ pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Js
         };
         let areas = hub_core::areas::Areas::load();
         let mut a = sprint_page::read_across(&System, areas, &profile, &project, &open);
-        a.errors.extend(note);
+        a.errors
+            .extend(note.map(|e| hub_core::display::Shown::note(&e)));
         a
     };
     let a = ACROSS
@@ -223,7 +224,8 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json
         };
         let areas = hub_core::areas::Areas::load();
         let mut page = sprint_page::read(&System, areas, &profile, &project, &v, &windows)?;
-        page.errors.extend(note);
+        page.errors
+            .extend(note.map(|e| hub_core::display::Shown::note(&e)));
         Ok::<_, String>(page)
     };
     let page = PAGE

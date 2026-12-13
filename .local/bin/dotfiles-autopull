@@ -511,7 +511,7 @@ prebuild() {
 }
 
 # unbare <checkout> <name> -> one line when its .git/config had core.bare=true, nothing otherwise.
-# cargo's libgit2 refuses such a repo, so every crate build fails, while git ignores the key once .git/commondir exists (agent-run's sandbox makes one), so no
+# cargo's libgit2 refuses such a repo, so every crate build fails, while git ignores the key once .git/commondir exists (agent-run's sandbox-hold keeps one while a sandboxed claude lane runs), so no
 # git command shows it. A checkout here always has a work tree: read the file itself, set it back,
 # and log when the config last changed: the flag was written then or before (2026-12-07, ar-8496).
 # --bool, not --type=bool: git before 2.18 (an old macOS one) knows only --bool.

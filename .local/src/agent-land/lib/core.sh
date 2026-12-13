@@ -24,8 +24,13 @@ land_failed() {
 
 fail() {
   local next=''
-  [ -z "${pr_landed:-}" ] ||
+  # --repo only redirects gh, so a Forgejo PR is re-run from a checkout of its repo, never with --repo.
+  if [ -z "${pr_landed:-}" ]; then :
+  elif [ -n "${fj:-}" ]; then
+    next="; #$pr is merged and only its record is left: from a checkout of ${repo:-${fj#*/}}, re-run agent-land $pr${item:+ --item $item} to finish it"
+  else
     next="; #$pr is merged and only its record is left: re-run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} to finish it"
+  fi
   printf 'agent-land: %s failed: %s%s\n' "$1" "$2" "$next" >&2
   land_failed "$1" "$2$next"
   exit 1

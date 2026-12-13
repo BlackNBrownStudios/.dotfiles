@@ -573,20 +573,26 @@ parked_lines() {
 # sessions: id it is here too (ar-5878: every razer row read moved:, so its item's asks and plan went unread).
 # An item still running or waiting here wins over one that moved on; an item that recorded no
 # session: (added by hand, `add --running`) is here when it names this Claude session, and
-# here:<slug> is one waiting here, which decides no bucket but names the item on the row.
+# here:<slug> is one waiting here, which decides no bucket but names the item on the row. An item whose host: names
+# another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's unless this
+# session is the newest in its sessions:: joined by the tmux name alone it is no match (worktree and tmux names repeat
+# on every machine), and joined by an older session id it moved on, never here (ar-8936).
 # review:<slug> is one this session parked in review/: its open PR is the item's, and
 # fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
 # so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
 # refused, and the reap, which waits for the session to end, never took over. A - or moved: answer whose
 # open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184).
 item_of() {
-  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" '
+  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" -v local_host="${FLEET_HOST:-}" '
     function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
-    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare) }
+    function last_sid(list,   n, a) { n = split(list, a, " "); return n ? a[n] : "" }
+    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare); rhost = (bare != me) ? substr(me, 1, index(me, "@") - 1) : local_host }
     {
       bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
       if (!bysid && !bysess) next
-      if (($1 == "running" || $1 == "waiting" || $1 == "review") && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
+      onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost || (sid != "" && last_sid($3) == sid))
+      if (!bysid && !onhost) next
+      if (($1 == "running" || $1 == "waiting" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
         if ($1 == "running") own = own (own == "" ? "" : ",") $4
         else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }
         if (hereslug == "") hereslug = $4
@@ -693,12 +699,24 @@ handoff_of() {
 }
 
 remote_panel_lines() {
-  local name out rc why all='' quiet=()
+  local name out rc why all='' quiet=() d="$CACHE/remote.d" i
+  local -a names=() pids=()
   fleet_hosts >/dev/null
+  mkdir -p "$d"
+  # Every worker is read at once, each read timed as remote@<host>, and its rows printed in roster order as
+  # its read ends: a slow or hung worker costs its own read, never the sum (two at the 45 s guard were 90 s
+  # of a 120 s tick, ar-8456).
   while IFS= read -r name; do
+    names+=("$name")
+    prof "remote@$name" fleet_host_panel "$name" > "$d/${#names[@]}" &
+    pids+=("$!")
+  done < <(fleet_peers)
+  for i in "${!names[@]}"; do
+    name="${names[i]}"
     # Exit 3 is a read with a gap (agent-panel README): keep its rows, and name it so tick does
     # not log the sessions it missed as gone.
-    rc=0; out="$(fleet_host_panel "$name")" || rc=$?
+    rc=0; wait "${pids[i]}" || rc=$?
+    out="$(< "$d/$((i + 1))")"
     [ "$rc" -eq 3 ] && { unreadable "agent-panel@$name"; echo + >> "$CACHE/blind"; }
     [ "$rc" -eq 0 ] || quiet+=("$name")
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
@@ -708,7 +726,7 @@ remote_panel_lines() {
       continue
     fi
     [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
-  done < <(fleet_peers)
+  done
   printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
     echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
   return 0

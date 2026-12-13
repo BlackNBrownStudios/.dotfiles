@@ -81,6 +81,24 @@ EOF
   assert_output --partial 'Your queue item: my-item (board row toolboard:ar-9): narrow the preflight'
 }
 
+@test "a dispatched session reads its item's last five comments under its queue item line" {
+  export AGENT_QUEUE_ITEM=my-item
+  local json='{"title":"my-item: narrow it","comments":[{"at":"2026-12-10T01:00:00Z","by":"human","text":"c1 oldest"}'
+  for i in 2 3 4 5 6; do json+=",{\"at\":\"2026-12-10T0$i:00:00Z\",\"by\":\"human\",\"text\":\"c$i\"}"; done
+  json+=']}'
+  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'$json'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run context
+  assert_success
+  assert_output --partial '  2026-12-10T06:00:00Z human: c6'
+  assert_output --partial '  2026-12-10T02:00:00Z human: c2'
+  refute_output --partial 'c1 oldest'
+  # Negative control: an item with no comments gets no comments line.
+  item_stub 'my-item: narrow it'
+  run context
+  refute_output --partial 'Comments on it'
+}
+
 @test "a hand session has no queue item line" {
   run context
   refute_output --partial 'Your queue item'

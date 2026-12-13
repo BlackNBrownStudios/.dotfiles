@@ -1248,7 +1248,7 @@ pub fn build(
     (h.needs, h.decisions) = by_decision(human);
     h.routed = routed;
     if let Some(q) = queue {
-        h.errors.extend(Shown::notes(&q.errors));
+        h.errors.extend(q.errors.iter().cloned());
     }
 
     match infra {

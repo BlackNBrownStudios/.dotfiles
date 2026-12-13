@@ -76,7 +76,9 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
     // No snapshot: the inbox and the backlog have no count. A failed queue list: none of
     // the queue's states do.
     let mut q = queue();
-    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    q.errors.push(crate::display::Shown::note(&format!(
+        "{LIST_FAILED}: exit 1"
+    )));
     let c = chain_of(&q, &Ok(None), &stages());
     assert_eq!(c.nodes.len(), 6);
     for n in &c.nodes {
@@ -122,7 +124,9 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     assert!(q.rows.iter().all(|r| r != why), "said twice: {:?}", q.rows);
     // NEGATIVE CONTROL: an unread up next says so as its why, so the hold leads its rows.
     let mut unread = queue();
-    unread.errors.push(format!("{LIST_FAILED}: exit 1"));
+    unread.errors.push(crate::display::Shown::note(&format!(
+        "{LIST_FAILED}: exit 1"
+    )));
     let u = chain_of(&unread, &read, &held);
     let u = node(&u, "queued");
     assert_eq!(u.why.as_deref(), Some(crate::reading::NOT_READ));
@@ -438,7 +442,9 @@ fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
     assert!(plain.contains("Running "), "{plain}");
 
     let mut q = queue();
-    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    q.errors.push(crate::display::Shown::note(&format!(
+        "{LIST_FAILED}: exit 1"
+    )));
     let unread = chain_of(&q, &Ok(None), &stages());
     assert!(unread.line.contains("\u{f01ee} -"), "{}", unread.line);
     assert!(!unread.line.contains(" 0"), "{}", unread.line);
@@ -456,7 +462,9 @@ fn counts_past_999_are_said_in_thousands() {
 fn the_notice_names_the_worst_node_and_why_and_a_calm_chain_has_none() {
     assert_eq!(Chain::default().notice(), None);
     let mut q = queue();
-    q.errors.push(format!("{LIST_FAILED}: exit 1"));
+    q.errors.push(crate::display::Shown::note(&format!(
+        "{LIST_FAILED}: exit 1"
+    )));
     let c = chain_of(&q, &Ok(None), &stages());
     let said = c.notice().expect("an unread chain says why");
     assert!(said.contains("not read"), "{said}");

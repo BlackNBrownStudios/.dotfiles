@@ -57,7 +57,11 @@ case "$*" in
   *contents/config/ci/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
   # The version's tag, then $FX/gametags (a JSON array of the cut's game refs, v1.2.10 too).
   # $FX/defer.<what>: the wrapper defers that read (exit 75), as it does once the App's budget is spent.
-  *matching-refs/tags/*) [ -e "$FX/defer.refs" ] && exit 75; [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
+  # $FX/refs.err: gh fails the read with that line on stderr (exit 1); with $FX/refs.once only the next one.
+  # Each read is counted in $FX/refs.calls.
+  *matching-refs/tags/*) echo x >> "$FX/refs.calls"; [ -e "$FX/defer.refs" ] && exit 75
+    if [ -e "$FX/refs.err" ]; then cat "$FX/refs.err" >&2; [ ! -e "$FX/refs.once" ] || rm "$FX/refs.err"; exit 1; fi
+    [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
   *compare/*) [ -e "$FX/defer.compare" ] && exit 75; [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
@@ -90,6 +94,18 @@ rc="$(cat "$FX/runend" 2>/dev/null || echo 0)"
 exit "$rc"
 EOF
   chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-notify" "$SANDBOX/bin/gh-run-wait"
+}
+
+# with_gh_wrapper: the fleet's own gh wrapper (.local/bin/gh, the paced GitHub client) in front of the
+# stub, as on the lease holder, so a transient error meets its retry. A copy, never a link into the
+# repo (sandbox_stubs); a gh-app with no installation keeps every read on the stub's one token.
+with_gh_wrapper() {
+  local w="$SANDBOX/wrap"
+  mkdir -p "$w"
+  cp "$REPO_ROOT/.local/bin/gh" "$w/gh"
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$w/gh-app"
+  chmod +x "$w/gh" "$w/gh-app"
+  export PATH="$w:$PATH" GH_REAL="$SANDBOX/bin/gh" GH_CALLS_DIR="$SANDBOX/gh-calls" GH_RETRY_BASE_S=0
 }
 
 # board CUT TASK...: the game's v1.2.0 sprint, due 2026-11-20, with `cut=` CUT (- for none) and
@@ -598,15 +614,61 @@ board() {
   run "$BIN"
   mkdir -p "$AGENTCTL_INBOX/cuts" && printf 'ddd\t2026-11-27T22:00\n' > "$AGENTCTL_INBOX/cuts/game@v1.3.0"
   echo '[{"state":"success"}]' > "$F/deploy"
-  touch "$F/norefs"
+  echo 'gh: Not Found (HTTP 404)' > "$F/refs.err"
   run "$BIN"
   assert_failure
-  assert_output --partial 'FAILED game v1.3.0: cannot list its tags on acme/game'
+  assert_output --partial 'FAILED game v1.3.0: cannot list its tags on acme/game, so no promotion is checked; the forge said: gh: Not Found (HTTP 404)'
   [ ! -e "$F/queued" ]
-  rm "$F/norefs"
+  rm "$F/refs.err"
   run "$BIN"
   assert_success
   assert_output --partial 'filed game v1.2.0 promotion'
+}
+
+@test "through the gh wrapper a tag list that fails once with a 502 or a network error is read again and promotes; a 404 fails at once and names it (ar-8614)" {
+  board - g-1:done
+  run "$BIN"
+  echo '[{"state":"success"}]' > "$F/deploy"
+  # The open version has no window, so the promotion's tag list is the pass's first tag read.
+  echo v9.9.9 > "$F/ver"
+  with_gh_wrapper
+  echo 'gh: Server Error (HTTP 502)' > "$F/refs.err"; touch "$F/refs.once"; rm -f "$F/refs.calls"
+  run "$BIN"
+  assert_success
+  refute_output --partial FAILED
+  assert_output --partial 'filed game v1.2.0 promotion'
+  assert_equal "$(wc -l < "$F/refs.calls")" 2
+  rm -f "$AGENTCTL_INBOX/promoted/game@v1.2.0" "$F/refs.calls" "$F/queued"
+  echo 'Get "https://api.github.com/repos/acme/game/git/matching-refs/tags/v1.2.0": dial tcp: lookup api.github.com: i/o timeout' > "$F/refs.err"
+  run "$BIN"
+  assert_success
+  refute_output --partial FAILED
+  assert_output --partial 'filed game v1.2.0 promotion'
+  assert_equal "$(wc -l < "$F/refs.calls")" 2
+  # NEGATIVE CONTROL: a 404 is not transient: one read, and the FAILED line carries gh's message.
+  rm -f "$AGENTCTL_INBOX/promoted/game@v1.2.0" "$F/refs.calls" "$F/queued" "$F/refs.once"
+  echo 'gh: Not Found (HTTP 404)' > "$F/refs.err"
+  run "$BIN"
+  assert_failure 1
+  assert_output --partial 'FAILED game v1.2.0: cannot list its tags on acme/game, so no promotion is checked; the forge said: gh: Not Found (HTTP 404)'
+  assert_equal "$(wc -l < "$F/refs.calls")" 1
+  [ ! -e "$F/queued" ]
+}
+
+@test "a tag GitHub cannot read names gh's error: before a dispatch, and after a cut run succeeded (ar-8614)" {
+  board - g-1:done
+  echo 'gh: Server Error (HTTP 502)' > "$F/refs.err"
+  run "$BIN"
+  assert_failure 1
+  assert_output --partial 'FAILED game v1.2.0: cannot ask GitHub whether tag v1.2.0 exists; the forge said: gh: Server Error (HTTP 502)'
+  [ ! -e "$F/dispatched" ]
+  # The read before the dispatch answers; the one after the cut run fails.
+  rm "$F/refs.err"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "gh: Server Error (HTTP 503)" > "$FX/refs.err"' 'exit 0' > "$SANDBOX/bin/gh-run-wait"
+  run "$BIN"
+  assert_failure 1
+  assert_output --partial 'the cut.yml run 99 succeeded, but whether its v1.2.0 tag is on origin cannot be read'
+  assert_output --partial 'the forge said: gh: Server Error (HTTP 503)'
 }
 
 @test "a gh read the wrapper deferred (exit 75, the App's budget spent) holds the pass BLOCKED, exit 75, with no page and no FAILED (ar-7445)" {

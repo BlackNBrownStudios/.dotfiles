@@ -237,7 +237,7 @@ PAUSE_ERR="agent-runtime is paused for intake (#intake/paused on its project pag
   [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
   run "$SCOUT"
   assert_success
-  assert_output --partial "row: feat(model-lane): onboard nim gpt-oss-120b"
+  assert_output --partial "sent to intake: feat(model-lane): onboard nim gpt-oss-120b"
 }
 
 @test "an exit 6 that names neither the gate nor the intake fails the pass" {

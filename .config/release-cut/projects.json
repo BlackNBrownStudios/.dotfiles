@@ -27,5 +27,11 @@
     "tag_prefix": "black-dev-",
     "cut_hour": "22:00",
     "tests": { "workflow": "ci.yml", "tested": "head" }
+  },
+  "kenneth-black-portfolio": {
+    "cut_workflow": "cut-portfolio.yml",
+    "tag_prefix": "portfolio-",
+    "cut_hour": "22:00",
+    "tests": { "workflow": "ci.yml", "tested": "head" }
   }
 }

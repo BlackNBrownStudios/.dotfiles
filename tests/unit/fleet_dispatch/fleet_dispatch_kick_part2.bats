@@ -126,19 +126,21 @@ exec claude-acct-room "$@"'
 }
 
 # ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
-# launches waited the rest of the round and the next round's reads, p50 91 s. Launch 1 holds in wt new until go.1;
-# the wake lands while it holds, and launch 4 runs (in.4) before go.1 is written, beside it, not after it.
+# launches waited the rest of the round and the next round's reads, p50 91 s. Launches 1 to 3 hold in wt new until
+# go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first); the wake lands while they hold, and launch 4 runs (in.4)
+# before go.* are written, beside them, not after them.
 @test "a wake that lands during a round's launches is read and started beside them, within the room (ar-8458)" {
   five_items
   export ACCT_FLEET_CAP=4   # room 4: round one launches 3 (the fail-run cap), so one more fits beside them
   rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
   local pid k
   for k in 1 4; do mkfifo "$SANDBOX/in.$k"; done
-  mkfifo "$SANDBOX/go.1"
-  wt_counted "if [ \$k = 1 ]; then echo in > '$SANDBOX/in.1'; cat '$SANDBOX/go.1' >/dev/null; fi
+  for k in 1 2 3; do mkfifo "$SANDBOX/go.$k"; done
+  wt_counted "[ \$k != 1 ] || echo in > '$SANDBOX/in.1'
+[ \$k -gt 3 ] || cat \"$SANDBOX/go.\$k\" >/dev/null
 [ \$k != 4 ] || timeout 10 sh -c \"echo in > '$SANDBOX/in.4'\" || true   # bounded: a reader that gave up never holds the launch
 echo \"game-agent-\$k\""
-  release() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.1" || true; }
+  release() { for k in 1 2 3; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
   "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   pid=$!
   timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
@@ -149,7 +151,7 @@ echo \"game-agent-\$k\""
   run cat "$SANDBOX/kick.out"
   assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
   # The serve's start names the wake it served, so stats --kick times it from that wake (kick_lag).
-  assert_output --regexp "kick: started queue item [^[]*\[wake [0-9]+ item-moved closed-mid-launch\]"
+  assert_output --regexp "kick: started queue item [^[]*\[kick [0-9]+\] \[wake [0-9]+ item-moved closed-mid-launch\]"
   # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
   assert_equal "$(running_n)" 4
@@ -166,6 +168,23 @@ echo \"game-agent-\$k\""
   assert_success
   refute_output --partial "during the round's launches"
   assert_equal "$(running_n)" 7
+}
+
+
+# ar-8909: a launch past its move to running is live in the queue read AND in the serve's LAUNCHING_N, so the serve
+# found no room (room 0: '3 launching, 1 of 4 live', PR 5511's fast tier). fresh_starts leaves the launching slugs out.
+@test "fresh_starts counts a running item once: one named as launching is left out (ar-8909)" {
+  fleet_state 0 1
+  local s
+  for s in l1 l2 f1; do
+    started_item "$s" "lab:$s"
+    sed -i "s/^started: .*/started: $(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem running "$s")"
+  done
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/pass.sh"   # function definitions only
+    TOTAL_LIVE=0; fresh_starts; echo "all $TOTAL_LIVE"
+    TOTAL_LIVE=0; fresh_starts l1 l2; echo "left $TOTAL_LIVE"' _ "$REPO_ROOT"
+  assert_success
+  assert_output $'all 3\nleft 1'
 }
 
 
@@ -320,6 +339,8 @@ echo \"game-agent-\$k\""
   assert_equal "$(grep -c 'outcome=' "$log")" 1
   grep -q 'outcome=WORKED kick: started queue item mine' "$log" || fail "no start line: $(cat "$log")"
   grep -qF "[wake $wake]" "$log" || fail "the outcome line names no wake: $(cat "$log")"
+  # and the epoch its kick began, which stats --kick splits the lag at (ar-9151)
+  grep -qE "\[kick [0-9]{10}\] \[wake $wake\]" "$log" || fail "the outcome line names no kick begin: $(cat "$log")"
   [ "$(cat "$FLEET_DISPATCH_DIR/.wake")" = "$wake" ] || fail "the kick's start wrote a wake"
   # Negative control: with no wake file (a kick run by hand) the line names no wake.
   rm -f "$FLEET_DISPATCH_DIR/.wake"

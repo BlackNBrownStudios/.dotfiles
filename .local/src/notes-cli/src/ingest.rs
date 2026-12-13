@@ -163,6 +163,12 @@ impl Event {
             .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
     }
 
+    /// Whether it is a verb's write to a board row ([`Event::row`] from a project's board, stage
+    /// `backlog`), not a step on a line that waits in the outbox or an inbox.
+    pub fn is_row_write(&self) -> bool {
+        self.stage.as_deref() == Some("backlog")
+    }
+
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
     /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {

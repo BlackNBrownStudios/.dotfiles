@@ -720,6 +720,45 @@ EOF
   assert_success
 }
 
+@test "a bulk pass that finds the lock busy leaves its paths to the next --now sync (ar-8782)" {
+  # flock keeps no turn order: on 2026-12-08 every 15-minute pass lost the lock to 80 s --now syncs,
+  # and the paths outside NOW_PATHS sat uncommitted for an hour.
+  peer a
+  mkdir -p "$SANDBOX/a/sessions/p" "$SANDBOX/a/.sync"
+  echo 'bulk 1' > "$SANDBOX/a/sessions/p/note.md"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  # Negative control: with no bulk pass waiting, a --now sync leaves a bulk path uncommitted.
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
+  run show "$ORIGIN" sessions/p/note.md
+  assert_failure
+  exec 7>"$SANDBOX/a/.sync/lock"
+  flock 7
+  STORE_SYNC_LOCK_WAIT_S=1 run on a
+  assert_success
+  assert_output --partial "the first sync through it carries this pass's paths"
+  assert [ -e "$SANDBOX/a/.sync/bulk-want" ]
+  exec 7>&-
+  echo 'state: review' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 1'
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: review'
+  assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
+  # A full sync that gets the lock takes its own request, so the next --now stays narrow.
+  echo 'bulk 2' > "$SANDBOX/a/sessions/p/note.md"
+  : > "$SANDBOX/a/.sync/bulk-want"
+  run on a
+  assert_success
+  assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
+  echo 'bulk 3' > "$SANDBOX/a/sessions/p/note.md"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 2'
+}
+
 @test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
   # fleet-dispatch's worker start pushes this way before the worker pulls: its --now push returned at
   # once behind a waiter, the worker pulled a stale queued copy, and its session's move conflicted.

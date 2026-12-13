@@ -82,7 +82,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     if a.note.is_empty() {
         return None;
     }
-    let (text, style) = (a.note.to_string(), p.hue(a.note_level));
+    let (text, style) = (a.note.full().to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
             Span::styled(a.name.clone(), p.head()),
@@ -483,7 +483,7 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
             w,
         ));
     }
-    let note: Vec<&str> = h.note.split(' ').collect();
+    let note: Vec<&str> = h.note.full().split(' ').collect();
     for l in wrap(&note, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

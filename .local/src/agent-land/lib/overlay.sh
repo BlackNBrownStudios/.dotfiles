@@ -5,7 +5,7 @@
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
-OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610-lab/.dotfiles}"
+OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-BlackNBrownStudios/.dotfiles}"
 OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.

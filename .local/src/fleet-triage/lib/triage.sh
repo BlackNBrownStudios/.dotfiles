@@ -33,6 +33,20 @@ upsert_split() {
   if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
 }
 
+# An exit-4 add: "inboxed earlier" means an open outbox line or a triage drop within a week already stands
+# for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
+say_outbox() {
+  local held
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no row until inbox-triage files it"
+  else say "$1: sent to the outbox, where inbox-triage files it"; fi
+}
+
+# A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
+# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+say_rowless() {
+  [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"
+}
+
 # board_upsert <rows: key TAB text TAB priority, one a line> keeps exactly one open agent-board row
 # per key, matched as a lowercase title prefix (each key's shape is in lib/board-keys.sh, so the
 # backlog triager leaves the row's prefix alone). Each row is its title, the rest of the finding on
@@ -67,7 +81,7 @@ upsert_split() {
 # A key whose row closed within the board feed's window is reopened with the red as a detail line,
 # so the trip is history on that row, not a row of its own.
 board_upsert() {
-  local board closed bare tag human p text pri why have hid twin id rc added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
+  local board closed bare tag human p text pri why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() trip=() detail=() split
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
@@ -120,13 +134,13 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p" >/dev/null || rc=$?
+      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
-        4) say "$p: sent to the outbox, where inbox-triage files it" ;;
+        4) say_outbox "$p" "$out" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
     elif tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; then   # a kept row's reason is no change
@@ -535,7 +549,7 @@ triage_promote() {
       '- [/]'*) [[ $raw =~ id:([a-z]+-[0-9]+) ]] && jq -e --arg id "${BASH_REMATCH[1]}" 'any(.[]; .slug == $id and .state == "done")' <<<"$items" >/dev/null &&
         ! row_in_hand "$items" "$raw" || continue
         restart=(--restart) ;;
-      *) continue ;;
+      *) say_rowless "$kind" "$raw" "$key"; continue ;;
     esac
     err=$($TRIAGE_PROMOTE_CMD --agent "${restart[@]}" --project "$KPI_BOARD" "${model[@]}" --tags "red$kind cause:$cause$more${tags:+ $tags}" --raw "$raw" 2>&1 >/dev/null) ||
       { say "triage: could not queue $key (${raw:0:5}): $(tail -n 1 <<<"$err")"; continue; }
@@ -626,11 +640,28 @@ triage_snap() {
 }
 
 # triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge, from
-# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
+# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not.
+# A ci- hold whose key a landed item's title starts with gets no row, and is said: its red is a run
+# at one sha that a fix cannot turn green, so it stays in hold_reds until main's next run of that
+# workflow, and each pass until then reopened or filed its row again (ar-8889: eight rows for
+# ci-b943549e-fleet-agent-image after #5194 fixed it). Left out of the pass's keys, an open twin of it
+# is closed by triage_retire. A liveness hold is a live trip, so a landed fix that left it red files again.
 triage_hold_rows() {
+  local landed line
   [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
-  jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
-    | "\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high"' <<<"$TRIAGE_HOLDS"
+  # an unreadable read files every hold, as before this skip existed, and says so
+  landed=$(jq -r "$JQ_LIB"'.[] | select(landed) | (.title // "" | tostring | ascii_downcase) | select(startswith("fix(hold): ci-"))' <<<"$TRIAGE_ITEMS") ||
+    { landed=; say "triage: cannot read the landed items, so a ci hold with a landed fix is filed again" >&2; }
+  jq -r --arg landed "$landed" "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
+    | (hold_key | ascii_downcase) as $k
+    | if ($k | startswith("fix(hold): ci-")) and ($landed | split("\n") | any(startswith($k))) then "-\t\(hold_key)"
+      else "+\t\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high" end' <<<"$TRIAGE_HOLDS" |
+    while IFS= read -r line; do
+      case $line in
+        -$'\t'*) say "triage: ${line#*$'\t'} has a landed fix: no row" >&2 ;;
+        *) printf '%s\n' "${line#*$'\t'}" ;;
+      esac
+    done
 }
 
 # alerts_readable -> 1 when the alert watch says what is firing: it is not paused and is OK (nothing

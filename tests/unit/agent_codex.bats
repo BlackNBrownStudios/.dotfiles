@@ -58,7 +58,7 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   assert_success
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged a checkout at the trunk"
   echo two > b
-  agent-queue set cx pr=acme/game#4 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set cx pr=acme/game#4 >/dev/null   # arranges an item with a PR, as agent-land records one
   run "$SUBJECT" run "x"
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged an item with a PR"
   agent-queue set cx pr= from=canary tags=canary >/dev/null
