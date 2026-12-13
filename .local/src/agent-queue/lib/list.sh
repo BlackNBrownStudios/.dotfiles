@@ -81,8 +81,23 @@ cmd_next() {
   if [ "${1:-}" = --json ]; then printf '%s\n' "$items"; else jq -r .file <<<"$items"; fi
 }
 
+# show <slug> [--json [--points]] [--sid <id>]: the item's active copy, else its latest done one.
+# --sid <id> asks for the copy a session works (the Stop hooks 91-item-open and 94-self-close): one that does
+# not name <id> on sessions: also reads origin, and when neither names it and <id> is the run fleet-dispatch
+# started for this item ($AGENT_QUEUE_SID with $AGENT_QUEUE_ITEM), it exits 3 (SHOW_UNSEEN) and prints
+# nothing: dispatch claims that id as it starts the run, so a copy without it is an older run's, and this
+# run's start has reached neither this clone nor origin yet.
 cmd_show() {
-  local slug="${1:?usage: agent-queue show <slug>}" f show_j
+  local slug="${1:?usage: agent-queue show <slug>}" f show_j json='' points='' sid=''
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --points) points=1; shift ;;
+      --sid) sid="${2:?--sid needs a value}"; shift 2 ;;
+      *) die "usage: agent-queue show <slug> [--json [--points]] [--sid <id>]" ;;
+    esac
+  done
   # An active plan item reads phases: where its lines sit now: that write takes the lock, then the read shares it.
   if [ -d "$AQ_DIR" ] && f="$(find_item "$slug")" && [ -n "$f" ] && [ -n "$(fm_get "$f" phase_keys)" ]; then
     [ -n "${AQ_LOCKED-}" ] || lock
@@ -94,23 +109,33 @@ cmd_show() {
   f="$(find_item "$slug" any)"
   # An item this clone lacks may be on origin: a worker's session asks for the item a dispatcher on another
   # host started there before this clone pulled it, and read 'no item' and added a second copy (pmp-427,
-  # 2026-12-06, ar-8035). A hit never reads origin; a miss costs one fetch, and a sync only when origin
-  # changed that slug, when the local answer was stale.
-  if [ -z "$f" ]; then
+  # 2026-12-06, ar-8035). A copy that does not name the --sid session is the same case for a run whose item
+  # this clone held from an earlier run: the workstation read ar-9019's first, done run while the dispatcher
+  # had started a second (2026-12-11, ar-9389). A hit never reads origin; a miss costs one fetch, and a sync
+  # only when origin changed that slug, when the local answer was stale.
+  if [ -z "$f" ] || { [ -n "$sid" ] && ! names_sid "$f" "$sid"; }; then
     unlock_read
     fresh_item "$slug"
     lock_read
     f="$(find_item "$slug" any)"
   fi
+  if [ -n "$sid" ] && [ "$sid" = "${AGENT_QUEUE_SID:-}" ] && [ "$slug" = "${AGENT_QUEUE_ITEM:-}" ] &&
+    { [ -z "$f" ] || ! names_sid "$f" "$sid"; }; then
+    echo "agent-queue: $slug: no copy here or on origin names $sid, the run fleet-dispatch started for it; its start has not reached this clone" >&2
+    exit "$SHOW_UNSEEN"
+  fi
   [ -n "$f" ] || die "no item: $slug"
-  if [ "${2:-}" = --json ] && [ "${3:-}" = --points ]; then
+  if [ -n "$json" ] && [ -n "$points" ]; then
     item_json "$f" show_j || return
     sizing_join "[$show_j]" | jq -c '.[0]'; return 0
   fi
-  if [ "${2:-}" = --json ]; then item_json "$f"; return; fi
+  if [ -n "$json" ]; then item_json "$f"; return; fi
   printf 'state: %s\nfile: %s\n' "$(state_of "$f")" "$f"
   cat -- "$f"
 }
+
+# names_sid <file> <id>: the item's sessions: lists Claude session <id>.
+names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
 
 # The item this session is working, so agent-land can close it with no slug: exit 1 when none,
 # 2 when more than one (pass the slug). The Claude session id decides first: an item lists every

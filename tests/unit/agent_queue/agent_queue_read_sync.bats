@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue starts a store sync as it exits only for a verb that can write: a read verb (AQ_READ_VERBS) starts
 # none, since every status reader polls them, unless it wrote (show's phases: rewrite) (ar-7705). A show that
-# finds no item here reads origin (store-sync fresh) and looks again (ar-8035). store-sync is a stub that logs each call; agent-queue is the
+# finds no item here, or with --sid a copy not naming that session, reads origin (store-sync fresh) and looks again (ar-8035, ar-9389). store-sync is a stub that logs each call; agent-queue is the
 # real one on a sandbox queue inside the sandbox store ($HOME/.agent), where the hook is armed.
 
 setup() {
@@ -81,6 +81,58 @@ STUB
   assert_output --partial 'no item: two'
   run cat "$SYNC_LOG"
   assert_output 'store-sync fresh two'
+}
+
+# show --sid <id> (ar-9389): the Stop hooks ask for the copy naming their session. Here item two's done copy is an
+# earlier run's (old-sid); origin, when not ORIGIN_EMPTY, holds the running copy of run new-sid.
+reopened_on_origin() {
+  unset AGENT_QUEUE_SID AGENT_QUEUE_ITEM
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-12-11"
+  printf 'slug: two\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-11T04:59:59Z\nsessions: old-sid\nstatus: ok\nfinished: 2026-12-11T10:00:00Z\n---\nfix the save\n' \
+    > "$AGENT_QUEUE_DIR/done/2026-12-11/20261211-045959-two.md"
+  cat > "$SANDBOX/bin/store-sync" <<STUB
+#!/usr/bin/env bash
+echo "store-sync \$*" >> "$SYNC_LOG"
+[ "\$1 \${2:-}" = "fresh two" ] && [ -z "\${ORIGIN_EMPTY:-}" ] || exit 0
+printf 'slug: two\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-11T17:50:00Z\nsessions: new-sid\nstarted: 2026-12-11T17:50:34Z\n---\nfix the save again\n' \\
+  > "$AGENT_QUEUE_DIR/running/20261211-175000-two.md"
+STUB
+  chmod +x "$SANDBOX/bin/store-sync"
+}
+
+@test "show --sid whose copy here names another session reads origin and prints the copy naming it" {
+  reopened_on_origin
+  run agent-queue show two --json --sid new-sid
+  assert_success
+  [ "$(jq -r '.state + " " + .sessions' <<<"$output")" = "running new-sid" ]
+  run cat "$SYNC_LOG"
+  assert_output 'store-sync fresh two'
+}
+
+@test "show --sid whose copy here names that session reads no origin (negative control: plain show reads none either)" {
+  reopened_on_origin
+  [ "$(agent-queue show two --json --sid old-sid | jq -r .state)" = done ]
+  [ "$(agent-queue show two --json | jq -r .state)" = done ]
+  run cat "$SYNC_LOG"
+  assert_output ''
+}
+
+@test "show --sid with origin lacking the run: the copy found, unless the id is the run dispatch started for the item (exit 3)" {
+  reopened_on_origin
+  export ORIGIN_EMPTY=1
+  [ "$(agent-queue show two --json --sid new-sid | jq -r .state)" = done ]
+  AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=new-sid run agent-queue show two --json --sid new-sid
+  [ "$status" -eq 3 ]
+  assert_output --partial 'its start has not reached this clone'
+  # Another item's run, or a claude started from the pane under another id, gets the copy found.
+  [ "$(AGENT_QUEUE_ITEM=one AGENT_QUEUE_SID=new-sid agent-queue show two --json --sid new-sid | jq -r .state)" = done ]
+  [ "$(AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=child agent-queue show two --json --sid new-sid | jq -r .state)" = done ]
+  # An item found nowhere reads the same: unseen for its own run, no item for any other.
+  AGENT_QUEUE_ITEM=gone AGENT_QUEUE_SID=x run agent-queue show gone --json --sid x
+  [ "$status" -eq 3 ]
+  AGENT_QUEUE_ITEM=gone AGENT_QUEUE_SID=y run agent-queue show gone --json --sid x
+  assert_failure 1
+  assert_output --partial 'no item: gone'
 }
 
 @test "a write verb still pushes as it exits (negative control: set starts store-sync --now --bg)" {

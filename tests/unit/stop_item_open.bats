@@ -19,12 +19,13 @@ setup() {
   export AGENT_ASK_ROOT="$SANDBOX/asks" FLEET_SHEPHERD_DIR="$SANDBOX/shepherd"
   mkdir -p "$AGENT_ASK_ROOT/agent-runtime" "$FLEET_SHEPHERD_DIR/labels" "$SANDBOX/bin"
   : > "$CALLS"
-  # agent-queue show item-1 --json: the item from $ITEM_STATE, $ITEM_SESSIONS, $ITEM_FROM, $ITEM_TAGS, $ITEM_PR,
-  # $ITEM_OPEN_PR and $ITEM_REPORT; any other slug is unknown (exit 1).
+  # agent-queue show item-1 --json --sid <id>: the item from $ITEM_STATE, $ITEM_SESSIONS, $ITEM_FROM, $ITEM_TAGS, $ITEM_PR,
+  # $ITEM_OPEN_PR and $ITEM_REPORT, or exit 3 (SHOW_UNSEEN) when $ITEM_UNSEEN is set; any other slug is unknown (exit 1).
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/bin/bash
 echo "agent-queue $*" >> "$CALLS"
 [ "$1 $2" = "show item-1" ] || exit 1
+[ -z "${ITEM_UNSEEN:-}" ] || exit 3
 jq -n --arg st "$ITEM_STATE" --arg s "$ITEM_SESSIONS" --arg f "${ITEM_FROM:-}" --arg t "${ITEM_TAGS:-}" --arg p "${ITEM_PR:-}" \
   --arg o "${ITEM_OPEN_PR:-}" --arg r "${ITEM_REPORT:-}" \
   '{slug: "item-1", state: $st, sessions: $s, from: $f, tags: $t} + (if $p != "" then {pr: $p} else {} end)
@@ -65,7 +66,7 @@ passes() {
   [[ "$r" == *"agent-queue return item-1 --why"*"--gate after/"* ]]
   [[ "$r" == *"agent-queue drop item-1 --done-by"*"agent-queue move item-1 done --status ok"* ]]
   [[ "$r" == *"agent-ask post"*"agent-queue move item-1 waiting"* ]]
-  grep -qxF "agent-queue show item-1 --json" "$CALLS"
+  grep -qxF "agent-queue show item-1 --json --sid $S" "$CALLS"
 }
 
 @test "an item done, in review or waiting passes" {
@@ -154,6 +155,54 @@ passes() {
   passes
   AGENT_QUEUE_BIN=/nonexistent run bash "$CHECK" <<<"$(stop_payload)"
   passes
+}
+
+@test "this run's start not yet on this clone or origin (show exits 3) is blocked; the inflight and ask checks still pass it" {
+  ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
+  ask mine open "$S"
+  ITEM_UNSEEN=1 run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+}
+
+# ar-9019 (2026-12-11): a red reopened the item and dispatch sent the new run into a session still open from the first,
+# landed run, so this clone held that run's done copy and the new run's start was on neither clone nor origin yet.
+# real_queue: the real agent-queue on a sandbox store holding that done copy; store-sync only logs, and
+# origin_running makes its `fresh item-1` the pull of origin's running copy naming this session.
+real_queue() {
+  sandbox_split_tool agent-queue
+  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0 AGENT_QUEUE_BIN="$SANDBOX/bin/agent-queue" PATH="$SANDBOX/bin:$PATH"
+  unset AGENT_STORE_DIR AGENT_STORE_HOOK AGENT_QUEUE_SID
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,waiting,review,done/2026-12-11}
+  printf 'slug: item-1\nproject: game\nmode: oneshot\npriority: high\nfrom: board:agent-runtime:ar-1\nagent: claude\nqueued: 2026-12-11T04:59:59Z\nsessions: old-sid\nsession: lab:game-agent-1\nstatus: ok\nfinished: 2026-12-11T10:00:00Z\n---\nfix the menu\n' \
+    > "$AGENT_QUEUE_DIR/done/2026-12-11/20261211-045959-item-1.md"
+  printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n' "$CALLS" > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+}
+origin_running() {
+  cat >> "$SANDBOX/bin/store-sync" <<STUB
+[ "\$1 \${2:-}" = "fresh item-1" ] || exit 0
+printf 'slug: item-1\\nproject: game\\nmode: oneshot\\npriority: high\\nfrom: board:agent-runtime:ar-1\\nagent: claude\\nqueued: 2026-12-11T17:50:00Z\\nsessions: $S\\nsession: lab:game-agent-1\\nstarted: 2026-12-11T17:50:34Z\\n---\\nfix the menu again\\n' \\
+  > "$AGENT_QUEUE_DIR/running/20261211-175000-item-1.md"
+STUB
+}
+
+@test "a local done copy of an earlier run with origin's running copy naming this session: show --sid reads origin and the hook blocks" {
+  real_queue
+  origin_running
+  run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
+  grep -qxF "store-sync fresh item-1" "$CALLS"
+}
+
+@test "negative control: origin lacking the run too passes on the done copy, unless the id is the one dispatch started (exit 3 blocks)" {
+  real_queue
+  run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+  grep -qxF "store-sync fresh item-1" "$CALLS"
+  AGENT_QUEUE_SID="$S" run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
 }
 
 # The post phase end to end: pre-stop-checks.sh runs a stop-post.d holding whichever *-item-open.sh this
