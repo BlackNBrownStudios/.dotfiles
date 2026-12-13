@@ -281,14 +281,27 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   assert_output --partial 'unreadable: notes board --json'
 }
 
-@test "a quarantine.json lane whose last read failed is unreadable, and no row is noted from its old numbers" {
-  # hub lists the lane that read fine (Org/other) and names the errored one on stderr, exit 2
+@test "a quarantine.json lane whose last read failed is unreadable, and the lanes that read are still noted" {
+  # hub, as it runs: the lane that read (Org/other) on stdout, the errored one on stderr, exit 2
   soon $'Org/other\tucp-1\t3\t2026-11-24\t3'
-  echo 'hub quarantine soon: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError)' > "$SANDBOX/lane-error"
+  echo 'hub quarantine soon: unreadable: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError)' > "$SANDBOX/lane-error"
   run "$REPO_ROOT/.local/bin/quarantine-expiry"
   assert_failure 2
-  assert_output 'unreadable: hub quarantine soon: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError)'
-  [ ! -e "$SANDBOX/notes.log" ]
+  assert_line --index 0 'ucp-1: 3 entries end 2026-11-24 (3d) in Org/other; noted on the row now'
+  assert_line --index 1 'unreadable: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError), so its entries are not read'
+  assert_line --index -1 '3 quarantine entries over 1 owner row end soon (next 2026-11-24, 3d): 1 noted; 1 lane unreadable'
+  run grep -c 'quarantine ends 2026-11-24:' "$SANDBOX/notes.log"
+  assert_output 1
+  # a red in a lane that read wins over the unreadable one: ucp-3 is on no sheet
+  soon $'Org/other\tucp-3\t1\t2026-11-24\t3'
+  run "$REPO_ROOT/.local/bin/quarantine-expiry"
+  assert_failure 1
+  assert_line --index -1 '1 quarantine entries over 1 owner row end soon (next 2026-11-24, 3d): 0 noted, 1 with no open owner row; 1 lane unreadable'
+  # nothing else ending: still unreadable, never all clear
+  rm "$SANDBOX/soon.tsv"; touch "$SANDBOX/soon.tsv"
+  run "$REPO_ROOT/.local/bin/quarantine-expiry"
+  assert_failure 2
+  assert_line --index -1 'No quarantine entry with a date ends soon; 1 lane unreadable'
 }
 
 @test "an owner row with no id keeps its columns and is listed as owned by no row" {

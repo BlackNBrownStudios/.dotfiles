@@ -158,9 +158,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
           days_left (quarantine.json, which schedules-sync writes; the quarantine-expiry watch
-          reads it). No file prints nothing. Exits 2 when the file cannot be read or a lane's
-          last read failed (its old rows are not listed), 1 when an end is not a date (the
-          other rows still print)
+          reads it). No file prints nothing. Exits 2 when the file cannot be read, or when a
+          lane's last read failed (an `unreadable: <repo>:` stderr line; its old rows are not
+          listed, the other lanes' are), 1 when an end is not a date (the other rows still print)
   actions what the fleet's machinery did since WHEN (epoch seconds or RFC 3339): counts per
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
@@ -796,11 +796,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     for e in soon.undated.iter().chain(&soon.unreadable) {
         eprintln!("hub quarantine soon: {e}");
     }
-    if !soon.unreadable.is_empty() {
-        2
-    } else {
-        i32::from(!soon.undated.is_empty())
-    }
+    soon.exit()
 }
 
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;

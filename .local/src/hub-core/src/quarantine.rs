@@ -363,12 +363,24 @@ pub struct Ending {
 }
 
 /// What `ending` read: the rows, each `ends` that is not an ISO date, and each lane whose last
-/// read failed.
+/// read failed, as `unreadable: <repo>: ...` (the marker quarantine-expiry splits stderr on).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Soon {
     pub rows: Vec<Ending>,
     pub undated: Vec<String>,
     pub unreadable: Vec<String>,
+}
+
+impl Soon {
+    /// `hub quarantine soon`'s exit: 2 when a lane is unreadable, else 1 when an end is not a
+    /// date, else 0. The rows that read still print either way.
+    pub fn exit(&self) -> i32 {
+        if !self.unreadable.is_empty() {
+            2
+        } else {
+            i32::from(!self.undated.is_empty())
+        }
+    }
 }
 
 /// Every owner row whose entries end within `SOON_DAYS` of `today` and have not ended, the
@@ -380,7 +392,12 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
     let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {
         if let Some(e) = &l.error {
-            unreadable.push(format!("{}: the last read failed ({e})", l.repo));
+            // one line: a traceback's newlines would split it on stderr
+            let e = e.split_whitespace().collect::<Vec<_>>().join(" ");
+            unreadable.push(format!(
+                "unreadable: {}: the last read failed ({e})",
+                l.repo
+            ));
             continue;
         }
         for r in l.rows() {
@@ -650,7 +667,7 @@ mod tests {
     fn a_lane_whose_last_read_failed_is_unreadable_and_its_old_rows_are_not_ending() {
         let day = chrono::NaiveDate::parse_from_str("2026-11-21", "%Y-%m-%d").unwrap();
         let mut stale = lane(vec![row("ucp-1", 2, "2026-11-22", 1)]);
-        stale.error = Some("quarantine.py report: ModuleNotFoundError".into());
+        stale.error = Some("quarantine.py report:\n  ModuleNotFoundError".into());
         let mut fresh = lane(vec![row("ucp-2", 3, "2026-11-23", 2)]);
         fresh.repo = "Org/other".into();
         let got = ending(&[stale, fresh], day);
@@ -662,9 +679,24 @@ mod tests {
         );
         assert_eq!(
             got.unreadable,
-            ["Org/playground: the last read failed (quarantine.py report: ModuleNotFoundError)"]
+            ["unreadable: Org/playground: the last read failed (quarantine.py report: ModuleNotFoundError)"]
         );
         assert!(got.undated.is_empty());
+        assert_eq!(
+            got.exit(),
+            2,
+            "unreadable wins over undated and over rows that read"
+        );
+        let undated = Soon {
+            undated: vec!["x".into()],
+            ..Soon::default()
+        };
+        assert_eq!((undated.exit(), Soon::default().exit()), (1, 0));
+        let both = Soon {
+            unreadable: vec!["y".into()],
+            ..undated
+        };
+        assert_eq!(both.exit(), 2);
     }
 
     #[test]
