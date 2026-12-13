@@ -371,6 +371,30 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+@test "rollup: a merge train's failed close, by from or by tag, is no end on stopped; only the board items count (ar-9390)" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug nl-$i "non-landing $i" >/dev/null
+    agent-queue move nl-$i done --status failed --end stopped >/dev/null
+  done
+  for i in 1 2 3; do
+    agent-queue add --running --project game --from auto:train --slug land-train-$i "land train #$i" >/dev/null
+    agent-queue move land-train-$i done --status failed >/dev/null
+  done
+  agent-queue add --project game --tags "ui auto:train" --slug tagged-train "tagged train" >/dev/null
+  agent-queue move tagged-train done --status failed --end stopped >/dev/null
+  run agent-queue show land-train-1 --json
+  assert_output --partial '"end_reason":"stopped"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on stopped (3 since'
+  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  refute_output --partial 'land-train-'
+  refute_output --partial 'tagged-train'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1
