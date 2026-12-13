@@ -399,6 +399,8 @@ plan_epic_propose() {
   esac
 }
 
+: "${PLAN_QUEUE_CMD:=agent-queue list --json}"   # the queue listing plans_loose and plans_orphaned read, given --state (fleet-bench: its queue_view)
+
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
 # PLAN_STORE is unset only where the load could not resolve it (no jq), which reads ~/.claude/plans alone.
@@ -629,7 +631,7 @@ _plans_loose() {
       | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
-  agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
+  $PLAN_QUEUE_CMD --state all > "$tmp/items.raw" 2>/dev/null || return 1
   jq -sc 'reduce .[] as $i ({by_base: {}, row: {}};
       ([($i.plan // "" | split("/") | last // "")] + [($i.task // "") | match("/plans/(?:[^/\\s]+/)*([^/\\s]+\\.md)"; "g").captures[0].string]
         | map(select(. != "")) | unique) as $bs
@@ -844,7 +846,7 @@ plans_orphaned() {
   live=$(agent-ask live-sessions 2>/dev/null) || return 1
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
   items=$(mktemp) || return 1
-  if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
+  if ! $PLAN_QUEUE_CMD --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
   # The transcripts written to inside PLAN_QUIET_MIN, read in one walk: a find per plan walked every

@@ -116,7 +116,9 @@ release_kpis() {
 # serves the queue and board reads they share.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
-  local t=$1 PAR PAR_PIDS s
+  local t=$1 PAR PAR_PIDS s BENCH_QUEUE_SINCE
+  # one queue listing back to the oldest day a section reads, which each of their queue views filters (queue_view)
+  BENCH_QUEUE_SINCE=$(queue_since "$t" "$BENCH_LEAD_DAYS" "$((CHAIN_DAYS + 1))" "$REDS_DAYS") || return 1
   par_open || return 1
   par_go links chain_links "$t"
   par_go rel chain_release "$t"
@@ -555,7 +557,8 @@ chain_json() {
 # so a watch with its own fix watermark counts only these (chain_snapshot).
 chain_fix_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
-  local t=$1 PAR PAR_PIDS
+  local t=$1 PAR PAR_PIDS BENCH_QUEUE_SINCE
+  BENCH_QUEUE_SINCE=$(queue_since "$t" "$((CHAIN_DAYS + 1))" "$REDS_DAYS") || return 1   # as chain_counts
   par_open || return 1
   par_go links chain_links "$t"
   par_go queue chain_queue "$t"

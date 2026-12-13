@@ -55,6 +55,38 @@ bench_read() {
   return "$rc"
 }
 
+# queue_view --state <state> [--since <day>] -> `agent-queue list --json` of those items, one a line (BENCH_QUEUE_LIST_CMD,
+# through bench_read): the read behind every queue command default and plan-phases.sh's (PLAN_QUEUE_CMD). Inside a count
+# that set BENCH_QUEUE_SINCE (queue_since), a view whose days it covers is filtered from the one listing of every state
+# since that day, by agent-queue's own rule: a done item by its day directory (list_files; no --since is today), any
+# other state whatever its age. Each view had listed the queue again, ten runs a chain --check (ar-9440).
+queue_view() {
+  local state=active since='' day
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) state=$2; shift 2 ;;
+      --since) since=$2; shift 2 ;;
+      *) say "queue_view: unknown option $1"; return 2 ;;
+    esac
+  done
+  day=${since:-$(date +%F)}
+  # a day in another form (7d) is agent-queue's to read
+  if [ -n "${BENCH_QUEUE_SINCE:-}" ] && [ -n "${BENCH_READ_CACHE:-}" ] && [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ ! "$day" < "$BENCH_QUEUE_SINCE" ]]; then
+    bench_read $BENCH_QUEUE_LIST_CMD --state all --since "$BENCH_QUEUE_SINCE" | jq -c --arg s "$state" --arg d "$day" '
+      select(if .state == "done" then ($s == "done" or $s == "all") and ((.file // "") | split("/") | .[-2] // "") >= $d
+        else $s == "all" or $s == "active" or $s == .state end)'
+  else
+    bench_read $BENCH_QUEUE_LIST_CMD --state "$state" ${since:+--since "$since"}
+  fi
+}
+
+# queue_since <now> <days>... -> the day queue_view's one listing starts: the most days back any of the count's views reads
+queue_since() {
+  local t=$1 n max=0; shift
+  for n; do [ "$n" -le "$max" ] || max=$n; done
+  date -d "@$((t - max * 86400))" +%F
+}
+
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
 # dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
 # in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller

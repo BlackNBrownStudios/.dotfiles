@@ -208,6 +208,28 @@ bats_require_minimum_version 1.5.0
   assert_output "$(printf -- '--since %s\n' "$(date -d "@$((T0 - 28 * 86400))" +%F)" "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)")"
 }
 
+@test "chain: every queue view filters one queue listing by agent-queue's rule, read once (ar-9440)" {
+  chain_fixture
+  run "$SUBJECT" chain --json
+  assert_success
+  local want=$output day="$SANDBOX/q/done/$(date -d "@$T0" +%F)" old="$SANDBOX/q/done/$(date -d "@$((T0 - 40 * 86400))" +%F)"
+  # the same queue as agent-queue lists it, each done item in its day directory, and one done item from before
+  # every view's day: failed in the window with no cause, it would make uncaused_close_share 1 if a view kept it
+  { cat "$SANDBOX/items.jsonl"; jq -c --arg f "$day/fin.md" '. + {file: $f}' "$DONE"
+    item old done high board:game:g-9 "{\"status\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 3600))" +%FT%TZ)\",\"file\":\"$old/old.md\"}"
+  } > "$SANDBOX/queue.jsonl"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$SANDBOX/queue.jsonl" "$SANDBOX/queue.jsonl" > "$SANDBOX/bin/list-stub"
+  chmod +x "$SANDBOX/bin/list-stub"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD
+  BENCH_QUEUE_LIST_CMD=list-stub run "$SUBJECT" chain --json
+  assert_success
+  assert_equal "$output" "$want"
+  # one listing, back to request_to_live_h's BENCH_LEAD_DAYS (28), the oldest day a section reads
+  run cat "$SANDBOX/queue.jsonl.calls"
+  assert_output "--state all --since $(date -d "@$((T0 - 28 * 86400))" +%F)"
+}
+
 @test "chain: the release link counts a sheet project or a prod app its tag owns a day past its cut, and a sheet off its tag" {
   chain_fixture
   # tools ships v1.2.3 by tag; game has no tag, so its sheet counter owns it, typed game or not

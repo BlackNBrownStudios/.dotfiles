@@ -270,7 +270,8 @@ loose_fixture() {
 loose_from_item_fixture() {
   loose_fixture
   sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' \
+    "{\"slug\":\"item-a\",\"state\":\"done\",\"file\":\"/q/done/$(date +%F)/item-a.md\",\"plan\":\"/x/done.md\",\"row\":\"ar-90\"}" > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
 }
 
