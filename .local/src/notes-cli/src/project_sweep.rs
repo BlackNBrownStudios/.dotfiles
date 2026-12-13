@@ -380,7 +380,7 @@ fn after_ids(line: &str) -> impl Iterator<Item = &str> {
 /// One section's ranked `rows` with each row held by `#after/<id>` moved directly under that
 /// row when it is in the same section, below the rows already under it, so a chain reads top
 /// down (ar-9449). A row gated on several rows here goes under the lowest ranked of them; a
-/// blocker elsewhere, or a cycle, leaves the row at its rank. The rank itself is unchanged:
+/// blocker elsewhere leaves the row at its rank. The rank itself is unchanged:
 /// a gated row cannot start before its blocker, so only where it is read moves.
 fn chained(rows: Vec<Block>) -> Vec<Block> {
     let ids: Vec<Option<String>> = rows.iter().map(|b| md::row_id(&b[0])).collect();
@@ -1032,7 +1032,8 @@ Version: v0.12.1
     }
 
     // ar-9449: a row held by #after/ sits directly under its blocker when both are in one
-    // section, a chain top down; a blocker elsewhere or a cycle leaves a row at its rank.
+    // section, a chain top down; a blocker elsewhere leaves a row at its rank, and a cycle hangs
+    // from its highest ranked row.
     #[test]
     fn a_gated_row_sits_under_its_blocker() {
         let s = "# d\nVersion: v0.12.1\n\n## Tasks\n\
