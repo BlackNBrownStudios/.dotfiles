@@ -73,7 +73,9 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
 /// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
 /// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed.
-const TRIPS: &[&str] = &["hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill"];
+const TRIPS: &[&str] = &[
+    "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
 /// is a trip the feed names no branch for.
