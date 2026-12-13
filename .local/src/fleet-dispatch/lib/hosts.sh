@@ -549,8 +549,8 @@ host_lacks_clone() {
 
 # slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
 # <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the
-# pass place_host passes that worker over and pick_holds holds a start here, so a full slot pool costs one launch, not
-# one a round until fail_run ends it (ar-9531). A pass or kick is one process, so the next one tries again. With no
+# pass place_host passes that worker over and pick_holds holds a start here, so a full slot pool costs the launches of the
+# round that found it (start_item_done marks it once they report), not a failed round after round until fail_run ends the pass (ar-9531). A pass or kick is one process, so the next one tries again. With no
 # arguments slot_full says whether any start found a full pool, so a caller skips its lookups in the usual pass.
 # The map is these two functions' own memo, as _liveness_memo is run_liveness's: nothing else reads or writes it.
 declare -gA _slot_full=()

@@ -31,11 +31,20 @@ load 'run'
   refute_output --partial 'could not start'
   refute_output --partial 'started queue item'
   assert_equal "$(outcome)" BLOCKED
+  assert_output --partial 'no free worktree slot for game: '
   assert_output --partial 'no free game worktree slot here'
+  # slot is a gate id (gates.tsv), so each held item is a skipped event, not a "not in the list" line.
+  refute_output --partial 'is not in'
   # Once one start found the pool full, the pass held the rest of the game items without calling wt new again
   # for each: fewer wt calls than the four game items.
   [ "$(wc -l < "$NOTES_FIXTURE/game.log")" -lt 4 ] || fail "every game item called wt new: $(cat "$NOTES_FIXTURE/game.log")"
   for s in fix-game fix-game-2 fix-game-3 fix-game-4; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  # One game item alone: its own launch finds the pool full, and the pass is BLOCKED the same, never a green NOOP.
+  for s in fix-game-2 fix-game-3 fix-game-4; do agent-queue move "$s" done --status ok >/dev/null; done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial '1 queue item(s) this pass picked wait for a free worktree slot'
+  assert_equal "$(outcome)" BLOCKED
 }
 
 
