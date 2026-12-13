@@ -35,6 +35,14 @@ merged_new() {
 # ci_keep_newest -> the newest line per PR stays, so a recount replaces its row
 ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 
+# review_guard <scratch> -> on exit, however the review loop ends, ci_keep_newest runs and the scratch
+# dir goes (pr_ci holds the ledger's stderr per PR there until it decides to print it). The dir is
+# expanded into the trap now, since the trap runs after cmd_review's locals are gone.
+review_guard() {
+  # shellcheck disable=SC2064
+  trap "ci_keep_newest; rm -rf -- $(printf %q "$1")" EXIT; trap 'exit 143' TERM INT HUP
+}
+
 # pr_ci <repo> <number> <session> <cfg> <scratch dir> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
 # runs; a moved GitHub repo under the slug it moved to). Exit 3: the ledger does not sync the repo.
@@ -121,13 +129,8 @@ cmd_review() {
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends; scratch
-  # holds the ledger's stderr per PR until pr_ci decides to print it, expanded into the trap now
-  if [ -n "$new" ]; then
-    scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") || { report_outcome FAILED "no scratch dir for the review"; return 1; }
-    # shellcheck disable=SC2064
-    trap "ci_keep_newest; rm -rf -- $(printf %q "$scratch")" EXIT; trap 'exit 143' TERM INT HUP
-  fi
+  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends (review_guard)
+  [ -z "$new" ] || { scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") && review_guard "$scratch"; } || { report_outcome FAILED "no scratch dir for the review"; return 1; }
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
     # a repo the ledger does not sync is learnt once per review, not paid a gh call per PR
