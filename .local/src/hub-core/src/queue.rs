@@ -2,9 +2,10 @@
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
 //! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
-//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps the `all`
-//! list and the stats until the store or a board sheet moves, so every view in a process shares
-//! one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
+//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
+//! list (every active item and today's finished ones), the window's earlier finished days and the
+//! stats until the store or a board sheet moves, so every view in a process shares one run of
+//! each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
 //! board rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates
 //! section.
 
