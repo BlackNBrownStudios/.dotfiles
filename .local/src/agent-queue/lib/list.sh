@@ -681,8 +681,58 @@ mix_json() {
       or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
     return 0
   fi
-  # bounded: class_cfg's one settings object, 1.5 KB today (fleet-dispatch/classes.json)
-  class_started "$cfg" 2>/dev/null | jq -c --argjson cfg "$cfg" '$cfg + {done: .window, live: .live}' 2>/dev/null || echo null
+  class_window "$cfg" 2>/dev/null || echo null
+}
+
+# class_window <cfg> -> mix_json's base: the config plus `done` and `live`, class_started's window and live counts,
+# each done day of the window read from its count file in AQ_MIX_CACHE while that file's key holds: AQ_DIR, the
+# day, its directory's mtime (ns) and file count, and the config. Every item write is a rename, so a day's
+# directory changes whenever its items do. A day whose key changed, and running, waiting and review, are read
+# live, in one read. Window counts are sums over items, so the days' counts plus the live read's give
+# class_started's answer; its `recent` reads the clock, so `mix` reads every item live. A day changed in the last
+# second is counted and not kept: a write later in the same timestamp tick would leave its key as it was (git's
+# racy-clean rule). The read was 0.4 s of a 1.3 s queued listing on hp-victus, 3.5k done headers (ar-9164).
+# An empty AGENT_QUEUE_MIX_CACHE reads every day live.
+class_window() {
+  local cfg=$1 since d m k c v key now out line dir="" tmp keep="" kept="" FILES=() fs=()
+  local -A keys=()
+  since="$(window_day "$cfg")" || return
+  [ -z "$AQ_MIX_CACHE" ] || dir="$AQ_MIX_CACHE/${AQ_DIR//\//_}"
+  printf -v now '%(%s)T' -1
+  while IFS=$'\t' read -r d m; do
+    [[ ! "$d" < "$since" ]] || continue
+    fs=("$AQ_DIR/done/$d"/*.md)
+    [ -e "${fs[0]-}" ] || fs=()
+    key="$AQ_DIR"$'\t'"$d $m ${#fs[@]}"
+    if [ -n "$dir" ] && [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      if { IFS= read -r k && IFS= read -r c && IFS= read -r v; } 2>/dev/null <"$dir/$d" && [ "$k" = "$key" ] && [ "$c" = "$cfg" ]; then
+        kept+="${kept:+,}$v"
+        continue
+      fi
+      [ "${m%.*}" -ge $((now - 1)) ] 2>/dev/null || { keys[$d]=$key; keep+="${keep:+,}\"$d\""; }
+    fi
+    FILES+=("${fs[@]}")
+  done < <(find "$AQ_DIR/done" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\t%T@\n' 2>/dev/null)
+  list_files running waiting review
+  # The first line is the answer; each day to keep follows as [<day>, <its window counts>].
+  out="$(items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg as \$cfg | [$kept] as \$kept | [$keep] as \$keep
+    | started_counts(\$cfg) as \$all
+    | (map(select(.state == \"done\")) | group_by(.file | split(\"/\") | .[-2])
+      | map({key: (.[0].file | split(\"/\") | .[-2]), value: started_counts(\$cfg).window}) | from_entries) as \$days
+    | (\$cfg + {done: (reduce (\$kept[], \$all.window | to_entries[]) as \$e ({}; .[\$e.key] += \$e.value) | to_entries | sort_by(.key) | from_entries),
+        live: \$all.live}),
+      (\$keep[] | [., (\$days[.] // {})])" "${FILES[@]}")" || return
+  printf '%s\n' "${out%%$'\n'*}"
+  [ -n "$keep" ] && mkdir -p "$dir" 2>/dev/null || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^\[\"([0-9-]{10})\",(.*)\]$ ]] || continue
+    d=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+    # Written whole, then renamed in, so a concurrent listing never reads half a file.
+    tmp="$(mktemp "$dir/.$d.XXXXXX" 2>/dev/null)" || continue
+    printf '%s\n%s\n%s\n' "${keys[$d]}" "$cfg" "$v" >"$tmp" && mv -f -- "$tmp" "$dir/$d" || rm -f -- "$tmp"
+  done < <(tail -n +2 <<<"$out")
+  # A day that left the window is never read again.
+  for k in "$dir"/*; do [[ ! "${k##*/}" < "$since" ]] || rm -f -- "$k"; done
 }
 
 # order_filter <states...> -> ORDER with $rowprio (row_prios), $agestep and $agenow bound. A listing with

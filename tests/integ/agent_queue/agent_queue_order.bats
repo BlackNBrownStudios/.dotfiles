@@ -561,6 +561,51 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_equal "$(listed 3d)" "$in7"
 }
 
+@test "ar-9164: the mix keeps each done day's counts in a cache file: a cold, a warm and an uncached listing give one order, and an item moved into or out of a kept day is counted" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" AGENT_QUEUE_MIX_CACHE="$SANDBOX/mix-cache"
+  two="$(date -d '2 days ago' +%F)" five="$(date -d '5 days ago' +%F)" old="$(date -d '10 days ago' +%F)"
+  # In the window: 1 requested on day two, 3 bugs on day five, 1 feature running. Bug is at 3/15 of its share, feature at 1/10.
+  mix_done "$two" dr1 human "do thing 1" 1
+  for i in 1 2 3; do mix_done "$five" "db$i" shepherd "fix: bug $i" 1; done
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
+    "$two" "$two" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
+  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" > "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
+  "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
+  mix_classes true
+  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  live() { AGENT_QUEUE_MIX_CACHE='' queued; }
+  # A day changed in the last second is never kept; these were written just now, so they are aged first.
+  age() { touch -d '1 hour ago' "$AGENT_QUEUE_DIR/done/$two" "$AGENT_QUEUE_DIR/done/$five"; }
+  kept() { sed -n 3p "$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$1"; }
+  age
+  assert_equal "$(live)" 'f1 b1'
+  [ ! -e "$AGENT_QUEUE_MIX_CACHE" ] || fail "an uncached listing wrote the cache"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  assert_equal "$(kept "$two")" '{"requested":1}'
+  assert_equal "$(queued)" 'f1 b1'
+  # NEGATIVE CONTROL: a warm listing reads the kept counts, so a kept file that says no bug started puts the bug first.
+  f="$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$five"
+  sed -i '3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'b1 f1'
+  rm "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  # Into a kept day: two more features finish on day two, feature is at 3/10 and goes after bug.
+  for i in 2 3; do mix_done "$two" "dfd$i" shepherd "feat: done $i" 1; done
+  assert_equal "$(live)" 'b1 f1'
+  assert_equal "$(queued)" 'b1 f1'
+  age
+  assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"feature":2,"requested":1}'
+  # Out of a kept day: both move to a day before the window, and feature leads again.
+  mkdir -p "$AGENT_QUEUE_DIR/done/$old"
+  mv "$AGENT_QUEUE_DIR/done/$two"/x-dfd*.md "$AGENT_QUEUE_DIR/done/$old/"
+  assert_equal "$(live)" 'f1 b1'
+  assert_equal "$(queued)" 'f1 b1'
+}
+
 @test "a done item whose after: closed before --since still gets that finish as its ready time: the done index reads the slugs a listed item waits on (ar-7521, ar-7706)" {
   yday="$(date -d '1 day ago' +%F)" old="$(date -d '20 days ago' +%F)"
   mkdir -p "$AGENT_QUEUE_DIR/done/$yday" "$AGENT_QUEUE_DIR/done/$old"
