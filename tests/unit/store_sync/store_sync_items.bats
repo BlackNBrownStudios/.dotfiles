@@ -579,12 +579,15 @@ EOF
   for pair in "a b" "b a"; do
     set -- $pair
     # ar-9053 moved to review on two hosts 80 s apart: review:, note: and end_reason: set two ways
-    peer "r$1$2"; real_item "r$1$2" queued "v$1$2"; real_item "r$1$2" queued "u$1$2"; on "r$1$2" --now >/dev/null; peer "q$1$2"
+    peer "r$1$2"; real_item "r$1$2" queued "v$1$2"; real_item "r$1$2" queued "u$1$2"; real_item "r$1$2" queued "w$1$2"; on "r$1$2" --now >/dev/null; peer "q$1$2"
     move_to "r$1$2" "v$1$2" review 'review: 2026-12-11T09:00:00Z\nnote: land try 1 of 2\nend_reason: returned'
     move_to "q$1$2" "v$1$2" review 'review: 2026-12-11T09:01:20Z\nnote: session ended with PR open\nend_reason: stopped\npr: o#1'
     # bnb-168 started twice: started:, window: and account: set two ways
     move_to "r$1$2" "u$1$2" running 'started: 2026-12-12T10:21:24Z\nwindow: @459\naccount: bnb'
     move_to "q$1$2" "u$1$2" running 'started: 2026-12-12T10:17:53Z\nwindow: @12\naccount: main\nlane_run: 2c2f'
+    # a double move to waiting: waiting: and note: set two ways
+    move_to "r$1$2" "w$1$2" waiting 'waiting: 2026-12-12T11:00:05Z\nnote: waits on #5163'
+    move_to "q$1$2" "w$1$2" waiting 'waiting: 2026-12-12T10:59:40Z\nnote: waits on an ask'
     if [ "$1" = a ]; then on "r$1$2" --now >/dev/null; run on "q$1$2" --now; else on "q$1$2" --now >/dev/null; run on "r$1$2" --now; fi
     assert_success
     run show "$ORIGIN" "queue/review/v$1$2.md"
@@ -600,6 +603,10 @@ EOF
     assert_line 'lane_run: 2c2f'
     refute_line 'window: @12'
     refute_output --partial '<<<<<<<'
+    run show "$ORIGIN" "queue/waiting/w$1$2.md"
+    assert_line 'waiting: 2026-12-12T11:00:05Z'
+    assert_line 'note: waits on #5163'
+    refute_line 'note: waits on an ask'
     [ -z "$(ls -A "$SANDBOX/r$1$2/.sync/lost" "$SANDBOX/q$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
   done
 }
