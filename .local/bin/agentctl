@@ -22,6 +22,9 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
 # shellcheck source=../src/agentctl/list.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/list.sh"
+# _run_lock, _missed_run: the run lock and the OnFailure= handler's check (report --lifecycle missed).
+# shellcheck source=../src/agentctl/run.sh
+. "$(dirname "$SETTINGS_BIN")/../src/agentctl/run.sh"
 
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
@@ -467,15 +470,6 @@ _outcome_promote() {
     proof_report "$1" STALLED
 }
 
-# _run_lock NAME: hold the runner's run lock until this process exits. `start` and `missed` both
-# take it, so a Restart= start cannot seed its run while the last run's handler is finishing it.
-_run_lock() {
-    local fd
-    mkdir -p "$STATE_DIR/$1" 2>/dev/null || return 0
-    exec {fd}>>"$STATE_DIR/$1/run.lock" 2>/dev/null || return 0
-    flock -w 10 "$fd" 2>/dev/null || true
-}
-
 # The run ledger: one JSON line per finished run in $STATE_DIR/runs.jsonl, read by hub-core's
 # Jobs view. The stdout/stderr logs are appended across runs with no boundaries, so each line
 # carries its run's byte range. `log-mark` is where the last run stopped writing; nothing
@@ -513,17 +507,6 @@ _ledger_stop() {
         >> "$STATE_DIR/runs.jsonl" 2>/dev/null || true
     printf '%s %s\n' "$eo" "$ee" > "$d/log-mark" 2>/dev/null || true
     rm -f "$d/run"
-}
-
-# _missed_run NAME: true when the OnFailure= handler should finish NAME's run. systemd-oomd kills the
-# whole cgroup, ExecStopPost with it, so the stop report never ran and the run stayed PENDING with no
-# ledger line (razer briefing 2026-12-12, ar-9313). The handler acts only while the run file still
-# names the failed invocation: after a stop that ran, or once a restart started the next run, it does not.
-_missed_run() {
-    local inv=""
-    _run_lock "$1"
-    read -r _ inv _ 2>/dev/null < "$STATE_DIR/$1/run" || return 1
-    [ -n "${MONITOR_INVOCATION_ID:-}" ] && [ "$inv" = "$MONITOR_INVOCATION_ID" ]
 }
 
 # _report_stop NAME: the stop lifecycle, appending to cmd_report's kvs.
