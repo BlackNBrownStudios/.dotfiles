@@ -94,7 +94,7 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
-  # A job the weights job named idle (nothing picked) passes only when it skipped; the rest still
+  # A job the picks job named idle (nothing picked) passes only when it skipped; the rest still
   # must succeed.
   for case in '{"a":{"result":"success"},"b":{"result":"skipped"}}:0' \
     '{"a":{"result":"success"},"b":{"result":"success"}}:1' \
@@ -103,9 +103,9 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     IDLE='["b"]' NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "IDLE=[b] NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
-  # The gate reads idle only from a weights job that succeeded.
+  # The gate reads idle only from a picks job that succeeded.
   run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *IDLE: *//p}' "$WF"
-  assert_output "\${{ needs.weights.result == 'success' && needs.weights.outputs.idle || '[]' }}"
+  assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
 }
 
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
@@ -128,7 +128,7 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 @test "the Rust gate runs clippy on a pull request: nothing in the rust job sets CLIPPY" {
   run rust_job "$WF"
   assert_success
-  [[ "$output" == *"needs.weights.outputs.crates"* ]] || fail "the rust job was not found: $output"
+  [[ "$output" == *"needs.picks.outputs.crates"* ]] || fail "the rust job was not found: $output"
   [[ "$output" != *CLIPPY* ]] || fail "the rust job sets CLIPPY, so a pull request skips or forces clippy: $output"
   # Negative control: a pull-request-only CLIPPY=0 is named.
   sed "s/^          CRATES: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          CRATES: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
@@ -455,8 +455,8 @@ kinds() {
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
   assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'queue-bin rust' 'rust full' 'ui full')"
-  # The fail-before job's kind is an expression: editors, or rust when weights flags a changed file that reads NOTES_BIN.
-  run grep -F "TEST_IMAGE_KIND: \${{ needs.weights.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
+  # The fail-before job's kind is an expression: editors, or rust when picks flags a changed file that reads NOTES_BIN.
+  run grep -F "TEST_IMAGE_KIND: \${{ needs.picks.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
   assert_success
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "matrix" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
@@ -495,7 +495,7 @@ kinds() {
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end and credit_backfill.bats's FAIL criteria
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
 # drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the weights job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
+# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
 notes_bin_unlisted() {
   comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
@@ -641,7 +641,7 @@ print(s.get("if", ""), s.get("continue-on-error", ""), s.get("run", ""), sep="\n
 }
 
 # notes_faults <wf>: what breaks the notes job's budget (ar-5836, ar-7074), one fault a line: its
-# guard is not 10 minutes, it does not wait for weights or skip on weights' pick, the weights job
+# guard is not 10 minutes, it does not wait for picks or skip on its pick, the picks job
 # does not run the pick or name the job idle when it picks nothing (the gate would read the skip as
 # red), a pick step or a gate on one is left in the job, the shared restore or the build runs on a
 # binary cache hit, or the binary key misses a crate the binary is built from (its path dependencies
@@ -650,27 +650,27 @@ notes_faults() {
   python3 -I - "$1" "$BATS_TEST_DIRNAME/../.." <<'PY'
 import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-job, weights = jobs["notes"], jobs["weights"]
+job, picks = jobs["notes"], jobs["picks"]
 root = sys.argv[2]
 if job.get("timeout-minutes") != 10:
     print(f"timeout-minutes is {job.get('timeout-minutes')}, not 10")
 needs = job.get("needs", [])
-if "weights" not in ([needs] if isinstance(needs, str) else needs):
-    print("does not need weights")
-if "needs.weights.outputs.notes == 'true'" not in str(job.get("if", "")):
-    print("does not skip on the weights pick")
-pick = next((s for s in weights["steps"] if "tests/pick.sh notes" in s.get("run", "")), None)
+if "picks" not in ([needs] if isinstance(needs, str) else needs):
+    print("does not need picks")
+if "needs.picks.outputs.notes == 'true'" not in str(job.get("if", "")):
+    print("does not skip on its pick")
+pick = next((s for s in picks["steps"] if "tests/pick.sh notes" in s.get("run", "")), None)
 if pick is None:
-    print("weights does not run tests/pick.sh notes")
+    print("picks does not run tests/pick.sh notes")
 elif "idle+=(notes)" not in pick["run"]:
-    print("weights does not name notes idle when it picks nothing")
-if "notes" not in weights.get("outputs", {}):
-    print("weights has no notes output")
+    print("picks does not name notes idle when it picks nothing")
+if "notes" not in picks.get("outputs", {}):
+    print("picks has no notes output")
 steps = job["steps"]
 name = lambda s: s.get("name") or s.get("uses")
 for s in steps:
     if "tests/pick.sh notes" in s.get("run", ""):
-        print(f"{name(s)}: picks in the job, which weights does")
+        print(f"{name(s)}: picks in the job, which the picks job does")
     if "steps.pick" in s.get("if", ""):
         print(f"{name(s)}: gated on a pick step the job no longer has")
     if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
@@ -708,19 +708,19 @@ for c in crates:
 PY
 }
 
-@test "the notes job runs only what weights picks for it, and the binary cache skips the shared restore" {
+@test "the notes job runs only what the picks job picks for it, and the binary cache skips the shared restore" {
   run notes_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: no skip on the weights pick, a weights job that does not name the job idle,
+  # Negative controls: no skip on its pick, a picks job that does not name the job idle,
   # a step gated on the old in-job pick, the build run on a hit, a path dependency left out of the
   # key, and a raised guard.
-  sed "/^  notes:\$/,/^  [a-z]/ s/ && needs.weights.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
+  sed "/^  notes:\$/,/^  [a-z]/ s/ && needs.picks.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noskip.yml"
-  assert_output 'does not skip on the weights pick'
+  assert_output 'does not skip on its pick'
   sed 's/idle+=(notes)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noidle.yml"
-  assert_output 'weights does not name notes idle when it picks nothing'
+  assert_output 'picks does not name notes idle when it picks nothing'
   sed "/^      - name: Credit propose, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml"
   assert_output "$(printf '%s\n' 'Credit propose, on the real notes: gated on a pick step the job no longer has' 'Credit propose, on the real notes: runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)')"
@@ -755,7 +755,7 @@ for ss in (steps, act):
 PY
 }
 
-@test "the fail-before job's notes binary has the notes job's keys, and its flag and stage come from weights" {
+@test "the fail-before job's notes binary has the notes job's keys, and its flag and stage come from picks" {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml"
   run bin_keys "$WF" "$ACT"
   assert_success
@@ -780,19 +780,20 @@ run = [s for s in job["steps"] if "fail-before.sh" in s.get("run", "")][0]["run"
 print("NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes" in run, job["timeout-minutes"])
 act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
 print([s["if"] for s in act if "cargo build" in s.get("run", "")][0])' "$WF" "$ACT"
-  assert_output "$(printf '%s\n' "1 needs.weights.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"
+  assert_output "$(printf '%s\n' "1 needs.picks.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"
 }
 
-# weights_step <wf> <id>: the run script of the weights job's step <id>
-weights_step() {
+# job_step <wf> <job> <id>: the run script of step <id> in job <job>
+job_step() {
   python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
-print([s for s in steps if s.get("id") == sys.argv[2]][0]["run"])' "$1" "$2"
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
+print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3"
 }
 
-# run_weights <wf> <id> <event>: the pick base step, then that step, in a scratch dir, under stub
-# gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a base) and
-# tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
+# run_weights <wf> <id> <event>: the pick base step, then step <id>, of the weights job (the picks job for
+# its step jobs), in a scratch dir, under stub gh and git (any call is a fault the test sees in
+# calls.log: no step asks GitHub for a base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when
+# set, is the table the cache restore left.
 # GITHUB_SHA is head0000. Every call is logged to calls.log.
 run_weights() {
   local d=$BATS_TEST_TMPDIR/w
@@ -817,8 +818,10 @@ EOF
   printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
-  weights_step "$1" base >"$d/base.sh"
-  weights_step "$1" "$2" >"$d/step.sh"
+  local job=weights
+  [ "$2" != jobs ] || job=picks
+  job_step "$1" $job base >"$d/base.sh"
+  job_step "$1" $job "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
@@ -863,7 +866,7 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
 }
 
-@test "the weights job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
+@test "the picks job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
   run run_weights "$WF" jobs schedule
   assert_success
   run grep -E '^(notes|rust|ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
@@ -878,22 +881,22 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   STUB_EMPTY_PICK=ui run run_weights "$WF" jobs schedule
   run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
-  # The ui job waits on weights and skips on its pick; negative control: the old job, which ran on
+  # The ui job waits on picks and skips on its pick; negative control: the old job, which ran on
   # every pull request.
   run ui_skips "$WF"
   assert_success
-  sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.weights.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
+  sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.picks.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
   run ui_skips "$BATS_TEST_TMPDIR/always.yml"
   assert_failure
 }
 
-# ui_skips <wf>: succeeds when the ui job needs weights and runs only on its pick.
+# ui_skips <wf>: succeeds when the ui job needs picks and runs only on its pick.
 ui_skips() {
   python3 -I -c 'import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["ui"]
 needs = job.get("needs", [])
 needs = [needs] if isinstance(needs, str) else needs
-sys.exit(0 if "weights" in needs and "needs.weights.outputs.ui == '"'"'true'"'"'" in str(job.get("if", "")) else 1)' "$1"
+sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in str(job.get("if", "")) else 1)' "$1"
 }
 
 @test "the weights job reads the table main saved as an artifact, and with none weighs by @test count" {
