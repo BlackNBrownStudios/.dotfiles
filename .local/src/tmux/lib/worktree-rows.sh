@@ -119,7 +119,8 @@ cmd_preview() {
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
 # wt_next_slot <repo-name> <main-repo> -- `N<TAB>fresh` or `N<TAB>recycle` for the
-# lowest agent-N that `new` may take.
+# lowest agent-N that `new` may take; rc EX_TEMPFAIL (75) when all 99 are taken or
+# busy: fleet-dispatch holds that start for a slot to free instead of counting a failed launch (ar-9531).
 #
 # fresh: the directory is gone and no session holds the name. A branch left from an earlier
 # cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
@@ -173,7 +174,8 @@ wt_next_slot() {
     printf '%s\tfresh\n' "$fresh"
     return 0
   fi
-  panel_fail "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy" || return 1
+  panel_warn "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy"
+  return "$EX_TEMPFAIL"
 }
 
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.
