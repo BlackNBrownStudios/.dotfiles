@@ -1052,7 +1052,7 @@ set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || g
 # rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
 # seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
 kick_lag() {
-  local days=${1:-7} dir h peers=() pids=() unread=()
+  local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
@@ -1068,13 +1068,14 @@ kick_lag() {
     pids+=("$!")
   done
   [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  # A host with no kick log sends nothing; an empty log still sends a gzip header, so it counts as a log of no starts.
   : >"$dir/all"
   for h in "$FLEET_HOST" "${peers[@]}"; do
     zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /" >>"$dir/all"
-    [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ] || unread+=("$h")
+    if [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ]; then [ -s "$dir/$h.gz" ] && logs=1; else unread+=("$h"); fi
   done
-  if ! grep -q . "$dir/all"; then
-    echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers} (${unread[*]:-none} unread)" >&2
+  if [ "$logs" = 0 ]; then
+    echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers}${unread[*]:+ (${unread[*]} unread)}" >&2
     return 1
   fi
   local lag rounds='{"rounds": 0}'
