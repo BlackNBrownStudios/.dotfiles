@@ -544,7 +544,9 @@ pair_held_requeue() {
   [ "$rc" -eq 1 ] || return 0
   held=$(lastline "$held")
   if [ "$dry" -eq 0 ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ]; then
-    if out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) && out=$(aq_retry requeue "$item" --hold "$PAIR_HOLD" 2>&1); then
+    # Requeue first, so a failed requeue leaves the item as it was; open_pr: then names the PR for the next run's brief.
+    if out=$(aq_retry requeue "$item" --hold "$PAIR_HOLD" 2>&1); then
+      out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) || echo "agent-land: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
       echo "agent-land: $1 failed while ${held#held: }, so no re-run can pass: $item is requeued behind hold $PAIR_HOLD with $pr_ref in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)" >&2
       exit 6
     fi
@@ -582,7 +584,7 @@ plan_pr_gate() {
   refs=$(plan_pr_refs "${files[@]}")
   [ -n "$refs" ] || return 0
   all=$(pr_open_listed "$1") ||
-    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+    { pair_held_requeue "listing open PRs for the refs ${files[*]} names"; die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"; }
   open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
     | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
     | ($full | sub("^[^/]*/"; "")) as $short

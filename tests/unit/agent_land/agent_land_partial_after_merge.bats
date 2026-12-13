@@ -716,6 +716,14 @@ EOF
   assert_output --partial 'failed while forgejo since'
   assert_output --partial 'put ship behind it (agent-queue requeue ship --hold forgejo)'
   [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  # the split search of both owners takes the same way while the hold is in force
+  rm "$NOTES_FIXTURE/remote.fail"
+  touch "$NOTES_FIXTURE/search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'the search for open PRs naming ship failed while forgejo since'
+  rm "$NOTES_FIXTURE/search.fail"
+  touch "$NOTES_FIXTURE/remote.fail"
   # the item's own session requeues it behind the hold, the PR in open_pr:, and exits 6
   AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
   assert_failure 6
