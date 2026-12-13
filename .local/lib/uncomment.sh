@@ -7,7 +7,7 @@
 # home-config flagged gungan's tests.yml as a deploy, ar-5591).
 uncomment() {
   awk '/^[[:space:]]*#/ { next }
-    # No `#` on the line: nothing to cut, and the per-character scan below is the picker'"'"'s slowest step (ar-9359).
+    # No `#` on the line: nothing to cut, and the per-character scan below was the slowest step of the pick (ar-9359).
     index($0, "#") == 0 { print; next }
     {
       q = ""

@@ -899,4 +899,7 @@ _disp_repo() {
   _TEST_PICK_REPO=$repo test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
   printf 'x .local/src/tmux/other.sh\n' >"$repo/scripts/tool.sh"
   _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
+  # The same list again reads the kept text, not the file: with the script gone it still picks.
+  rm "$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
 }

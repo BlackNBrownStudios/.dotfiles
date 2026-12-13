@@ -1012,9 +1012,7 @@ _test_pick_verb_hit() {
 }
 
 
-# The one-level read of a script is the same for every test that names it, so its readable verdict and
-# its uncommented body are kept per script, for one change list (one pick walks every file of a tier
-# against one: ar-9359).
+# The one-level read of a script is the same for every test that names it, so its readable verdict and its uncommented body are kept per script, for one change list and repo (one pick walks every file of a tier against one: ar-9359).
 declare -gA _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
 _TEST_PICK_HOP_FOR=
 # _test_pick_hop_hit <code>: whether a repo script the test code runs by path names the change.
@@ -1030,8 +1028,8 @@ _TEST_PICK_HOP_FOR=
 _test_pick_hop_hit() {
   [ -n "$_TEST_PICK_HOP$_TEST_PICK_HOP_LIB" ] || return 1
   local ref body
-  if [ "$_TEST_PICK_HOP_FOR" != "${_TEST_PICK_EXT_FOR-}" ]; then
-    _TEST_PICK_HOP_FOR=${_TEST_PICK_EXT_FOR-} _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
+  if [ "$_TEST_PICK_HOP_FOR" != "${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" ]; then
+    _TEST_PICK_HOP_FOR="${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
   fi
   while read -r ref; do
     case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac

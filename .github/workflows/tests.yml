@@ -457,9 +457,7 @@ jobs:
         run: |
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          # unit and integ pick side by side, each into its own files: a pick walks its tier's files with
-          # forks, so the two in series took the sum of their times (unit about 4 times integ's), and the
-          # pod's idle cores took none of it (ar-9359). Either one failing fails the step.
+          # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
           tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
           tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
           pick_ok=true
