@@ -96,13 +96,15 @@ pr_merge() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
-# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue.
+# That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
+# removal reason if any, never "never entered".
+# A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 # A removal by hand (reason manual) is no red when its run is still going or ended cancelled, success,
 # neutral or skipped with no job failed or timed out: it says who removed it and the run's state (#5415, run 48902357635).
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc red hand jobs gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc red hand jobs readerr gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -120,10 +122,14 @@ pr_queue_wait() {
         ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
-        jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel=''
-        if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1) &&
-          sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
-            | [.databaseId, .status // "", .conclusion // ""] | @tsv' <<<"$runs"); then
+        jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
+        if ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
+          ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
+          readerr=$(lastline "$runs")
+        elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
+            | [.databaseId, .status // "", .conclusion // ""] | @tsv' <<<"$runs" 2>&1); then
+          readerr="unreadable answer: $(lastline "$sel")" sel=''
+        else
           IFS=$'\t' read -r run rstatus rconc <<<"$sel"
           if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
         fi
@@ -138,6 +144,8 @@ pr_queue_wait() {
             jobs="run $run, failed: ${jobs:-none listed}"
           fi
         fi
+        # A failed read says nothing about whether a merge_group run exists, so it never reads as "never entered".
+        [ -z "$readerr" ] || { echo "#$pr is out of $base's merge queue unmerged (${why:-no removal event since the enqueue}), and its merge_group runs could not be read ($readerr): read them (gh run list --event merge_group); a red run is fixed on the PR, no run since the enqueue means merge $base in; push, then re-run" >&2; return 1; }
         [ -z "$hand" ] || { echo "#$pr was removed from $base's merge queue by hand (manual${who:+, by $who}; $hand): no red to fix; re-run agent-land once $base's queue should take it again" >&2; return 1; }
         # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
         # the PR ever entered the queue (a conflict with the base, an unmet requirement).
