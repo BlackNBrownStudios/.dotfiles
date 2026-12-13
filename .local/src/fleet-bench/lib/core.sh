@@ -57,7 +57,7 @@ bench_read() {
 
 # queue_view --state <state> [--since <day>] -> `agent-queue list --json` of those items, one a line (BENCH_QUEUE_LIST_CMD,
 # through bench_read): the read behind every queue command default and plan-phases.sh's (PLAN_QUEUE_CMD). Inside a count
-# that set BENCH_QUEUE_SINCE (queue_since), a view whose days it covers is filtered from the one listing of every state
+# that set BENCH_QUEUE_SINCE (queue_view_since), a view whose days it covers is filtered from the one listing of every state
 # since that day, by agent-queue's own rule: a done item by its day directory (list_files; no --since is today), any
 # other state whatever its age. Each view had listed the queue again, ten runs a chain --check (ar-9440).
 queue_view() {
@@ -83,8 +83,8 @@ queue_view() {
   fi
 }
 
-# queue_since <now> <days>... -> the day queue_view's one listing starts: the most days back any of the count's views reads
-queue_since() {
+# queue_view_since <now> <days>... -> the day queue_view's one listing starts: the most days back any of the count's views reads
+queue_view_since() {
   local t=$1 n max=0; shift
   for n; do [ "$n" -le "$max" ] || max=$n; done
   date -d "@$((t - max * 86400))" +%F
