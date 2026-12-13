@@ -383,9 +383,8 @@ gateway_launch() {
       cmd="$cmd ANTHROPIC_CUSTOM_HEADERS=$(printf '%q' "x-litellm-tags: queue:$slug") claude-lazer --model $(printf '%q' "$id") --session-id $sid $flags $(printf '%q' "$brief")"
       ;;
     opencode)
-      # Standalone: the background service would not see this run's env or config. Nothing else
-      # can name the run for the outcome join, so the id is chosen here. fleet-shepherd's GATEWAY_RUN_JQ reads
-      # the ses_eval prefix to know no nudge reaches the run: change both together (ar-9347).
+      # Standalone: the background service would not see this run's env or config. Nothing else can name the run for the
+      # outcome join, so the id is chosen here; fleet-shepherd's GATEWAY_RUN_JQ reads its ses_eval prefix (ar-9347).
       sid="ses_eval$(date +%s%N)"
       cfg=$(jq -r --arg h "$harness" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") OPENCODE_CONFIG=$(printf '%q' "$cfg") env -u LITELLM_MASTER_KEY"

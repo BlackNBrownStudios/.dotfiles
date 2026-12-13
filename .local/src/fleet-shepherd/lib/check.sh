@@ -30,8 +30,7 @@ cmd_due() {
   , ( (.sessions // [])[]
       | select(kept | not)
       | ((.own_asks // 0) > 0) as $ask
-      | if close_nudge then empty
-        elif .bucket == "STALLED" and gateway_run then empty
+      | if close_nudge or (.bucket == "STALLED" and gateway_run) then empty
         elif (finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not) then
           if ($ask | not) and ((.bucket == "STALLED" and sighted) or held) and (.session_id as $sid | $off | index($sid) | not)
           then "nudge \(.bucket): \(.target)\(ptag) \(.fact // "")\(say_tail)" else empty end
