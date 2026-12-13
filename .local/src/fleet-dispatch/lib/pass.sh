@@ -53,7 +53,8 @@ settle() {
   fi
   say "$2"; SETTLED=$1
   [ "$DRY" = 0 ] || { pass_clear; return 0; }
-  [ "${PASS_STARTED:-0}" = 1 ] || pass_stop "$1" "$2"   # mechanism: no start is none; before pass_record clears it
+  # Before pass_record clears PASS_STARTED: a start clears an earlier stop, so stop is the pass's last act, not a start.
+  if [ "${PASS_STARTED:-0}" = 1 ]; then pass_stop '' ''; else pass_stop "$1" "$2"; fi   # mechanism: no start is none
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
   # Run by hand it has no unit and publishes nothing (proof_runner_outcome). The unit's own outcome keeps
@@ -95,7 +96,8 @@ pass_record() {
 pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; }
 
 # pass_stop <outcome> <why> -- on a run pass (not a kick, not dry), the limit that stopped it short: the last settle that was
-# no start, or a gate that closed after some started (start_items), in its full words. pass_result reads it (ar-9408).
+# no start, or a gate that closed after some started (start_items), in its full words; empty after a start (settle).
+# pass_result reads it (ar-9408).
 pass_stop() {
   [ "$DRY" = 0 ] && [ "${KICK:-0}" = 0 ] || return 0   # mechanism: no kick mark is a run pass
   PASS_STOP_OUTCOME=$1 PASS_STOP_WHY=$2
