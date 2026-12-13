@@ -11,14 +11,15 @@
 # the pass whose answer went out (its delivery: keys are on that side), and sync.log names it. A key only the
 # earlier pass changed (its resume:, reopen:) is a write the later pass never saw, so it stays. The two stamps
 # compare only when both end in one offset (`Z` or `[+-]HHMM`) and have one length. Why: 0wfaIb and OKgGJu were answered twice 72 to 84 s apart and QgIRvv
-# judged twice while pending, each a lost copy (2026-12-09 to 12-12, ar-9190). An ask answered on one host
-# and cancelled on the other, both from an unsettled copy, keeps the answered side whole: an answer is a
-# decision that goes on to the session, and the cancel closed a copy that had not seen it, as an ok close
-# outranks a cancel on a queue item. Why: JQ4maq (12-12) and WMLyhe (12-10)
-# were judged and delivered here while a sweep or the asking session closed them there (ar-3439). A two-way `answer:` or
-# `answered_by:` is a real disagreement and still goes to lost/. Any other clash (two settles, two
-# pending edits, a status it does not know, a line that is not `key: value`) keeps this side and the
-# other as a lost file (keep_ours), which store-sync-age reads as red, so the store goes on syncing.
+# judged twice while pending, each a lost copy (2026-12-09 to 12-12, ar-9190). A two-way `answer:` or
+# `answered_by:` is a real disagreement and still goes to lost/.
+# An ask answered on one host and cancelled on the other, from a base that was neither, keeps the answered
+# side whole: the answer is a decision that goes on to the session, and the cancel closed a copy that had
+# not seen it. Why: JQ4maq (12-12) and WMLyhe (12-10) were judged and delivered on one host while a sweep
+# or the asking session closed them on the other, each a lost copy (ar-3439).
+# Any other clash (two settles, a cancel of an ask already answered, two pending edits, a status it does
+# not know, a line that is not `key: value`) keeps this side and the other as a lost file (keep_ours),
+# which store-sync-age reads as red, so the store goes on syncing.
 cmd_merge_ask() {
   [ $# -eq 4 ] || die "merge-ask needs <base> <ours> <theirs> <path>"
   local tmp o t b
