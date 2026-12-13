@@ -77,6 +77,7 @@ An ask naming any of these is `fleet` at least.
 - Between a simpler and a more complex way to do the same thing, with no product effect, the simpler one.
 - A fact the ask itself states, with nothing left to choose.
 - A merge gate the ask states has queued or run past about an hour is a CI bug: the answer is to investigate and fix its cause, never wait, rerun or reroute it (`~/.local/src/docs/ci.md`, its bullet "A gate that queues or runs past about an hour is a CI bug"). A gate only minutes old, or one with no age stated, is not this rule.
+- A triage red's ask (its blocker starts `fleet-bench/triage:`) carries the watch's output now on its "What the watch says now:" line, apart from the owner's note ("What <item> found"). A `wait` rests on that line alone: the note says what the red was, and a cause it names that has passed (a lifted pause, a paused schedule, a run that has since cleared) grounds nothing. When the output now shows a failure, `wait` is not grounded and the recommendation stands, whatever the note says. Why: ask Kl5TLG took wait from a 11-29 paused schedule while the watch's run was a real failure, and triage stayed silent 7 days (ar-9015).
 
 ## Types
 

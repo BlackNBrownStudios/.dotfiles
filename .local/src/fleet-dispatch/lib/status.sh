@@ -326,9 +326,13 @@ unowned_both() {
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
-# mighty-dawn Telemetry, P16). The record is taken before route, so rows newly out of contract at each pass, which route
-# then moves, are no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
-# from it (fleet-bench's watch red lines) signs the same whichever rows they are.
+# mighty-dawn Telemetry, P16). A routed pass's record is read after route (routed_record), so a row route moved, and a
+# row gated #after/ on one, reads its owner there and is no streak. A settle row has a move, so it is neither this
+# line's nor stuck_rows': reap's orphan timer owns it (DISPATCH_ORPHAN_ROW_HOURS), since row-state gives settle only to a
+# row row_owned counts unowned (ar-9104).
+# On a return only these trip, the KPI
+# line is the evidence's last, so the red triage files from it (fleet-bench's watch red lines) signs the same whichever
+# rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
   # bounded: an epoch
@@ -344,7 +348,8 @@ unowned_streak() {
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
 # route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
 # (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
-# so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
+# so it tried and did not move it. A settle row is no trip: reap's sweeps hold a row for DISPATCH_REAP_GRACE, or until
+# its orphan timer, on purpose, and that timer bounds it (ar-8999). A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record younger than DISPATCH_STARVED_MIN, and no record before unless it is younger than twice that: a host that
 # retakes the fleet lease keeps its last tenure's record until its first pass, and on 2026-12-11 razer's three-day-old
 # one named four rows dropped or re-asked since (ar-5747); a dispatch that stopped is stopped_line's. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them; reap now settles
@@ -356,10 +361,10 @@ stuck_rows() {
   # bounded: a number or flag with a null or zero default
   jq -r --slurpfile prev <(kept_read "$ROW_STATE_PREV" "$(( DISPATCH_STARVED_MIN * 2 ))" || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
     ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
-    | ($room != "" and ($max == 0 or ($pm | map(select(.move != "link")) | length) <= $max)) as $tried
+    | ($room != "" and ($max == 0 or ($pm | map(select(.move | IN("link", "settle") | not)) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
-        or (.move != null and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
+        or (.move != null and .move != "settle" and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -472,9 +477,10 @@ plan_wait() {
   printf '%s' "$s"
 }
 
-# stall_reads <linked var> <board var> [story var] -- loads the gates, then sets the caller's named locals: <linked var> to one
-# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json, and
-# [story var] to the slug of each live item with no row, one a line (a story row names it, ROW_STATE_JQ); the reads every
+# stall_reads <linked var> <board var> [story var] [items var] -- loads the gates, then sets the caller's named locals: <linked var> to one
+# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json,
+# [story var] to the slug of each live item with no row, one a line (a story row names it, ROW_STATE_JQ), and [items var]
+# to the `agent-queue list --json` lines those came from (owned_started reads them); the reads every
 # probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
 stall_reads() {
   local -n sr_linked=$1 sr_board=$2
@@ -484,6 +490,10 @@ stall_reads() {
   if [ -n "${3:-}" ]; then
     local -n sr_story=$3
     sr_story=$(jq -r 'select(.state != "done" and ((.row // "") == "")) | .slug' <<<"$sr_linked")
+  fi
+  if [ -n "${4:-}" ]; then
+    local -n sr_items=$4
+    sr_items=$sr_linked
   fi
   sr_linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
   sr_board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$sr_board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
@@ -543,7 +553,11 @@ cmd_requested_stalled() {
 # run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects) and $sheets
 # (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
-# agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
+# agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started (a started row
+# no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999; one
+# row_owned counts owned, $owned from owned_started, reads its owner instead, since the orphan pass never settles it, and
+# one only gated phase rows own carries `after_any` on them, so chain reads it unowned with no move, the streak's, once
+# no one of them is live (an id outside these rows counts as live, as row_owned would): ar-9104), parent,
 # project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
@@ -557,7 +571,7 @@ cmd_requested_stalled() {
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved. An open row that is an
+# `move` (shape, sheet, project, gate, ungate, link or settle) and reads not live until it has moved. An open row that is an
 # open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it
 # in place in any state, since until then that line is the only link and a rebrief or a drop loses it (ar-7563,
 # ar-6518). It keeps its state and why and only carries the move, so a link that fails never takes a live row off
@@ -575,6 +589,7 @@ cmd_requested_stalled() {
 # owner, and every row, those with no live owner first.
 ROW_STATE_JQ='
 ($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
+| ($owned | split("\n") | map(select(. != "") | split("\t") | {key: "\(.[0])\t\(.[1])", value: {by: .[2], after: (.[3] // "" | split(" ") | map(select(. != "")))}}) | from_entries) as $ow
 | ($story | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sl
 | ($sheets | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sh
 | ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
@@ -665,7 +680,9 @@ def row_state:
     else human(false; "\($why), and no ask puts it to the human") end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
-    elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
+    elif .state == "doing" and $ow[$k].by == "item" then st("started"; "the queue item that holds it or its plan"; true; "")
+    elif .state == "doing" and $ow[$k].by == "gated" then st("started"; "the gated phase row of its plan"; true; "") + {after_any: $ow[$k].after}
+    elif .state == "doing" then st("started"; "reap, by route"; false; "started with no live queue item") + {move: "settle"}
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
     elif ($off | startswith("core-only")) then st("core-only"; "none while the project is core-only"; true; $off)
     elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
@@ -713,18 +730,43 @@ def row_state:
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
   | def deps: [.after[]? | select($by[.] != null)];
-    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true)) | .key] as $new
+    def anydeps: [.after_any[]? | select($by[.] != null)];
+    def held($ok): (.after_any == null) or ((anydeps | length) < (.after_any | length)) or any(anydeps[]; $ok[.] == true);
+    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true) and held($ok)) | .key] as $new
       | if ($new | length) == 0 then $ok else (reduce $new[] as $n ($ok; .[$n] = true) | grow) end;
   ({} | grow) as $ok
-  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
+  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[], anydeps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
 [.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
-| chain | map(del(.after))
+| chain | map(del(.after, .after_any))
 | {board_unowned_rows: (map(select(.live | not)) | length),
    counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
    rows: sort_by(.live, .state, .project, .key)}'
 
+# owned_started <items> <board json> -> "<project>\t<id>\t<by>\t<gated row ids>" per started agent row that row_owned
+# (plan-phases.sh, the orphan pass's rule, ar-6517) counts owned: by `item` when an item of <items> (`agent-queue list
+# --json` lines) owns it, else `gated` with the space-separated ids of the gated phase rows (plan_gated_rows) that do.
+# A row the two rules disagreed on read settle in row-state, which unstart_orphans never acts on (ar-9104).
+owned_started() {
+  jq -r --slurpfile i <(printf '%s\n' "$1") --slurpfile g <(plan_gated_rows "$2") "$ROW_OWNED_JQ"'
+    .rows[]? | select(.state == "doing" and .lane == "agent" and .id != null)
+    | (if row_owned($i) then "item" elif row_owned($g) then "gated" else empty end) as $by
+    | [if $by == "gated" then $g[] as $o | select(row_owned([$o])) | $o.slug else empty end] as $gids
+    | "\(.project)\t\(.id)\t\($by)\t\($gids | join(" "))"' <<<"$2"
+}
+
 # tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
 tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
+
+# unowned_bar -> the kpi-thresholds bar board_unowned_rows_max (KPI_THRESHOLDS, a settings store override on top), or
+# rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
+unowned_bar() {
+  local bar
+  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
+  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
+  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
+  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
+  echo "$bar"
+}
 
 # row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
@@ -733,22 +775,20 @@ tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: 
 # kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
 # `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
 cmd_row_state() {
-  local linked board story facts out bar a p r dry='' json=''
+  local linked board story items facts out bar a p r dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
   [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
-  stall_reads linked board story || return 2
+  stall_reads linked board story items || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
-  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
-  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
-  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
-  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
+  bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   # shellcheck disable=SC2064
   trap "rm -rf '$facts'" RETURN
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
+  owned_started "$items" "$board" > "$facts/owned.txt" || { echo "unreadable: the started rows' owners could not be read"; return 2; }
   # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
   jq -r '[.rows[] | select(.lane == "agent" and (.owner // "agent") == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
   while read -r p; do
@@ -766,7 +806,7 @@ cmd_row_state() {
       if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
     done > "$facts/sheets.txt"
   row_state_facts "$facts" || return 2
-  out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
+  out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile owned "$facts/owned.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
     --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
     --slurpfile unl "$facts/unl.json" --rawfile sheets "$facts/sheets.txt" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
@@ -782,9 +822,11 @@ cmd_row_state() {
   [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
 }
 
-# row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
+# row_state_write [--no-record] -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
 # $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows), and a skipped event for each
-# row whose gate the two records differ on (row_skips). rc 1, said, when the report is unreadable; the records stay as they were.
+# row whose gate the two records differ on (row_skips), then the KPI record (unowned_record), unless --no-record:
+# exits_pass records after route instead (routed_record). rc 1, said, when the report is unreadable; the records stay
+# as they were.
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
@@ -793,6 +835,26 @@ row_state_write() {
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
   row_skips "$ROW_STATE_PREV" "$ROW_STATE"
+  [ "${1:-}" = --no-record ] || unowned_record "$out" "$rc"
+}
+
+# routed_record -- the KPI record of a pass that routed (exits_pass), read after route_rows: a fresh row-state read when
+# the record route moved from has an unowned row with a move, since each row it moved (and each row gated #after/ on
+# one) now reads its owner; else that record as it stands. Read before route, every row a pass moved counted against
+# it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
+# the record route moved from, said, over the bar as unowned_bar reads it now.
+routed_record() {
+  local out='' rc=0 bar n
+  if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
+    out=$(cmd_row_state --dry-run --json) || rc=$?
+    [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
+  fi
+  if [ -z "$out" ]; then
+    out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
+    bar=$(unowned_bar) || { say "row-state: $bar, so this pass has no KPI record"; return 0; }
+    n=$(jq -er '.board_unowned_rows | numbers' <<<"$out" 2>/dev/null) || { say "row-state: $ROW_STATE has no board_unowned_rows, so this pass has no KPI record"; return 0; }
+    rc=0; [ "$n" -le "$bar" ] || rc=1
+  fi
   unowned_record "$out" "$rc"
 }
 
@@ -816,7 +878,7 @@ row_skips() {
 
 # unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
 # over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), routed (promote not held, so
-# route_rows runs after it: exits_pass), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
+# route_rows ran and the line was read after it: exits_pass, routed_record), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
 # count has a history and starved can page on rows it leaves unowned (unowned_streak; plan mighty-dawn P16: P7 found
 # "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines it keeps the
 # newest DISPATCH_UNOWNED_KEEP; the pass lock (exits_pass) keeps a second writer out. A failed write is said, never
@@ -1024,6 +1086,15 @@ kept_said() {
   echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
 }
 
+# KICK_LOGS_SH [state dir] -- the kick unit's activity log on the host it runs on, logrotate's rotated generations
+# (activity.log.N.gz, the private agentctl/logrotate.conf: size 2M, rotate 5) and the live one, as one gzip stream, so
+# a peer's history crosses ssh compressed. The state dir is the host's own proof_state_dir unless named. A host
+# with no kick dir (it never held the lease) prints nothing and exits 0; rc 3 when it cannot name its state dir.
+# shellcheck disable=SC2016 # expanded by the bash -c that runs it, on that host
+KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" && proof_state_dir) && [ -n "$d" ] || exit 3
+shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
+set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
+
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
 # epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
 # in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
@@ -1031,31 +1102,59 @@ kept_said() {
 # Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
 # The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
-# covered_days is the log's whole span of wake-named lines, because the join exists only since
-# 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+# The kick runs on whichever host holds the lease, so its log is split across every host that held it: this reads
+# this machine's and each fleet peer's (KICK_LOGS_SH, all at once, bounded by SSH_DEADLINE), rotated generations
+# included, and counts their union. Reading the holder's alone counted 119 of a day's 460 starts the day the lease
+# moved (2026-12-11, ar-9103). hosts is the starts each host logged; unread names a host whose logs did not read
+# whole (a peer that did not answer, a read that failed, a gzip stream cut short).
+# covered_days is the union's whole span of wake-named lines, because the join exists only since 2026-11-29;
+# full_window says whether it reaches the days asked with no host unread (an unread one may hold the missing
+# days), and a p95 over a short window closes nothing.
 # round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
 # rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
 # seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
 kick_lag() {
-  local days=${1:-7} log
+  local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
-  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
-  [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  dir=$(mktemp -d) || return 1
+  # shellcheck disable=SC2064
+  trap "rm -rf '$dir'; trap - RETURN" RETURN
+  fleet_hosts >/dev/null
+  mapfile -t peers < <(fleet_peers)
+  bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null
+  echo $? >"$dir/$FLEET_HOST.rc"
+  for h in "${peers[@]}"; do
+    { FLEET_SSH_DEADLINE=$SSH_DEADLINE fleet_host_run "$h" bash -c "$KICK_LOGS_SH" kick-logs </dev/null >"$dir/$h.gz" 2>/dev/null; echo $? >"$dir/$h.rc"; } &
+    pids+=("$!")
+  done
+  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  # A host with no kick log sends nothing; an empty log still sends a gzip header, so it counts as a log of no starts.
+  : >"$dir/all"
+  for h in "$FLEET_HOST" "${peers[@]}"; do
+    zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /" >>"$dir/all"
+    if [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ]; then [ -s "$dir/$h.gz" ] && logs=1; else unread+=("$h"); fi
+  done
+  if [ "$logs" = 0 ]; then
+    echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers}${unread[*]:+ (${unread[*]} unread)}" >&2
+    return 1
+  fi
   local lag rounds='{"rounds": 0}'
   # bounded: an epoch second or a count; a number, flag or timestamp
-  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
+  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" --args "$JQ_EPOCH"'
     def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
     ($now - $days * 86400) as $from
-    | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+    | [split("\n")[] | capture("^(?<h>\\S+) \\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
+        | {h, t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
     | [$all[] | select(.t >= $from)] as $ev
-    | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
+    | [$ev[] | select(.o == "WORKED" and .start)] as $st
+    | [$st[] | .t - .w] | sort as $lag
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
        max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
-       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
-    | . + {full_window: (.covered_days >= $days)}' "$log") || return
+       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end),
+       hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional}
+    | . + {full_window: (.covered_days >= $days and (.unread | length) == 0)}' "${unread[@]}" <"$dir/all") || return
   # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
   # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
   if [ -r "$ROUND_STEPS_LOG" ]; then

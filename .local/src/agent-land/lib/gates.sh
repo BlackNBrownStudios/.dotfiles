@@ -97,12 +97,16 @@ loose_gate() {
 # ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
 # where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
 # exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
-# `open_pr:` is set first, so a phase stacked on this item can start while these checks run.
+# `open_pr:` is set first, so a phase stacked on this item can start while these checks run; the one it
+# replaces stays in prior_open, for a --partial landing to hand open_pr: back to (agent-land, ar-9167).
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
-  [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
-    echo "item: could not record open_pr:$pr_ref on $item" >&2
+  if [ -z "$done_as" ]; then
+    # Read now, not from $it: another landing may have moved open_pr: since the run began.
+    prior_open=$(aq_retry show "$item" --json 2>/dev/null | jq -r '.open_pr // ""') || prior_open=''
+    aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 || echo "item: could not record open_pr:$pr_ref on $item" >&2
+  fi
   for s in $(jq -r '.after // ""' <<<"$it"); do
     dep=$(aq_retry show "$s" --json 2>/dev/null) || dep=''
     [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
@@ -372,6 +376,45 @@ shape_gate() {
     1) fail shape "$list. $(grep -m1 '^shape-grow: fix' <<<"$out" | sed 's/^shape-grow: //')" ;;
     *) fail shape "shape-grow $mb HEAD: $(lastline "$out")" ;;
   esac
+}
+
+# dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
+# the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since
+# ar-6519 was a restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into
+# release-coordinator), and the edit-time warning (context-budget-guard) is advisory and saw one file at a time
+# (ar-9115). skill-drift --dups reads each changed doc of this checkout in place of its stowed twin; a pair
+# stops the landing only when its line on this PR's side is one the PR added, so a pair main already has never
+# blocks an unrelated PR. A checkout skill-drift cannot swap in (a plain clone, not the stowed checkout or a
+# worktree of it) and a scorer that cannot run (no corpus, no homes file) refuse, never pass unchecked: from a
+# plain clone every changed doc reads as outside the corpus, so #5594 would have scored 0 pairs.
+DUPS_REPOS="${AGENT_LAND_DUPS_REPOS:-.dotfiles .dotfiles-private}"
+dups_gate() {
+  local me=${pr_ref%#*} mb top common added out f rc=0 hits files=() errf
+  [[ " $DUPS_REPOS " == *" ${me##*/} "* ]] || return 0
+  mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail dups "git merge-base HEAD $remote/$base: $(lastline "$mb")"
+  top=$(git rev-parse --show-toplevel 2>&1) || fail dups "git rev-parse --show-toplevel: $(lastline "$top")"
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  [ -n "$common" ] && for f in "$PUB_STOWED" "$PRIV_STOWED"; do [ "$(git -C "$f" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common" ] && f=ok && break; done
+  [ "$f" = ok ] || fail dups "$top is neither $PUB_STOWED, $PRIV_STOWED nor a worktree of one, so skill-drift cannot read its docs in place of the stowed ones. Nothing merged: land it from such a checkout"
+  # <abs path>:<line> for each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads). A
+  # rename is followed, so a moved doc adds only the lines it changed; quotePath off and the tab git puts after
+  # a name with a space stripped, so the path is the file's own.
+  added=$(git -c core.quotePath=false diff -U0 -M --diff-filter=AMR "$mb" HEAD -- '*.md' '*.role' | awk -v top="$top" '
+    /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f); f = top "/" f; next }
+    /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
+  [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
+  while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
+  errf=$(mktemp)
+  out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>"$errf") || rc=$?
+  f=$(lastline "$(cat "$errf")"); rm -f "$errf"
+  [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): ${f:-$(lastline "$out")}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"
+  hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
+    | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
+    | (if ($new | any(. == $s[0].at)) then $s elif ($new | any(. == $s[1].at)) then [$s[1], $s[0]] else empty end)
+    | "\(.[0].file):\(.[0].line) restates \(.[1].file):\(.[1].line)"' <<<"$out" | sort -u | paste -sd';' | sed 's/;/; /g')
+  # gate: al-dups-gate
+  [ -z "$hits" ] || fail dups "$hits. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run"
+  echo "dups: no added line restates another home"
 }
 
 # watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe

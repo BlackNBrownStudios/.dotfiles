@@ -168,6 +168,8 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
+    # So does the row `--dup` joined, which the CLI does not print: a blocker joined to an open row still regates.
+    [ -n "$FILED_ID" ] || FILED_ID="$(dup_arg "$@")"
     FILED=$((FILED + 1))
     link_item "$p" "$out"
     regate_outbox "$p" "$raw" "$FILED_ID"
@@ -230,6 +232,11 @@ regate_outbox() {
   else
     say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"
   fi
+}
+
+# dup_arg <ptask file args>: the open row id a `--dup <id>` among them names; empty for none.
+dup_arg() {
+  while [ $# -gt 1 ]; do [ "$1" != --dup ] || { printf '%s\n' "$2"; return 0; }; shift; done
 }
 
 # move_out <project> <raw> <text> <why> [tagged]: one outbox line into <project>'s inbox, with <why>
