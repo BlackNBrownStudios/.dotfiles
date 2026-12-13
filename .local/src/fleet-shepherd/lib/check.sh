@@ -6,12 +6,13 @@
 # run ledger row under a GitHub rate limit, until its reset plus a sync) is not due: the limit clears
 # itself, and one that outlasts it is due then as an ownerless nightly red (ar-230). A repo's row waits the
 # same way while the next run after a one-run red is still open (fleet-sessions' settle, ar-7198).
+# A STALLED headless run (GATEWAY_RUN_JQ) gets no nudge line: no channel reaches it, and takeover_sample takes it over.
 cmd_due() {
   [ -r "$STATE_FILE" ] || die "no state document at $STATE_FILE"
   local out
   # bounded: one entry per shared item, a handful; the held sessions, a handful; a numeric setting
   out="$(jq -r --argjson items "$(shared_items)" --argjson off "$(nudge_held_off)" --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" \
-    "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
+    "$FIN_JQ$KEPT_JQ$GATEWAY_RUN_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
     ( (.main // [])[] | select((.escalated | not) and (.owners // []) == [] and (.wait_until // 0) <= now)
       | "nightly red: \(.repo) (\(.reason // "-"))" )
   , ( (.shared // [])[] | select(.escalated | not) | . as $r
@@ -30,6 +31,7 @@ cmd_due() {
       | select(kept | not)
       | ((.own_asks // 0) > 0) as $ask
       | if close_nudge then empty
+        elif .bucket == "STALLED" and gateway_run then empty
         elif (finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not) then
           if ($ask | not) and ((.bucket == "STALLED" and sighted) or held) and (.session_id as $sid | $off | index($sid) | not)
           then "nudge \(.bucket): \(.target)\(ptag) \(.fact // "")\(say_tail)" else empty end
