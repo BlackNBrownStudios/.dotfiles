@@ -13,6 +13,7 @@
 #       the notes writer. Without it the row carries no stamp, as a session's own add does not.
 #       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
 #       intake gate reads. A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
+#       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal (phase_why, lib/plan.sh), so rank can place every phase row.
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add

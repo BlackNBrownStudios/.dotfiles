@@ -427,8 +427,9 @@ add_plan_queue() {
     else
       rc=0
       ttl="$(plan_phase_title "$planf" "$ph" "$ttl")"
+      pwhy="$(phase_why "$pprio")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
-        cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
+        cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
       if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
@@ -459,7 +460,7 @@ add_plan_start() {
 # add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
-  local n total why by skipped added out rc held pend at ptags pprio f
+  local n total why by skipped added out rc held pend at ptags pprio pwhy f
   local -A rowof rowph landed key landed_as holder unpicked
   local kph kat
   add_plan_load
@@ -640,6 +641,16 @@ plan_item_rows() {
         + "If something it waits on (a named PR, an earlier phase, a deploy) is not in place, stop and say what is missing instead of working around it."),
        .full, (.names | join(" | ")), .at]
     | @tsv'
+}
+
+# phase_why <priority> -> the #why/ reason a phase's row is filed with, so rank can place it (ar-9450): the plan
+# add's own --why while the phase keeps the plan's priority, else epic-turn (epic work in its turn) for a phase at
+# normal, else none. Each reason belongs to one priority (priority-reasons.tsv), so a phase a taken row or an at:
+# hold moved to another priority never carries the plan's reason, which notes would refuse.
+phase_why() {
+  if [ -n "$story_why" ] && [ "$1" = "$priority" ]; then echo "$story_why"
+  elif [ "$1" = normal ]; then echo epic-turn
+  fi
 }
 
 # phase_hold <priority> <tags> <at-tag> -> "<priority>\t<tags>" for one plan phase. A phase marked
