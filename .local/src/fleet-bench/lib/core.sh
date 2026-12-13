@@ -69,11 +69,14 @@ queue_view() {
       *) say "queue_view: unknown option $1"; return 2 ;;
     esac
   done
+  case "$state" in active|all|queued|running|waiting|review|done) ;; *) say "queue_view: --state $state is no agent-queue state"; return 2 ;; esac
   day=${since:-$(date +%F)}
   # a day in another form (7d) is agent-queue's to read
   if [ -n "${BENCH_QUEUE_SINCE:-}" ] && [ -n "${BENCH_READ_CACHE:-}" ] && [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ ! "$day" < "$BENCH_QUEUE_SINCE" ]]; then
+    # a done item with no day directory fails the view, never drops out of it unseen
     bench_read $BENCH_QUEUE_LIST_CMD --state all --since "$BENCH_QUEUE_SINCE" | jq -c --arg s "$state" --arg d "$day" '
-      select(if .state == "done" then ($s == "done" or $s == "all") and ((.file // "") | split("/") | .[-2] // "") >= $d
+      select(if .state == "done" then ($s == "done" or $s == "all") and (.slug as $i | (.file // "") | split("/") | .[-2] // ""
+          | if test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then . else error("queue_view: done item \($i) has no day directory") end) >= $d
         else $s == "all" or $s == "active" or $s == .state end)'
   else
     bench_read $BENCH_QUEUE_LIST_CMD --state "$state" ${since:+--since "$since"}
