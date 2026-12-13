@@ -875,9 +875,11 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   ours, so its keep_ours fallback keeps the header that matches the new path and the edit goes to lost/.
 # - a queue item both sides moved off its base path, as a rename/rename or a rename/delete when git
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
-#   furthest state wins whole (done > review > running > queued), as a close does above; a waiting
-#   copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
-#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188).
+#   furthest state wins (done > review > running > queued): a close whole, as above; an open copy through
+#   merge-item as ours, so the header keys only the nearer move set (dispatch's session:, sessions:) stay.
+#   A waiting copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
+#   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
+#   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
@@ -949,9 +951,9 @@ settle_closes() {
 # path> <losing side> <its path> <base path>` for the queue item <file name> that HEAD and <ref> each
 # hold once, at two paths, with every conflict path of it among those and the base's; rc 1 otherwise.
 # A side that left it where the base had it loses to the move, merged (ar-4101); two moves settle to
-# the furthest state, whole (ar-7188).
+# the furthest state (ar-7188), whole when it is a close, merged when both are open (ar-9075).
 move_winner() {
-  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q
+  local ref="$1" mb="$2" base="$3" hp rp bp rh rr rb q how
   shift 3
   hp=$(item_path HEAD "$base") && rp=$(item_path "$ref" "$base") && bp=$(item_path "$mb" "$base") || return 1
   [ "$hp" != "$rp" ] || return 1
@@ -964,7 +966,8 @@ move_winner() {
     # Both moves go forward from the base (queued < running < review < done); a move back, or any waiting copy, is a decision.
     rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
     [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
-    if [ "$rh" -gt "$rr" ]; then echo "whole HEAD $hp $ref $rp $bp"; else echo "whole $ref $rp HEAD $hp $bp"; fi
+    how=merge; [ "$rh" != 3 ] && [ "$rr" != 3 ] || how=whole
+    if [ "$rh" -gt "$rr" ]; then echo "$how HEAD $hp $ref $rp $bp"; else echo "$how $ref $rp HEAD $hp $bp"; fi
   fi
 }
 
