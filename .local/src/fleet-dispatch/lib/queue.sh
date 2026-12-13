@@ -215,7 +215,7 @@ start_units() {
 # shared_read): the github budget, the started events, the queue's ladder rows and each route's own room.
 start_round_pick() {
   local PICK_SHARE rc
-  PICK_SHARE=$(mktemp -d) || PICK_SHARE=''   # none made, each read runs live
+  PICK_SHARE=$(mktemp -d -t fleet-dispatch-share.XXXXXX) || PICK_SHARE=''   # none made, each read runs live
   round_picks; rc=$?
   [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
   return "$rc"

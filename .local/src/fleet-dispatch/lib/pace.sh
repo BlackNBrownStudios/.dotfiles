@@ -494,8 +494,8 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)
 
 # shared_read <key> <command...> -> the command's stdout, stderr and rc, read once a round of picks: the first
 # call in the round (PICK_SHARE, start_round_pick) runs it and keeps all three under <key>, each later call of the
-# round replays them; with no round open, it runs now. Its callers read in $(...), which can fill no variable
-# of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
+# round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
+# Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
 # nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
 # reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444).
 shared_read() {
