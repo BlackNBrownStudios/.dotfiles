@@ -2,8 +2,8 @@
 # Tier 3: the control menu (leader Space) through real fzf on a real tmux server. The first
 # chip's hover is in the preview on open, moving the cursor moves the preview to the next chip,
 # Enter runs that chip's click and closes (pressed while the bar texts load, once they land), Esc
-# closes; a dropdown chip's Enter runs it in this window and comes back to the list; typing finds
-# a window row, whose Enter dispatches its bind.
+# closes; a dropdown chip's Enter runs it in this window and comes back to the list; Enter runs
+# the row the cursor moved to; typing finds a window row, whose Enter dispatches its bind.
 # Container only.
 
 setup() {
@@ -97,18 +97,31 @@ gone() { ! _tm has-session 2>/dev/null; }
 
 @test "a dropdown chip's Enter runs in this window and the list comes back" {
   open_menu
-  # Type only once the live reload has landed: fzf 0.74.1 can lose the final search when a query
-  # lands while a read is in flight, so a wait-bound Enter hangs on "(..)" (ui tier, ar-6520).
-  # Test 11 covers an Enter during the load.
+  # Type once the live reload has landed, so this Enter's own search runs with no read in flight
+  # and always ends final (ar-9367). Test 11 covers an Enter during the load.
   wait_until 'screen_matches "A good chip +OK 3"'
   tmux_type dropdown
   # The row shows before the query filters the list, so this Enter lands while the search for
-  # "dropdown" may still run: the menu's Enter waits for it rather than act on the first row.
+  # "dropdown" may still run: the menu's Enter searches again and waits rather than act on the
+  # first row, so a final result the "dropdown" search lost cannot hang it.
   wait_until 'screen_matches "A dropdown chip"'
   tmux_keys Enter
   wait_until '[ -s "$FX/inline" ]'
   wait_until 'screen_has "control>"'
   ! gone
+  tmux_keys Escape
+  wait_until gone
+}
+
+@test "Enter runs the row the cursor moved to, not the first one" {
+  open_menu
+  wait_until 'screen_matches "A good chip +OK 3"'
+  # Enter searches again before it acts (ar-9367); the cursor must stay on the row it was moved to.
+  tmux_keys Down Down
+  wait_until 'screen_has "enter: kitty --class floating-term"'
+  tmux_keys Enter
+  wait_until '[ -s "$FX/inline" ]'
+  [ ! -e "$FX/clicked" ]
   tmux_keys Escape
   wait_until gone
 }

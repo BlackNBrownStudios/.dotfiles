@@ -205,8 +205,12 @@ menu() {
     # some other chip's click and closed the menu (ui control_menu.bats, dotfiles#4030, #4112). The
     # live reload counts as a search, so an Enter while it loads runs once it lands (esc cancels);
     # a wait handed back by a transform does not block in fzf 0.74.1, so it cannot skip that case.
-    # fzf 0.74.1 can drop the final search when a query is typed while a read is in flight; the
-    # wait then never ends and the info line keeps "(..)" until esc (ui tier, ar-6520).
+    # Each Enter starts its own search first (two toggle-sorts leave the order as it was) and waits
+    # for that one: fzf 0.74.1 can drop a search's final result (matcher.go keeps one of two queued
+    # requests), and a wait on the lost one never ended, "(..)" until esc (ui test 12, ar-9367).
+    # A search started with no read in flight always ends final; only an Enter landing the instant
+    # the live read ends can still lose its own.
+    local settle='toggle-sort+toggle-sort+wait'
     rows | fzf --ansi --no-sort --layout=reverse --height=100% \
         --delimiter=$'\t' --with-nth=2 \
         --prompt='control> ' \
@@ -215,8 +219,8 @@ menu() {
         "${scroll[@]}" \
         --bind="load:unbind(load)+reload-sync($SELF rows --live)" \
         --bind="ctrl-r:reload-sync($SELF rows --live)+refresh-preview" \
-        --bind="enter:wait+transform($SELF action {1} left {3})" \
-        --bind="alt-enter:wait+transform($SELF action {1} right {3})"
+        --bind="enter:$settle+transform($SELF action {1} left {3})" \
+        --bind="alt-enter:$settle+transform($SELF action {1} right {3})"
 }
 
 case "${1:-menu}" in
