@@ -63,6 +63,34 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
   assert [ -e "${REASON%/*}/hub.service.stop-reason" ]
 }
 
+@test "a reason older than REASON_SECS is a planned stop that never reached the unit: dropped unread" {
+  mkdir -p "${REASON%/*}"
+  echo 'fleet-lease: a does not hold the fleet lease' >"$REASON"
+  touch -d "@$(( $(date +%s) - 301 ))" "$REASON"
+  SERVICE_RESULT=oom-kill run "$BIN" stop
+  assert_success
+  assert_equal "$(last '[.result, .reason]')" '["oom-kill",null]'
+  assert [ ! -e "$REASON" ]
+}
+
+@test "a start the unit's ExecCondition skipped is not recorded, and leaves the reason file" {
+  mkdir -p "${REASON%/*}"
+  echo 'autopull: new agent-web' >"$REASON"
+  SERVICE_RESULT=exec-condition run "$BIN" stop
+  assert_success
+  assert [ ! -e "$LOG" ]
+  assert [ -e "$REASON" ]
+}
+
+@test "a record it cannot write never fails the unit: exit 0, the cause on stderr" {
+  mkdir -p "$HOME/.agent/state"
+  : >"$HOME/.agent/state/agent-web"
+  run --separate-stderr "$BIN" start
+  assert_success
+  assert_equal "$output" ""
+  [[ "$stderr" == *"so this start is not recorded"* ]]
+}
+
 @test "the record keeps its last 500 lines" {
   mkdir -p "${LOG%/*}"
   for i in $(seq 1 500); do printf '{"n":%s}\n' "$i"; done >"$LOG"

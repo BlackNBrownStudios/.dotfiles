@@ -8,25 +8,38 @@
 #
 # result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when unset).
 # reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh), which a
-# planner writes just before its systemctl call; the file is removed once read. A null reason is a stop
-# nobody planned: result "signal" for a kill, "oom-kill" for the kernel's.
-# The record keeps its last 500 lines. AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the unit name.
+# planner writes just before its systemctl call; the file is removed once read, and one older than
+# REASON_SECS is a planned stop that never reached the unit, so it is dropped unread. A null reason is a
+# stop nobody planned: result "signal" for a kill, "oom-kill" for the kernel's. A stop whose result is
+# exec-condition is a start the unit's ExecCondition skipped (a machine without the lease) and is not
+# recorded. The record keeps its last 500 lines. AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the
+# unit name. It always exits 0 on a known verb: a record it cannot write must never fail or block the unit.
 
 set -uo pipefail
 
+LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 # shellcheck source=../lib/unit-stop-reason.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"
+. "$LIB/unit-stop-reason.sh"
+# shellcheck source=../lib/stat.sh
+. "$LIB/stat.sh"
 LOG="${AGENT_WEB_EXITS:-$HOME/.agent/state/agent-web/exits.jsonl}"
 UNIT="${AGENT_WEB_UNIT:-agent-web.service}"
 KEEP=500
+REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
 
-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-case "${1:-}" in
+fail() { echo "agent-web-exit: $*, so this $verb is not recorded" >&2; exit 0; }
+
+verb="${1:-}"
+now=$(date +%s)
+at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ)
+case "$verb" in
   start) line=$(jq -nc --arg at "$at" '{at: $at, event: "start"}') ;;
   stop)
+    [ "${SERVICE_RESULT:-}" != exec-condition ] || exit 0
     f=$(stop_reason_file "$UNIT") reason=""
     if [ -f "$f" ]; then
-      IFS= read -r reason <"$f" || true
+      mtime=$(stat_mtime "$f")
+      [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -le "$REASON_SECS" ] && { IFS= read -r reason <"$f" || true; }
       rm -f "$f"
     fi
     line=$(jq -nc --arg at "$at" --arg result "${SERVICE_RESULT:-}" --arg code "${EXIT_CODE:-}" \
@@ -36,10 +49,11 @@ case "${1:-}" in
     ;;
   *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;;
 esac
-[ -n "$line" ] || exit 1
+[ -n "$line" ] || fail "jq gave no line"
 
-mkdir -p "$(dirname "$LOG")" || exit 1
-printf '%s\n' "$line" >>"$LOG" || exit 1
+mkdir -p "$(dirname "$LOG")" || fail "cannot make $(dirname "$LOG")"
+printf '%s\n' "$line" >>"$LOG" || fail "cannot append to $LOG"
 if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
-  tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+  tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
 fi
+exit 0
