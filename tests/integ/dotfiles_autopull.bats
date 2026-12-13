@@ -535,8 +535,8 @@ unit() {
   assert_called 'systemctl --user restart agent-web.service'
   assert_not_called 'systemctl --user restart hub.service'
   # The restart leaves its reason for agent-web's stop hook (agent-web-exit, ar-9578); hub was not restarted.
-  assert_equal "$(cat "$HOME/.agent/state/units/agent-web.service.stop-reason")" 'autopull: new agent-web'
-  assert [ ! -e "$HOME/.agent/state/units/hub.service.stop-reason" ]
+  assert_equal "$(cat "$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service")" 'autopull: new agent-web'
+  assert [ ! -e "$XDG_RUNTIME_DIR/unit-stop-reason/hub.service" ]
 }
 
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
@@ -584,7 +584,7 @@ deploy_check() {
   refute_line --partial 'restarted'
   assert_called "cargo build --release --quiet in $PUB/.local/src/agent-web"
   assert_not_called 'systemctl --user restart'
-  assert [ ! -e "$HOME/.agent/state/units/agent-web.service.stop-reason" ]
+  assert [ ! -e "$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service" ]
   touch -d @2000 "$PUB/.local/src/agent-web/target/release/agent-web"
   run "$PULL" --now "$PUB"
   assert_success

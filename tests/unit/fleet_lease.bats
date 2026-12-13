@@ -174,13 +174,13 @@ EOF
   on b renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" b
   # A start leaves no stop reason; each stop leaves its own for the unit's stop hook (agent-web-exit, ar-9578).
-  reasons="$HOME/.agent/state/units"
-  assert [ ! -e "$reasons/agent-web.service.stop-reason" ]
+  reasons="$XDG_RUNTIME_DIR/unit-stop-reason"
+  assert [ ! -e "$reasons/agent-web.service" ]
   run on a renew
   assert_line "fleet-lease: stopped agent-web.service: a does not hold the fleet lease"
   assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
-  assert_equal "$(cat "$reasons/agent-web.service.stop-reason")" "fleet-lease: a does not hold the fleet lease"
-  assert_equal "$(cat "$reasons/agentctl@sentinel.service.stop-reason")" "fleet-lease: a does not hold the fleet lease"
+  assert_equal "$(cat "$reasons/agent-web.service")" "fleet-lease: a does not hold the fleet lease"
+  assert_equal "$(cat "$reasons/agentctl@sentinel.service")" "fleet-lease: a does not hold the fleet lease"
 }
 
 # systemctl_stub: logs each call, every unit enabled, active when $SANDBOX/active.<host>.<unit> exists, its cap

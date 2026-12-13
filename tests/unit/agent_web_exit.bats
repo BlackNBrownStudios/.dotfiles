@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-web-exit: agent-web.service's ExecStartPre and ExecStopPost append one JSON line per start and
-# stop to the holder's record, a stop with the reason a planner left in the unit's stop-reason file.
+# stop to the unit's record in the unit-exits store, a stop with the reason a planner left in the unit's
+# stop-reason file (the machine's runtime dir, .local/lib/unit-stop-reason.sh).
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -9,8 +10,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init
   BIN="$REPO_ROOT/.local/bin/agent-web-exit"
-  LOG="$HOME/.agent/state/agent-web/exits.jsonl"
-  REASON="$HOME/.agent/state/units/agent-web.service.stop-reason"
+  LOG="$HOME/.agent/unit-exits/agent-web.service.jsonl"
+  REASON="$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service"
   unset SERVICE_RESULT EXIT_CODE EXIT_STATUS AGENT_WEB_EXITS AGENT_WEB_UNIT UNIT_STOP_REASON_DIR
 }
 
@@ -21,7 +22,7 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
   run "$BIN" start
   assert_success
   assert_equal "$(wc -l <"$LOG")" 1
-  assert_equal "$(last '[.event, (.at | test("^[0-9-]+T[0-9:]+Z$"))]')" '["start",true]'
+  assert_equal "$(last '[.event, (.at | test("^[0-9-]+T[0-9:]+Z$")), .host]')" "[\"start\",true,\"$(uname -n | cut -d. -f1)\"]"
 }
 
 @test "a planned stop records systemd's result and the planner's reason, and removes the reason file" {
@@ -57,10 +58,10 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
 
 @test "another unit's reason file is not read" {
   mkdir -p "${REASON%/*}"
-  echo 'autopull: new hub' >"${REASON%/*}/hub.service.stop-reason"
+  echo 'autopull: new hub' >"${REASON%/*}/hub.service"
   run "$BIN" stop
   assert_equal "$(last .reason)" null
-  assert [ -e "${REASON%/*}/hub.service.stop-reason" ]
+  assert [ -e "${REASON%/*}/hub.service" ]
 }
 
 @test "a reason older than REASON_SECS is a planned stop that never reached the unit: dropped unread" {
@@ -83,8 +84,8 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
 }
 
 @test "a record it cannot write never fails the unit: exit 0, the cause on stderr" {
-  mkdir -p "$HOME/.agent/state"
-  : >"$HOME/.agent/state/agent-web"
+  mkdir -p "$HOME/.agent"
+  : >"$HOME/.agent/unit-exits"
   run --separate-stderr "$BIN" start
   assert_success
   assert_equal "$output" ""

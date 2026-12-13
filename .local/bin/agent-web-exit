@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # agent-web-exit - one JSON line per agent-web start and stop, so a restart's cause outlives the journal.
 # agent-web.service runs it as ExecStartPre (start) and ExecStopPost (stop); only the fleet lease's holder
-# runs agent-web, so the record is the holder's.
+# runs agent-web, so the lines are the holder's. The record is <unit>.jsonl in the unit-exits store, which
+# store-sync carries to every machine (a .jsonl merges as a union), so a peer reads the holder's lines.
 #
-#   agent-web-exit start   append {at, event: "start"}
-#   agent-web-exit stop    append {at, event: "stop", result, code, status, reason}
+#   agent-web-exit start   append {at, host, event: "start"}
+#   agent-web-exit stop    append {at, host, event: "stop", result, code, status, reason}
 #
 # result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when unset).
 # reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh), which a
@@ -22,7 +23,8 @@ LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$LIB/unit-stop-reason.sh"
 # shellcheck source=../lib/stat.sh
 . "$LIB/stat.sh"
-LOG="${AGENT_WEB_EXITS:-$HOME/.agent/state/agent-web/exits.jsonl}"
+# shellcheck source=../lib/agent-store.sh
+. "$LIB/agent-store.sh"
 UNIT="${AGENT_WEB_UNIT:-agent-web.service}"
 KEEP=500
 REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
@@ -30,10 +32,13 @@ REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent
 unrecorded() { printf 'agent-web-exit: %s, so this %s is not recorded\n' "$1" "$verb" >&2; exit 0; }
 
 verb="${1:-}"
+case "$verb" in start | stop) ;; *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;; esac
+LOG="${AGENT_WEB_EXITS:-$(store_dir unit-exits --write)/$UNIT.jsonl}" || unrecorded "the unit-exits store has no path"
+host=$(uname -n | cut -d. -f1)
 now=$(date +%s)
 at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ)
 case "$verb" in
-  start) line=$(jq -nc --arg at "$at" '{at: $at, event: "start"}') ;;
+  start) line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}') ;;
   stop)
     [ "${SERVICE_RESULT:-}" != exec-condition ] || exit 0
     f=$(stop_reason_file "$UNIT") reason=""
@@ -42,12 +47,11 @@ case "$verb" in
       [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -le "$REASON_SECS" ] && { IFS= read -r reason <"$f" || true; }
       rm -f "$f"
     fi
-    line=$(jq -nc --arg at "$at" --arg result "${SERVICE_RESULT:-}" --arg code "${EXIT_CODE:-}" \
+    line=$(jq -nc --arg at "$at" --arg host "$host" --arg result "${SERVICE_RESULT:-}" --arg code "${EXIT_CODE:-}" \
       --arg status "${EXIT_STATUS:-}" --arg reason "$reason" \
       'def n: if . == "" then null else . end;
-       {at: $at, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
+       {at: $at, host: $host, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
     ;;
-  *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;;
 esac
 [ -n "$line" ] || unrecorded "jq gave no line"
 
