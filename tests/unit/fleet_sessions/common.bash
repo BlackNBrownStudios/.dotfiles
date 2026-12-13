@@ -13,7 +13,7 @@ setup() {
   # no runs when there is none, and fails like a stale sync while $LEDGER_DIR/FAIL exists, or like a
   # ledger down for every repo (exit 5, the file's line on stderr: a rate limit) while $LEDGER_DIR/DOWN does.
   # The PR store stand-in: `prs <repo>` answers $LEDGER_DIR/prs_<owner_repo>.tsv, else prs.tsv
-  # (rows "branch \t number \t state \t ci \t head \t red \t merged_at \t title \t labels, comma-joined \t items, comma-joined"), no PRs when there is neither,
+  # (rows "branch \t number \t state \t ci \t head \t red \t merged_at \t title \t labels, comma-joined \t items, comma-joined \t mq, any text for merge_queue true"), no PRs when there is neither,
   # `sync-prs [--wait] <repo>` (the poll catching up) copies $LEDGER_DIR/after_sync_<owner_repo>.tsv over that repo's rows, and fails while $LEDGER_DIR/SYNC_FAIL exists;
   # fails like a stale store while $LEDGER_DIR/PRS_FAIL exists, or PRS_FAIL_<x> for a repo whose
   # owner_repo name ends in <x>, answers `prs all` (the pass's prefetch) with $LEDGER_DIR/prs_by_repo.json, else {}, and lists no
@@ -44,7 +44,7 @@ case "$1" in
     jq -Rn '[inputs | split("\t") | {branch: .[0], number: (.[1] | tonumber), state: .[2], ci: .[3],
       head_sha: .[4], red: (.[5] // "-"), merged_at: (.[6] // "" | if . == "" then null else . end), title: .[7],
       labels: (.[8] // "" | split(",") | map(select(. != ""))),
-      items: (.[9] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
+      items: (.[9] // "" | split(",") | map(select(. != "")))} + (if (.[10] // "") != "" then {merge_queue: true} else {} end)]' "$f" ;;
   sync-prs)
     [ "$2" != --wait ] || set -- "$1" "${@:3}"
     [ ! -e "$LEDGER_DIR/SYNC_FAIL" ] || { echo "$2: forge unreachable" >&2; exit 1; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, CI history of PRs (lib/review.sh): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 25 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 27 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -10,7 +10,7 @@ bats_require_minimum_version 1.5.0
 
 # A gh stand-in: pr view served from $GHD, every call logged, and a schedules-sync stand-in: `runs`
 # serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows (stamped pending_only, from pendingOnly else false, as the ledger stamps every row), exit 3 while
-# $GHD/unsynced exists, 4 while $GHD/later does; `prs` serves $GHD/repo-prs.json as the PR store,
+# $GHD/unsynced exists (for the slugs it lists, when it lists any), 4 while $GHD/later does; `gh api repos/o/r` answers $GHD/moved, the slug o/r moved to (a 502 while $GHD/api-fails exists); `prs` serves $GHD/repo-prs.json as the PR store,
 # each row's merged_at its own or its pr-<n>.json's mergedAt, exit 1 while $GHD/prs-stale exists;
 # `sync-prs` clears prs-stale, or fails while $GHD/sync-fails exists. agentctl-run is stubbed too, so a test can prove
 # the count never launches a model.
@@ -25,6 +25,7 @@ echo "gh $*" >> "$D/calls.log"
 [ -e "$D/fail" ] && exit 1
 case "$1 $2" in
   "pr view") cat "$D/pr-$3.json" ;;
+  "api repos/o/r") [ ! -e "$D/api-fails" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }; [ ! -e "$D/moved" ] || cat "$D/moved" ;;
   "api --paginate") case $3 in
       repos/o/r/commits/*) n=${3#repos/o/r/commits/sha}; cat "$D/files-${n%%\?*}" ;;
       *) echo 'gh: Sorry, this diff is taking too long to generate. (HTTP 422)' >&2; exit 1 ;;
@@ -49,7 +50,7 @@ if [ "$1" = prs ]; then
     '($pv | from_entries) as $m | map(. + {state: "MERGED", merged_at: (.merged_at // $m[.number | tostring])})' "$D/repo-prs.json"
   exit
 fi
-[ -e "$D/unsynced" ] && { echo "$2 is not in the run ledger" >&2; exit 3; }
+[ -e "$D/unsynced" ] && { [ ! -s "$D/unsynced" ] || grep -qx -- "$2" "$D/unsynced"; } && { echo "$2 is not in the run ledger" >&2; exit 3; }
 [ -e "$D/later" ] && { echo "$2 not yet past $6" >&2; exit 4; }
 [ -e "$D/down" ] && { echo "ledger down: GitHub API rate limit hit" >&2; exit 5; }
 [ "$1 $3 $5" = "runs --branch --until" ] || exit 2
@@ -283,6 +284,34 @@ forgejo_outcome() {
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
+}
+
+@test "review: a PR of a repo that moved is read from the ledger under its new slug and keeps the slug it was recorded under (ar-9067)" {
+  stub_review
+  merged_pr s1 7 35
+  echo o/r > "$GHD/unsynced"; echo n/r > "$GHD/moved"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  assert_output --partial '1 PRs counted'
+  refute_output --partial 'left out'
+  grep -q -- "^schedules-sync runs n/r --branch b7 " "$GHD/calls.log"
+  run jq -c '[.repo, .number, .ci_runs]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '["o/r",7,1]'
+}
+
+@test "review: a PR of an unsynced repo GitHub cannot answer for is one it cannot count now, so a later run counts it (ar-9067)" {
+  stub_review
+  merged_pr s1 7 35
+  echo o/r > "$GHD/unsynced"; echo n/r > "$GHD/moved"; touch "$GHD/api-fails"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_failure
+  assert_output --partial 'cannot count'
+  refute_output --partial 'left out'
+  rm "$GHD/api-fails"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  run jq -c '[.repo, .number]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '["o/r",7]'
 }
 
 # sections_map: o/r has sections, its gate is the workflow file test.yml
