@@ -391,7 +391,7 @@ def walk_base(bases):
     return agents[0]
 
 
-def walk(a, bases):
+def walk_main(a, bases):
     """--walk: sign in to one base and run agent_web_walk on it; exits with its code."""
     base = walk_base(bases)
     with contextlib.ExitStack() as stack:
@@ -415,7 +415,7 @@ def main():
         os.makedirs(a.out, exist_ok=True)
     bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
     if a.walk:
-        walk(a, bases)
+        walk_main(a, bases)
     prefs = {}
     if a.scheme:  # what prefers-color-scheme reports to the page: 0 dark, 1 light
         prefs["layout.css.prefers-color-scheme.content-override"] = 0 if a.scheme == "dark" else 1

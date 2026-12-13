@@ -53,16 +53,16 @@ def walk_line(word, control, reason, png):
     return f"{word} {control}{': ' + reason if reason else ''}\t{png}"
 
 
-def sh(argv, stdin=None):
+def run_here(argv):
     """Run argv here: (exit code, stdout, stderr)."""
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True)
+        r = subprocess.run(argv, capture_output=True, text=True)
     except OSError as e:
         return 127, "", str(e)
     return r.returncode, r.stdout, r.stderr
 
 
-def item_of(slug, run=sh):
+def item_of(slug, run=run_here):
     """The active item `slug` as list --json gives it, or None."""
     rc, out, _ = run(["agent-queue", "list", "--json", "--state", "active"])
     for line in out.splitlines() if rc == 0 else []:
@@ -78,7 +78,7 @@ def item_of(slug, run=sh):
 class Record:
     """The walk's own item and row: made by `make`, undone by `undo`, which every exit path runs."""
 
-    def __init__(self, slug, run=sh):
+    def __init__(self, slug, run=run_here):
         self.slug, self.run, self.row, self.added = slug, run, None, False
 
     def make(self):
@@ -362,7 +362,7 @@ class Walk:
         return r, self.shoot("return-why")
 
 
-def run_walk(m, base, ready, shoot, host_run, slug=None, run=sh):
+def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     """Make the record, drive each control, print its line, check the audit, undo the record.
     Returns the exit code: 1 when any control failed."""
     slug = slug or "aw-walk-" + time.strftime("%y%m%d-%H%M%S")
