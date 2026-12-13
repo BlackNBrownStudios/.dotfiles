@@ -793,14 +793,14 @@ load 'main'
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 2
     assert_line --index 0 'did its own'
-    assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder, and razer-laptop did not answer ssh"
+    assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder, and razer-laptop failed over ssh, and no ssh line says why (rc 255)"
   done
   # A refused login is named as one (fleet_ssh_why), after ssh's own line.
   printf '#!/usr/bin/env bash\necho "kb@razer-laptop: Permission denied (publickey)." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_failure 2
   assert_line --index 0 'kb@razer-laptop: Permission denied (publickey).'
-  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
+  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
   sandbox_fleet razer-laptop 1
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1

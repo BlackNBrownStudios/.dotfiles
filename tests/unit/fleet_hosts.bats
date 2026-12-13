@@ -808,4 +808,8 @@ YAML
   run fleet_ssh_why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
   assert_failure 1
   assert_output 'hp-victus did not answer ssh'
+  # No ssh line: the command it ran may have exited 255 itself, so ssh is not blamed.
+  run fleet_ssh_why hp-victus ''
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
 }

@@ -566,11 +566,12 @@ holder_hop() {
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
   # worker there reads as that worker, never as the holder.
-  # stdout passes through on fd 3; stderr is kept for fleet_ssh_why, then written out whatever the rc.
+  # stdout passes through on fd 3; stderr is kept for fleet_ssh_why, then written out whatever the rc, so a
+  # hopped verb's stderr comes after its stdout, not as it goes.
   { err=$(FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1   # mechanism: derived from the verb's own bound
   [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" = 255 ] || return "$rc"
-  echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err")"
+  echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
   return 2
 }
 
