@@ -71,6 +71,9 @@ load 'fleet_dispatch_run_gates'
     "$(date -d "@$(( k + 40 ))" --iso-8601=seconds)" "$k" "$w" > "$d/activity.log"
   printf '[%s] outcome=WORKED kick: started queue item q0 [wake %s item-added q0]\n' \
     "$(date -d "@$(( w + 100 ))" --iso-8601=seconds)" "$w" >> "$d/activity.log"
+  # a kick line that started nothing carries both fields too, and counts in neither the starts nor the split
+  printf '[%s] outcome=NOOP kick: at the pace target (5 of 5 live) [kick %s] [wake %s item-added q3]\n' \
+    "$(date -d "@$(( k + 5 ))" --iso-8601=seconds)" "$k" "$w" >> "$d/activity.log"
   run dispatch_stats --kick 7
   assert_success
   assert_equal "$(jq -c '[.starts, .split_starts, .before_kick.p50_s, .before_kick.p90_s, .in_kick.p50_s, .in_kick.p90_s, .max_s]' <<<"$output")" '[2,1,300,300,40,40,340]'
