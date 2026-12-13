@@ -35,7 +35,7 @@ merged_new() {
 # ci_keep_newest -> the newest line per PR stays, so a recount replaces its row
 ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
 
-# pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
+# pr_ci <repo> <number> <session> <cfg> <scratch dir> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
 # runs; a moved GitHub repo under the slug it moved to). Exit 3: the ledger does not sync the repo.
 # Exit 4: it has not synced past the merge yet. Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
@@ -53,7 +53,7 @@ pr_ci() {
   else
     pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
-  local rc=0 mrc=1 branch merged moved err="$REVIEW_TMP/runs.err"
+  local rc=0 mrc=1 branch merged moved err="$5/runs.err"
   branch=$(jq -r .headRefName <<<"$pr") merged=$(jq -r .mergedAt <<<"$pr")
   runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged" 2>"$err") || rc=$?
   # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
@@ -106,7 +106,7 @@ review_start() {
 # not sync, or one its forge says does not exist, is left out and holds nothing, so the nightly window
 # passes it; a --days window that reaches it probes it again. A --days window moves it only when it reached the start.
 cmd_review() {
-  local t since start cfg new repo num sid merged row rc n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
+  local t since start cfg new repo num sid merged row rc scratch n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
   case "${1:-}" in
     '') ;;
     --days) days=${2:-}; [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "usage: fleet-bench review [--days N]"; return 2; } ;;
@@ -121,11 +121,12 @@ cmd_review() {
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends; REVIEW_TMP,
-  # global so the trap still sees it, holds the ledger's stderr per PR until pr_ci decides to print it
+  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends; scratch
+  # holds the ledger's stderr per PR until pr_ci decides to print it, expanded into the trap now
   if [ -n "$new" ]; then
-    REVIEW_TMP=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") || { report_outcome FAILED "no scratch dir for the review"; return 1; }
-    trap 'ci_keep_newest; rm -rf -- "$REVIEW_TMP"' EXIT; trap 'exit 143' TERM INT HUP
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") || { report_outcome FAILED "no scratch dir for the review"; return 1; }
+    # shellcheck disable=SC2064
+    trap "ci_keep_newest; rm -rf -- $(printf %q "$scratch")" EXIT; trap 'exit 143' TERM INT HUP
   fi
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
@@ -133,7 +134,7 @@ cmd_review() {
     case "$off" in *" $repo "*) unsynced=$((unsynced + 1)); continue ;; esac
     rc=0
     if [[ "$repo" == */*/* ]] && ! forgejo_ready "$repo"; then rc=1
-    else row=$(pr_ci "$repo" "$num" "$sid" "$cfg") || rc=$?; fi
+    else row=$(pr_ci "$repo" "$num" "$sid" "$cfg" "$scratch") || rc=$?; fi
     case $rc in
       0) ;;
       3) unsynced=$((unsynced + 1)); off+="$repo "; continue ;;
