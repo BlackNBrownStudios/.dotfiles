@@ -354,7 +354,8 @@ fixture_notices() {
   # 2026-12-08 23:30Z: 31 PR runs held 990 queued jobs on a pool of about 80 pods (ar-9053).
   fixture_runs 1 2 3
   fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:self-hosted,light in_progress:self-hosted,light queued:self-hosted,light
-  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with one pool job queued.
+  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with one pool job queued: its
+  # queue-bin, so its 18 pool shards count and its 30 hosted ones do not (ar-9179).
   fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
   fixture_notices 21 30 18
   # Run 3's fast jobs exist: their labels count, its notice is not read twice.
@@ -362,21 +363,21 @@ fixture_notices() {
   fixture_notices 31 99 99
   run --separate-stderr "$SUBJECT" --with-pool
   assert_success
-  assert_output "32 23"
+  assert_output "2 23"
   # The skipped run is still skipped, and the plain call still prints the hosted count alone.
   run --separate-stderr "$SUBJECT" --with-pool 2
   assert_success
   assert_output "2 4"
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output 32
+  assert_output 2
   # A job with no labels yet (waiting, gated) is no pool job: it may land on hosted.
   jq '.jobs += [{status: "queued", labels: []}]' "$API/actions_runs_1_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_1_jobs_filter_latest_per_page_100"
   run --separate-stderr "$SUBJECT" --with-pool
-  assert_output "32 23"
-  # A workflow from before the pool notice plans its pool shards unseen, its hosted ones still read.
+  assert_output "2 23"
+  # A workflow from before the pool notice plans its pool shards unseen.
   fixture_notice 21 30
   run --separate-stderr "$SUBJECT" --with-pool
   assert_success
-  assert_output "32 5"
+  assert_output "2 5"
 }
