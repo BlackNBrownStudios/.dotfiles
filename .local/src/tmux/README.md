@@ -455,6 +455,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | symptom | cause | fix |
 |---|---|---|
 | Nothing on screen for seconds after `Prefix+F` | step 3 doing git work on busy slots | fixed in #463; if it comes back, time `wt_next_slot` (below) |
+| fleet-dispatch: `fleet-hosts: <worker> did not finish in 90s \| worktree: could not open a session on <worker>`, with the worker answering ssh | the slot scan read the whole PR store (11 MB) once per held tree, so a remote `wt new` passed dispatch's 90s ssh deadline under load (hp-victus: 17s of slot scan, 28s for `wt new` when quiet) | fixed in ar-9172: one store read per scan (`wt_merged_heads_warm`); if it comes back, time `wt_next_slot` on the worker (below) |
 | Pane sits on `fetching and checking out...` for 20s or more | bare `git lfs checkout` over asset-library | fixed in #456 and #460 |
 | `git: 'credential-osxkeychain' is not a git command` (4 times) | the macOS keychain helper set for every OS in `.gitconfig`, and again per host in the private `private.inc` | fixed in #465 and the private repo's #222; the helper is now a no-op off macOS |
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |

@@ -208,6 +208,8 @@ cmd_gc() {
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
   local -a mains=()
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ=''
+  wt_merged_heads_warm # one store read for every tree's head pass, not one a tree
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}
