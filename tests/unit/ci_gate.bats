@@ -1166,7 +1166,7 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   # Fail closed: a commit in the group that no queue ref heads (here #41's) runs nothing.
   run run_queue_guard "$wf" '[{"number":41,"repo":"o/r","ref":false},{"number":42,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial 'commit c41 in the group heads no queue ref (an entry ahead left the queue)'
+  assert_output --partial 'commit c41 in the group heads no queue ref (an entry ahead may have left the queue'
   # A head not ahead of the base (a rebuilt group's stale run) runs nothing either.
   QG_STATUS=diverged run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]'
   assert_failure
