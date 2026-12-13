@@ -53,6 +53,9 @@ gh pr merge 62 --squash --delete-branch 2>&1 | tail -1"
   denied
   run at "$T/hc" 'git push'
   denied
+  # git reads the first positional as the remote, so a --repo naming another one is no way around
+  run at "$T/hc" 'git push --repo=forgejo origin HEAD'
+  denied
   run at /tmp 'gh pr merge 62 -R Kblack0610/home-config --squash'
   denied
   run at /tmp 'GH_REPO=Kblack0610/home-config gh pr create --fill'

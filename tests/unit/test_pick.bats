@@ -678,6 +678,53 @@ _file_change() {
   assert_output $'nu-tool\nxi-tool'
 }
 
+# A word a line only carries as data is no call (ar-9354): a jq program in a single quote, a
+# multi-word string, the names after local or read, the arguments of a hyphenated command, a case
+# label. Under the same words as code (a quote a shell runs, a `$(`, a one-word quote, the code
+# after the closing quote, an arm's body) a call is still a call. Each data word put an edge to
+# `gate` in fleet-dispatch's closure and picked most fleet_dispatch files.
+@test "picker: a touched name carried as data is not a call; the same name as code is (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t data=() code=() i=0
+  # Each body is one function, called by one tool; @ splits its lines.
+  for f in "jq -r $q@  .a | l_two@$q f" "jq -c $q@  l_two@$q f" 'echo "then l_two runs"' 'local a l_two' 'read -r l_two' \
+    'git-thing l_two' 'case $1 in@  l_two) echo x ;;@esac'; do
+    i=$((i + 1)); t=d$i-tool; data+=("$t")
+    _lib_add .local/lib/d$i.sh '. "$D/l.sh"' "d$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/d$i.sh\"" "d$i"
+  done
+  for f in "bash -c $q@  l_two@$q" "flock -w 1 f -c $q@  l_two@$q" 'echo "got $(l_two)"' '"l_two"' 'git-thing "$(l_two)"' \
+    "jq -r $q@  .a@$q f; l_two" 'case $1 in@  go) l_two ;;@esac'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${data[@]}" "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
+# The shapes the data rules must not swallow: a shell run on a line with a `$(`, a quote reopened as
+# shell code, a `-c` on a continuation line, a call that closes a subshell. Its own case: one more
+# sourcer would make l.sh hot (_TEST_PICK_HOT) and cut the depth the case above needs.
+@test "picker: a quote a shell runs, or a call that closes a subshell, stays a call (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t code=() i=0
+  for f in "x=\$(date); bash -c ${q}l_two a$q" "jq -n $q@  .a@$q | bash -c $q@  l_two@$q" \
+    "flock -w 1 f \\@  -c $q@  l_two@$q" '(@  cd /tmp@  l_two)'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
 # A lib in the change that few files source keeps the whole closure, even next to a hot one.
 @test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
@@ -694,4 +741,190 @@ _file_change() {
   assert_success
   run test_picked .local/lib/l.sh tests/x.bats <<<'run gamma-tool'
   assert_failure
+}
+
+# A tool whose main is a verb dispatcher: `dd record` reaches cmd_record, `dd status` cmd_status. A
+# change to cmd_record picked every test that names dd, 99 of the 112 fleet_dispatch files (ar-8506).
+# _disp_repo adds the tool dd to the _lib_repo and makes that the base.
+_disp_repo() {
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  mkdir -p "$R/.local/src/dd/lib"
+  printf '%s\n' 'main() {' '  case "${1:-}" in' '    record) cmd_record "$@" ;;' '    status | st) cmd_status ;;' '  esac' '}' >"$R/.local/src/dd/lib/core.sh"
+  printf '%s\n' 'cmd_record() {' '  echo rec' '}' 'cmd_status() {' '  echo st' '}' >"$R/.local/src/dd/lib/verbs.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '. "$D/lib/core.sh"' '. "$D/lib/verbs.sh"' 'if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi' >"$R/.local/src/dd/dd"
+  chmod +x "$R/.local/src/dd/dd"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm dd
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+}
+
+@test "picker: a change a dispatcher verb reaches picks the tests that run that verb, not the ones that run another (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_failure
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd st'
+  assert_failure
+}
+
+@test "picker: a run of the tool the picker cannot read as a verb stays picked (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd "$verb"'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd newverb'
+  assert_success
+}
+
+@test "picker: a change to a function every verb reaches picks every test that runs the tool (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  printf '%s\n' 'shared() {' '  echo s' '}' >>"$R/.local/src/dd/lib/verbs.sh"
+  sed -i 's/echo rec/shared/; s/echo st$/shared/' "$R/.local/src/dd/lib/verbs.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam shared
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  _file_change .local/src/dd/lib/verbs.sh 's/echo s$/echo S/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_success
+}
+
+@test "picker: a test that only sources a guarded tool runs no verb, and one that calls the touched function is picked (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'. "$ROOT/.local/src/dd/dd"; cmd_status'
+  assert_failure
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'. "$ROOT/.local/src/dd/dd"; cmd_record'
+  assert_success
+}
+
+@test "picker: a helper function that names the tool is read only when the test calls it (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  mkdir -p "$R/tests"
+  printf '%s\n' 'setup() {' '  :' '}' 'rec_it() {' '  dd record' '}' 'st_it() {' '  dd status' '}' >"$R/tests/helper.bash"
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<$'load helper\n@test "a" {\n  st_it\n}'
+  assert_failure
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<$'load helper\n@test "a" {\n  rec_it\n}'
+  assert_success
+}
+
+@test "picker: a change that is only a trailing comment on a code line touches nothing; a changed code line does (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _file_change .local/lib/l.sh 's/^  echo two$/  echo two # a note/'
+  run _lib_picks
+  assert_output ''
+  _lib_change 's/echo two # a note/echo TWO # a note/'
+  run _lib_picks beta-tool alpha-tool
+  assert_output 'beta-tool'
+}
+
+@test "picker: a directory named only in a comment of a loaded helper is not a reference to it; named in code it is (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  mkdir -p "$R/tests/unit/zz" "$R/tests/unit/yy"
+  printf '%s\n' '# shared by tests/unit/zz/*.bats' 'zz_help() { :; }' >"$R/tests/unit/yy/common.bash"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm zz
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  run test_picked tests/unit/zz/changed.bats tests/unit/yy/other.bats <<<$'load common\n@test "a" {\n  zz_help\n}'
+  assert_failure
+  printf '%s\n' 'zz_dir() { ls tests/unit/zz/; }' >>"$R/tests/unit/yy/common.bash"
+  run test_picked tests/unit/zz/changed.bats tests/unit/yy/other.bats <<<$'load common\n@test "a" {\n  zz_help\n}'
+  assert_success
+}
+
+# agent-queue's entry has no main: a top-level `case` whose one arm lists most verbs and calls "cmd_$v".
+# A change to cmd_move in a lib, and only a comment in the entry, picked no test that ran `agent-queue move` (ar-8506).
+@test "picker: an entry with a top-level case and a computed call keeps every verb of that arm, and drops the other arms; its own comment change picks no run (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  mkdir -p "$R/.local/src/ee/lib"
+  printf '%s\n' 'cmd_move() {' '  echo mv' '}' 'cmd_list() {' '  echo ls' '}' 'cmd_add() {' '  echo add' '}' >"$R/.local/src/ee/lib/verbs.sh"
+  printf '%s\n' '#!/usr/bin/env bash' '# the entry' '. "$D/lib/verbs.sh"' 'case "${1:-}" in' '  add) shift; cmd_add "$@" ;;' '  list | move) v="$1"; shift; "cmd_$v" "$@" ;;' 'esac' >"$R/.local/src/ee/ee"
+  chmod +x "$R/.local/src/ee/ee"
+  git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@t commit -qm ee
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  sed -i 's/^# the entry$/# the entry, a note/' "$R/.local/src/ee/ee"
+  sed -i 's/echo mv/echo MV/' "$R/.local/src/ee/lib/verbs.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+  run test_picked $'.local/src/ee/ee\n.local/src/ee/lib/verbs.sh' tests/x.bats <<<'run ee move a'
+  assert_success
+  run test_picked $'.local/src/ee/ee\n.local/src/ee/lib/verbs.sh' tests/x.bats <<<'run ee list'
+  assert_success
+  run test_picked $'.local/src/ee/ee\n.local/src/ee/lib/verbs.sh' tests/x.bats <<<'run ee add'
+  assert_failure
+}
+
+# fleet-dispatch's entry has its own `case` for a few verbs (run | kick | hosts | record) that sets a bound and
+# falls through to main, whose arm for record calls the touched cmd_record. The entry's arm reaches nothing,
+# so reading each dispatcher alone dropped `fleet-dispatch record`, the run of the test that failed on main (ar-8506).
+@test "picker: a verb one dispatcher of the tool reaches stays picked though another dispatcher of it lists the verb and reaches nothing (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  printf '%s\n' '#!/usr/bin/env bash' '. "$D/lib/core.sh"' '. "$D/lib/verbs.sh"' 'case "${1:-}" in' '  run | record) bound=1 ;;' 'esac' 'if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi' >"$R/.local/src/dd/dd"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam entry
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd run'
+  assert_failure
+}
+
+@test "picker: a comment-only change to the entry does not hide a verb a changed lib reaches through main (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  sed -i 's/^#!\/usr\/bin\/env bash$/&\n# the entry, a note/' "$R/.local/src/dd/dd"
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked $'.local/src/dd/dd\n.local/src/dd/lib/verbs.sh' tests/x.bats <<<'run dd record'
+  assert_success
+  run test_picked $'.local/src/dd/dd\n.local/src/dd/lib/verbs.sh' tests/x.bats <<<'run dd status'
+  assert_failure
+  run test_picked .local/src/dd/dd tests/x.bats <<<'run dd record'
+  assert_failure
+}
+
+@test "picker: a comment-only change to the entry still picks a test that reads the entry with sed or grep (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  sed -i 's/^#!\/usr\/bin\/env bash$/&\n# the entry, a note/' "$R/.local/src/dd/dd"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam note
+  run test_picked .local/src/dd/dd tests/x.bats <<<'run grep -c main "$ROOT/.local/src/dd/dd"'
+  assert_success
+  run test_picked .local/src/dd/dd tests/x.bats <<<'run sed -n 1p "$ROOT/.local/src/dd/dd"'
+  assert_success
+  run test_picked .local/src/dd/dd tests/x.bats <<<'run dd status'
+  assert_failure
+}
+
+@test "picker: an entry arm that rewrites the arguments hides no verb, and a word like --case in an arm is no case (ar-8506)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _disp_repo
+  sed -i 's/^if \[ "\${BASH_SOURCE/case "${1:-}" in kick) set -- record ;; esac\n&/' "$R/.local/src/dd/dd"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam alias
+  BASE=$(git -C "$R" rev-parse HEAD) TEST_PICK_BASE=$BASE
+  _file_change .local/src/dd/lib/verbs.sh 's/echo rec/echo REC/'
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd kick'
+  assert_success
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_failure
+  sed -i 's/^    status | st) cmd_status ;;$/    list) ls .\/case.d --case-x ;;\n&/' "$R/.local/src/dd/lib/core.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam flag
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd status'
+  assert_failure
+  run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
+  assert_success
 }

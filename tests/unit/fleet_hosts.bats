@@ -171,6 +171,23 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
 }
 
+@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
+  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  # NEGATIVE CONTROL: no marker yet.
+  run fleet_host_wedged hp-victus
+  assert_failure
+  mkdir -p "$FLEET_SSH_WEDGED_DIR"
+  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
+  run fleet_host_wedged hp-victus
+  assert_success
+  run fleet_host_wedged not-in-the-roster
+  assert_failure
+  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
+  assert_failure
+  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
+  assert_failure
+}
+
 @test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
   export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
   echo 124 > "$NOTES_FIXTURE/ssh.rc"

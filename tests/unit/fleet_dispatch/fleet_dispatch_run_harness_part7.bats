@@ -28,7 +28,7 @@ load 'fleet_dispatch_run_harness_part2'
 
 
 # ar-7915: a pass wrote hosts.json only at its end, so a cleared store conflict stayed on the bar for a 23-minute pass.
-@test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch; a kick beside a pass leaves it" {
+@test "a kick that probed the workers rewrites the hosts snapshot, each row with a numeric probed epoch, beside a pass too; one held by the start phase leaves it" {
   route_ready
   acct main:ok
   # The probe's ninth field is the worker's clock when it answered (`date +%s` after btime).
@@ -47,13 +47,59 @@ load 'fleet_dispatch_run_harness_part2'
   jq -e 'all(.[]; .probed | type == "number")' "$snap" >/dev/null || fail "a row has no numeric probed: $(cat "$snap")"
   # The kick read no queue for the rates: they are the last snapshot's, here the [] it replaced.
   assert_equal "$(jq -c 'map(.fails)' "$snap")" '[null,null]'
-  # Negative control: a kick beside a pass outside its start phase (the mark names the kick itself, exec'd under the
-  # held lock) probes and may start, but leaves the snapshot to the pass's own write.
+  # ar-8793: a kick beside a pass outside its start phase (the mark names the kick itself, exec'd under the held lock)
+  # writes its probe too: the pass's own write may be half an hour off, past the bar's stale mark.
   mkdir -p "$FLEET_DISPATCH_DIR"
   echo '[]' > "$snap"
   run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.beside-open"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   refute_output --partial 'a pass is in its start phase'
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  assert_equal "$(jq -c '.[0].probed' "$snap")" 1764650000
+  # Negative control: a kick held by a pass in its start phase (no .beside-open) probes nothing and leaves it.
+  echo '[]' > "$snap"
+  rm -f "$FLEET_DISPATCH_DIR/.beside-open"
+  run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_output --partial 'a pass is in its start phase'
   assert_equal "$(cat "$snap")" '[]'
+}
+
+
+# ar-8793: a pass wrote hosts.json only at its end, so a pass the unit killed at RuntimeMaxSec, or still in its judge,
+# wrote none: on 2026-12-10 the bar dropped every worker's slot for an hour while dispatch kept starting work.
+@test "a pass writes the hosts snapshot right after its probe, a dead worker's row naming it unreachable" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50 0 1 - 1764640000 1764650000'
+  echo 255 > "$NOTES_FIXTURE/ssh.rc"
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  assert_equal "$(jq -r '.[0].why' "$snap")" 'razer-laptop did not answer over ssh'
+  # The write follows the probe (room), ahead of the starts and the judge, so a pass that never reaches its end wrote it.
+  local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
+  [[ $steps == *", room "*"s, hosts "*"s, "*"rest ("*", judge "* ]] || fail "the hosts snapshot was not written after the probe: $steps"
+  # Negative control: no hosts step ahead of the probe.
+  [[ $steps != *", hosts "*", room "* ]] || fail "the hosts snapshot was written before the probe: $steps"
+}
+
+
+@test "a pass's end write reuses its probe write's failure rates, and leaves a snapshot a kick wrote since" {
+  hosts_write() { echo "hosts_write $*" >> "$BATS_TEST_TMPDIR/writes"; }
+  mkdir -p "${HOSTS_SNAP%/*}"
+  echo '[]' > "$HOSTS_SNAP"
+  stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass"
+  hosts_end_write
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" 'hosts_write --kick'
+  [ ! -e "$HOSTS_SNAP.pass" ] || fail "the end write left the probe write's mark for the next pass"
+  # A kick beside the pass wrote since: its probe is newer, so the end write leaves it.
+  : > "$BATS_TEST_TMPDIR/writes"
+  stat -c %.9Y "$HOSTS_SNAP" > "$HOSTS_SNAP.pass"
+  touch -d '+1 second' "$HOSTS_SNAP"
+  hosts_end_write
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" ''
+  # Negative control: a pass whose write after the probe did not land (no mark) writes it whole, fresh rates and all.
+  hosts_end_write
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/writes")" 'hosts_write '
 }
 
 
@@ -289,4 +335,23 @@ load 'fleet_dispatch_run_harness_part2'
   sed -i "/^mode:/a plan: $HOME/loose-plan.md" "$(qitem queued fix-bar)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-bar --host razer-laptop
   assert_success
+}
+
+
+# ar-9037: a validate item stacked on unity-core-harness#49, which no machine has cloned, was cut in its project's repo
+# (~/.dotfiles), where the PR head is no commit, and failed wt new every pass, ending each start round.
+@test "a stacked item waits when this machine has no checkout of its PR's repo (ar-9037)" {
+  project game beta "$SANDBOX/repos/game"
+  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  assert_output "this machine has no checkout of Org/harness, whose open PR #49 it is stacked on"
+  # NEGATIVE CONTROLS: stacked on its own repo's PR, or on a repo the map gives a checkout of here, it starts here.
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/game#49"}'
+  assert_output ''
+  project harness alpha "$SANDBOX/repos/harness"
+  mkdir -p "$SANDBOX/repos/harness"; git init -q "$SANDBOX/repos/harness"
+  git -C "$SANDBOX/repos/harness" remote add origin git@github.com:Org/harness.git
+  run here_clone_why '{"slug":"v","project":"game","stacked_on":"base=Org/harness#49"}'
+  assert_output ''
 }

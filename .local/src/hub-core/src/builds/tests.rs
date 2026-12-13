@@ -123,7 +123,7 @@ fn counts_say_what_they_counted() {
     let look = |b: Builds| b.needs_look(Scope::All);
     assert!(look(builds(c)) && !look(builds(later)));
     let unread = Builds {
-        errors: vec!["runs.jsonl: unreadable".into()],
+        errors: vec![Shown::note("runs.jsonl: unreadable")],
         ..Default::default()
     };
     assert!(unread.needs_look(Scope::Release));
@@ -237,8 +237,11 @@ fn a_missing_ledger_is_an_error_and_the_rest_still_reads() {
     let b = read(&p, None, NOW);
     std::fs::remove_dir_all(&d).unwrap();
     assert!(b.rows.is_empty());
-    assert!(b.errors[0].contains("runs.jsonl"), "{:?}", b.errors);
-    assert!(b.errors.iter().any(|e| e.starts_with("owner session")));
+    assert!(b.errors[0].full().contains("runs.jsonl"), "{:?}", b.errors);
+    assert!(b
+        .errors
+        .iter()
+        .any(|e| e.full().starts_with("owner session")));
     assert!(b.at > 0);
 }
 
@@ -335,7 +338,7 @@ fn the_quarantine_rides_the_read_silent_when_absent_and_red_when_unreadable() {
         bad.quarantine_error
     );
     assert!(
-        !bad.errors.iter().any(|e| e.contains("quarantine")),
+        !bad.errors.iter().any(|e| e.full().contains("quarantine")),
         "the runs stay clean: {:?}",
         bad.errors
     );

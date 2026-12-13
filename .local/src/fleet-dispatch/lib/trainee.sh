@@ -290,6 +290,69 @@ trainee_waiting() {
   return 0
 }
 
+# trainee_title <text> -> a title as trainee_landed compares it: lower case, with no <!-- --> comment, #tags,
+# leading type(scope): or trailing (ar-N) and (#N) asides.
+trainee_title() {
+  sed -E -e 's/<!--.*-->//g; s/(^|[[:space:]])#[^[:space:]]+//g; s/^[[:space:]]*[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//' \
+    -e ':a' -e 's/[[:space:]]*\((#[0-9]+|[A-Za-z]+-[0-9]+)\)[[:space:]]*$//' -e 'ta' -e 's/[[:space:]]+/ /g; s/^ //; s/[ .]*$//' <<<"$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# trainee_landed <item json> -> owner/repo#N, the squash-merged PR on its project's origin/main since the
+# trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title); rc 1 for none, a
+# title of under TRAINEE_LANDED_WORDS words, or a base or repo it cannot read. A short title ("bump deps") is
+# shared by unrelated PRs, and a PR naming the slug may be one phase of several, so neither is the proof. The fix of a row filed twice, or
+# landed under another item, records no PR on it, so the row sat in review until a batch review found it
+# by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). It reads origin/main as fetched
+# (trainee_drop_landed fetches it).
+TRAINEE_LANDED_WORDS=5   # mechanism: the real twins (ar-8238, ar-8240) run 10 words and more
+trainee_landed() {
+  local slug dir base repo title subj
+  slug=$(jq -r .slug <<<"$1")
+  dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
+  title=$(trainee_title "$(item_headline "$1")"); [ "$(wc -w <<<"$title")" -ge "$TRAINEE_LANDED_WORDS" ] || return 1
+  repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || return 1
+  while IFS= read -r subj; do
+    [[ "$subj" =~ \(#([0-9]+)\)$ ]] && [ "$(trainee_title "$subj")" = "$title" ] || continue
+    echo "$repo#${BASH_REMATCH[1]}"; return 0
+  done < <(git -C "$dir" log --format=%s "$base..origin/main" 2>/dev/null)
+  return 1
+}
+
+# trainee_drop_landed <item json lines> -- drop each waiting row whose fix is already on main (trainee_landed)
+# with agent-queue drop --done-by, so its row closes as done; its trainee run is filed unrated (already-fixed:
+# a diff that duplicates main is no reject) and its patch goes. A drop that fails leaves the row waiting, logged.
+# Rc 0 when it dropped one, so the caller reads the waiting rows again. Each project's origin is fetched once,
+# bounded by FLEET_FETCH_SECS, and not on a dry run.
+trainee_drop_landed() {
+  local it slug pr run why err dir dropped=1
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ "$DRY" != 1 ] || continue
+    GIT_TERMINAL_PROMPT=0 timeout "$FLEET_FETCH_SECS" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
+      logline "trainee floor: could not fetch origin main in $dir; its rows are read against origin/main as last fetched"
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
+  # The rows on fd 3, so a command in the loop that reads stdin cannot eat the next one.
+  while IFS= read -r -u 3 it; do
+    [ -n "$it" ] || continue
+    pr=$(trainee_landed "$it") || continue
+    slug=$(jq -r .slug <<<"$it")
+    why="its fix landed on main by $pr after trainee $(jq -r .trainee <<<"$it")'s base, so its diff duplicates main"
+    if [ "$DRY" = 1 ]; then say "trainee floor: would drop $slug: $why"; continue; fi
+    if ! err=$(agent-queue drop "$slug" --done-by "$pr" --why "$why" 2>&1); then
+      err="$pr looks like its fix, but agent-queue drop refused it: ${err//$'\n'/; }"
+      say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
+    fi
+    run=$(jq -r '.lane_run // empty' <<<"$it")
+    [ -z "$run" ] || model-lane outcome "$run" unrated --why "$why" --cause already-fixed >/dev/null 2>&1 ||
+      logline "model-lane outcome $run unrated failed; $slug's drop reason is on its item only"
+    rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
+    say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
+    dropped=0
+  done 3<<<"$1"
+  return "$dropped"
+}
+
 # trainee_fetch <item json> -- copy the patch and base a trainee run on the item's fleet worker (host:)
 # left in that worker's TRAINEE_DIR into this one's; rc 1, the files untouched, when it ran here, the
 # worker does not answer, or it holds no patch.
@@ -416,6 +479,10 @@ trainee_floor_why() {
   TRAINEE_GATE=1 floor_gate
 }
 
+# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said, and
+# written to the journal (logline) except on a dry run. Said alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "trainee floor: $1"; }
+
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
 # pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
@@ -423,7 +490,7 @@ trainee_floor_why() {
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
 # promoted and started in the same step, so no promoted row waits in the queue. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
-# is: a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
+# is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
   local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
@@ -431,7 +498,7 @@ trainee_floor_start() {
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; say "trainee floor: shut, $why"; return "$FLOOR_SHUT"; }
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
   # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
   # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
   # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
@@ -454,7 +521,7 @@ trainee_floor_start() {
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
     if [ -z "$it" ]; then
-      [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
+      [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
       : >"$refused"
       c=$(trainee_board_pick "$h" "$board" "$refused")
       if [ -s "$refused" ]; then
@@ -473,18 +540,34 @@ trainee_floor_start() {
       it=$(agent-queue show "$PROMOTED" --json --points)
       say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
     fi
-    TRAINEE_PASS=1 TRAINEE_HARNESS=$h FLOOR_QUIET=1 UNITS_FREE=2 start_items "$it" 1; rc=$?
-    [ "$rc" = 0 ] || { rm -f "$refused"; return "$rc"; }
+    trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
     queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
   done
   rm -f "$refused"
-  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); say "trainee floor: ${why%; }"; }
+  [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
   # Each harness with a slot and no row it takes is dry since the first pass that found it so, one line
   # a harness; a harness that started or was shut for another reason drops its line. starved reads the
   # ages. A failed board read says nothing about the pool, so it leaves the marks as they were. On
   # 2026-11-23 it ran dry at 06:21 with free slots on go and ocfree, and nothing said so (ar-4739).
   [ "$DRY" = 1 ] || [ "$bfail" = 1 ] || trainee_dry_mark "${dry[@]}"
   [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"
+}
+
+# trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
+# why to the caller's shut list, which start_items said on stdout alone. Rc start_items', its floor line written
+# first when that ends the pass.
+trainee_start_one() {
+  local t_slug t_sb=${STARTED:-0} t_nr=${#NO_ROUTE[@]} t_sf=${START_FAILED:-} rc why   # mechanism: no start counted yet is none
+  local PICK_WHY=''   # this start's own pick_item sets it; an earlier pick's why is not this pick's
+  t_slug=$(jq -r .slug <<<"$2")
+  TRAINEE_PASS=1 TRAINEE_HARNESS=$1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$2" 1; rc=$?
+  [ "$rc" = 0 ] || { trainee_floor_log "$1: the start of $t_slug ended the pass (rc $rc)"; return "$rc"; }
+  [ "${STARTED:-0}" -eq "$t_sb" ] && [ "$DRY" != 1 ] || return 0   # mechanism: no start counted yet is none
+  if [ "${#NO_ROUTE[@]}" -gt "$t_nr" ]; then why="no source with room: ${ROUTE_WHY:-${NO_ROUTE[-1]}}"
+  elif [ "${START_FAILED:-}" != "$t_sf" ]; then why=${START_FAILED_WHY:-its launch failed}
+  elif [ -n "${PICK_WHY:-}" ]; then why=$PICK_WHY
+  else why="its start went no further (another start took it, its project is hidden here, or account usage is unreadable)"; fi
+  shut+=("$1: $t_slug did not start, $why")
 }
 
 # trainee_dry_mark <harness>... -- TRAINEE_DRY holds one "<harness> TAB <epoch>" line for each harness
@@ -581,7 +664,7 @@ trainee_rows() {
   # Each walk writes its own file: a row line can pass PIPE_BUF, so one pipe could tear it.
   # The board extras too (load_extras, and with them the gates): each walk read the whole board again
   # for them, 36 reads a pass (ar-4512). The forked walks see these locals, and so load none.
-  local -A DET=() PLN=() PAR=() RNK=() GAT=() RLD=()
+  local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
   load_extras
   mapfile -t projects < <(for prof in $DISPATCH_PROFILES; do notes --profile "$prof" projects 2>/dev/null | cut -f1; done | awk 'NF && !seen[$0]++')
   order=$(jq -r '[.rows[]? | select(.state == "open") | .project] as $r
@@ -751,7 +834,8 @@ row_item() {
 # normal queue, whose cap would hold it behind the pace target. Its brief is made from
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
-# again each pass it is started). Rc FLOOR_SHUT when none is due.
+# again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
+# a new batch counts it (trainee_drop_landed). Rc FLOOR_SHUT when none is due.
 trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
@@ -772,6 +856,10 @@ trainee_batch_start() {
     BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$batch" 1; rc=$?
     [ "${STARTED:-0}" -gt "$before" ] || say "trainee floor: $slug, the batch review still queued, did not start this pass"
     return "$rc"
+  fi
+  if trainee_drop_landed "$waiting"; then
+    waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
+    [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
   fi
   want=$(jq -r '.review_batch // 1' <<<"$TRAINEE_CONF"); max=$(jq -r '.max_waiting // 2' <<<"$TRAINEE_CONF")
   for h in $(jq -r '[.candidates[]?.harness] | unique[]' <<<"$TRAINEE_CONF"); do

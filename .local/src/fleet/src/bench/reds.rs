@@ -4,8 +4,9 @@
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
+use super::kpi::put;
+use super::vals::{self, s};
 use super::R;
-use crate::clock;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -23,6 +24,8 @@ pub struct Facts {
     pub alerted: Value,
     /// Each quarantined watch, with when its quarantine was taken.
     pub quarantined: Value,
+    /// Each open or started agent-board row: its id and its text lowercased, which opens with its key.
+    pub rowed: Vec<(String, String)>,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
@@ -33,16 +36,11 @@ pub struct Facts {
 /// jq's `ep` (fleet-bench's JQ_LIB): null and "" are no time, a string its epoch or none, and
 /// anything else fails as jq's `sub` does.
 pub fn ep(v: &Value) -> R<Option<f64>> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Str(s) if s.is_empty() => Ok(None),
-        Value::Str(s) => Ok(clock::jq_epoch(s).map(|t| t as f64)),
-        other => Err(format!("{} is not a time", other.to_json())),
-    }
+    Ok(vals::ep(v)?.map(|t| t as f64))
 }
 
 /// `.key` where jq could index: an object's value, null's null; anything else fails.
-fn key<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
+pub(super) fn key<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
     match v {
         Value::Obj(_) | Value::Null => Ok(v.at(k)),
         other => Err(format!("cannot index {} with {k}", other.to_json())),
@@ -63,7 +61,7 @@ fn lookup<'a>(obj: &'a Value, k: &Value) -> R<&'a Value> {
 }
 
 /// `.[]` of an array; anything else fails.
-fn each(v: &Value) -> R<&[Value]> {
+pub(super) fn each(v: &Value) -> R<&[Value]> {
     match v {
         Value::Arr(a) => Ok(a),
         other => Err(format!("cannot iterate over {}", other.to_json())),
@@ -80,7 +78,7 @@ fn text_or_empty<'a>(item: &'a Value, k: &str) -> R<&'a str> {
 }
 
 /// JQ_LIB's `tagged($t)`: the item's space-separated tags hold `t`.
-fn tagged(item: &Value, t: &str) -> R<bool> {
+pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
 }
 
@@ -136,10 +134,6 @@ fn pick(item: &Value, keys: &[&str]) -> Vec<(String, Value)> {
     keys.iter()
         .map(|k| (k.to_string(), item.at(k).clone()))
         .collect()
-}
-
-fn s(t: &str) -> Value {
-    Value::Str(t.into())
 }
 
 /// What a merged cleanup did: its red went red again (a hold's merge), recovered (a hold fix
@@ -204,12 +198,14 @@ fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &F
 }
 
 /// A red fix's outcome: queued, fixing, the merged outcome, cancelled, needs merge, cleared or no fix.
+/// A `repeat` run (its merge an earlier run's) reads as a run with no PR.
 fn outcome(
     item: &Value,
     flat: &str,
     parsed: &Value,
     red: bool,
     fin: Option<f64>,
+    repeat: bool,
     f: &Facts,
 ) -> R<Value> {
     let is = |k: &str, v: &str| *item.at(k) == s(v);
@@ -217,11 +213,11 @@ fn outcome(
         "queued"
     } else if !is("state", "done") {
         "fixing"
-    } else if *item.at("merged") != Value::Null {
+    } else if !repeat && *item.at("merged") != Value::Null {
         return merged_outcome(flat, parsed, red, fin, f);
     } else if is("status", "cancelled") {
         "cancelled"
-    } else if *item.at("pr") != Value::Null {
+    } else if !repeat && *item.at("pr") != Value::Null {
         "needs merge"
     } else if is("status", "ok") {
         "cleared"
@@ -231,7 +227,7 @@ fn outcome(
 }
 
 /// One red fix's row, without its due time.
-fn red_row(item: &Value, f: &Facts) -> R<Value> {
+fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     let t = title(item)?;
     let flat = t.replace('\n', " ");
     let parsed = lookup(&f.parsed, &s(&flat))?;
@@ -241,7 +237,7 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
         &Value::Obj(Vec::new())
     };
     let cause = cause(text_or_empty(item, "tags")?);
-    let red = f.live.iter().any(|k| t.starts_with(k.as_str()));
+    let red = live_key(t, f).is_some();
     let fin = ep(item.at("finished"))?;
     let name = key(parsed, "name")?;
     let label = if name.truthy() {
@@ -249,7 +245,7 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
     } else {
         head(t, 60).to_string()
     };
-    let fix_min = match (*item.at("merged") != Value::Null, fin) {
+    let fix_min = match (!repeat && *item.at("merged") != Value::Null, fin) {
         (true, Some(fin)) => match ep(item.at("queued"))? {
             Some(q) => Value::Num(((fin - q) / 60.0).floor()),
             None => Value::Null,
@@ -266,8 +262,27 @@ fn red_row(item: &Value, f: &Facts) -> R<Value> {
         &["state", "session", "queued", "finished", "pr", "merged"],
     ));
     kv.push(("fix_min".into(), fix_min));
-    kv.push(("outcome".into(), outcome(item, &flat, parsed, red, fin, f)?));
+    kv.push((
+        "outcome".into(),
+        outcome(item, &flat, parsed, red, fin, repeat, f)?,
+    ));
     Ok(Value::Obj(kv))
+}
+
+/// Whether `item` re-records a merge an earlier-queued run of its slug already holds (agent-land
+/// on a PR already merged), so it is not a second fix (ar-9156).
+fn repeat_merge(item: &Value, reds: &[&Value]) -> R<bool> {
+    let merged = item.at("merged");
+    if *merged == Value::Null {
+        return Ok(false);
+    }
+    let q = ep0(item, "queued")?;
+    for o in reds {
+        if o.at("slug") == item.at("slug") && o.at("merged") == merged && ep0(o, "queued")? < q {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The fix minutes 9 in 10 of the merged fixes took (nearest rank); none with fewer than
@@ -295,17 +310,7 @@ fn ep0(row: &Value, k: &str) -> R<f64> {
 fn came_back(reds: &mut [Value]) -> R<()> {
     let mut back = Vec::with_capacity(reds.len());
     for i in reds.iter() {
-        let f = ep0(i, "finished")?;
-        let mut again = false;
-        if *i.at("outcome") == s("fixed") && f > 0.0 {
-            for j in reds.iter() {
-                if j.at("red") == i.at("red") && ep0(j, "queued")? > f {
-                    again = true;
-                    break;
-                }
-            }
-        }
-        back.push(again);
+        back.push(*i.at("outcome") == s("fixed") && !later(i, reds)?.is_empty());
     }
     for (r, again) in reds.iter_mut().zip(back) {
         if let (true, Value::Obj(kv)) = (again, r) {
@@ -317,18 +322,98 @@ fn came_back(reds: &mut [Value]) -> R<()> {
     Ok(())
 }
 
+/// Who owns each miss (a still red or came back row), so reds_unfixed leaves it out (ar-9159):
+/// the slug of a later item queued for the same red after it finished (while its red is live, one
+/// on the same live key that is in hand or merged: a cancelled or empty one leaves it red); else,
+/// while its red is live, `row:<id>` of the open or started board row keyed on it (triage
+/// re-queues fix items from that row); null when nothing does, or for a row that is no miss.
+fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
+    let mut who = Vec::with_capacity(reds.len());
+    for (n, i) in reds.iter().enumerate() {
+        let o = i.at("outcome");
+        let miss = *o == s("still red") || *o == s("came back");
+        who.push(if miss {
+            owner(n, reds, titles, f)?
+        } else {
+            Value::Null
+        });
+    }
+    for (r, w) in reds.iter_mut().zip(who) {
+        if let Value::Obj(kv) = r {
+            kv.push(("owner".into(), w));
+        }
+    }
+    Ok(())
+}
+
+/// The live key a red fix's title opens with, if its red is live.
+fn live_key<'a>(t: &str, f: &'a Facts) -> Option<&'a String> {
+    f.live.iter().find(|k| t.starts_with(k.as_str()))
+}
+
+/// The indexes of the items queued for the same red after a finished red fix `i` finished.
+fn later(i: &Value, reds: &[Value]) -> R<Vec<usize>> {
+    let fin = ep0(i, "finished")?;
+    let mut out = Vec::new();
+    if fin > 0.0 {
+        for (n, j) in reds.iter().enumerate() {
+            if j.at("red") == i.at("red") && ep0(j, "queued")? > fin {
+                out.push(n);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A red fix that can own a miss: one in hand (queued, fixing, a PR to merge) or merged, whose
+/// own outcome then carries the red.
+fn carries(j: &Value) -> bool {
+    let o = j.at("outcome");
+    *j.at("merged") != Value::Null || [s("queued"), s("fixing"), s("needs merge")].contains(o)
+}
+
+/// Miss `n`'s owner (see owners).
+fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
+    let key = live_key(titles[n], f);
+    for j in later(&reds[n], reds)? {
+        if key.is_none_or(|k| carries(&reds[j]) && titles[j].starts_with(k.as_str())) {
+            return Ok(reds[j].at("slug").clone());
+        }
+    }
+    let Some(k) = key else {
+        return Ok(Value::Null);
+    };
+    let k = k.to_lowercase();
+    Ok(f.rowed
+        .iter()
+        .find(|(_, text)| text.starts_with(&k))
+        .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
+}
+
+/// `id TAB text` lines (reds.sh's board read) as Facts' rowed, the text lowercased, as a key is
+/// matched; a line with no tab is skipped.
+pub fn rowed(lines: &[String]) -> Vec<(String, String)> {
+    lines
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, text)| (id.to_string(), text.to_lowercase()))
+        .collect()
+}
+
 /// reds_json's rows: each red fix's (with its due time: a fix in hand is due once it has taken
 /// as long as 9 in 10 of the window's merged fixes did, counted from when it was queued), then
 /// each merged cleanup's.
 pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     let items = each(items)?;
     let (mut reds, mut cleanups, mut held) = (Vec::new(), Vec::new(), Vec::new());
+    let mut titles = Vec::new();
     for it in items {
         if tagged(it, "red")? {
             let t = title(it)?;
             if t.starts_with("fix(hold): ") {
                 held.push(t);
             }
+            titles.push(t);
             reds.push(it);
         } else if tagged(it, "cleanup")? && it.or("merged", &s("")) != &s("") {
             cleanups.push(it);
@@ -345,11 +430,12 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
         .map(|it| cleanup_row(it, &went, &held, f))
         .collect::<R<Vec<_>>>()?;
     let mut reds = reds
-        .into_iter()
-        .map(|it| red_row(it, f))
+        .iter()
+        .map(|it| red_row(it, repeat_merge(it, &reds)?, f))
         .collect::<R<Vec<_>>>()?;
     came_back(&mut reds)?;
     let p90 = p90(&reds, f.samples);
+    owners(&mut reds, &titles, f)?;
     let mut out = Vec::with_capacity(reds.len() + cleanups.len());
     for mut r in reds {
         let in_hand = [s("queued"), s("fixing")].contains(r.at("outcome"));
@@ -366,8 +452,9 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went, finished
-/// since `fix` (`?` when `partial`, a hold unread), and the median minutes from queued to merged.
+/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went and that
+/// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
+/// and the median minutes from queued to merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     let unfixed = if partial {
         "?".to_string()
@@ -376,6 +463,7 @@ pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
         for r in rows {
             let o = key(r, "outcome")?;
             if (*o == s("still red") || *o == s("came back"))
+                && !r.at("owner").truthy()
                 && ep(r.at("finished"))?.unwrap_or(fix) >= fix
             {
                 n += 1;
@@ -490,6 +578,143 @@ pub fn table(rows: &[Value], days: &str, backs: f64) -> R<String> {
     Ok(out)
 }
 
+/// The text of each red item's title, a newline read as a space, unique and in jq's order: the
+/// lines `notes row parse` and triage_line read (red_titles, routed_titles). An empty title is
+/// left out: it parses as no row and no route reads it, and as the one line a shell `$(...)`
+/// would drop it, so its parse would answer short.
+pub fn titles(items: &Value) -> R<Vec<String>> {
+    let mut out = Vec::new();
+    for it in each(items)? {
+        if tagged(it, "red")? {
+            let t = title(it)?.replace('\n', " ");
+            if !t.is_empty() {
+                out.push(t);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// `{<title>: {area, name}}` for each of `titles` whose `notes row parse` line (`parse`, one a
+/// title, in step) reads as `type(area): <name> ...` with a name word. A parse that answers short
+/// fails, as does a line with no text field.
+pub fn parsed(titles: &[String], parse: &str) -> R<Value> {
+    let body = parse.strip_suffix('\n').unwrap_or(parse);
+    let lines: Vec<&str> = if body.is_empty() {
+        Vec::new()
+    } else {
+        body.split('\n').collect()
+    };
+    if lines.len() != titles.len() {
+        return Err(format!(
+            "notes row parse answered {} lines for {} titles",
+            lines.len(),
+            titles.len()
+        ));
+    }
+    let mut kv = Vec::new();
+    for (t, l) in titles.iter().zip(lines) {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.get(3) != Some(&"1") {
+            continue;
+        }
+        let rest = f
+            .get(2)
+            .ok_or_else(|| format!("notes row parse line {l:?} has no text"))?;
+        let name = rest.split([' ', ',', ';']).next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let area = f.get(1).map_or(Value::Null, |a| s(a));
+        kv.push((
+            t.clone(),
+            Value::Obj(vec![("area".into(), area), ("name".into(), s(name))]),
+        ));
+    }
+    Ok(Value::Obj(kv))
+}
+
+/// `{<title>: <outcome>}` from routed_titles' `<route> TAB <title>` lines: a row routed to alert
+/// reads "alert route" (its owner item files the human's part and fixes the rest) and one routed
+/// to owned:<row> reads "owned" (that row owns the red), so no merge alone clears either. Any
+/// other route is no outcome.
+pub fn routed(lines: &[String]) -> Value {
+    pairs(lines, |route| match route {
+        "alert" => Some(s("alert route")),
+        r if r.strip_prefix("owned:").is_some_and(|o| !o.is_empty()) => Some(s("owned")),
+        _ => None,
+    })
+}
+
+/// `{<watch>: <taken epoch>}` from quarantined_watches' `<epoch> TAB <watch>` lines: each watch
+/// a live quarantine holds, with when it was taken.
+pub fn quarantined(lines: &[String]) -> Value {
+    pairs(lines, |at| {
+        (!at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| at.parse().ok().map(Value::Num))
+            .flatten()
+    })
+}
+
+/// An object from `<value> TAB <key>` lines, each value read by `read` (a line it reads as none
+/// is left out); a repeated key keeps its first place and its last value, as jq's `add` does.
+fn pairs(lines: &[String], read: impl Fn(&str) -> Option<Value>) -> Value {
+    let mut kv: Vec<(String, Value)> = Vec::new();
+    for l in lines {
+        let Some((v, k)) = l.split_once('\t') else {
+            continue;
+        };
+        let Some(v) = read(v) else { continue };
+        put(&mut kv, k, v);
+    }
+    Value::Obj(kv)
+}
+
+/// jq's `tonumber? // 0` on a `.since` file's text: a decimal number, else 0 (Sentinel writes
+/// `date +%s`).
+fn since_number(t: &str) -> Value {
+    let plain = !t.is_empty()
+        && t.bytes()
+            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
+    Value::Num(
+        plain
+            .then(|| t.parse::<f64>().ok().filter(|x| x.is_finite()))
+            .flatten()
+            .unwrap_or(0.0),
+    )
+}
+
+/// `{<watch>: <epoch>}`: when each watch in Sentinel's state dir last tripped, from its
+/// `<watch>.since` (0 when it cannot be read or is no number). A dir that cannot be listed has
+/// none, as the glob found none; a name starting with a dot is not one, as the glob skipped it.
+pub fn watch_trips(dir: &std::path::Path) -> Value {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Value::Obj(Vec::new());
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && n.ends_with(".since"))
+        .collect();
+    names.sort();
+    let mut kv = Vec::new();
+    for n in names {
+        let p = dir.join(&n);
+        if !p.exists() {
+            continue;
+        }
+        // as `$(cat f)` read it: NULs dropped, trailing newlines cut
+        let text = std::fs::read(&p)
+            .map(|b| String::from_utf8_lossy(&b).replace('\0', ""))
+            .unwrap_or_default();
+        let w = n.strip_suffix(".since").unwrap_or(&n).to_string();
+        kv.push((w, since_number(text.trim_end_matches('\n'))));
+    }
+    Value::Obj(kv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,6 +731,7 @@ mod tests {
             parsed: v(parsed),
             alerted: v(r#"{"routed red":"alert route"}"#),
             quarantined: v("{}"),
+            rowed: vec![],
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -568,7 +794,7 @@ mod tests {
         );
         assert_eq!(
             got[0],
-            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","due":null}"#
+            r#"{"slug":"a","row":null,"project":"","red":"gone red","cause":"ci","state":"done","session":null,"queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z","pr":null,"merged":"m","fix_min":60,"outcome":"fixed","owner":null,"due":null}"#
         );
         assert_eq!(v(&got[3]).at("red"), &s("watch w1"));
         // fix minutes 10, 30, 60, 120: the 90th percentile by nearest rank is 120
@@ -616,6 +842,126 @@ mod tests {
         let got = rows(&items, &facts(&[], "{}")).unwrap();
         let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
         assert_eq!(outcomes, ["came back", "queued", "fixed"]);
+    }
+
+    // a live miss is owned only by a later item on its own live key still in hand or merged: a
+    // cancelled re-queue or one for another instance under the same label leaves it counted
+    #[test]
+    fn a_live_miss_is_owned_by_a_later_item_on_its_key_in_hand_not_a_cancelled_or_other_one() {
+        let x = r#"{"area":"alert","name":"X"}"#;
+        let f = facts(
+            &["check(alert): X inst-a"],
+            &format!(
+                r#"{{"check(alert): X inst-a - firing":{x},"check(alert): X inst-b - firing":{x}}}"#
+            ),
+        );
+        let fix = |slug: &str, inst: &str, rest: &str| {
+            format!(
+                r#"{{"slug":"{slug}","tags":"red","title":"check(alert): X {inst} - firing",{rest}}}"#
+            )
+        };
+        let mut items = vec![
+            fix(
+                "a",
+                "inst-a",
+                r#""state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z""#,
+            ),
+            fix(
+                "b",
+                "inst-b",
+                r#""state":"queued","queued":"2026-12-08T12:00:00Z""#,
+            ),
+            fix(
+                "c",
+                "inst-a",
+                r#""state":"done","status":"cancelled","queued":"2026-12-08T12:00:00Z","finished":"2026-12-08T12:10:00Z""#,
+            ),
+        ];
+        let read = |items: &[String]| rows(&v(&format!("[{}]", items.join(","))), &f).unwrap();
+        let got = read(&items);
+        assert_eq!(got[0].at("outcome"), &s("still red"));
+        assert_eq!(got[0].at("owner"), &Value::Null);
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=1\n"));
+        items.push(fix(
+            "d",
+            "inst-a",
+            r#""state":"fixing","queued":"2026-12-08T13:00:00Z""#,
+        ));
+        let got = read(&items);
+        assert_eq!(got[0].at("owner"), &s("d"));
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=0\n"));
+    }
+
+    // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
+    // other 4 live with an open board row keyed on their red; nothing is left for a fix-red item.
+    #[test]
+    fn ar_9156s_46_misses_each_have_an_owner_so_reds_unfixed_reads_clear() {
+        let fx = v(include_str!("testdata/ar9156_reds.json"));
+        let mut f = facts(
+            &[
+                "check(alert): CiSmallJobQueuedTooLong - firing",
+                "check(watch): chain-dup_pairs tripped since",
+                "check(watch): release-links tripped since",
+                "check(watch): store-sync-fresh tripped since",
+            ],
+            "{}",
+        );
+        f.parsed = fx.at("parsed").clone();
+        f.alerted = v("{}");
+        f.watches = v(r#"{"chain-dup_pairs":1796947200,"store-sync-fresh":1796817600}"#);
+        f.rowed = rowed(&[
+            "ar-8293\tcheck(alert): CiSmallJobQueuedTooLong - firing #size/s".into(),
+            "ar-6519\tcheck(watch): chain-dup_pairs tripped since 2026-12-11".into(),
+            "ar-3439\tcheck(watch): store-sync-fresh tripped since 2026-12-09".into(),
+            "ar-5591\tcheck(watch): release-links tripped since 2026-12-06".into(),
+            "ar-9156\tcheck(watch): chain-reds_unfixed tripped since 2026-12-11".into(),
+            "no tab here".into(),
+        ]);
+        let got = rows(fx.at("items"), &f).unwrap();
+        let miss = |r: &&Value| [s("still red"), s("came back")].contains(r.at("outcome"));
+        let misses: Vec<&Value> = got.iter().filter(miss).collect();
+        assert_eq!(misses.len(), 46);
+        assert!(misses.iter().all(|r| r.at("owner").truthy()), "{misses:?}");
+        let mut by_row: Vec<String> = misses
+            .iter()
+            .map(|r| r.at("owner").text())
+            .filter(|o| o.starts_with("row:"))
+            .collect();
+        by_row.sort();
+        assert_eq!(
+            by_row,
+            ["row:ar-3439", "row:ar-5591", "row:ar-6519", "row:ar-8293"]
+        );
+        assert!(got
+            .iter()
+            .filter(|r| !miss(r))
+            .all(|r| *r.at("owner") == Value::Null));
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=0\n"));
+        // NEGATIVE CONTROL: with no board row keyed on them, the 4 live misses have no owner
+        f.rowed = vec![];
+        let got = rows(fx.at("items"), &f).unwrap();
+        assert!(counts(&got, 0.0, false)
+            .unwrap()
+            .starts_with("reds_unfixed=4\n"));
+    }
+
+    #[test]
+    fn a_later_run_re_recording_its_slugs_merge_is_not_a_second_fix() {
+        let items = v(r#"[
+          {"slug":"a","tags":"red","title":"same","state":"done","merged":"m1","pr":"o/r#1","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"},
+          {"slug":"a","tags":"red","title":"same","state":"done","status":"ok","merged":"m1","pr":"o/r#1","queued":"2026-12-08T12:00:00Z","finished":"2026-12-08T13:00:00Z"},
+          {"slug":"b","tags":"red","title":"same","state":"done","merged":"m1","pr":"o/r#1","queued":"2026-12-08T14:00:00Z","finished":"2026-12-08T15:00:00Z"}]"#);
+        let got = rows(&items, &facts(&[], "{}")).unwrap();
+        let outcomes: Vec<String> = got.iter().map(|r| r.at("outcome").text()).collect();
+        assert_eq!(outcomes, ["came back", "cleared", "fixed"]);
+        let mins: Vec<Value> = got.iter().map(|r| r.at("fix_min").clone()).collect();
+        assert_eq!(mins, [Value::Num(60.0), Value::Null, Value::Num(60.0)]);
     }
 
     #[test]
@@ -670,5 +1016,83 @@ mod tests {
              | b | r b | fixed | - | 10 | - |\n\
              | c | cleanup c | held | - | - | - |\n"
         );
+    }
+
+    #[test]
+    fn titles_are_the_red_ones_flattened_unique_and_sorted_and_join_their_parse_lines() {
+        let items = v(r#"[
+          {"tags":"red","title":"fix(watch): w1 down\nagain"},
+          {"tags":"red","task":"check(red): b is red"},
+          {"tags":"red"},
+          {"tags":"red","title":"fix(watch): w1 down\nagain"},
+          {"tags":"cleanup","title":"not red"}
+        ]"#);
+        let ts = titles(&items).unwrap();
+        assert_eq!(ts, ["check(red): b is red", "fix(watch): w1 down again"]);
+        assert!(titles(&v(r#"[{"tags":"red","title":5}]"#)).is_err());
+        let p = parsed(
+            &ts,
+            "check\tred\tb is red\t1\nfix\twatch\tw1, down again\t1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            p.to_json(),
+            r#"{"check(red): b is red":{"area":"red","name":"b"},"fix(watch): w1 down again":{"area":"watch","name":"w1"}}"#
+        );
+        let none = parsed(&ts, "x\t\t\t0\nfix\twatch\t ,lead\t1").unwrap();
+        assert_eq!(
+            none.to_json(),
+            "{}",
+            "not a row, and a text with no name word"
+        );
+        assert!(parsed(&ts, "a\tb\tc\t1\n").is_err(), "short");
+        assert!(
+            parsed(&ts, "a\tb\tc\t1\nx\ty\n").is_ok(),
+            "a line not parsed needs no text"
+        );
+        assert!(parsed(&[], "\n").unwrap().to_json() == "{}");
+    }
+
+    #[test]
+    fn routes_and_quarantines_read_their_value_key_lines() {
+        let l = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            routed(&l(&[
+                "alert\tt1",
+                "owned:ar-1\tt2",
+                "owned:\tt3",
+                "agent\tt4",
+                "bare"
+            ]))
+            .to_json(),
+            r#"{"t1":"alert route","t2":"owned"}"#
+        );
+        assert_eq!(
+            quarantined(&l(&["100\tw1", "x\tw2", "200\tw1", "300\tw\t3"])).to_json(),
+            r#"{"w1":200,"w\t3":300}"#
+        );
+    }
+
+    #[test]
+    fn watch_trips_read_each_since_file_as_jq_tonumber_did() {
+        let d = crate::test_util::Scratch::new("reds-watch-trips");
+        for (n, body) in [
+            ("a.since", "1796741527\n"),
+            ("b.since", "soon"),
+            ("c.since", ""),
+            (".h.since", "5"),
+            ("d.state", "TRIP"),
+            ("e.since", "12 "),
+        ] {
+            crate::test_util::write(&d.0.join(n), body);
+        }
+        std::fs::create_dir(d.0.join("f.since")).unwrap();
+        assert_eq!(
+            watch_trips(&d.0).to_json(),
+            r#"{"a":1796741527,"b":0,"c":0,"e":0,"f":0}"#
+        );
+        assert_eq!(watch_trips(&d.0.join("none")).to_json(), "{}");
+        assert_eq!(since_number("+5").to_json(), "5");
+        assert_eq!(since_number("nan").to_json(), "0");
     }
 }

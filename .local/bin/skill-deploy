@@ -36,7 +36,6 @@
 #   skill-deploy --quiet      print only changes and conflicts (for provisioning)
 set -uo pipefail
 
-SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/machine-role.sh

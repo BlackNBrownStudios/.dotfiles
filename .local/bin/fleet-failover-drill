@@ -105,7 +105,8 @@ done
 [ "$pass_ok" -eq 1 ] || fail "no dispatch pass ran on $taker within ${DRILL_PASS_WAIT_S}s (its hosts.json is older than the step-out)"
 pass "a dispatch pass ran on $taker"
 
-ips=$(on_taker hostname -I 2>/dev/null) || ips=''
+# iproute2, not hostname -I: that flag is net-tools', and an Arch taker's hostname is inetutils'.
+ips=$(on_taker ip -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}') || ips=''
 # The credential agent-web-record patches the record with, so a worker reads it through its scoped kubeconfig.
 rec=$(KUBECONFIG=$(fleet_kubeconfig) kubectl --context home-k3s --request-timeout=10s -n agents get endpoints agents -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null)
 rec_ok=0

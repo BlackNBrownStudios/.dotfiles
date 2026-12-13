@@ -358,6 +358,50 @@ STUB
   assert_line 'granted_ask: '
 }
 
+@test "inside a session, set --kind resource needs --until at most 24h, --by agent-ask too; --by human and a load hold are as before (ar-8461, ar-4665)" {
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource "x"
+  assert_failure 2
+  assert_output --partial 'needs --until'
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until released "x"
+  assert_failure 2
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+25 hours' "x"
+  assert_failure 2
+  # dispatch and the runners holds default to resource, so they need it too
+  for r in dispatch runners runners.box; do
+    run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set "$r" "x"
+    assert_failure 2
+    [ ! -e "$AGENT_HOLD_DIR/$r" ]
+  done
+  [ ! -e "$AGENT_HOLD_DIR/foo" ]
+  [ ! -e "$AGENT_HOLD_DIR/dispatch" ]
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+2 hours' "x"
+  assert_success
+  run "$HOLD" list --kind resource
+  assert_output --partial $'foo\t'
+  # a live setter sets it again to extend it
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set foo --kind resource --until '+5 hours' "x, longer"
+  assert_success
+  # once the until passes, list reads it released
+  sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/foo"
+  run "$HOLD" list --kind resource
+  refute_output --partial $'foo\t'
+  run "$HOLD" list --expired
+  assert_output --partial $'foo\t'
+  # the same set outside a session, a load hold and the human's own are unchanged
+  run "$HOLD" set bar --kind resource "x"
+  assert_success
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set hot "x"
+  assert_success
+  # NEGATIVE CONTROL: before ar-4665 --by agent-ask set an open-ended hold from a session, which aged into hold-age
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set human-abc --kind resource --by agent-ask "the human must: x"
+  assert_failure 2
+  assert_output --partial 'needs --until'
+  [ ! -e "$AGENT_HOLD_DIR/human-abc" ]
+  run env AGENT_QUEUE_ITEM=ar-1 "$HOLD" set mine --kind resource --by human --until '+2 hours' "x"
+  assert_failure 2
+  assert_output --partial '--quote'
+}
+
 @test "a hold on one resource leaves another free" {
   "$HOLD" set unity-tests --by c "hot"
   run "$HOLD" check gpu
@@ -1154,36 +1198,20 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_output ''
 }
 
-@test "set --ask names the routed ask the hold stands for; release answers it through agent-ask released, and a hold without one answers nothing (ar-8190)" {
-  cat > "$SANDBOX/bin/agent-ask" <<STUB
-#!/usr/bin/env bash
-echo "\$*" >> "$SANDBOX/ask.log"
-[ "\$1" != released ] || [ ! -e "$SANDBOX/ask.fail" ] || { echo "Ab12Cd is answered, not a routed ask waiting on its hold" >&2; exit 1; }
-STUB
+@test "set takes no --ask, and a hold an older set --ask wrote releases answering no ask (ar-8575)" {
+  run --separate-stderr "$HOLD" set x --ask y "reason"
+  assert_failure 2
+  [[ "$stderr" == *'unknown flag --ask'* ]]
+  [ ! -e "$AGENT_HOLD_DIR/x" ]
+  # A hold an older set --ask wrote still releases, and answers no ask.
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.log"\n' "$SANDBOX" > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
   export AGENT_ASK="$SANDBOX/bin/agent-ask"
-  run "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "the human must: plug in the drive"
-  assert_success
-  grep -qx 'ask: Ab12Cd' "$AGENT_HOLD_DIR/human-Ab12Cd"
+  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask "the human must: plug in the drive"
+  echo 'ask: Ab12Cd' >> "$AGENT_HOLD_DIR/human-Ab12Cd"
   run "$HOLD" release human-Ab12Cd
   assert_success
   assert_line 'released: human-Ab12Cd'
-  assert_line 'answered ask Ab12Cd: done'
-  run grep -c '^released Ab12Cd human-Ab12Cd$' "$SANDBOX/ask.log"
-  assert_output 1
-  # A failed answer leaves the hold released and names the command that answers it by hand.
-  touch "$SANDBOX/ask.fail"
-  "$HOLD" set human-Ab12Cd --kind resource --by agent-ask --ask Ab12Cd "again"
-  run --separate-stderr "$HOLD" release human-Ab12Cd
-  assert_success
   [ ! -e "$AGENT_HOLD_DIR/human-Ab12Cd" ]
-  [[ "$stderr" == *'ask Ab12Cd was not answered: Ab12Cd is answered'*'agent-ask released Ab12Cd human-Ab12Cd'* ]]
-  # negative control: a hold set without --ask answers no ask on release
-  : > "$SANDBOX/ask.log"
-  "$HOLD" set human-Xy34Zw --kind resource --by agent-ask "the human must: plug in the drive"
-  refute grep -q '^ask:' "$AGENT_HOLD_DIR/human-Xy34Zw"
-  run "$HOLD" release human-Xy34Zw
-  assert_success
-  refute_output --partial 'answered ask'
   refute grep -q '^released' "$SANDBOX/ask.log"
 }

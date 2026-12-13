@@ -10,10 +10,8 @@
 //! web nav lists as places.
 
 use crate::session_actions::Runner;
+use agent_core::lines::ROLLUP_START;
 use serde::{Deserialize, Serialize};
-
-/// What `notes rollup` writes ahead of the mirrored block (`notes-cli` `md::ROLLUP_START`).
-const ROLLUP_START: &str = "<!-- rollup:start -->";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

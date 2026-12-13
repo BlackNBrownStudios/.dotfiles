@@ -207,7 +207,7 @@ function fixesBody(d) {
 }
 
 function alertsFixes(d, html) {
-  const failed = (d.errors || []).some((e) => e.startsWith("fleet-bench reds:"));
+  const failed = (d.errors || []).some((e) => errText(e).startsWith("fleet-bench reds:"));
   const inner = failed ? errPanel(`${NOT_READ}: the fixes.`, { card: true }) : `<div data-tbl="${FIX_PRE}">${html}</div>`;
   return innerWrap("alerts", "fixes", alertsFold("fixes", "Fixes", failed ? null : d.counts.fixes_open, failed ? "bad" : "", inner));
 }

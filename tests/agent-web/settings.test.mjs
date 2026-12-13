@@ -118,6 +118,15 @@ test("the page opens on the Fleet strip and says what is changed, each group a s
   assert.doesNotMatch(opened(), /class="sdet"/, "a second click shuts it");
 });
 
+test("a row's hover title is its detail when it has one, else its description; the opened row shows the description, then the detail", () => {
+  const detail = "Counted against the burn the week sustains, so a high value lets a committed account keep starting sessions.";
+  const h = show(page([item({ detail: shown(detail) })]));
+  assert.match(h, /<div class="c1 muted" title="Counted against the burn[^"]*">How far past the line a session may start\.<\/div>/, "the line is the description, the hover the detail");
+  assert.match(opened(), /<div class="sdet"><div>How far past the line a session may start\.<\/div><div>Counted against the burn[^<]*<\/div><div class="cline"><b>Default<\/b>/);
+  const plain = show(page([item()]));
+  assert.match(plain, /<div class="c1 muted" title="How far past the line a session may start\.">/, "no detail: the hover repeats the description");
+});
+
 test("an opened row shows why its default is what it is under its description, and nothing when the conf gives no reason", () => {
   show(page([item({ why: "Human, 2026-12-07: 50 -> 100.\nRevisit in a week." })]));
   assert.match(opened(), /<div>How far past the line a session may start\.<\/div><div class="cline"><b>Why<\/b> <span class="why">Human, 2026-12-07: 50 -&gt; 100\.\nRevisit in a week\.<\/span><\/div>/);
@@ -468,12 +477,12 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   run("dnow.data = null");
 });
 
-test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, core, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "core", "backfill", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
   assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
-  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="core" aria-pressed="false" data-pending="p:personal\/demo:dispatch:core" data-lock="p:personal\/demo">core<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
   assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
   assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
   assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");

@@ -29,6 +29,11 @@ checkout fetch, a runner or container hook) and the rest `verdict` globs (a job 
 other jobs' results). A cancelled step outside them (a test step a job timeout ended) keeps the run red. Such a run says nothing about the code, so a reader of a branch's state passes over
 it as it does a cancelled run (main-state.sh, ar-8046). A failed job with no failed step, a step no
 glob names, or a record that is not the whole run reads false: a real red is never hidden.
+
+A run row also carries `pending_only` by the same rule over the file's `[pending]` steps, with no
+verdict steps: a step red by design until another run finishes (unity-core-playground's "Merge gate
+line"). fleet-bench's pr-ci rows do not count such a run as red, and ci-failures.py buckets a job
+whose failed step it names as pending (ar-8879).
 """
 import fnmatch
 import math
@@ -40,6 +45,7 @@ UNCLASSED = "unclassed"
 RULE_KEYS = ("repo", "file", "workflow", "event")  # what a rule may match on
 KIND_KEYS = ("forge", "label", "runner")  # what a [[kind]] rule may match on
 SETUP_KEYS = ("steps", "verdict")  # the [setup] lists of step names
+PENDING_KEYS = ("steps",)  # the [pending] list of step names
 FAILED = ("failure", "timed_out", "startup_failure")  # a run or job conclusion that is red
 NO_KIND = "unknown"
 
@@ -82,24 +88,25 @@ def read_kinds(doc, path):
     return kinds, rates
 
 
-def read_setup(doc, path):
-    """-> {steps: [glob], verdict: [glob]} of the file's [setup], lowercase, naming what is wrong."""
-    setup = doc.get("setup") or {}
-    if not isinstance(setup, dict) or set(setup) - set(SETUP_KEYS):
-        raise ClassRules(f"{path}: [setup] takes only {', '.join(SETUP_KEYS)}")
+def read_steps(doc, path, table, keys):
+    """-> {key: [glob]} of the file's step-name table `table` ([setup], [pending]), lowercase, a
+    missing key empty, naming what is wrong."""
+    t = doc.get(table) or {}
+    if not isinstance(t, dict) or set(t) - set(keys):
+        raise ClassRules(f"{path}: [{table}] takes only {', '.join(keys)}")
     out = {}
-    for k in SETUP_KEYS:
-        v = setup.get(k, [])
+    for k in keys:
+        v = t.get(k, [])
         v = [v] if isinstance(v, str) else v
         if not isinstance(v, list) or not all(isinstance(g, str) and g for g in v):
-            raise ClassRules(f"{path}: [setup] {k} must be a glob or a list of globs")
+            raise ClassRules(f"{path}: [{table}] {k} must be a glob or a list of globs")
         out[k] = [g.lower() for g in v]
     return out
 
 
 def read_class_rules(path):
     """-> ([(class, {key: [lowercase glob]})] in file order, the kind rules, the rates, the [setup]
-    lists), naming the rule that is wrong."""
+    lists, the [pending] list), naming the rule that is wrong."""
     try:
         with open(path, "rb") as f:
             doc = tomllib.load(f)
@@ -117,7 +124,8 @@ def read_class_rules(path):
         if extra:
             raise ClassRules(f"{where}: unknown key {sorted(extra)[0]} (match on {', '.join(RULE_KEYS)})")
         rules.append((rule["class"], globs(where, rule, RULE_KEYS)))
-    return rules, *read_kinds(doc, path), read_setup(doc, path)
+    return (rules, *read_kinds(doc, path), read_steps(doc, path, "setup", SETUP_KEYS),
+            read_steps(doc, path, "pending", PENDING_KEYS))
 
 
 def seconds(job, forge=None):
@@ -142,7 +150,7 @@ def seconds(job, forge=None):
 
 class RunClasses:
     def __init__(self, path):
-        (self.rules, self.kinds, self.rates, self.setup), self.memo, self.kmemo = read_class_rules(path), {}, {}
+        (self.rules, self.kinds, self.rates, self.setup, self.pending), self.memo, self.kmemo = read_class_rules(path), {}, {}
 
     def of(self, row):
         """The class of a run row (or anything with repo, path, workflow and event). Memoised on the
@@ -189,31 +197,42 @@ class RunClasses:
 
     def setup_only(self, run, rec):
         """-> whether a failed run failed only in setup (the module docstring), from its job record."""
+        return self.failed_only(run, rec, self.setup["steps"], self.setup["verdict"])
+
+    def pending_only(self, run, rec):
+        """-> whether a failed run failed only on a by-design wait (the module docstring)."""
+        return self.failed_only(run, rec, self.pending["steps"], [])
+
+    @staticmethod
+    def failed_only(run, rec, steps, verdict):
+        """-> whether every failed or cancelled step of every failed job of a failed run, from its
+        complete job record, is a `steps` or `verdict` glob, at least one failed one a `steps` glob."""
         if run.get("status") != "completed" or run.get("conclusion") not in FAILED or not rec or not rec.get("complete"):
             return False
-        hit = lambda name, k: any(fnmatch.fnmatchcase((name or "").lower(), g) for g in self.setup[k])
-        setup = False
+        hit = lambda name, gs: any(fnmatch.fnmatchcase((name or "").lower(), g) for g in gs)
+        named = False
         for j in rec.get("jobs") or []:
             if j.get("conclusion") not in FAILED:
                 continue
             # A step that ended red or cancelled; a cancelled test step (a job timeout) is a real red,
-            # whatever setup step failed after it for want of its output.
+            # whatever named step failed after it for want of its output.
             ended = [(s.get("name"), s.get("conclusion")) for s in j.get("steps") or [] if s.get("conclusion") in (*FAILED, "cancelled")]
             if not any(c in FAILED for _, c in ended):  # red with no failed step to read: the job's own verdict stands
                 return False
             for n, c in ended:
-                if hit(n, "steps"):
-                    setup |= c in FAILED
-                elif not hit(n, "verdict"):
+                if hit(n, steps):
+                    named |= c in FAILED
+                elif not hit(n, verdict):
                     return False
-        return setup
+        return named
 
     def facts(self, run, rec):
-        """-> what schedules-sync stamps on a run row from its job record: its cost and setup_only."""
-        return {**self.cost(run, rec), "setup_only": self.setup_only(run, rec)}
+        """-> what schedules-sync stamps on a run row from its job record: its cost, setup_only and
+        pending_only."""
+        return {**self.cost(run, rec), "setup_only": self.setup_only(run, rec), "pending_only": self.pending_only(run, rec)}
 
     def price_runs(self, runs, jlast, key):
-        """-> the rows of `runs` whose facts (cost, setup_only) differ from the ones they hold, each a new
+        """-> the rows of `runs` whose facts (cost, setup_only, pending_only) differ from the ones they hold, each a new
         dict with them from its job record in `jlast` (by `key`); a row with no such keys yet differs."""
         out = []
         for r in runs:

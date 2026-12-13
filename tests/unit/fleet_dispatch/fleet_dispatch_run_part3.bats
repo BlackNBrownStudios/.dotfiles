@@ -90,3 +90,27 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-next on codex (sol)'
 }
+
+
+# ar-8640: routed, every claude-only item was refused one at a time, about 3 s each, so a kick round ran 47 min.
+@test "an item only claude may run is skipped unrouted while no account has room, once a route found it so" {
+  route_ready
+  srcs codex:reserve:1 reserve:ok:20
+  export LANE=haiku
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'queue item fix-menu has no source with room it may run on: claude: no account has room'
+  assert_equal "$(awk -F"\t" '$2 == "fix-menu" { print $3 }' "$FLEET_DISPATCH_DIR/lane-cache" | jq -r .claude_only)" true
+  rm -f "$NOTES_FIXTURE/calls.log"
+  sed -i "s/^[0-9-]*\t/$(date +%F)\t/" "$FLEET_DISPATCH_DIR/lane-cache"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'claude alone may run, as no account has room (no account has room; alt is the closest'
+  refute_output --partial 'queue item fix-menu has no source with room'
+  assert_equal "$(outcome)" BLOCKED
+  assert_not_called 'model-lane classify'
+  # Once an account has room, the item routes and starts.
+  acct alt:ok:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-menu'
+}

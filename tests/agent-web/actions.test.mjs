@@ -170,7 +170,7 @@ test("an empty answer says which kind of empty it is", () => {
 
 test("a ledger that could not be read is named above the table", () => {
   fresh();
-  ast.data = { ...data, errors: ["dispatch.log: denied"] };
+  ast.data = { ...data, errors: [{ role: "note", text: "dispatch.log: denied" }] };
   run("ast.render()");
   assert.match(box.innerHTML, /unread: dispatch\.log: denied/);
 });

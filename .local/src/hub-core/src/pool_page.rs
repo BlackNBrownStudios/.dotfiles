@@ -11,6 +11,7 @@ use agent_core::fmt::counted;
 use serde::Serialize;
 
 use crate::ci::Queued;
+use crate::display::Notes;
 use crate::host_history::{self, Hours, BUCKET, DAYS, STEP};
 use crate::infra::Infra;
 use crate::links::Link;
@@ -49,7 +50,7 @@ pub struct PoolHistory {
     /// How many running samples it gave: 0 is a pool with no reading in the window.
     pub readings: usize,
     /// `<part>: <why>` for each series that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// One pool's page.
@@ -67,7 +68,7 @@ pub struct PoolPage {
     pub waiting: Vec<Queued>,
     pub history: Option<PoolHistory>,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The job kind `name` names, as the Job kinds table has it; the local gates' old name
@@ -100,7 +101,7 @@ pub fn build(infra: &Infra, p: &Pool, history: Result<PoolHistory, String>, now:
             errors.append(&mut h.errors);
             h
         })
-        .map_err(|e| errors.push(format!("history: {e}")))
+        .map_err(|e| errors.note(format!("history: {e}")))
         .ok();
     let machines: Vec<Machine> = infra
         .machines
@@ -229,7 +230,7 @@ pub fn history(pool: &str, now: u64) -> Result<PoolHistory, String> {
     let running = part("running", running);
     let waiting = waiting.map_or_else(Vec::new, |w| part("waiting", w));
     let mut h = fold(pool, &running, &waiting, from, now);
-    h.errors = errors;
+    h.errors = crate::display::Shown::notes(errors);
     Ok(h)
 }
 

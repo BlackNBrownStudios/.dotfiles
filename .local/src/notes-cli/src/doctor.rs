@@ -5,8 +5,8 @@
 
 use crate::config::Profile;
 use crate::index;
-use crate::logging::Logger;
 use crate::projects;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use chrono::{Duration, Local, NaiveDate};
 use std::fs;

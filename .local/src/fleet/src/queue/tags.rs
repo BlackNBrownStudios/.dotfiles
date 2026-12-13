@@ -23,7 +23,9 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 
 /// The queue tags a board gate tag means, space-separated; None when it is no gate. `after/` and
 /// `outbox/` have none: the gate verb reads the board for them. An `ask/<id>` naming no option, on
-/// an ask that offers some, names them all: any answer releases it.
+/// an ask that offers some, names them all but its wait options: any other answer releases it. An
+/// `ask/<id>/<option>/...` names only the options that release the row: a wait option (`hold`,
+/// `asks::releasing`) is left out.
 pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = board_tag.strip_prefix('#').unwrap_or(board_tag);
     if glob("at/[0-9][0-9][0-9][0-9]", t) {
@@ -41,7 +43,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
     if glob("ask/?*/?*", t) {
         let rest = after(t, "ask/");
         let (id, opt) = rest.split_once('/')?;
-        return Some(format!("ask:{id}={}", opt.replace('/', "+")));
+        let words: Vec<&str> = opt.split('/').collect();
+        return Some(format!("ask:{id}={}", asks::releasing(&words).join("+")));
     }
     if glob("ask/?*", t) {
         let id = after(t, "ask/");
@@ -50,10 +53,11 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
             .filter(|o| !o.is_empty())
             .map(|o| word(o).to_string())
             .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         return Some(if words.is_empty() {
             format!("ask:{id}")
         } else {
-            format!("ask:{id}={}", words.join("+"))
+            format!("ask:{id}={}", asks::releasing(&words).join("+"))
         });
     }
     if glob("pr/?*/?*/[0-9]*", t) {
@@ -75,7 +79,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
 
 /// The board gate tag (no `#`) of a queue hold tag, a `nightly:` one dated `day` (the item's `at:`
 /// date) when given; None when it has none: no hold tag, or a value a hashtag cannot carry
-/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`).
+/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`). An `ask:<id>=<options>` goes to
+/// the row as its releasing options only (`asks::releasing`), so a wait option is never written.
 pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
     let gb = if glob("at:[0-9][0-9]:[0-9][0-9]", t) {
         format!("at/{}{}", &t[3..5], &t[6..8])
@@ -88,7 +93,8 @@ pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
         format!("rbw/{}", after(t, "rbw:"))
     } else if glob("ask:?*=?*", t) {
         let (id, opts) = after(t, "ask:").split_once('=')?;
-        format!("ask/{id}/{opts}").replace('+', "/")
+        let words: Vec<&str> = opts.split('+').collect();
+        format!("ask/{id}/{}", asks::releasing(&words).join("/"))
     } else if glob("ask:?*", t) {
         format!("ask/{}", after(t, "ask:"))
     } else if glob("pr:?*#?*", t) {
@@ -240,8 +246,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), not {tag}",
+            tag == "needs:cluster" || tag == "needs:workflow-scope" || tag == "needs:lease",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -290,6 +296,24 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
     ))
 }
 
+/// Whether the ask's `why` (asks::pending) can still release an item, Ok(true) for a routed ask
+/// waiting on its sheet row. An ask already cancelled, or answered with another option, never can.
+fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
+    match why {
+        "" | "pending" => Ok(false),
+        asks::ROUTED => Ok(true),
+        "no such ask" => Err(format!(
+            "{tag}: no agent-ask has that id; post the ask first"
+        )),
+        w if w == "asks unreadable" || w.ends_with("option unreadable") => Err(format!(
+            "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
+        )),
+        w => Err(format!(
+            "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
+        )),
+    }
+}
+
 /// The ask tag's own checks, apart so `check` reads as one arm a tag.
 fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     if !ask_tag(tag) {
@@ -297,27 +321,8 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
             "an ask tag is ask:<id>[=<option>[+<option>]], not {tag}"
         ));
     }
-    // An ask already cancelled, or answered with another option, can never release the item.
     let spec = after(tag, "ask:");
-    let why = (asks.pending)(spec);
-    match why.as_str() {
-        "" | "pending" => {}
-        "no such ask" => {
-            return Err(format!(
-                "{tag}: no agent-ask has that id; post the ask first"
-            ))
-        }
-        w if w == "asks unreadable" || w.ends_with("option unreadable") => {
-            return Err(format!(
-                "{tag}: its ask could not be read here ({w}); try again once the asks are readable"
-            ))
-        }
-        w => {
-            return Err(format!(
-                "{tag}: that ask can never release it ({w}); post a new one with agent-ask post"
-            ))
-        }
-    }
+    let routed = ask_standing(tag, &(asks.pending)(spec))?;
     // A board gate names a decision sheet's line or project on purpose: no option, but the human's.
     let last = tag.rsplit('=').next().unwrap_or(tag);
     if ctx.board_gate && (last == "line" || last == "project") {
@@ -329,11 +334,16 @@ fn check_ask(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         return Ok(());
     }
     // With no option named, every answer releases the item, a "stop" among them.
+    // A routed ask is released by the act its row stands for, which no option names (ar-8849).
     let Some((_, named)) = tag.split_once('=') else {
-        return Err(format!(
+        return if routed {
+            Ok(())
+        } else {
+            Err(format!(
             "{tag}: that ask offers {}; name the answers that release the item: {tag}=<option>[+<option>]",
             join_lines(&opts)
-        ));
+        ))
+        };
     };
     // A name the ask does not offer can never match an answer, so the item would wait for good.
     let mut rest = format!("+{}+", named.to_lowercase());
@@ -356,7 +366,7 @@ mod tests {
 
     fn opts_of(id: &str) -> Vec<String> {
         match id {
-            "A1" => vec!["go. now".into(), "stop".into()],
+            "A1" | "Routed" => vec!["go. now".into(), "stop".into()],
             "BLANK" => vec![String::new()],
             _ => Vec::new(),
         }
@@ -440,6 +450,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_option_is_no_part_of_a_rows_ask_gate_either_way() {
+        // read: a row written #ask/<id>/hold/now waits on now alone (ar-9073)
+        assert_eq!(q("ask/A1/hold/now").as_deref(), Some("ask:A1=now"));
+        assert_eq!(q("ask/A1/go/stop").as_deref(), Some("ask:A1=go+stop"));
+        assert_eq!(q("ask/A1/hold").as_deref(), Some("ask:A1=hold"));
+        // a bare gate on an ask offering go|stop is unchanged; one offering approve|hold waits on approve
+        assert_eq!(q("ask/A1").as_deref(), Some("ask:A1=go+stop"));
+        let opts = |_: &str| vec!["approve".to_string(), "hold".to_string()];
+        assert_eq!(
+            queue_tag("ask/Y3", &opts).as_deref(),
+            Some("ask:Y3=approve")
+        );
+        // write: an item's every-option tag goes to its row as the releasing options
+        assert_eq!(
+            board_tag("ask:A1=hold+now", None).as_deref(),
+            Some("ask/A1/now")
+        );
+        assert_eq!(
+            board_tag("ask:A1=go+stop", None).as_deref(),
+            Some("ask/A1/go/stop")
+        );
+        assert_eq!(
+            board_tag("ask:A1=hold+wait", None).as_deref(),
+            Some("ask/A1/hold/wait")
+        );
+    }
+
+    #[test]
     fn a_gate_that_has_a_queue_form_round_trips_to_itself() {
         for board in [
             "at/0900",
@@ -462,6 +500,7 @@ mod tests {
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
+            "Routed" => asks::ROUTED.into(),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -491,7 +530,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();
@@ -581,6 +620,14 @@ mod tests {
             "ask:Dead: that ask can never release it (cancelled); post a new one with agent-ask post"
         );
         check_with("ask:Wait", &Ctx::default()).unwrap();
+    }
+
+    #[test]
+    fn a_routed_ask_gates_bare_and_a_named_option_is_still_one_it_offers() {
+        // The human's act releases it, not an option (ar-8849).
+        check_with("ask:Routed", &Ctx::default()).unwrap();
+        check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
+        assert!(refuse("ask:Routed=bogus").ends_with("those are what an answer can match"));
     }
 
     #[test]

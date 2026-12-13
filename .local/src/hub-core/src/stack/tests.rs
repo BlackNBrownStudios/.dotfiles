@@ -231,7 +231,7 @@ fn no_flows_table_is_an_error_not_an_empty_list_that_reads_as_fine() {
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     assert!(s.flows.is_empty());
     assert!(
-        s.errors.iter().any(|e| e.contains("no ## Flows")),
+        s.errors.iter().any(|e| e.full().contains("no ## Flows")),
         "{:?}",
         s.errors
     );
@@ -380,7 +380,7 @@ fn a_skill_carries_the_sessions_that_ran_it_and_a_failed_read_says_so() {
     assert!(s
         .errors
         .iter()
-        .any(|e| e.starts_with("skill sessions: not read")));
+        .any(|e| e.full().starts_with("skill sessions: not read")));
     assert!(s.skills.iter().all(|k| k.ran.is_empty()));
 }
 
@@ -402,8 +402,11 @@ fn a_store_that_cannot_be_read_says_so() {
     assert!(s
         .errors
         .iter()
-        .any(|e| e.starts_with("skill drift: not read")));
-    assert!(s.errors.iter().any(|e| e.starts_with("rules: not read")));
+        .any(|e| e.full().starts_with("skill drift: not read")));
+    assert!(s
+        .errors
+        .iter()
+        .any(|e| e.full().starts_with("rules: not read")));
     assert!(
         s.skills.iter().all(|k| k.calls.is_none()),
         "no snapshot is no data, not zero"

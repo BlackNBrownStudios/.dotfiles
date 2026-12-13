@@ -253,8 +253,88 @@ pub(crate) struct HomeReads {
     pub(crate) infra: Arc<InfraRead>,
 }
 
+/// Home over its four reads, as `/api/home` (`home_built`) and the cards (`home_of`) both build
+/// it. A failed read or build is logged on stderr naming which one, so a Needs you card that errors
+/// leaves its cause in the journal.
+pub(crate) async fn home_from(
+    log: &Logged,
+    parts: Result<Arc<crate::HomeParts>, String>,
+    feed: Result<Arc<Result<Feed, String>>, String>,
+    queue: Result<crate::queue::Reads, String>,
+    infra: Result<Arc<InfraRead>, String>,
+) -> Result<(Arc<Home>, HomeReads), String> {
+    let built = match reads_of(parts, feed, queue, infra) {
+        Ok((parts, feed, queue, infra)) => {
+            let reads = HomeReads {
+                parts,
+                feed,
+                queue,
+                infra,
+            };
+            match home(reads.clone()).await {
+                Ok(h) => Ok((h, reads)),
+                Err(e) => Err(("the build", e)),
+            }
+        }
+        Err(failed) => Err(failed),
+    };
+    if let Some(line) = log.next(built.as_ref().err()) {
+        eprintln!("{line}");
+    }
+    built.map_err(|(_, e)| e)
+}
+
+/// Home's reads in the order it takes them, or the first that failed, named.
+fn reads_of<P, F, Q, I>(
+    parts: Result<P, String>,
+    feed: Result<F, String>,
+    queue: Result<Q, String>,
+    infra: Result<I, String>,
+) -> Result<(P, F, Q, I), (&'static str, String)> {
+    Ok((
+        parts.map_err(|e| ("the home parts read", e))?,
+        feed.map_err(|e| ("the board feed read", e))?,
+        queue.map_err(|e| ("the queue read", e))?,
+        infra.map_err(|e| ("the infra read", e))?,
+    ))
+}
+
+/// The last Home failure one builder logged: one that repeats on every request logs once, and a
+/// build that lands clears it, so the same failure coming back later logs again. One per builder,
+/// so the two never clear or overwrite each other's line.
+pub(crate) struct Logged {
+    site: &'static str,
+    last: std::sync::Mutex<Option<String>>,
+}
+/// `/api/home`'s builder (`home_built`).
+pub(crate) static API_HOME: Logged = Logged::new("/api/home");
+/// The cards' builder (`home_of`), which `/widget.json`'s needs figures read.
+static CARDS_HOME: Logged = Logged::new("cards");
+
+impl Logged {
+    const fn new(site: &'static str) -> Self {
+        Logged {
+            site,
+            last: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The line to log for this outcome: None for a build that landed or a repeat of the last.
+    fn next(&self, failed: Option<&(&str, String)>) -> Option<String> {
+        let site = self.site;
+        let line = failed
+            .map(|(which, e)| format!("agent-web: Home not built for {site}: {which} failed: {e}"));
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == line {
+            return None;
+        }
+        last.clone_from(&line);
+        line
+    }
+}
+
 /// Home over its reads, built once per set of them; a build that panicked is its error.
-pub(crate) async fn home(r: HomeReads) -> Result<Arc<Home>, String> {
+async fn home(r: HomeReads) -> Result<Arc<Home>, String> {
     let key = (
         Same::of(&r.parts),
         Same::of(&r.feed),
@@ -536,21 +616,11 @@ async fn home_of(
     queue: &Src<crate::queue::Reads>,
     infra: &Src<Arc<InfraRead>>,
 ) -> Src<Arc<Home>> {
-    let reads = match (parts, feed, queue, infra) {
-        (Some(p), Some(f), Some(q), Some(i)) => (|| {
-            Ok(HomeReads {
-                parts: p.clone()?,
-                feed: f.clone()?,
-                queue: q.clone()?,
-                infra: i.clone()?,
-            })
-        })(),
-        _ => return None,
+    let (Some(p), Some(f), Some(q), Some(i)) = (parts, feed, queue, infra) else {
+        return None;
     };
-    Some(match reads {
-        Ok(r) => home(r).await,
-        Err(e) => Err(e),
-    })
+    let built = home_from(&CARDS_HOME, p.clone(), f.clone(), q.clone(), i.clone()).await;
+    Some(built.map(|(home, _)| home))
 }
 
 /// Every card drawn over `src`, the kept draw while each of its reads is the same one; a draw
@@ -572,6 +642,40 @@ async fn drawn(cache: &Cards, src: Sources) -> Arc<Vec<Card>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_home_build_logs_the_read_that_failed_once() {
+        let log = Logged::new("test");
+        let last = || log.last.lock().unwrap().clone();
+        let parts = Ok(Arc::new(crate::HomeParts {
+            state: serde_json::Value::Null,
+            open: Ok(Vec::new()),
+        }));
+        let feed = Err("notes board exited 1".to_string());
+        let built = home_from(&log, parts, feed, Err("q".into()), Err("i".into())).await;
+        // The card keeps the read's own words; the journal line names the read.
+        assert_eq!(built.err().as_deref(), Some("notes board exited 1"));
+        let line =
+            "agent-web: Home not built for test: the board feed read failed: notes board exited 1";
+        assert_eq!(last().as_deref(), Some(line));
+        // The same failure on the next request is already in the journal.
+        let failed = ("the board feed read", "notes board exited 1".to_string());
+        assert_eq!(log.next(Some(&failed)), None);
+        // Another cause logs; a build that lands logs nothing and lets the old cause log again.
+        let build = ("the build", "panicked".to_string());
+        let said = log.next(Some(&build)).unwrap();
+        assert!(said.ends_with("the build failed: panicked"), "{said}");
+        assert_eq!(log.next(None), None);
+        assert!(log.next(Some(&build)).is_some());
+        // Each read is named by its own place: the first that failed wins.
+        let ok = || Ok::<(), String>(());
+        let e = || Err::<(), String>("x".into());
+        let which = |r: Result<((), (), (), ()), (&'static str, String)>| r.unwrap_err().0;
+        assert_eq!(which(reads_of(e(), e(), ok(), ok())), "the home parts read");
+        assert_eq!(which(reads_of(ok(), ok(), e(), ok())), "the queue read");
+        assert_eq!(which(reads_of(ok(), ok(), ok(), e())), "the infra read");
+        assert!(reads_of(ok(), ok(), ok(), ok()).is_ok());
+    }
 
     #[test]
     fn a_machine_read_inside_the_floor_answers_the_last_full_read() {

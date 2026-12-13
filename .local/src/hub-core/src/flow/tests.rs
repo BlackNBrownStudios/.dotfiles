@@ -7,6 +7,7 @@ use crate::settings_live::Holds;
 
 mod promote;
 pub(crate) mod rail;
+mod snapshot_counts;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
@@ -992,7 +993,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
 #[test]
 fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
     let q = Queue {
-        errors: vec![format!("{LIST_FAILED}: boom")],
+        errors: vec![crate::display::Shown::note(&format!("{LIST_FAILED}: boom"))],
         ..Queue::default()
     };
     let r = build(Some(&q), None, &stages());
@@ -1397,7 +1398,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
+fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
@@ -1417,8 +1418,10 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
     assert!(!rail.nodes.is_empty());
-    for n in rail.nodes.iter().filter(|n| n.key != "done") {
+    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
@@ -1438,7 +1441,6 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         "{:?}",
         running.subs
     );
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
 }
 
 #[test]

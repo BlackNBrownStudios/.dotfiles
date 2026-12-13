@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::builds::{self, Run};
+use crate::display::Notes;
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
@@ -190,7 +191,7 @@ pub struct Pipelines {
     pub red: usize,
     pub rows: Vec<Pipeline>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// An opened pipeline: what it is for, what it is made of, and its last runs.
@@ -272,7 +273,7 @@ pub struct Sources {
     /// A repo's slug to the runner that starts its night set (`Registry::night_runner`).
     pub runners: BTreeMap<String, String>,
     pub starts: Vec<Starts>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     pub at: i64,
     /// The local zone, seconds east of UTC.
     pub off: i32,
@@ -293,7 +294,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
         .and_then(|t| schedules::ci_state(&t))
     {
         Ok(ci) => s.ci = ci,
-        Err(e) => s.errors.push(format!("schedules-sync: {e}")),
+        Err(e) => s.errors.note(format!("schedules-sync: {e}")),
     }
     let night: Vec<&CiRepo> = s.ci.repos.iter().filter(|r| r.night.is_some()).collect();
     if night.is_empty() {
@@ -305,7 +306,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
             Some(n) => {
                 s.runners.insert(r.repo.clone(), n);
             }
-            None => s.errors.push(format!(
+            None => s.errors.note(format!(
                 "registry: {} has a night set but no nightRunner",
                 r.repo
             )),
@@ -314,7 +315,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
     let names: Vec<&str> = s.runners.values().map(String::as_str).collect();
     let (starts, e) = schedules::runner_starts(&crate::fleet::Paths::from_env(), runner, &names);
     s.starts = starts;
-    s.errors.extend(e);
+    s.errors.extend(crate::display::Shown::notes(e));
     s
 }
 
@@ -715,7 +716,7 @@ fn one_title(runs: &[&Run]) -> Option<String> {
 
 /// Every pipeline in `s` against the ledger's `runs`, red first.
 pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
-    let mut errors = s.errors.clone();
+    let mut errors: Vec<String> = s.errors.iter().map(|e| e.full().to_string()).collect();
     let mut rows: Vec<Pipeline> = built(s, runs, &mut errors)
         .into_iter()
         .map(|b| b.row)
@@ -745,7 +746,7 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
         )),
         red,
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

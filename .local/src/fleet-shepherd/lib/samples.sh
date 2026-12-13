@@ -105,6 +105,9 @@ pr_park_mark() {
 # the branch in $TAKEOVERS, since a taker is a new session. A fleet worker's row is read and closed on its machine over the one ssh path (pane_run),
 # by its own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
 # neither closed nor paged, and the next check tries again.
+# A headless run (GATEWAY_RUN_JQ: `opencode run`, stdin /dev/null) is never nudged, since nothing reaches it, so it
+# needs no nudge mark: quiet FLEET_SHEPHERD_TAKEOVER_MIN is enough, and it is closed with no idle prompt, having
+# none and no draft to lose. Its work is checked like any other's, so a dirty tree pages the human (ar-9347).
 # A canary eval's row (its item's `canary` in the state doc: a canary item still running for the session, in a lane
 # outside a sandbox, fleet-sessions collect_item) is closed with no branch, tree or push check: it runs on a detached HEAD by design, and its diff is a throwaway the score puts
 # aside, not work to save. reap then settles its item by its asks, else failed, as a human closing it after the
@@ -155,36 +158,42 @@ takeover_unpage() {
 }
 
 takeover_sample() {
-  local sid target pane fact idle branch cwd dirty item canary at when now why rc n srv host wdc acted=""
+  local sid target pane fact idle branch cwd dirty item canary headless at when now why rc n srv host wdc past acted=""
   local wd="${FLEET_WIND_DOWN:-$SHEPHERD_BIN/../src/tmux/wind-down.sh}"
   now="$(date +%s)"
   touch "$TAKEOVERS" 2>/dev/null || return 0
   takeover_unpage
-  while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item canary; do
+  while IFS=$'\t' read -r sid target pane fact idle branch cwd dirty item canary headless; do
     case "$sid" in ''|*/*|.|..) continue ;; esac
     srv="$(pane_server "$target")"; [ -n "$srv" ] && [[ "$pane" == %* ]] || continue
-    at="$(sed -n '/^at: /{s///p;q;}' "$LEDGER/$sid" 2>/dev/null)"
-    when="$(date -d "$at" +%s 2>/dev/null)" || continue
-    [ $((now - when)) -ge $((FLEET_SHEPHERD_TAKEOVER_MIN * 60)) ] && [ "$idle" -ge "$FLEET_SHEPHERD_TAKEOVER_MIN" ] || continue
+    past="past its nudge"
+    if [ "$headless" = true ]; then
+      past="as a headless run no nudge reaches"
+    else
+      at="$(sed -n '/^at: /{s///p;q;}' "$LEDGER/$sid" 2>/dev/null)"
+      when="$(date -d "$at" +%s 2>/dev/null)" || continue
+      [ $((now - when)) -ge $((FLEET_SHEPHERD_TAKEOVER_MIN * 60)) ] || continue
+    fi
+    [ "$idle" -ge "$FLEET_SHEPHERD_TAKEOVER_MIN" ] || continue
     awk -F'\t' -v s="$sid" -v f="$fact" '$1 == "page" && $2 == s && $3 == f { found = 1 } END { exit !found }' "$TAKEOVERS" && continue
     host="$(pane_host "$target")"
     [ "$host" = - ] || pane_lib || continue
     rc=0; why="$(takeover_blocker "$branch" "$cwd" "$dirty" "$item" "$host" "$canary")" || rc=$?
     [ "$rc" != 2 ] || continue
     if [ -z "$why" ]; then
-      pane_takes_keys "$host" "$srv" "$pane" || continue
+      [ "$headless" = true ] || pane_takes_keys "$host" "$srv" "$pane" || continue
       wdc=("$wd"); [ "$host" = - ] || wdc=(sh -c 'exec "$HOME/.local/src/tmux/wind-down.sh" "$@"' wind-down)
       rc=0; pane_run "$host" "${wdc[@]}" close --server "$srv" --pane "$pane" --sid "$sid" >/dev/null 2>&1 || rc=$?
       [ "$host" = - ] || [ "$rc" != 255 ] || continue
       if [ "$rc" = 0 ] && [ "$canary" != - ]; then
         printf 'close\t%s\t%s\t%s\n' "$canary" "$now" "$sid" >> "$TAKEOVERS"
-        cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; canary $canary has no work to save, reap settles it" >/dev/null
+        cmd_log "takeover: $target: closed its window, quiet ${idle}m $past; canary $canary has no work to save, reap settles it" >/dev/null
         acted=$EPOCHSECONDS
         continue
       elif [ "$rc" = 0 ]; then
         n="$(awk -F'\t' -v b="$branch" '$1 == "close" && $2 == b { n++ } END { print n + 0 }' "$TAKEOVERS")"
         printf 'close\t%s\t%s\t%s\n' "$branch" "$now" "$sid" >> "$TAKEOVERS"
-        cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; item $item takes branch $branch over (try $((n + 1)) of $FLEET_SHEPHERD_TAKEOVER_TRIES)" >/dev/null
+        cmd_log "takeover: $target: closed its window, quiet ${idle}m $past; item $item takes branch $branch over (try $((n + 1)) of $FLEET_SHEPHERD_TAKEOVER_TRIES)" >/dev/null
         acted=$EPOCHSECONDS
         continue
       fi
@@ -192,13 +201,13 @@ takeover_sample() {
     fi
     # A page agent-notify refused is not recorded, so the next check tries it again.
     agent-notify -p high -k decision -t "$target: stalled and not taken over" -r "tmux:$target" \
-      "$target has sat STALLED ${idle}m past its nudge and no fresh agent can take it over: $why. Finish or close it by hand." >/dev/null 2>&1 || continue
+      "$target has sat STALLED ${idle}m $past and no fresh agent can take it over: $why. Finish or close it by hand." >/dev/null 2>&1 || continue
     printf 'page\t%s\t%s\t%s\n' "$sid" "$fact" "$EPOCHSECONDS" >> "$TAKEOVERS"
     cmd_log "takeover-failed: $target: paged, $why" >/dev/null
   done < <(jq -r "$FIN_JQ$CLOSE_NUDGE_JQ$CLOSE_REFUSED_JQ$TAKEOVER_JQ"'(.sessions // [])[] | select(takeover_row)
     | select(all(.session_id, .target, .pane; type == "string" and . != "" and (test("[\t\n]") | not)))
     | [.session_id, .target, .pane, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")), ((.idle_min // 0) | floor),
-       (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-"), (.item.canary // "-")]
+       (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-"), (.item.canary // "-"), gateway_run]
     | map(tostring | if . == "" then "-" else gsub("[\t\n]"; " ") end) | @tsv' "$STATE_FILE" 2>/dev/null)
   [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
@@ -213,9 +222,10 @@ takeover_sample() {
 # (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
 # item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
 # (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
-# item once the watch reads OK (ar-7901).
+# item once the watch reads OK (ar-7901). An item whose open PR waits on its validate item's verdict is refused
+# with exit 7 (AQ_EX_VALIDATE_OPEN) and parked in review the same way; the verdict's agent-land closes it (ar-8576).
 close_items_sample() {
-  local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
+  local sid target slug out rc why acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
   while IFS=$'\t' read -r sid target slug; do
     case "$sid.$slug" in */*|*..*|.*|*.) continue ;; esac
@@ -226,11 +236,13 @@ close_items_sample() {
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
-      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+      6 | 7) why="its watch still trips; reap closes it once the watch reads OK"
+         [ "$rc" = 6 ] || why="its PR waits on its validate item's verdict, whose landing closes it"
+         rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
          case "$rc" in
-           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, $why" >/dev/null ;;
            3) ;;   # the item left running meanwhile: nothing to park
-           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug could not be parked in review ($why); the nudge carries it" >/dev/null ;;
          esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
@@ -501,7 +513,9 @@ working_footer() {
 
 # idle_prompt <screen> -> exit 0 only on Claude's input box (the lines between the screen's last two
 # rules, the top one may carry the session's name) holding nothing but the prompt glyph, with no turn
-# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail.
+# running. A draft, a ghost suggestion, a dialog or a screen it cannot read all fail. The one text Claude Code itself puts in
+# the box after an API Error, "Resend your message to try again", is a hint, not a draft: the box holding only it is idle, so the
+# nudge types over it (ar-8599). A draft that merely contains the words is still a draft.
 idle_prompt() {
   working_footer "$1" && return 1
   awk -v nb=$'\xc2\xa0' '
@@ -510,6 +524,8 @@ idle_prompt() {
     END {
       if (!r2 || r1 - r2 < 2) exit 1
       for (i = r2 + 1; i < r1; i++) { s = l[i]; gsub(/❯/, "", s); gsub(nb, " ", s); out = out s }
+      sub(/^[ \t]+/, "", out); sub(/[ \t]+$/, "", out)
+      if (out == "Resend your message to try again") out = ""
       exit (out ~ /[^ \t]/)
     }' <<<"$1"
 }

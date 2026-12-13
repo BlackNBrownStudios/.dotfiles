@@ -127,6 +127,37 @@ load 'common'
   ! grep -q gm-5 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a waiting parent was judged failed"
 }
 
+@test "reap: an orphan whose newest item ended failed long ago is handed back past the reap grace, not at the 24h timer (ar-8775)" {
+  # 2026-12-10: ar-8601 and ucp-4561 sat started with no live item; reap_done_rows reads only today's and yesterday's
+  # finished items, so an item that ended earlier never settled its row.
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-9 '- [/] fix w <!-- id:gm-9 -->'
+  local d; d=$(date -d '-3 days' +%F)
+  started_item fix-w lab:game-agent-1 run '' 'board:game:gm-9' "done/$d"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-w.md"
+  agent-queue set fix-w row=game:gm-9 >/dev/null
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # first sight and inside the grace: the row keeps its start
+  run unstart_orphans
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started on first sight"
+  # past the grace, well short of 24h
+  : > "$FLEET_DISPATCH_DIR/orphans.tsv"; orphan_seen game gm-9 1
+  run unstart_orphans
+  assert_success
+  assert_output --partial 'un-started game: gm-9 (queue item fix-w ended failed)'
+  grep -qF -- '- [ ] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "row still started"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" failed
+  [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
+  # NEGATIVE CONTROL: started again with no item, the same old failure is not charged a second time
+  sed -i 's/- \[ \] fix w/- [\/] fix w/' "$NOTES_FIXTURE/rows.game.agent"
+  orphan_seen game gm-9 1
+  run unstart_orphans
+  assert_success
+  grep -qF -- '- [/] fix w' "$NOTES_FIXTURE/rows.game.agent" || fail "un-started again on an old failure"
+  assert_equal "$(jq -r 'select(.key == "gm-9") | .verdict' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | wc -l)" 1
+}
+
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
@@ -205,14 +236,14 @@ load 'common'
   assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/game#12, so no PR holds its row'
   refute_output --partial 'closed game: fix crash'
   # a repo no checkout here holds is missing too
-  agent-queue set fix-crash pr=o/gone#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/gone#12 >/dev/null
   gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/gone. (repository)" >&2; exit 1'
   run cmd_reap
   assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/gone#12'
   # NEGATIVE CONTROLS: GitHub says the same of a repo the token cannot see, so one a checkout here has as
   # a remote is not missing; nor is a forge that did not answer.
   git -C "$SANDBOX/repos/game" remote add mirror https://github.com/O/Game.git
-  agent-queue set fix-crash pr=o/game#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/game#12 >/dev/null
   gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/game. (repository)" >&2; exit 1'
   run cmd_reap
   assert_success

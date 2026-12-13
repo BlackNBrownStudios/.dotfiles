@@ -719,6 +719,40 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
 }
 
+@test "picks, t3_ready and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one still picks (ar-8987)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  # 2026-12-11: the fill queued this alert row without its cause tag, so triage reopened it after its fix landed
+  row game agent gt-1 "- [ ] #agent #from/fleet-bench check(alert): NodeDiskLow asus-laptop firing $T <!-- id:gt-1 -->"
+  row game agent gt-2 "- [ ] #from/fleet-bench check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gt-2 -->"
+  row game agent gt-3 "- [ ] #from/fleet-bench fix(hold): liveness-x went red $T <!-- id:gt-3 -->"
+  row game agent gt-4 "- [ ] #from/fleet-bench check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gt-4 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for i in 1 2 3 4; do board_row game agent "gt-$i" '[]' '[]'; done
+  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch
+  # the route table queues the hold row (triage_queued_json reads it by its key) and not the lesson guard
+  export TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  printf '%s\tagent\t-\tfix it\t-\n' '^fix\(hold\): ' > "$TRIAGE_ROUTES"
+  export KPI_BOARD=game
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-4'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key == "gt-1" or .key == "gt-2" or .key == "gt-3") | .blocked | join(";")' <<<"$output" | sort -u)" 'fleet-bench triage queues it'
+  # negative control: on a board triage does not file on, the fill is each row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 5
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-1,gt-3,gt-4'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-2'
+}
+
 @test "picks and t3_ready leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"

@@ -4,7 +4,7 @@
 use super::gates::{gates, promote};
 use super::ingest::{flow, Reg};
 use super::steps::{steps_now, Reads, Step};
-use super::{max_of, min_since, num, obj, or_null, pct_rank, put, st};
+use super::{max_of, min_since, num, or_null, pct_rank, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -164,16 +164,12 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
             when(id == "queued" && r.stop != Value::Null, r.stop.at("line")),
         ),
     ]);
-    let mut o = obj(kv);
+    let mut o = Value::obj(kv);
     if id == "dispatch" {
-        put(
-            &mut o,
-            "held",
-            r.stop.or("why", r.headroom.at("held")).clone(),
-        );
-        put(&mut o, "held_kind", r.headroom.at("held_kind").clone());
+        o.put("held", r.stop.or("why", r.headroom.at("held")).clone());
+        o.put("held_kind", r.headroom.at("held_kind").clone());
     } else if id == "intake" {
-        put(&mut o, "held", r.intake.at("held").clone());
+        o.put("held", r.intake.at("held").clone());
     }
     o
 }
@@ -181,10 +177,10 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
 /// An arrow's row: a step row keyed `stage`, its ends and its forward moves over 24h.
 fn stage_row(c: &Ctx, a: &Value, ev: &Value) -> Value {
     let mut o = row(c, a.at("id"), "stage");
-    put(&mut o, "from", a.at("from").clone());
-    put(&mut o, "to", a.at("to").clone());
+    o.put("from", a.at("from").clone());
+    o.put("to", a.at("to").clone());
     let moves = ev.at("arrows").at(&a.at("id").text()).clone();
-    put(&mut o, "moves_24h", moves);
+    o.put("moves_24h", moves);
     o
 }
 
@@ -269,7 +265,7 @@ fn bottleneck_of(rows: &[Value]) -> Value {
             _ => Some(x),
         })
         .map_or(Value::Null, |x| {
-            obj(vec![
+            Value::obj(vec![
                 ("step", x.at("step").clone()),
                 ("age_p90_min", x.at("age_p90_min").clone()),
                 ("bound", x.at("bound").clone()),
@@ -313,7 +309,7 @@ fn headline_of(w: &Value) -> Value {
             String::new()
         }
     );
-    obj(vec![
+    Value::obj(vec![
         ("step", id),
         ("verdict", w.at("verdict").clone()),
         ("score", w.at("score").clone()),
@@ -331,13 +327,13 @@ fn with_counts(stages: Vec<Value>, r: &Reads, rows: &[Value]) -> Vec<Value> {
     let gates = ing.map_or(Value::Null, |i| gates(&i.gates, r.t));
     let promo = ing.map_or(Value::Null, |i| {
         let mut p = promote(&i.promote, r.t, &r.low_water, &r.holder);
-        put(&mut p, "queued", q);
+        p.put("queued", q);
         p
     });
     let add = |mut s: Value| {
         match s.at("stage").as_str() {
-            Some("dispatch") => put(&mut s, "gates", gates.clone()),
-            Some("promote") => put(&mut s, "promote_24h", promo.clone()),
+            Some("dispatch") => s.put("gates", gates.clone()),
+            Some("promote") => s.put("promote_24h", promo.clone()),
             _ => {}
         }
         s
@@ -355,7 +351,7 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
     let headline = worst(&all).map_or(Value::Null, headline_of);
     let stages = with_counts(stages, r, &rows);
     let rec = &r.record;
-    obj(vec![
+    Value::obj(vec![
         ("as_of", num(r.t as f64)),
         ("since", rec.at("since").clone()),
         ("items_since", rec.at("items_since").clone()),

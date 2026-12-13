@@ -12,11 +12,10 @@
 
 set -u
 
-CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/waybar"
+# shellcheck source=paths.sh
+. "${BASH_SOURCE[0]%/*}/paths.sh"   # CONF_DIR, PIN_SHOWN
 STYLE="$CONF_DIR/style.css"
 STATE_FILE="/tmp/waybar-pin.state"
-# Line 1 is the pin's pid, written by `modules.sh pin-up`; the main bar reads the same file.
-PIN_SHOWN="${XDG_RUNTIME_DIR:-/tmp}/waybar-pin.shown"
 
 get_size() { [[ -r "$STATE_FILE" ]] && cat "$STATE_FILE" || echo min; }
 set_size() { printf '%s' "$1" > "$STATE_FILE"; }

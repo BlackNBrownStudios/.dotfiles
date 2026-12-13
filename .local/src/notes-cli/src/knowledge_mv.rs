@@ -8,7 +8,7 @@
 //! run appends its moves to `knowledge/_log/moves.tsv`, which `trace` reads.
 
 use crate::config::Profile;
-use crate::logging::Logger;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs;

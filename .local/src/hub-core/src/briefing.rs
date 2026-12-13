@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Role, Shown};
+use crate::display::{Notes, Role, Shown};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -33,6 +33,7 @@ use crate::text::cap;
 use agent_core::fmt::usd;
 use agent_core::fmt::{age, plural};
 
+mod details;
 mod shipped;
 use shipped::*;
 
@@ -130,10 +131,12 @@ pub struct Briefing {
     pub overnight: Vec<Shown>,
     pub money: Vec<Shown>,
     pub areas: Vec<Area>,
-    /// The markdown lines under `## Details`, one note each: a blank line is the empty note.
+    /// Detail facts for the UI, without the agent document's layout.
     pub details: Vec<Shown>,
+    #[serde(skip)]
+    pub(crate) details_markdown: details::Document,
     /// What could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// What `build` reads. None is a source that could not be read; its reason is in `errors`.
@@ -174,7 +177,7 @@ pub struct Inputs {
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
@@ -915,92 +918,6 @@ fn headline(i: &Inputs, n: usize, d: usize) -> String {
     s
 }
 
-/// The per-runner overnight table and the lines no area carries.
-fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
-    let mut out = vec![];
-    for a in areas.iter().filter(|a| !a.details.is_empty()) {
-        out.push(format!("### {}", a.name));
-        out.push(String::new());
-        out.extend(
-            a.details
-                .iter()
-                .take(DETAILS_MAX)
-                .map(|d| format!("- {}", cap(d.full(), AREA_MAX - 2))),
-        );
-        if a.details.len() > DETAILS_MAX {
-            out.push(format!("- and {} more", a.details.len() - DETAILS_MAX));
-        }
-        out.push(String::new());
-    }
-    if let Some(runs) = &i.runs {
-        let last = newest(runs);
-        if !last.is_empty() {
-            let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-            for j in runs.iter().filter(|j| j.name != SELF) {
-                *count.entry(j.name.as_str()).or_default() += 1;
-            }
-            let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
-            for c in i.calls.iter().flatten() {
-                *cost.entry(c.runner.as_str()).or_default() += c.cost.unwrap_or(0.0);
-            }
-            out.push(format!("### Runners since {}", clock(i.since)));
-            out.push(String::new());
-            out.push("| Runner | Runs | Last | Ended | Spent |".into());
-            out.push("|---|---|---|---|---|".into());
-            for (name, j) in &last {
-                out.push(format!(
-                    "| {name} | {} | {} | {} | {} |",
-                    count[name],
-                    j.finished.map(clock).unwrap_or_default(),
-                    j.result,
-                    cost.get(name).map_or_else(|| "-".into(), |c| usd(*c))
-                ));
-            }
-            out.push(String::new());
-        }
-    }
-    let mut also = vec![];
-    if let Some(ws) = &i.watches {
-        let back: Vec<String> = ws
-            .iter()
-            .filter(|w| w.state == "OK" && w.since.is_some_and(|s| s >= i.since))
-            .map(|w| w.name.clone())
-            .collect();
-        if !back.is_empty() {
-            also.push(format!(
-                "Back to OK since {}: {}.",
-                clock(i.since),
-                names(&back, 6)
-            ));
-        }
-    }
-    if let Some(m) = &i.mail_stats {
-        also.push(format!("Email: {}.", m.trim().trim_end_matches('.')));
-    }
-    if !also.is_empty() {
-        out.push("### Also".into());
-        out.push(String::new());
-        out.extend(also.iter().map(|l| format!("- {}", cap(l, AREA_MAX - 2))));
-        out.push(String::new());
-    }
-    if !i.errors.is_empty() || !i.home.errors.is_empty() {
-        out.push("### Could not read".into());
-        out.push(String::new());
-        out.extend(
-            i.home
-                .errors
-                .iter()
-                .chain(&i.errors)
-                .map(|e| format!("- {}", cap(e, AREA_MAX - 2))),
-        );
-        out.push(String::new());
-    }
-    while out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    out
-}
-
 pub fn build(i: &Inputs) -> Briefing {
     // Home lists the day's decisions apart from Needs you (`Home.decisions`); the count is what
     // needs the human now, as Home's, and the decisions are named after it.
@@ -1025,6 +942,7 @@ pub fn build(i: &Inputs) -> Briefing {
         costs(i),
     ];
     let (landed, summary) = landed(i);
+    let (details, details_markdown) = details::build(i, &areas);
     Briefing {
         at: i.now,
         since: i.since,
@@ -1040,7 +958,8 @@ pub fn build(i: &Inputs) -> Briefing {
         builds: shown(&builds(i), Shown::note),
         overnight: shown(&overnight(i), Shown::note),
         money: shown(&money_lines(i), Shown::note),
-        details: details(i, &areas).iter().map(|l| Shown::note(l)).collect(),
+        details,
+        details_markdown,
         areas,
         errors: i.home.errors.iter().chain(&i.errors).cloned().collect(),
     }
@@ -1116,14 +1035,9 @@ impl Briefing {
             let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
             s += &format!("- {}\n", cap(&line, AREA_MAX - 2));
         }
-        if !self.details.is_empty() {
+        if !self.details_markdown.text().is_empty() {
             s += "\n## Details\n\n";
-            s += &self
-                .details
-                .iter()
-                .map(Shown::full)
-                .collect::<Vec<_>>()
-                .join("\n");
+            s += self.details_markdown.text();
             s += "\n";
         }
         s
@@ -1174,7 +1088,7 @@ pub struct Night {
     pub rows: Vec<NightRow>,
     /// "Infra, Delivery, Costs ok", "all 6 areas ok", or empty when none is.
     pub ok_line: String,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
@@ -1346,11 +1260,11 @@ pub fn gather(since: i64, now: i64) -> Inputs {
     });
     match money.join() {
         Ok(m) => {
-            i.errors.extend(m.unread());
+            i.errors.extend(Shown::notes(m.unread()));
             i.sales = m.sales.ok();
             i.trader = Some(m.trader);
         }
-        Err(_) => i.errors.push("money: panicked".into()),
+        Err(_) => i.errors.note("money: panicked"),
     }
     i
 }
@@ -1408,7 +1322,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         .ok();
     // Channel rows only: the briefing says drift and deploys, no release's rows.
     let rel = crate::releases::read(&System, &[]);
-    errors.extend(rel.errors.iter().cloned());
+    errors.extend(rel.errors.iter().map(|e| e.full().to_string()));
     let releases = rel.errors.is_empty().then_some(rel.rows);
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))
@@ -1469,7 +1383,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
             .filter(|s| !s.trim().is_empty()),
         sales: None,
         trader: None,
-        errors,
+        errors: Shown::notes(errors),
         home,
     }
 }

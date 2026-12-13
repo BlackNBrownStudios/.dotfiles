@@ -202,7 +202,7 @@ fn once_runs(a: &App, w: usize, out: &mut impl Write) -> i32 {
     let (items, queue_error) = hub_core::actions::queue_items();
     let b = read_runs(a, &items, now);
     let mut errors = b.errors.clone();
-    errors.extend(queue_error);
+    errors.extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     for l in
         a.ci.status("Runs", &b, a.p, now)
             .iter()

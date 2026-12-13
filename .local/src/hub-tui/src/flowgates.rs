@@ -4,7 +4,7 @@
 //! the intake and queue settings (`hub_core::settings_page`'s intake groups) and each board paused
 //! or off.
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
-//! project with dispatch off or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
+//! project with dispatch off, core or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
 
 use hub_core::intake_trace::{self, Hour};
@@ -36,7 +36,7 @@ pub fn panel(link: &str) -> Option<&'static str> {
 pub struct Gates {
     pub page: Page,
     pub hours: Vec<Hour>,
-    pub errors: Vec<String>,
+    pub errors: Vec<hub_core::display::Shown>,
 }
 
 /// The read `link`'s panel draws: dispatch's is the registry alone.
@@ -89,7 +89,7 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
         w,
     )];
-    out.extend(g.errors.iter().map(|e| failed(e, p, w)));
+    out.extend(g.errors.iter().map(|e| failed(e.text(), p, w)));
     let n = |v: usize, warn: bool| {
         cell(
             v.to_string(),
@@ -203,15 +203,13 @@ fn controls(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// One row per project with dispatch off or backfill, a share or a focus, so a quiet fleet is a short table;
+/// One row per project with dispatch off, core or backfill, a share or a focus, so a quiet fleet is a short table;
 /// the count says how many projects there are.
 fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &g.error {
         return vec![failed(&format!("Projects: {why}"), p, w)];
     }
-    let set = |r: &&ProjectRow| {
-        matches!(&*r.dispatch, "off" | "backfill") || r.share.is_some() || r.prio == "focus"
-    };
+    let set = |r: &&ProjectRow| &*r.dispatch != "on" || r.share.is_some() || r.prio == "focus";
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
     let mut out = vec![heading(
         format!(
@@ -266,6 +264,7 @@ mod tests {
             name: name.into(),
             intake: intake.into(),
             inbox: "on".into(),
+            dispatch: "on".into(),
             ..ProjectRow::default()
         }
     }
@@ -401,7 +400,8 @@ mod tests {
         let mut pg = page();
         pg.groups.retain(|g| g.inner != "intake");
         let mut g = gates(pg);
-        g.errors.push("notes log: boom".into());
+        g.errors
+            .push(hub_core::display::Shown::note("notes log: boom"));
         let s = text(&lines("intake", Some(&g), Palette::default(), 120));
         assert!(
             s.contains("notes log: boom") && s.contains("LAST 2 HOURS"),

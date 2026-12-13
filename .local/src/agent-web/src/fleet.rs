@@ -160,7 +160,7 @@ pub async fn get(s: Shared, q: FleetQuery) -> String {
     let f = off(move || fleet::files_with(&Paths::from_env(), judge_eval))
         .await
         .unwrap_or_else(|e| Fleet {
-            errors: vec![e],
+            errors: vec![hub_core::display::Shown::note(&e)],
             ..Default::default()
         });
     render(f, &q)

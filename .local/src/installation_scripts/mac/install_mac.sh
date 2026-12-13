@@ -6,10 +6,9 @@
 
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Source base functions
-source "$BASE_DIR/base_functions.sh"
+source "$SCRIPT_DIR/../base_functions.sh"
 
 # Load configuration
 load_config
@@ -145,12 +144,6 @@ install_basics() {
         # is what the primary path above actually installs.
         install_catalog BASIC bash coreutils findutils gnu-sed
     fi
-}
-
-# Override: Install terminal enhancements
-install_terminal() {
-    log_section "Installing terminal enhancements"
-    install_catalog TERMINAL starship zoxide
 }
 
 # Override: Install GUI applications
@@ -375,27 +368,7 @@ setup_firefox() {
 
 # Override main installation for macOS
 install_all() {
-    # Create structure
-    step base       create_directories
-
-    # System updates
-    step base       update_system
-
-    # Core installations
-    step base       install_basics
-    step dev        install_tools
-    step shell      install_terminal
-    step base       install_runtime
-
-    # Shell setup
-    step shell      install_zsh
-    step shell      install_oh_my_zsh
-    step shell      install_starship
-
-    # Development tools
-    step dev        install_nvim
-    step dev        install_tmux
-    step dev        install_lazygit
+    install_core_steps
     step dev        install_kitty
     step dev        install_rust
 

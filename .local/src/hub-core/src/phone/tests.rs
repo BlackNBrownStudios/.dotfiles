@@ -721,7 +721,8 @@ fn a_failed_queue_list_is_not_a_zero_and_a_missing_status_counts_in_neither() {
         "Done today: 0 shipped, 0 checks, 85 PRs merged"
     );
     q.items.clear();
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let p = phone(&state(), Some(&q), None);
     assert_eq!(texts(&p, "done")[0], "Done today: 85 PRs merged");
 }
@@ -1089,7 +1090,8 @@ fn the_done_card_and_the_done_section_are_one_count() {
 #[test]
 fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let mut q = queue_of(vec![]);
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let m = merged(3);
     let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
     // The headline is the items shipped, which were not read: the PRs merged are detail.

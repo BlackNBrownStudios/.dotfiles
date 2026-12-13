@@ -173,8 +173,8 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
         .as_mut()
         .unwrap()
         .push(run("dream", None, "BLOCKED", NOW - 1800));
-    i.errors.push("watches: no such dir".into());
-    i.home.errors.push("no fleet state yet".into());
+    i.errors.note("watches: no such dir");
+    i.home.errors.note("no fleet state yet");
     let n = night(&i);
     let names: Vec<&str> = n.rows.iter().map(|r| r.area.name).collect();
     assert_eq!(names, ["Workers overnight", "Nightly"], "briefing order");
@@ -669,7 +669,7 @@ fn a_source_that_could_not_be_read_says_so_and_never_reads_ok() {
     let mut i = green();
     i.runs = None;
     i.watches = None;
-    i.errors.push("watches: no such dir".into());
+    i.errors.note("watches: no such dir");
     let b = build(&i);
     assert_eq!(area(&b, "Workers overnight").level, Level::Warn);
     assert_eq!(area(&b, "Infra").level, Level::Warn);
@@ -1321,4 +1321,51 @@ fn the_sessions_line_splits_the_sessions_as_the_sessions_card_does() {
     i.home = crate::home::build(Some(&i.state), None, None, None, NOW);
     // The working session with an open ask is Need you, never Working too (the raw counts say 2).
     assert_eq!(sessions(&i).line, "1 working, 2 need you, 1 stalled");
+}
+
+#[test]
+fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
+    let mut i = green();
+    i.host = vec!["Disk usage is high".into()];
+    i.watches.as_mut().unwrap()[0].since = Some(NOW - 60);
+    i.mail_stats = Some("3 messages need review".into());
+    i.errors = vec![Shown::note("Could not read the calendar")];
+    i.runs
+        .as_mut()
+        .unwrap()
+        .push(run("dream", Some(true), "WORKED", NOW - 60));
+    let b = build(&i);
+    assert!(!b.details.is_empty());
+    for d in &b.details {
+        assert!(!d.text().trim().is_empty(), "empty detail note");
+        assert!(!d.text().starts_with(['#', '|', '-']), "{d}");
+        let findings = grader::grade(&["--channel", "ui", "--role", "note"], d.text());
+        assert!(findings.is_empty(), "{d}: {findings:?}");
+    }
+    for fact in [
+        "Disk usage is high",
+        "Email: 3 messages need review.",
+        "Could not read the calendar",
+        "Runner dream: 2 runs, last",
+        "Back to OK since",
+    ] {
+        assert!(
+            b.details.iter().any(|d| d.full().contains(fact)),
+            "missing {fact}"
+        );
+    }
+    let md = b.agents_markdown();
+    for layout in [
+        "### Infra\n\n- This machine: Disk usage is high\n",
+        "### Runners since ",
+        "| Runner | Runs | Last | Ended | Spent |\n|---|---|---|---|---|\n",
+        "| dream | 2 | ",
+        "### Also\n\n- Back to OK since ",
+        "### Not read\n\n- Could not read the calendar\n",
+    ] {
+        assert!(md.contains(layout), "missing {layout:?}\n{md}");
+    }
+    let json = serde_json::to_value(&b).unwrap();
+    assert!(json.get("details_markdown").is_none());
+    assert_eq!(json["details"].as_array().unwrap().len(), b.details.len());
 }

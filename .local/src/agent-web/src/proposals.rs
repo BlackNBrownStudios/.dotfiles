@@ -109,16 +109,11 @@ pub async fn list(Query(q): Query<ViewQuery>) -> ApiResult<Json<ProposalsPage>> 
     Ok(Json(rows(&open, &q)))
 }
 
-/// The open proposals, kept until agent-propose's store moves (`outdate`, from the watcher) or
+/// The open proposals, kept until agent-propose's store moves (the watcher outdates it) or
 /// this server accepts or rejects one: a search keystroke reads none.
-static OPEN: ReadCache<Vec<Proposal>, OPEN_SECS> = ReadCache::new("proposals");
+pub(crate) static OPEN: ReadCache<Vec<Proposal>, OPEN_SECS> = ReadCache::new("proposals");
 // mechanism: a backstop for a missed store event; the event outdates it first
 const OPEN_SECS: u64 = 60;
-
-/// agent-propose's store moved: the next list answers the kept one and reads behind it.
-pub fn outdate() {
-    OPEN.outdate();
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

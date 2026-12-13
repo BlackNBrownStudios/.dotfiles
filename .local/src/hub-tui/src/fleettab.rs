@@ -36,7 +36,7 @@ pub fn page(
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let mut out = vec![];
     for e in &f.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let rows = shown(f, t);
     out.push(clip_line(
@@ -740,7 +740,7 @@ pub fn runner_page(
 fn runner_summary(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     for e in &r.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let lane = if r.lane.is_empty() {
         "no lane"

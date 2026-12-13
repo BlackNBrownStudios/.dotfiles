@@ -81,11 +81,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/apps/set", routing::post(flip))
 }
 
-/// The overrides file changed, or a write was made: the next read is afresh.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read_fleet(&System));
@@ -126,6 +121,7 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     json!({
         "error": g.error,
         "focus_hours": g.focus_hours,
+        "dispatch_words": projects::dispatch_words(),
         "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
@@ -445,6 +441,10 @@ mod tests {
         assert!(
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
+        );
+        assert_eq!(
+            g["dispatch_words"],
+            serde_json::json!(["on", "core", "backfill", "off"])
         );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);

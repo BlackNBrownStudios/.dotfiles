@@ -78,7 +78,7 @@ stowed to `~/.config/fleet-pulse/token`) - never in the public repo.
 
 `GATUS_BASE` and `FLEET_GROUP` live beside it in
 `~/.config/fleet-pulse/env` and are sourced by `push.sh`, the waybar module, and
-the sketchybar plugin - so re-pointing the fleet is ONE edit per machine, not one
+the sketchybar plugin (the two bars through `fleet_pulse_env` in `.local/lib/fleet-pulse-roster.sh`) - so re-pointing the fleet is ONE edit per machine, not one
 per module. The env file uses `${VAR:=default}` so an explicit override from the
 caller's environment still wins (plain assignment clobbered it and made the
 modules untestable). Windows has no shell env file; it uses `setx GATUS_BASE` /

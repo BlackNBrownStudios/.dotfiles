@@ -4,11 +4,8 @@
 use std::io::{IsTerminal, Write};
 use std::process::Command;
 
+use crate::render::{BOLD, DIM, RESET};
 use crate::sort::{Sort, KEYS};
-
-const BOLD: &str = "\x1b[1m";
-const DIM: &str = "\x1b[2m";
-const RESET: &str = "\x1b[0m";
 
 const SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (

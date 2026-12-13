@@ -423,6 +423,7 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
         ("inbox", "off"),
         ("dispatch", "on"),
         ("dispatch", "backfill"),
+        ("dispatch", "core"),
         ("share", "30"),
         ("share", "none"),
     ] {
@@ -770,7 +771,7 @@ fn an_unread_queue_states_no_card() {
     };
     assert_eq!(state_with(None), "");
     let broken = Queue {
-        errors: vec!["agent-queue: not found".into()],
+        errors: vec![crate::display::Shown::note("agent-queue: not found")],
         ..Queue::default()
     };
     assert_eq!(state_with(Some(&broken)), "");

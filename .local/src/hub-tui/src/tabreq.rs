@@ -74,7 +74,7 @@ pub fn parse(s: &str) -> Option<Req> {
 /// Send `t` to the hub listening in `dir`, else leave it in `dir/tab` for the next one.
 pub fn request(dir: &Path, t: Tab, query: Option<&str>) -> std::io::Result<()> {
     let mut word = t.title().to_lowercase();
-    if let Some(q) = query.map(|q| q.split_whitespace().collect::<Vec<_>>().join(" ")) {
+    if let Some(q) = query.map(agent_core::lines::one_line) {
         if !q.is_empty() {
             word = format!("{word} {q}");
         }

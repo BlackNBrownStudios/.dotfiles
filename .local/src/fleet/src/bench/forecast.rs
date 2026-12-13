@@ -8,6 +8,7 @@
 
 use super::flow;
 use super::sample::{self, Cal, Pace};
+use super::vals::opt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -46,10 +47,6 @@ fn pct(mut v: Vec<f64>, q: f64) -> Value {
         0 => Value::Null,
         n => Value::Num(v[((n - 1) as f64 * q).floor() as usize]),
     }
-}
-
-fn opt(v: Option<f64>) -> Value {
-    v.map_or(Value::Null, Value::Num)
 }
 
 /// jq's `max` over values: the last largest in jq order, null of none.

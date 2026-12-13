@@ -17,6 +17,17 @@
 #
 # The caller sets PROBE_TIMEOUT (seconds, the guard on every external call; default 20).
 
+# The store APIs the tools read, and the scope a Play token asks for to read the first.
+PLAY_API=https://androidpublisher.googleapis.com/androidpublisher/v3
+PLAY_SCOPE=https://www.googleapis.com/auth/androidpublisher
+ASC_API=https://api.appstoreconnect.apple.com/v1
+# The read-only app keys: release-state probes with them, and store-reviews reads reviews with them
+# (reviews are app information, not sales; store-sales keeps its own sales keys). One rbw entry per
+# store, never the release keys the upload workflows use. Formats: docs/operations/release-state.md,
+# "Store credentials".
+RBW_APP_PLAY=release_state_play
+RBW_APP_ASC=release_state_asc
+
 STORE_TOKEN="" STORE_WHY="" STORE_RAW=""
 PLAY_TOKEN="" PLAY_WHY="" PLAY_RAW="" ASC_TOKEN="" ASC_WHY="" ASC_RAW=""
 

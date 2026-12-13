@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::{Notes, Shown};
 use crate::jobs::{self, LogRef};
 use crate::links::{Kind, Link};
 use crate::quarantine;
@@ -393,7 +394,8 @@ pub struct Builds {
     /// What each class of run cost over the last 24 hours and the window (`class_totals`).
     pub class_totals: Vec<ClassTotal>,
     /// Why the ledger or a repo could not be read: a red line, never a silent blank.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The run ledger itself could not be read, so no count over `rows` is a count of anything.
     pub unread: bool,
     /// Each repo's test quarantine: Tests' Quarantine table, none when no repo has one.
@@ -430,7 +432,7 @@ impl Scope {
 pub struct Scoped<'a> {
     pub rows: Vec<&'a Run>,
     pub counts: &'a Counts,
-    pub errors: &'a [String],
+    pub errors: &'a [Shown],
 }
 
 impl Scoped<'_> {
@@ -650,21 +652,21 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
         Ok((rows, bad)) => {
             if bad > 0 {
                 out.errors
-                    .push(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
+                    .note(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
             }
             out.rows = rows;
         }
         Err(e) => {
             out.unread = true;
-            out.errors.push(format!("{e} (schedules-sync writes it)"));
+            out.errors.note(format!("{e} (schedules-sync writes it)"));
         }
     }
     match read_text(&paths.sync).and_then(|t| synced(&t)) {
         Ok((at, errors)) => {
             out.at = at;
-            out.errors.extend(errors);
+            out.errors.extend(Shown::notes(errors));
         }
-        Err(e) => out.errors.push(e),
+        Err(e) => out.errors.note(&e),
     }
     // The fleet's state is the owner column's first source; without it the section says so
     // rather than claiming no run has an owner.
@@ -673,19 +675,19 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     }) {
         Ok(state) => crate::release_graph::live(&state),
         Err(e) => {
-            out.errors.push(format!("owner session: {e}"));
+            out.errors.note(format!("owner session: {e}"));
             HashMap::new()
         }
     };
     let (prs, errors) = crate::release_graph::read_prs(&paths.prs);
-    out.errors.extend(errors);
+    out.errors.extend(Shown::notes(errors));
     let (channels, lines) = match &join {
         Some(j) => match crate::releases::snapshot(j.runner) {
             Ok(s) => (s.rows, s.releases),
             // No snapshot yet is a host release-state never refreshed on: no run has a release.
             Err(e) if e.contains("no snapshot yet") => (vec![], HashMap::new()),
             Err(e) => {
-                out.errors.push(format!("run release: {e}"));
+                out.errors.note(format!("run release: {e}"));
                 (vec![], HashMap::new())
             }
         },
@@ -693,7 +695,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     };
     let registry = project_map::cached();
     let (run_tags, errors) = crate::release_graph::read_run_tags(&paths.run_tags);
-    out.errors.extend(errors);
+    out.errors.extend(Shown::notes(errors));
     crate::release_graph::Graph::new(crate::release_graph::Inputs {
         lines: &lines,
         channels: &channels,

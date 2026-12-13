@@ -33,9 +33,10 @@ fn conf_lines(conf: &'static str) -> impl Iterator<Item = &'static str> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
+use crate::lines::one_line;
 use plan::{plan_file, plan_line, plan_slug};
 use prompt::human_at;
-use read::{collapse, read, truncate, turns};
+use read::{read, truncate, turns};
 use said::doing_said;
 use time_use::time_use_and_open_job;
 use usage::{compactions, edited_files, last_entry, last_usage};
@@ -242,7 +243,7 @@ fn summarize(v: &Value) -> String {
             Some("text") => format!(
                 "say: {}",
                 truncate(
-                    &collapse(c.get("text").and_then(Value::as_str).unwrap_or("")),
+                    &one_line(c.get("text").and_then(Value::as_str).unwrap_or("")),
                     300
                 )
             ),

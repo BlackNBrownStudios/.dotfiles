@@ -32,7 +32,7 @@ fn path() -> PathBuf {
                     .join("../../..")
                     .join(REL)
             } else {
-                crate::config::home().join(REL)
+                agent_core::session::home().join(REL)
             }
         },
         PathBuf::from,

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::burn::{self, Burn};
+use crate::display::{Notes, Shown};
 use crate::fleet_cost::FleetCost;
 use crate::queue;
 use crate::sections::{self, Sections};
@@ -219,11 +220,13 @@ pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
 pub struct Costs {
     pub at: i64,
     /// `<part>: <why>` for each source that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The part of `errors` the Costs card draws from (Prometheus, claude-acct series, dispatch
     /// log): the card names and ambers on these only, so a source only the tab shows cannot
     /// drop it.
-    pub card_errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub card_errors: Vec<Shown>,
     pub evals: Vec<Eval>,
     /// fleet-bench's own window for the evaluation columns.
     pub eval_days: Option<u32>,
@@ -303,16 +306,16 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
                 c.evals = e.models;
                 c.eval_days = e.days;
             }
-            Err(e) => c.errors.push(format!("fleet-bench models: {e}")),
+            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
         },
-        Err(e) => c.errors.push(format!("fleet-bench models: {e}")),
+        Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
         .run(&argv(&["fleet-bench", "sections", "--json"]))
         .and_then(|out| sections::parse(&out))
     {
         Ok(s) => c.sections = s,
-        Err(e) => c.errors.push(format!("fleet-bench sections: {e}")),
+        Err(e) => c.errors.note(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
     // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
@@ -353,6 +356,7 @@ fn read_burn_card(
         errs.push(format!("Prometheus: {e}"));
     }
     c.burn = read_burn(base.as_deref().ok(), paths, now, &mut errs);
+    let errs = Shown::notes(errs);
     c.card_errors.extend(errs.iter().cloned());
     c.errors.extend(errs);
     let conf = crate::settings::read(runner);
@@ -365,11 +369,13 @@ fn read_burn_card(
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
 /// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
+    let mut errors = vec![];
     match std::fs::read_to_string(&paths.calls) {
         Ok(text) => c.calls = calls(&text, now - longest()),
-        Err(e) => c.errors.push(format!("{}: {e}", paths.calls.display())),
+        Err(e) => errors.push(format!("{}: {e}", paths.calls.display())),
     }
-    c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut c.errors);
+    c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut errors);
+    c.errors.extend(Shown::notes(errors));
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, now);
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
@@ -1079,7 +1085,7 @@ pub struct Board {
     pub tokens: Option<crate::tokens::Tokens>,
     pub sections: sections::Block,
     pub sources: Vec<Source>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// This cut's columns, the only ones drawn.
     pub columns: &'static [&'static str],
     /// What this cut's rows are read from.

@@ -76,11 +76,12 @@ SYNC="$(store_root)/.sync"
 # registry read needs it.
 need_ready_dir() { [ -n "${READY_DIR-}" ] || READY_DIR="$(store_dir lease-ready --write)"; }
 NOLEASE="$SYNC/no-lease"
-HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$here/../lib/dotfiles-repos.sh"
+# shellcheck source=../lib/fleet-hosts.sh
+. "$here/../lib/fleet-hosts.sh"   # FLEET_HOST: this machine's short name
 # shellcheck source=../lib/crate-links.sh
 . "$here/../lib/crate-links.sh"
 dotfiles=$(cd "$here/../.." && pwd)
@@ -105,8 +106,6 @@ unsigned_accounts() {
 # codex_runs_here -> 0 unless this node is a fleet worker whose inventory fleet_harnesses leaves
 # codex out: codex runs on the workstation only (the human, 2026-11-19, ask LCLhHi).
 codex_runs_here() {
-  # shellcheck source=../lib/fleet-hosts.sh
-  . "$here/../lib/fleet-hosts.sh"
   local me; me=$(fleet_host "$FLEET_HOST")
   [ -z "$me" ] || jq -e 'any(.harnesses[]; . == "codex")' <<<"$me" >/dev/null
 }
@@ -414,12 +413,10 @@ file_needs() {
 # not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
 # home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
 home_logins() {
-  # shellcheck source=../lib/fleet-hosts.sh
-  . "$here/../lib/fleet-hosts.sh"
   local h err
   fleet_hosts >/dev/null
   for h in $("$LEASE" homes 2>/dev/null); do
-    [ "$h" != "$HOST" ] || continue
+    [ "$h" != "$FLEET_HOST" ] || continue
     # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
     err=$(fleet_host_run "$h" true 2>&1) && continue
     case "$err" in
@@ -486,7 +483,7 @@ home() {
   for h in "$@"; do
     [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
     f="$READY_DIR/$h"
-    if [ "$h" = "$HOST" ]; then
+    if [ "$h" = "$FLEET_HOST" ]; then
       # This machine: only its own fresh record saying it may not hold the lease passes it over.
       # bounded: a number, flag or timestamp; a numeric setting
       jq -e --arg h "$h" --argjson now "$now" --argjson fresh "$FLEET_READY_FRESH_S" \
@@ -536,11 +533,11 @@ mark_board() {
 # and what `ready` found lacking. Written whole, and only when it differs from the last or the last is
 # FLEET_READY_REFRESH_S old.
 publish() {
-  [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $HOST cannot name a record" >&2; return 2; }
+  [[ "$FLEET_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $FLEET_HOST cannot name a record" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$SYNC" ] || { echo "fleet-node: there is no $SYNC, so this is no store peer and nothing was published" >&2; return 2; }
   need_ready_dir || return 2
-  local needs tneeds board cand=true f="$READY_DIR/$HOST" now rec
+  local needs tneeds board cand=true f="$READY_DIR/$FLEET_HOST" now rec
   board=$(board_needs)
   mark_board "$board"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
@@ -549,7 +546,7 @@ publish() {
   tneeds=$(tools_needs)
   now=$(date +%s)
   # bounded: a number, flag or timestamp
-  rec=$(jq -cn --arg host "$HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
+  rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
     '{host: $host, at: $at, candidate: $cand[0], ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
       tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
   # bounded: a number, flag or timestamp; a numeric setting
@@ -558,7 +555,7 @@ publish() {
     return 0
   fi
   mkdir -p "$READY_DIR"
-  printf '%s\n' "$rec" >"$READY_DIR/.$HOST.tmp" && mv -f "$READY_DIR/.$HOST.tmp" "$f"
+  printf '%s\n' "$rec" >"$READY_DIR/.$FLEET_HOST.tmp" && mv -f "$READY_DIR/.$FLEET_HOST.tmp" "$f"
   store-sync --now --bg || echo "fleet-node: store-sync did not start, so $f reaches the other machines on its next sync" >&2
 }
 

@@ -22,13 +22,16 @@
 #   info     141
 #   style    9
 # Re-measure before each notch down:
-#   docker run --rm -v "$PWD:/work" -w /work <img> shellcheck -x $(tests/lint-files.sh)
+#   docker run --rm -v "$PWD:/work" -w /work <img> sh -c 'tests/lint-files.sh | xargs -n 25 shellcheck -x'
 #
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
 SEVERITY="${SHELLCHECK_SEVERITY:-error}"
 # The binary; a test points LINT_SHELLCHECK_BIN at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
 SHELLCHECK="${LINT_SHELLCHECK_BIN:-shellcheck}"
+# Files per shellcheck process. One process over all of them held every parse in memory and reached 3.9 GB
+# on a job pod (ar-6186, run 45703442737); batches run one after another, so the peak is one batch's.
+SHELLCHECK_BATCH=25
 
 # No `-e`: this script reports on several tools and accumulates rc, so an individual failure
 # must not abort it. That makes the explicit `|| exit` on cd load-bearing (SC2164).
@@ -256,7 +259,8 @@ ran+=("retired-names")
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
-  if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
+  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap. It stops early only on exit 255 or a signal, which shellcheck does not use; the run is still FAILED then.
+  if printf '%s\0' "${FILES[@]}" | xargs -0 -n "$SHELLCHECK_BATCH" "$SHELLCHECK" --severity="$SEVERITY" -x; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
   else

@@ -3,6 +3,7 @@
 # shard-seconds: 132 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
+bats_require_minimum_version 1.5.0
 
 
 @test "route keeps a fleet worker's item and a sandboxed one on claude" {
@@ -159,6 +160,48 @@ load 'main'
 }
 
 
+@test "hosts returns by the ssh deadline when a worker keeps its link up and never answers" {
+  # ar-8767: hp-victus, out of memory, held its ssh link while no call returned, and hosts --json and every pass
+  # waited on it. The caller's deadline (1 s here, a unit's in production) wins over fleet-dispatch's own.
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 30'
+  SECONDS=0
+  FLEET_SSH_DEADLINE=1 run --separate-stderr "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  [ "$SECONDS" -lt 15 ] || fail "hosts took ${SECONDS}s against a 1 s deadline"
+  assert_equal "$(jq -r '"\(.name) \(.why)"' <<<"$output")" 'razer-laptop razer-laptop did not answer over ssh'
+}
+
+
+@test "hosts bounds each worker call by fleet-dispatch's own deadline when the caller set none, and leaves no scratch" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  stub timeout 'echo "timeout $*" >> "$NOTES_FIXTURE/calls.log"; shift 4; exec "$@"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
+  assert_success
+  assert_called 'timeout --foreground -k 5 90 ssh -n -T -o BatchMode=yes'
+  # The wedged dir is this run's alone: gone at exit.
+  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-ssh-wedged.*" || :)" ''
+}
+
+
+@test "a start's wt new on a worker keeps the ssh deadline, and one here, whose tmux server outlives the start, drops it" {
+  two_items
+  worker '2.0 16 1 50' true '[]' '[]'
+  stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop
+  assert_success
+  assert_called 'deadline=7'
+  run grep -c 'wt new --host razer-laptop .* deadline=7$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # Negative control: the start here hands its wt new no deadline.
+  FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  assert_called 'deadline=none'
+}
+
+
 @test "hosts names the queued items no worker could take, heavy and plan ones too, and why" {
   # 2026-11-19: Razer sat idle while the board's work was in repos it had not cloned. A heavy
   # item and a plan item are placeable since ar-2891, so a repo no worker clones is their gap too.
@@ -196,6 +239,22 @@ load 'main'
   assert_output --partial 'unplaceable: site'
 }
 
+
+@test "hosts names the workflow scope for a needs:workflow-scope item when no worker lists ghwf, not the harness (ar-9058)" {
+  mkdir -p "$SANDBOX/repos/game"
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  queued_item wf-item low "$(date -u +%FT%TZ)" needs:workflow-scope
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  assert_output --partial 'unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game'
+  refute_output --partial 'no worker runs'
+  # Negative control: a worker whose kit lists ghwf takes it, so nothing is unplaceable.
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  refute_output --partial unplaceable
+}
 
 @test "a worker whose probe finds no checkout of a repo it lists takes no item of it, and hosts says so" {
   # 2026-11-24 (ar-5245): razer-laptop listed unity-core-playground but never cloned it, so every pass placed

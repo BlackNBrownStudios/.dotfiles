@@ -35,6 +35,14 @@ from .forge import gh
 from .forgejo import FjGone, fj_public, fj_web
 from .workflows import read_map
 
+# A job archive reader's raw-line pick (pr_checks, work): every run id a line names, nested ones too, so the pick is a superset.
+RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
+
+
+def run_id_pick(ids):
+    """-> read_ledger's pick for the job archive lines of the runs in <ids> (str run ids)."""
+    return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
+
 
 def run_key(r):
     return (r["forge"], r["repo"], r["id"], r["attempt"])

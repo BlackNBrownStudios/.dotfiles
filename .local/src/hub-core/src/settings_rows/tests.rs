@@ -170,6 +170,12 @@ fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
     assert_eq!(names(&v, &rows, name), ["notes"]);
     let v = View::new::<DispatchSwitches>("", "backfill", "", "");
     assert_eq!(names(&v, &rows, name), ["unity"]);
+    let mut with_core = rows.clone();
+    with_core.push(DispatchSwitches(project(
+        "dodgin", "open", "on", "core", None,
+    )));
+    let v = View::new::<DispatchSwitches>("", "core", "", "");
+    assert_eq!(names(&v, &with_core, name), ["dodgin"]);
     let v = View::new::<DispatchSwitches>("", "capped", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");

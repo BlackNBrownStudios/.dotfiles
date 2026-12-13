@@ -86,7 +86,7 @@ pub fn ledger(
     items: &[Item],
     verdict: impl Fn(&Item) -> Read,
     date: &str,
-    log: &crate::logging::Logger,
+    log: &agent_core::cli::Logger,
 ) {
     if let Err(e) = record(p, &read_rows(items, verdict), date) {
         log.warn("knowledge", &format!("repo-docs ledger not written: {e:#}"));

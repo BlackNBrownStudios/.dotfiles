@@ -26,18 +26,21 @@ plan_land_args() {
   [ -z "$name" ] || printf " --plan %s --phase '%s'" "$plan" "${name//$sq/$q}"
 }
 
-# validate_task <validate slug> <author slug> <owner/repo#N> <head> <why> [<forgejo host/owner/repo>]: a validate
-# item's whole brief (item_brief passes it as it stands).
+# validate_task <validate slug> <author slug> <owner/repo#N> <head> <why> [<forgejo host/owner/repo> [partial]]: a validate
+# item's whole brief (item_brief passes it as it stands). A 7th arg `partial` is a PR of a split item, another
+# open PR naming the item: split_gate refuses its full landing, so the pass lands it with `agent-land --partial`.
 validate_task() {
-  local n=${3##*#} repo=${3%#*} land
+  local n=${3##*#} repo=${3%#*} land part=''
   # An author holding one open phase of a plan: the pass lands that phase, so agent-land ticks its box.
   land=$(plan_land_args "$(agent-queue show "$2" --json 2>/dev/null)")
+  # agent-land refuses --partial with --plan/--phase (a partial landing finishes no phase), so a partial brief has neither.
+  [ "${7:-}" != partial ] || { part=' --partial'; land=''; }
   cat <<EOF
 This is agent-queue item $1: a review by a second agent of PR $3, the work of queue item $2, before it lands. It needs one ($5), so agent-land merges it only on your pass, posted as the \`review\` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.
 
 $(validate_read "$2" "$3" "$4" "${6:-}")
 3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.
-4. From this worktree, run \`agent-land $n --repo $repo --item $2$land --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
+4. From this worktree, run \`agent-land $n --repo $repo --item $2$land$part --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
 5. Run \`agent-queue move $1 done --status ok\`, then wind down.
 EOF
 }

@@ -93,7 +93,8 @@ pub struct Stack {
     pub flows: Vec<Flow>,
     /// Each inner tab's count of rows that need a look, by inner id: the strip's pills.
     pub strip: BTreeMap<String, usize>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// One skill.
@@ -841,7 +842,7 @@ pub fn read(paths: &Paths, runner: &dyn Runner, now: i64) -> Stack {
         rule_files,
         flows,
         strip,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

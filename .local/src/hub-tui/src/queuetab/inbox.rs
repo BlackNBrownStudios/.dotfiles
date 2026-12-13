@@ -24,7 +24,7 @@ pub(super) fn fold(
         return (out, None);
     };
     for e in &r.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     if r.lines.is_empty() {
         out.push(Line::styled(

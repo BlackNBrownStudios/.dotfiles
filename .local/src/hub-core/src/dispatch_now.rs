@@ -63,8 +63,8 @@ pub struct Counts {
     pub asks: usize,
 }
 
-/// A project dispatch does not take now: `off` starts none of its rows, `backfill` only once no
-/// other board has one. `open` is its open row count.
+/// A project dispatch does not take now: `off` starts none of its rows, `core` only its core rows,
+/// `backfill` only once no other board has one. `open` is its open row count.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub project: String,

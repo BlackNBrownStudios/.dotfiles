@@ -17,8 +17,8 @@ runs:
         key: bats-vendor-${{ steps.refs.outputs.key }}
     - shell: bash
       run: tests/bootstrap.sh
-    # main saves it (as the cargo cache does) and every PR reads main's copy.
-    - if: github.event_name != 'pull_request' && steps.restore.outputs.cache-hit != 'true'
+    # main saves it (as the cargo cache does) and every PR and merge queue run reads main's copy.
+    - if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: tests/vendor
