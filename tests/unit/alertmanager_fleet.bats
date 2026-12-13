@@ -1,0 +1,83 @@
+#!/usr/bin/env bats
+# alertmanager-fleet: the probe behind the alertmanager-fleet Sentinel watch. curl is a stub that
+# answers the Watchdog query from one fixture and the fleet=fix query from another.
+
+setup() {
+  bats_require_minimum_version 1.5.0
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  BIN="$BATS_TEST_DIRNAME/../../.local/bin/alertmanager-fleet"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat > "$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+# The URL is the last argument; STUB_CURL_FAIL names the query (dog|fleet) that fails like curl -f.
+url=${!#}
+case "$url" in *alertname%3D%22Watchdog%22*) q=dog ;; *) q=fleet ;; esac
+echo "$url" >> "$STUB_URLS"
+[ "${STUB_CURL_FAIL-}" != "$q" ] || exit 22
+cat "$STUB_DIR/$q.json"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_DIR="$BATS_TEST_TMPDIR" STUB_URLS="$BATS_TEST_TMPDIR/urls"
+  echo '[]' > "$STUB_DIR/dog.json"
+  echo '[]' > "$STUB_DIR/fleet.json"
+}
+
+watchdog() { echo '[{"labels":{"alertname":"Watchdog","severity":"none"},"startsAt":"2026-12-13T00:00:00.123Z"}]' > "$STUB_DIR/dog.json"; }
+
+@test "zero alerts and no Watchdog is unreachable (exit 2), not OK: Prometheus is down (ar-9609)" {
+  run "$BIN" --url https://am.example
+  assert_failure 2
+  assert_output "unreadable: no Watchdog alert on am.example, so Prometheus is not evaluating rules"
+}
+
+@test "Watchdog firing and no fleet=fix alert is OK" {
+  watchdog
+  run "$BIN" --url https://am.example
+  assert_success
+  assert_output ""
+  # The fleet query keeps its filters: unsilenced, uninhibited, fleet=fix, severity not none.
+  run grep -c 'silenced=false&inhibited=false&filter=fleet%3D%22fix%22&filter=severity!%3D%22none%22' "$STUB_URLS"
+  assert_output 1
+}
+
+@test "Watchdog firing and a fleet=fix alert trips with its subject, since, systems and page lines" {
+  watchdog
+  cat > "$STUB_DIR/fleet.json" <<'EOF'
+[{"labels":{"alertname":"NodeDiskLow","severity":"warning","fleet":"fix","system":"deploy","job":"node-exporter","instance":"razer-laptop"},"startsAt":"2026-12-13T05:00:00.5Z"},
+ {"labels":{"alertname":"NodeDiskCritical","severity":"critical","category":"capacity","fleet":"fix","nodename":"mac-mini"},"startsAt":"2026-12-13T06:00:00Z"}]
+EOF
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_line --index 0 "NodeDiskCritical mac-mini"
+  assert_line --index 1 "NodeDiskLow razer-laptop"
+  assert_line "since: 1797138000 NodeDiskLow razer-laptop"
+  assert_line "systems: NodeDiskLow=deploy"
+  assert_line "page: high"
+  assert_line "fleet=fix firing: NodeDiskCritical mac-mini; NodeDiskLow razer-laptop"
+}
+
+@test "an Alertmanager that does not answer is unreachable, on either query" {
+  STUB_CURL_FAIL=dog run "$BIN" --url https://am.example/
+  assert_failure 2
+  assert_output "unreadable: am.example"
+  watchdog
+  STUB_CURL_FAIL=fleet run "$BIN" --url https://am.example
+  assert_failure 2
+  assert_output "unreadable: am.example"
+}
+
+@test "a body that is no alert list (a proxy's HTML page) is unreachable, not zero alerts" {
+  watchdog
+  echo '<html>403 Forbidden</html>' > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 2
+  assert_output "unreadable: am.example"
+}
+
+@test "no --url is a usage error, never a read of some default host" {
+  run "$BIN"
+  assert_failure 64
+  assert_output --partial "--url is required"
+  [ ! -e "$STUB_URLS" ]
+}
