@@ -73,6 +73,8 @@ cmd_reap() {
   # stays on even if it appeared after the policy check, so git refuses the removal below.
   local out dirty
   wt_foreign_lock "$path" >/dev/null || git -C "$main" worktree unlock "$path" 2>/dev/null || :
+  # The policy waved srt placeholders through as not work; git would refuse them as untracked.
+  wt_srt_unmask "$path"
   if ! out=$(git -C "$main" worktree remove "$path" 2>&1); then
     case "$out" in
     *'containing submodules'*)
