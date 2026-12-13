@@ -1007,37 +1007,34 @@ Version: v1.4.0 #alpha
         assert!(ix.open_under("dm-3").is_empty(), "a leaf closes freely");
     }
 
-    #[test]
-    fn a_started_row_whose_child_closed_holds_its_epic_open() {
-        // ar-9554: ar-8999 stayed [/] under ar-7221 after its child ar-9104 closed into a
-        // version note; the rollup walked past it to the done child and read open 0.
+    /// The ar-9554 tree: epic dm-1 over a done dm-2 and over dm-3, marked `mark`, whose child
+    /// dm-4 closed into a version note; `more` adds board rows under them.
+    fn spent_tree(tag: &str, mark: &str, more: &str) -> (PathBuf, Index) {
         let sheet = "# demo\nVersion: v1.4.0\n\n## Tasks\n\
                      - [ ] epic(dispatch): every row moves <!-- id:dm-1 -->\n\
                      - [x] fix(dispatch): landed #size/s #of/dm-1 <!-- id:dm-2 pr:1 -->\n";
         let note = "# v1.4.0\n\
                     - [x] fix(dispatch): settle it #size/s #of/dm-3 <!-- id:dm-4 pr:2 -->\n";
-        let tree = |tag: &str, mark: &str, open_kid: bool| {
-            let kid = if open_kid {
-                "- [ ] fix(dispatch): settle more #size/s #of/dm-3 <!-- id:dm-5 -->\n"
-            } else {
-                ""
-            };
-            let board = format!(
-                "# demo\n\n## Tasks\n\
-                 - [{mark}] fix(dispatch): a pass leaves rows #size/m #of/dm-1 <!-- id:dm-3 -->\n{kid}"
-            );
-            let dir = project(
-                tag,
-                &[
-                    ("README.md", sheet),
-                    ("agent/README.md", &board),
-                    ("agent/versions/v1.4.0.md", note),
-                ],
-            );
-            let ix = Index::of(&dir, V14);
-            (dir, ix)
-        };
-        let (dir, ix) = tree("spent", "/", false);
+        let board = format!("# demo\n\n## Tasks\n{}\n{more}", spent_row(mark));
+        let files = [
+            ("README.md", sheet),
+            ("agent/README.md", board.as_str()),
+            ("agent/versions/v1.4.0.md", note),
+        ];
+        let dir = project(tag, &files);
+        let ix = Index::of(&dir, V14);
+        (dir, ix)
+    }
+
+    fn spent_row(mark: &str) -> String {
+        format!("- [{mark}] fix(dispatch): a pass leaves rows #size/m #of/dm-1 <!-- id:dm-3 -->")
+    }
+
+    #[test]
+    fn a_started_row_whose_child_closed_holds_its_epic_open() {
+        // ar-9554: ar-8999 stayed [/] under ar-7221 after its child ar-9104 closed into a
+        // version note; the rollup walked past it to the done child and read open 0.
+        let (dir, ix) = spent_tree("spent", "/", "");
         let e = &ix.epics()[0];
         assert_eq!(
             (e.open, e.done, e.open_weight),
@@ -1046,41 +1043,39 @@ Version: v1.4.0 #alpha
         );
         let p = projects::progress_of(&dir, V14, V14, &ix, today());
         assert_eq!(p.open, 1, "version totals count it the same way");
-        let started = "- [/] fix(dispatch): a pass leaves rows #size/m #of/dm-1 <!-- id:dm-3 -->";
-        assert!(ix.counts(started));
+        assert!(ix.counts(&spent_row("/")));
         assert!(
-            !ix.counts(&started.replace("[/]", "[x]")),
+            !ix.counts(&spent_row("x")),
             "a closed copy of the row is a done parent"
-        );
-        // NEGATIVE CONTROL: with an open child the row weighs its children again, counted once.
-        let (_, ix) = tree("spent-kid", "/", true);
-        let e = &ix.epics()[0];
-        assert_eq!((e.open, e.done, e.open_weight), (1, 2, 1));
-        // NEGATIVE CONTROL: an open grandchild under the closed child holds it the same way.
-        let board = "# demo\n\n## Tasks\n\
-                     - [/] fix(dispatch): a pass leaves rows #size/m #of/dm-1 <!-- id:dm-3 -->\n\
-                     - [ ] fix(dispatch): deeper #size/s #of/dm-4 <!-- id:dm-6 -->\n";
-        let dir = project(
-            "spent-deep",
-            &[
-                ("README.md", sheet),
-                ("agent/README.md", board),
-                ("agent/versions/v1.4.0.md", note),
-            ],
-        );
-        let ix = Index::of(&dir, V14);
-        let e = &ix.epics()[0];
-        assert_eq!((e.open, e.done, e.open_weight), (1, 1, 1));
-        let row = board.lines().nth(3).unwrap();
-        assert!(
-            !ix.counts(row),
-            "a row with work open under it weighs that work"
         );
         // NEGATIVE CONTROL: closed, the row is a done parent and adds nothing; the epic with
         // every leaf done reads open 0, so its verify queues.
-        let (_, ix) = tree("spent-closed", "x", false);
+        let (_, ix) = spent_tree("spent-closed", "x", "");
         let e = &ix.epics()[0];
         assert_eq!((e.open, e.done), (0, 2));
+    }
+
+    #[test]
+    fn a_started_row_with_work_open_under_it_weighs_that_work_once() {
+        // NEGATIVE CONTROL for ar-9554: an open child keeps the row a parent.
+        let kid = "- [ ] fix(dispatch): settle more #size/s #of/dm-3 <!-- id:dm-5 -->\n";
+        let (_, ix) = spent_tree("spent-kid", "/", kid);
+        let e = &ix.epics()[0];
+        assert_eq!((e.open, e.done, e.open_weight), (1, 2, 1));
+        assert!(!ix.counts(&spent_row("/")));
+    }
+
+    #[test]
+    fn an_open_grandchild_under_a_closed_child_holds_the_row_a_parent() {
+        // NEGATIVE CONTROL for ar-9554: the nothing-open check reads every depth.
+        let deeper = "- [ ] fix(dispatch): deeper #size/s #of/dm-4 <!-- id:dm-6 -->\n";
+        let (_, ix) = spent_tree("spent-deep", "/", deeper);
+        let e = &ix.epics()[0];
+        assert_eq!((e.open, e.done, e.open_weight), (1, 1, 1));
+        assert!(
+            !ix.counts(&spent_row("/")),
+            "a row with work open under it weighs that work"
+        );
     }
 
     #[test]
