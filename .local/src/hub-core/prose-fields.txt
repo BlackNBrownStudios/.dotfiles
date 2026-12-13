@@ -33,7 +33,6 @@ key attach
 key audit_of
 key author
 key base
-key basis
 key before_version
 key branch
 key bucket
@@ -69,7 +68,6 @@ key count
 key created
 key created_at
 key currency
-key cut
 key cut_workflow
 key date
 key day
@@ -196,7 +194,6 @@ key pod
 key pool
 key pools
 key pr
-key pr_label
 key pr_state
 key pr_url
 key prev
@@ -217,7 +214,6 @@ key prs_from
 key queue
 key r#ref
 key r#type
-key reached
 key read
 key reader
 key ready
@@ -261,7 +257,6 @@ key shard
 key sheet
 key sid
 key since
-key since_label
 key site
 key size
 key skill
@@ -270,7 +265,6 @@ key slot
 key slug
 key sort
 key source
-key span
 key src
 key stage
 key stamp
@@ -297,7 +291,6 @@ key test
 key through
 key tier
 key tiers
-key time
 key tmux_session
 key to
 key tool
@@ -385,6 +378,7 @@ open boards.rs raw 1
 open boards.rs reason 1
 open boards.rs recommend 1
 open boards.rs rule 1
+open boards.rs span 1
 open boards.rs task 1
 open boards.rs text 1
 open boards.rs why 1
@@ -392,6 +386,7 @@ open briefing.rs mail_stats 1
 open briefing.rs ok_line 1
 open briefing.rs overview 1
 open briefing.rs queued 1
+open briefing.rs since_label 1
 open briefing.rs task 1
 open budget.rs by_lane 1
 open budget.rs cap 1
@@ -476,6 +471,7 @@ open dispatch_now.rs reason 1
 open dispatch_now.rs room 1
 open dispatch_now.rs waiting_error 1
 open display.rs text 1
+open epics.rs basis 1
 open epics.rs brief 1
 open epics.rs no_eta 1
 open epics.rs open 1
@@ -544,6 +540,7 @@ open flow.rs stop 2
 open flow.rs strip 1
 open flow.rs subject 1
 open flow.rs text 3
+open flow.rs time 1
 open flow.rs value 1
 open flow.rs why 1
 open flow/lanes.rs cols 1
@@ -618,6 +615,7 @@ open machines.rs running 1
 open machines.rs split 1
 open machines.rs taken 1
 open machines.rs units 1
+open money.rs basis 1
 open money.rs error 1
 open money.rs name 1
 open money.rs titles 1
@@ -785,6 +783,7 @@ open run_page.rs message 1
 open run_page.rs name 4
 open run_page.rs notes 1
 open run_page.rs place 1
+open run_page.rs reached 1
 open run_page.rs size_text 1
 open run_page.rs subject 1
 open run_page.rs text 1
@@ -880,6 +879,7 @@ open spend_history.rs shown_usd 1
 open spend_history.rs tip 1
 open spend_history.rs vs_prev 1
 open spend_history.rs why 2
+open sprint_page.rs cut 1
 open sprint_page.rs group 3
 open sprint_page.rs head 1
 open sprint_page.rs name 1
@@ -924,6 +924,7 @@ open tasks.rs answer 1
 open tasks.rs blocked 1
 open tasks.rs hold 1
 open tasks.rs item 1
+open tasks.rs pr_label 1
 open tasks.rs raw 1
 open tasks.rs section 1
 open tasks.rs start 1
@@ -931,6 +932,7 @@ open tasks.rs text 1
 open tasks.rs today 1
 open tasks.rs why 1
 open tasks.rs words 1
+open tasks/sprints.rs cut 1
 open tasks/sprints.rs done 1
 open tasks/sprints.rs finish 1
 open tasks/sprints.rs left 1
