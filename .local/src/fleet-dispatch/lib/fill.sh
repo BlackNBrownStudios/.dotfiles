@@ -470,6 +470,23 @@ bake_wait() {
   date -d "@$(( t + 59 ))" +at/%Y-%m-%d/%H%M
 }
 
+# promote_wait <profile> <project> <lane flag> <key> <cleared gate>... -- promote's skip (exit 1) for a row whose
+# needs: line asks N days after the fix its cleared #after/ waits on merged: an #at/ (bake_wait) takes that gate's
+# place on the row, so the row waits that long past the close. A hand start (START_NOW) does not call it.
+promote_wait() {
+  local prof="$1" project="$2" flag="$3" key="$4" g afters=() brm=() bake; shift 4
+  for g in "$@"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
+  [ "${#afters[@]}" -gt 0 ] || return 0
+  bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
+    'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
+  [ -n "$bake" ] || return 0
+  # shellcheck disable=SC2086 # $flag is promote's lane flag: one word (--agent) or none
+  np "$prof" ptask "$project" $flag tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
+    { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
+  say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
+  return 1
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -517,22 +534,7 @@ promote() {
     gwait=$(gate_wait "${gates[*]}" "$key")
     [ -z "$gwait" ] || { say "skip $project: $key $gwait"; return 1; }
     [ "${#passed[@]}" = 0 ] || logline "human start past ${passed[*]}: $project $key"
-    # A row whose needs: line asks N days after the fix it waits on merged waits that long past its
-    # cleared #after/: an #at/ takes that gate's place on the row (bake_wait). A hand start does not wait.
-    if [ -z "${START_NOW:-}" ]; then
-      local afters=() bake brm=()
-      for g in "${gates[@]}"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
-      if [ "${#afters[@]}" -gt 0 ]; then
-        bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
-          'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
-        if [ -n "$bake" ]; then
-          np "$prof" ptask "$project" "${flag[@]}" tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
-            { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
-          say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
-          return 1
-        fi
-      fi
-    fi
+    [ -n "${START_NOW:-}" ] || promote_wait "$prof" "$project" "${flag[*]}" "$key" "${gates[@]}" || return 1
     for g in "${gates[@]}"; do
       rm+=(--remove "$g")
       # An #after/ that cleared as stacked leaves the item `after:` that item: it starts on its PR's
