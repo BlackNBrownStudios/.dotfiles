@@ -255,7 +255,7 @@ active_items() {
 
 # active_share <dir> -> the active queue items, one listing a run reads as ACTIVE_SNAP, also kept in
 # <dir>/active.json for the claude-acct calls it makes (CLAUDE_ACCT_QUEUE: source_live, the paced route). A
-# trainee-pool run listed the queue 17 times, 14 under claude-acct room (ar-9442). Fails, keeping nothing,
+# trainee-pool run listed the queue 17 times, 14 of them from claude-acct's room calls (ar-9442). Fails, keeping nothing,
 # when the queue cannot be listed, and then each reader lists its own.
 active_share() {
   local q

@@ -915,20 +915,20 @@ echo "$*" >> "$SANDBOX/aq.log"
 cat "$SANDBOX/done.jsonl"
 EOS
   chmod +x "$SANDBOX/bin/agent-queue"
-  mkdir "$SANDBOX/run"
-  printf '%s\n' "$(item g2 gotrain running '' glm $((NOW - 60)))" "$(item g3 gotrain review '' glm $((NOW - 7200)))" > "$SANDBOX/run/active.json"
+  mkdir "$SANDBOX/share"
+  printf '%s\n' "$(item g2 gotrain running '' glm $((NOW - 60)))" "$(item g3 gotrain review '' glm $((NOW - 7200)))" > "$SANDBOX/share/active.json"
   # Negative control: no shared listing, so the stub's refusal of a running listing reads as nothing live.
   run --separate-stderr "$ACCT" room --source res --json
   assert_equal "$(jq -c .live <<<"$output")" 0
   : > "$SANDBOX/aq.log"
   # Shared: the running item is live on res, and the route counts g1 (done) and g2 (active) in its window.
-  CLAUDE_ACCT_QUEUE=$SANDBOX/run run --separate-stderr "$ACCT" room --source res --json
+  CLAUDE_ACCT_QUEUE=$SANDBOX/share run --separate-stderr "$ACCT" room --source res --json
   assert_equal "$(jq -c .live <<<"$output")" 1
-  CLAUDE_ACCT_QUEUE=$SANDBOX/run run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
+  CLAUDE_ACCT_QUEUE=$SANDBOX/share run --separate-stderr "$ACCT" room --source res --model "m1 (glm)"
   assert_failure 1
   assert_output 'res: 3 runs started on m1 (glm) in the last 5h, all its $2.85 a window carries at $1.2 a run'
   assert_equal "$(grep -c . "$SANDBOX/aq.log")" 1
-  ls "$SANDBOX/run"/done-since-*.json >/dev/null || fail "no done listing was kept for the run"
+  ls "$SANDBOX/share"/done-since-*.json >/dev/null || fail "no done listing was kept for the run"
 }
 
 @test "sources: room --source reads that source and its parent, not another key or a Claude account" {

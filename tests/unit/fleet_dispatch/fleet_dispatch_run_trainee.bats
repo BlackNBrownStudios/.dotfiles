@@ -192,16 +192,12 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee-pool: lists the active queue once and shares that listing with each claude-acct it runs (CLAUDE_ACCT_QUEUE)" {
   trainee_ready
   # Wrappers ahead of the stubs log each queue listing, and whether each claude-acct had the shared listing.
+  # Their paths are written in (%q): SANDBOX is not exported to the commands the run starts.
   mkdir -p "$SANDBOX/wrap"
-  printf '#!/usr/bin/env bash
-[ "$1" != list ] || echo "$*" >> "$SANDBOX/aq.log"
-exec "$SANDBOX/bin/agent-queue" "$@"
-' > "$SANDBOX/wrap/agent-queue"
-  printf '#!/usr/bin/env bash
-[ -s "${CLAUDE_ACCT_QUEUE:-/none}/active.json" ] && s=shared || s=own
-echo "$s $*" >> "$SANDBOX/acct.log"
-exec "$SANDBOX/bin/claude-acct" "$@"
-' > "$SANDBOX/wrap/claude-acct"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo "$*" >> %q\nexec %q "$@"\n' \
+    "$SANDBOX/aq.log" "$SANDBOX/bin/agent-queue" > "$SANDBOX/wrap/agent-queue"
+  printf '#!/usr/bin/env bash\n[ -s "${CLAUDE_ACCT_QUEUE:-/none}/active.json" ] && s=shared || s=own\necho "$s $*" >> %q\nexec %q "$@"\n' \
+    "$SANDBOX/acct.log" "$SANDBOX/bin/claude-acct" > "$SANDBOX/wrap/claude-acct"
   chmod +x "$SANDBOX/wrap/agent-queue" "$SANDBOX/wrap/claude-acct"
   agent-queue add --project game --slug tp-live --tags tier1 "Fix the live label #pts/1" >/dev/null
   agent-queue set tp-live agent=gotrain trainee=gotrain:glm >/dev/null
