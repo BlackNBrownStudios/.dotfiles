@@ -735,6 +735,46 @@ EOF
   assert_output --partial 'u.md'
 }
 
+@test "an item dispatch moved to running while its worker moved it to review keeps dispatch's session keys on the review copy, from either side; a key set two ways keeps review whole (ar-9075)" {
+  # item <machine> <slug>: a queued item in agent-queue's shape, header lines then `---`, long enough that git pairs each move.
+  item() {
+    local i
+    mkdir -p "$SANDBOX/$1/queue/queued"
+    { printf 'slug: %s\nproject: p\n' "$2"; for i in $(seq 1 20); do printf 'k%s: v%s\n' "$i" "$i"; done; printf -- '---\ntask\n'; } > "$SANDBOX/$1/queue/queued/$2.md"
+    on "$1" --now >/dev/null
+  }
+  # to <machine> <slug> <state> <header lines>: agent-queue's move, the lines added before `---`.
+  to() { mkdir -p "$SANDBOX/$1/queue/$3"; awk -v add="$4" '$0 == "---" && !d { print add; d = 1 } 1' "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/$3/$2.md"; rm "$SANDBOX/$1/queue/queued/$2.md"; }
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "h$1$2"; item "h$1$2" "s$1$2"; peer "w$1$2"
+    to "h$1$2" "s$1$2" running 'session: lab:w-1\nsessions: u1\nstarted: 2026-12-12T04:32:53Z'
+    to "w$1$2" "s$1$2" review 'pr: o#5415\nreview: 2026-12-12T04:33:56Z'
+    if [ "$1" = a ]; then on "h$1$2" --now >/dev/null; run on "w$1$2" --now; else on "w$1$2" --now >/dev/null; run on "h$1$2" --now; fi
+    assert_success
+    run git -C "$ORIGIN" ls-tree -r --name-only master -- queue
+    assert_line "queue/review/s$1$2.md"
+    refute_line "queue/running/s$1$2.md"
+    run show "$ORIGIN" "queue/review/s$1$2.md"
+    assert_line 'pr: o#5415'
+    assert_line 'session: lab:w-1'
+    assert_line 'sessions: u1'
+    [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/w$1$2/.sync/lost" 2>/dev/null)" ]
+  done
+  # Negative control: both moves set model two ways, so the review copy stands whole and the running one goes to lost/.
+  peer k; item k t; peer m
+  to k t running 'session: lab:m-1\nmodel: b'
+  to m t review 'pr: o#7\nmodel: c'
+  on k --now >/dev/null
+  run on m --now
+  assert_success
+  run show "$ORIGIN" queue/review/t.md
+  assert_line 'pr: o#7'
+  refute_line 'session: lab:m-1'
+  run ls "$SANDBOX/m/.sync/lost"
+  assert_output --partial 'queue__review__t.md.lost-'
+}
+
 @test "the plan driver pairs a phase by its P<n> token or a word-bounded prefix, keeps a replaced phase gone and an added paragraph's blank line, and refuses a binary side (ar-7188)" {
   cd "$SANDBOX"
   plan() { printf -- "$1" > b; printf -- "$2" > o; printf -- "$3" > t; run "$BIN" merge-plan b o t plans/x.md; assert_success; run cat o; }
