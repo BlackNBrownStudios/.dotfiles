@@ -678,6 +678,34 @@ _file_change() {
   assert_output $'nu-tool\nxi-tool'
 }
 
+# A word a line only carries as data is no call (ar-9354): a jq program in a single quote, a
+# multi-word string, the names after local or read, the arguments of a hyphenated command, a case
+# label. Under the same words as code (a quote a shell runs, a `$(`, a one-word quote, the code
+# after the closing quote, an arm's body) a call is still a call. Each data word put an edge to
+# `gate` in fleet-dispatch's closure and picked most fleet_dispatch files.
+@test "picker: a touched name carried as data is not a call; the same name as code is (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t data=() code=() i=0
+  # Each body is one function, called by one tool; @ splits its lines.
+  for f in "jq -r $q@  .a | l_two@$q f" "jq -c $q@  l_two@$q f" 'echo "then l_two runs"' 'local a l_two' 'read -r l_two' \
+    'git-thing l_two' 'case $1 in@  l_two) echo x ;;@esac'; do
+    i=$((i + 1)); t=d$i-tool; data+=("$t")
+    _lib_add .local/lib/d$i.sh '. "$D/l.sh"' "d$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/d$i.sh\"" "d$i"
+  done
+  for f in "bash -c $q@  l_two@$q" "flock -w 1 f -c $q@  l_two@$q" 'echo "got $(l_two)"' '"l_two"' 'git-thing "$(l_two)"' \
+    "jq -r $q@  .a@$q f; l_two" 'case $1 in@  go) l_two ;;@esac'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${data[@]}" "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
 # A lib in the change that few files source keeps the whole closure, even next to a hot one.
 @test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"

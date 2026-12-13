@@ -725,9 +725,12 @@ _TEST_PICK_CLOSE_AWK='
 # call, `R <file>` for each file with code that calls a touched name it can see, and `F <file>` for
 # each whose top-level code does. A name is visible only to the files that share a process with its
 # file (_test_pick_edges), so two tools' `main` are two functions; a word in a trailing comment is not
-# a call. <depth> is how many files out a call is followed (default no limit). Limit: a name held in
-# a variable set elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to
-# origin-repo.sh picked 235 of 363 unit files).
+# a call, nor one a line carries as data (code(): a multi-word quote, a single-quoted program no shell
+# runs, the names after local or read, a hyphenated command's arguments, a case label). <depth> is
+# how many files out a call is followed (default no limit). Limit: a name held in a variable set
+# elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to origin-repo.sh
+# picked 235 of 363 unit files); ar-9354 (jq comments and strings that said `gate` tied most
+# fleet-dispatch functions to it).
 _test_pick_close() {
   local -a libs=()
   local f
