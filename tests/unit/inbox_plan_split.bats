@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # agentctl-inbox-plan plan_row: no plan files an Inbox line as a row at size l (ar-7214); the model's own "needs
 # info" is a decline, not a failed pass (ar-7443); notes ptask file exit 4 (the board's door refused the
-# planned row) is a refusal on the record, and exit 6 (the board's intake, not the gate) is kept. Stub model, controlled notes stub.
+# planned row) is a refusal on the record, and exit 6 (the board's intake, not the gate) is kept; a fleet-bench keyed red keeps its
+# own title, so its next red finds the row (ar-9308). Stub model, controlled notes stub.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -71,6 +72,25 @@ plan() {
   plan '{"row": "feat(brand): a brand kit #plan #go #size/l #of/sc-9", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
   assert_output --partial 'would plan [scratch] - [ ] a brand kit for the studio -> --as feat\(brand\):\ a\ brand\ kit\ #size/m '
   refute_output --partial 'REFUSED'
+}
+
+@test "a fleet-bench keyed red keeps its own title, key first, so the next red of its runner finds the row (ar-9308)" {
+  # 2026-12-12: the model retitled three playground-train reds, so board_upsert's key prefix found no
+  # row and each red filed a twin (ar-9290, ar-9301, ar-9306).
+  ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
+  plan '{"row": "fix(train): the shape gate stops on #3835", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
+  assert_output --partial '-> --as fix\(runner\):\ playground-train\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #size/m '
+  refute_output --partial 'shape gate'
+  refute_output --partial 'REFUSED'
+  # The title board_upsert reads: its key is the runner's, the one every later red of it upserts by.
+  run bash -c '. "$1/.local/lib/board-keys.sh"; [[ "fix(runner): playground-train is FAILED: x" =~ $BOARD_KEY_ERE ]] && echo "key=${BASH_REMATCH[1]}"' _ "$REPO_ROOT"
+  assert_output 'key=fix(runner): playground-train is '
+}
+
+@test "negative control: a line with no key takes the model's row" {
+  ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"#agent fix(runner): the train is slow","raw":"- [ ] slow","details":[],"hold":false,"requested":false}'
+  plan '{"row": "fix(train): cache the shape gate", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
+  assert_output --partial '-> --as fix\(train\):\ cache\ the\ shape\ gate\ #size/m '
 }
 
 # file_exit <rc> <stderr line>: plan ROW for real (not dry) against a notes stub whose `ptask file`
