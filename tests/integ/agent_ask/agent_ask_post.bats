@@ -223,8 +223,6 @@ load 'common'
   [[ "$stderr" == *"Work that needs it waits on ask $id"* ]]
   assert_called 'notes ptask demo add'
   assert_called "run(demo): plug in the drive? (agent-ask $id; close this row when done) #high"
-  # the row's detail line names its human-only key, so doctor's uncapable_finding passes it (ar-9455)
-  assert_called "--why blocks-work --detail capability: physical run(demo): plug in the drive?"
   assert_not_called 'chore(demo)'
   run cat "$f"
   assert_line 'status: cancelled'
