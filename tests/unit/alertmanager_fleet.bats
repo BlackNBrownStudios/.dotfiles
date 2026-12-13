@@ -39,6 +39,9 @@ watchdog() { echo '[{"labels":{"alertname":"Watchdog","severity":"none"},"starts
   # The fleet query keeps its filters: unsilenced, uninhibited, fleet=fix, severity not none.
   run grep -c 'silenced=false&inhibited=false&filter=fleet%3D%22fix%22&filter=severity!%3D%22none%22' "$STUB_URLS"
   assert_output 1
+  # A silenced or inhibited Watchdog still proves Prometheus sends, so its query filters neither.
+  run grep 'Watchdog' "$STUB_URLS"
+  assert_output "https://am.example/api/v2/alerts?active=true&filter=alertname%3D%22Watchdog%22"
 }
 
 @test "Watchdog firing and a fleet=fix alert trips with its subject, since, systems and page lines" {
@@ -57,10 +60,12 @@ EOF
   assert_line "fleet=fix firing: NodeDiskCritical mac-mini; NodeDiskLow razer-laptop"
 }
 
-@test "an Alertmanager that does not answer is unreachable, on either query" {
-  STUB_CURL_FAIL=dog run "$BIN" --url https://am.example/
+@test "an Alertmanager that does not answer is unreachable, on either query, named without userinfo or path" {
+  STUB_CURL_FAIL=dog run "$BIN" --url https://user:secret@am.example/prefix//
   assert_failure 2
   assert_output "unreadable: am.example"
+  run head -n1 "$STUB_URLS"
+  assert_output --partial "https://user:secret@am.example/prefix/api/v2/alerts?"
   watchdog
   STUB_CURL_FAIL=fleet run "$BIN" --url https://am.example
   assert_failure 2
@@ -72,12 +77,27 @@ EOF
   echo '<html>403 Forbidden</html>' > "$STUB_DIR/fleet.json"
   run "$BIN" --url https://am.example
   assert_failure 2
-  assert_output "unreadable: am.example"
+  assert_output "unreadable: am.example answered with no alert list"
+  echo '{}' > "$STUB_DIR/dog.json"
+  run "$BIN" --url https://am.example
+  assert_failure 2
+  assert_output "unreadable: am.example answered with no alert list"
+}
+
+@test "a fleet=fix list jq cannot read (an element that is no object) is unreachable, not zero alerts" {
+  watchdog
+  echo '[1]' > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 2
+  assert_line "unreadable: am.example sent an alert list jq could not read"
 }
 
 @test "no --url is a usage error, never a read of some default host" {
   run "$BIN"
   assert_failure 64
   assert_output --partial "--url is required"
+  run "$BIN" --url
+  assert_failure 64
+  assert_output --partial "--url needs a value"
   [ ! -e "$STUB_URLS" ]
 }
