@@ -6,7 +6,8 @@
 load 'common'
 
 # quarantine_files: o/game's base has scripts/test/quarantine.py, a stand-in that reports the
-# list's line count and the --today it was given, and a two-entry config/ci/quarantine.txt.
+# list's line count and the --today it was given, and a two-entry config/ci/quarantine.txt beside
+# nightly.json; results.py, which nothing imports, has no blob.
 quarantine_files() {
   QUAR="$XDG_STATE_HOME/ci/quarantine.json"
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
@@ -21,6 +22,7 @@ n = sum(1 for l in open(a[a.index("--file") + 1]) if l.strip())
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": n, "rows": [{"row": "ucp-1", "entries": n, "ends": "2025-11-10", "days_left": 4}]}))'
   blob o/game q2 'P.A.one  2025-11-10  ucp-1 leak
 P.A.two  2025-11-10  ucp-1 leak'
+  blob o/game q7 '{"night":[]}'
 }
 
 # The nightly 50 stored its summary and suite output in the home store; 51, newer, skipped (no summary).
@@ -512,7 +514,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos | map([.repo, .base, .error, .report.today, .report.entries, .report.rows[0].row, .files])' "$QUAR"
-  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}]]'
+  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2","config/ci/nightly.json":"q7"}]]'
   # 51 has no summary (a skipped night), so 50 is the last nightly; an editor.log is not read,
   # and a test named in a batch and alone counts once.
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing, .nightly.now_passing_tests, .nightly.logs, .no_summary]' "$QUAR"
@@ -550,7 +552,7 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos[0].files' "$QUAR"
-  assert_output '{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}'
+  assert_output '{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2","config/ci/nightly.json":"q7"}'
 }
 
 @test "quarantine: the nightly's test-runs come from the store, never GitHub's artifacts API" {
@@ -666,8 +668,40 @@ FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
   quarantine_files
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
   run bash -c 'cd "$1" && find scripts/test config/ci -maxdepth 1 -type f | sort' _ "$XDG_STATE_HOME/ci/quarantine/o/game"
-  assert_output 'config/ci/quarantine.txt
+  assert_output 'config/ci/nightly.json
+config/ci/quarantine.txt
 scripts/test/quarantine.py'
+}
+
+@test "quarantine: a module the reader newly imports, at any depth, is cached from the listing with no hand list" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  # the base's reader gains a sibling that imports another, as the playground's flake_patterns.py gained
+  # playmode_dirs (#3739): one in a function, one by `from x import`
+  serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
+[{"name":"quarantine.py","sha":"q9","type":"file"},{"name":"rows.py","sha":"q10","type":"file"},
+ {"name":"playmode_dirs.py","sha":"q11","type":"file"},{"name":"results.py","sha":"q3","type":"file"}]
+EOF
+  blob o/game q9 'import json, sys
+def main():
+    import rows
+    a = sys.argv
+    print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [{"row": rows.ROW}]}))
+main()'
+  blob o/game q10 'from playmode_dirs import PLAYMODE
+ROW = PLAYMODE'
+  blob o/game q11 'PLAYMODE = "ucp-9"'
+  : > "$GHD/calls"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.error, .report.rows[0].row, (.files | keys)]' "$QUAR"
+  assert_output '[null,"ucp-9",["config/ci/nightly.json","config/ci/quarantine.txt","scripts/test/playmode_dirs.py","scripts/test/quarantine.py","scripts/test/rows.py"]]'
+  # only the moved reader and its new imports are read; results.py, which nothing imports, never is
+  run bash -c 'grep -o "blobs/q[0-9a-z]*" "$1" | sort' _ "$GHD/calls"
+  assert_output 'blobs/q10
+blobs/q11
+blobs/q9'
 }
 
 @test "negative control: a base with quarantine.py but no config/ci/quarantine.txt has no lane" {

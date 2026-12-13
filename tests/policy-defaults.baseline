@@ -621,7 +621,6 @@
 .local/src/hub-core/src/session_table.rs ENDED_DAYS
 .local/src/hub-core/src/settings_live.rs REASON_MAX
 .local/src/hub-core/src/settings_live/tests.rs NOW
-.local/src/hub-core/src/sheet_view.rs NEXT_MAX
 .local/src/hub-core/src/spend_history.rs CHART_DAYS
 .local/src/hub-core/src/spend_history.rs DAY_ROWS
 .local/src/hub-core/src/spend_history.rs MEDIAN_DAYS
