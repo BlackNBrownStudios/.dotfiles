@@ -112,7 +112,7 @@ STUB
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
-# blob upload answer in run 48602282987) or denied.
+# blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe or denied.
 push_plan() {
   export PUSH_PLAN="$SANDBOX/push.plan"
   printf '%s\n' "$@" >"$PUSH_PLAN"
@@ -124,6 +124,8 @@ n=$(grep -c '^push ' "$DOCKER_LOG")
 case $(sed -n "${n}p" "$PUSH_PLAN") in
   ok) echo pushed; exit 0 ;;
   503) echo 'unknown: failed to copy: unexpected status from PUT request to https://ghcr.io/v2/o/fleet-agent/blobs/upload/1: 503 '; exit 1 ;;
+  closed) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: use of closed network connection'; exit 1 ;;
+  pipe) echo 'failed to copy: failed to do request: Put "https://ghcr.io/v2/o/fleet-agent/blobs/upload/1": write tcp 10.0.0.1:47664->172.0.0.1:443: write: broken pipe'; exit 1 ;;
   *) echo 'denied: installation does not exist'; exit 1 ;;
 esac
 STUB
@@ -146,6 +148,18 @@ push_step() {
   assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
   run grep '^push ' "$DOCKER_LOG"
   assert_output $'push img:abc\npush img:abc\npush img:latest'
+}
+
+@test "the image push retries an upload the connection dropped: closed connection, broken pipe (ar-9378)" {
+  for err in closed pipe; do
+    : >"$DOCKER_LOG"
+    push_plan "$err" ok ok
+    PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/push.sh" img:abc img:latest
+    assert_success
+    assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
+    run grep '^push ' "$DOCKER_LOG"
+    assert_output $'push img:abc\npush img:abc\npush img:latest'
+  done
 }
 
 @test "the image push fails at once on a denied push and never moves latest" {
