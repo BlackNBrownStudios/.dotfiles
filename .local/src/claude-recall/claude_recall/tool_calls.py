@@ -106,7 +106,7 @@ LOCATE_CONTEXT = 40  # the widest -C a pair is held to: one call printing 81 lin
 LOCATE_TEXT = 20000  # chars of a call's result kept to find its hits in
 
 
-LOCATE_HEADS = {"grep", "rg", "ugrep", "ag"}
+LOCATE_HEADS = {"grep", "rg", "rgs", "ugrep", "ag"}  # rgs: .local/bin/rgs, rg that always prints line numbers
 
 
 # grep and rg flags whose value is the next word, so the word is neither pattern nor path
@@ -298,7 +298,7 @@ def shell_commands(line):
 def locate_call(name, inp):
     """(shape, paths) of a grep call that prints line numbers, (None, None) when it prints none. The
     shape is "Grep tool" or "Bash rg" (the first numbered grep head); the paths are the Grep tool's
-    `path` in content mode, or for a Bash grep or rg with -n the words after the pattern, read only
+    `path` in content mode, or for a Bash grep or rg with -n, or rgs, the words after the pattern, read only
     up to a heredoc, whose body is text."""
     if name == "Grep":
         numbered = inp.get("output_mode") == "content" and inp.get("-n", True) is not False
@@ -312,8 +312,8 @@ def locate_call(name, inp):
             head = os.path.basename(w[0]) if w else ""
             if head not in LOCATE_HEADS:
                 continue
-            values = LOCATE_VALUE_FLAGS | (RG_VALUE_FLAGS if head == "rg" else set())
-            pos, skip, explicit, numbered = [], False, False, head == "ag"
+            values = LOCATE_VALUE_FLAGS | (RG_VALUE_FLAGS if head in ("rg", "rgs") else set())
+            pos, skip, explicit, numbered = [], False, False, head in ("ag", "rgs")
             for x in w[1:]:
                 if skip:
                     skip = False
@@ -512,13 +512,21 @@ def _emit_causes(w, r, measure, ctx, p, name, inp, located):
         w.emit("cause", w.project, measure, dim, keys[dim], ctx)
 
 
+def repeats_lines(lo, hi, l, h):
+    """Whether a read of lo..hi repeats lines an earlier read of l..h printed (hi, h None: to the end): more
+    than the one line two pages share (sed -n 1,40p, then 40,80p), or a read that printed nothing new."""
+    hi, h = math.inf if hi is None else hi, math.inf if h is None else h
+    shared = min(hi, h) - max(lo, l) + 1
+    return shared > 1 or shared == 1 and l <= lo and hi <= h
+
+
 def _walk_reads(w, r, i, win, tid, name, inp, nctx, err):
     """Track the spans a call read and, in the window, emit the read-discipline counts they price."""
     emit, kind, project = w.emit, w.kind, w.project
     first = len(w.pairs)
     for p, lo, hi in ([] if err else read_spans(name, inp, r["cwd"])):
         again = path_class(p) not in VOLATILE and not p.startswith("/tmp/") and any(
-            s == r["seg"] and lo <= (h or math.inf) and l <= (hi or math.inf) for s, l, h in w.spans.get(p, ()))
+            s == r["seg"] and repeats_lines(lo, hi, l, h) for s, l, h in w.spans.get(p, ()))
         found = located_by(p, lo, hi, w.recent, r["seg"], i, w.written.get(p, -1))
         segs = {s for s, _, _ in w.spans.get(p, ())}
         fresh = r["seg"] not in segs  # first read of p in this stretch
