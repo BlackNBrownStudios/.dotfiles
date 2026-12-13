@@ -1169,11 +1169,11 @@ fn a_queue_write_the_held_memo_has_not_seen_waits_for_its_lapse_not_a_list_per_w
             !a.queue_read.busy,
             "a write the kept list is older than waits for its lapse"
         );
-        assert!(a.queue_due);
+        assert!(a.queue_read.armed);
     }
     held.0.forget();
     a.handle(Msg::QueueDue);
-    assert!(!a.queue_due);
+    assert!(!a.queue_read.armed);
     assert!(a.queue_read.busy, "after forget a write reads at once");
     let _ = std::fs::remove_dir_all(&dir);
 }

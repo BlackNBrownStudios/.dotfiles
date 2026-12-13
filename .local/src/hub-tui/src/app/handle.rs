@@ -46,7 +46,7 @@ impl App {
             }
             Msg::QueueFiles => self.queue_files(),
             Msg::QueueDue => {
-                self.queue_due = false;
+                self.queue_read.disarm();
                 self.queue_files();
             }
             m => self.handle_boards(m),
@@ -694,9 +694,7 @@ impl App {
         self.read_infra();
         self.read_jobs();
         self.read_boards();
-        if let Some(memo) = self.runner.memo() {
-            memo.forget();
-        }
+        queuedue::forget_memo(self.runner.as_ref());
         self.read_queue();
         if self.tab == Tab::Alerts {
             self.read_reds();

@@ -1095,31 +1095,6 @@ impl App {
         });
     }
 
-    /// A write under the queue dir: read the queue now, unless the runner's memo is held (`tui`)
-    /// and keeps a list the store has moved past. Then one `Msg::QueueDue` comes when that list
-    /// lapses, however many writes arrive meanwhile, and reads it then: the hub lists the queue
-    /// at most once per memo TTL, where it listed on every write (ar-9437).
-    pub(super) fn queue_files(&mut self) {
-        let Some(left) = self
-            .runner
-            .memo()
-            .and_then(hub_core::queue::Memo::stale_for)
-        else {
-            self.read_queue();
-            return;
-        };
-        if self.queue_due {
-            return;
-        }
-        self.queue_due = true;
-        let tx = self.tx.clone();
-        // A deadline, not a poll: nothing signals the memo's TTL lapsing, so one timer per lapse.
-        std::thread::spawn(move || {
-            std::thread::sleep(left);
-            let _ = tx.send(Msg::QueueDue);
-        });
-    }
-
     /// The queue is read through agent-queue (hub_core::queue), never from its files: on
     /// start (Home counts it), on a write under the queue dir (`queue_files`), on `r`, after an
     /// action, and on the tick when there is no file watch. `r` and an action `forget` the held
@@ -1159,9 +1134,7 @@ impl App {
         let runner = self.runner.clone();
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
-            if let Some(memo) = runner.memo() {
-                memo.forget();
-            }
+            queuedue::forget_memo(runner.as_ref());
             audited(e, &r);
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
@@ -1266,9 +1239,7 @@ impl App {
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
-            if let Some(memo) = runner.memo() {
-                memo.forget();
-            }
+            queuedue::forget_memo(runner.as_ref());
             audited(
                 entry("queue.added", &add.project).to(serde_json::json!({ "task": add.task })),
                 &r,

@@ -184,8 +184,8 @@ impl<T> Slot<T> {
 }
 
 /// The `all` list and the stats `agent-queue` printed: the list kept until the store or a board
-/// sheet moves (`Key`) or `MEMO_SECS` pass (a `hold`ing process: until they pass), the stats until `MEMO_SECS` pass. Every view in the
-/// process reads these, so a change to the store costs one list run, not one per view per refresh. The list is two reads:
+/// sheet moves (`Key`) or `MEMO_SECS` pass (in a process that called `hold`, until they pass),
+/// the stats until `MEMO_SECS` pass. Every view in the process reads these, so a change to the store costs one list run, not one per view per refresh. The list is two reads:
 /// `today` (every active item and today's finished ones), which a queue change runs again, and
 /// `past` (the window's earlier finished days), which only a change in one of those days does.
 pub struct Memo {
