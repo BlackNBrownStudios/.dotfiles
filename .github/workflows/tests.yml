@@ -124,8 +124,8 @@ jobs:
   # runner, so it would run that code on the home pool. This job reads the group (no checkout, no
   # code of the run's) and fails when the PR the run is for, or any entry ahead of it whose code the
   # group's ref holds, has its head on a fork, or when the group cannot be read whole. The root
-  # jobs (weights, picks, image, skills) need it, so on a failure none starts, weights reads skipped and
-  # the gate is red. Every other event skips it, and the root jobs run past a skip.
+  # jobs (weights, picks, image, skills) need it, so on a failure none starts, weights and picks
+  # read skipped and the gate is red. Every other event skips it, and the root jobs run past a skip.
   # agent-land never enqueues a fork PR either (pr_merge); this covers one enqueued by hand.
   # It reads REST with contents and pull-requests read: an Actions token has no merge-queues
   # permission, so a GraphQL mergeQueue read would answer FORBIDDEN and dequeue every PR.
@@ -411,13 +411,13 @@ jobs:
         run: |
           case $GITHUB_EVENT_NAME in
             pull_request) echo PICK_BASE=HEAD^1 ;;
-            merge_group) echo PICK_BASE=
-              echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY" ;;
             *) echo PICK_BASE= ;;
           esac >>"$GITHUB_ENV"
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page. The base is the pick base step's (PICK_BASE). A file the picker misses
-      # stays untested on main until the three-hourly schedule runs every file: that run is the net.
+      # run's Summary page, with a merge queue run's reason for running every file (written here, as
+      # the picks job runs the pick base step too). The base is the pick base step's (PICK_BASE). A
+      # file the picker misses stays untested on main until the three-hourly schedule runs every
+      # file: that run is the net.
       # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
       # that fails (rate limit, stall) never turns the gate red: it puts this run wholly on the pool
       # with a warning in the run's annotations.
@@ -432,6 +432,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           base=$PICK_BASE
+          [ "$GITHUB_EVENT_NAME" != merge_group ] ||
+            echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY"
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
@@ -471,14 +473,15 @@ jobs:
           { echo 'picked<<EOF_PICKED'; cat "$RUNNER_TEMP/picked"; echo EOF_PICKED; } >>"$GITHUB_OUTPUT"
 
   # The rust, notes, ui and fail-before jobs' picks, apart from weights so rust (the critical chain
-  # of most slow runs) does not wait on the shard matrix step (ar-8325). The timeout is a hang
-  # guard: these picks read p99 45 s, max 85 s.
+  # of most slow runs) does not wait on the shard matrix step (ar-8325). The price is one short pool
+  # pod per run beside weights. The timeout is weights' (a loaded pod, ar-9094), a hang guard:
+  # these picks read p99 45 s, max 85 s.
   picks:
     name: job picks
     needs: queue-guard
     if: *queue-clear
     runs-on: *pool
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read  # the pull request's title, for the fix check

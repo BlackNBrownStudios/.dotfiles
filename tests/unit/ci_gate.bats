@@ -11,7 +11,7 @@ setup() {
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
-  # skip would read red); its failure skips the root jobs, and gate reads weights skipped (guarded_roots).
+  # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots).
   NOT_GATES='gate queue-guard'
 }
 
@@ -840,7 +840,7 @@ EOF
   run grep -c 'merge queue: every file' "$BATS_TEST_TMPDIR/w/summary"
   assert_output 1
   # Negative control: a base step that picks for a merge queue run is caught.
-  sed 's/merge_group) echo PICK_BASE=$/merge_group) echo PICK_BASE=HEAD^1/' "$WF" >"$BATS_TEST_TMPDIR/picky.yml"
+  sed 's/\*) echo PICK_BASE= ;;$/*) echo PICK_BASE=HEAD^1 ;;/' "$WF" >"$BATS_TEST_TMPDIR/picky.yml"
   run run_step "$BATS_TEST_TMPDIR/picky.yml" weights plan merge_group
   run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output 'pick unit HEAD^1'
