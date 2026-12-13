@@ -126,6 +126,8 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
 @test "on a worker's clone of the store, the thread a run claims reaches the dispatcher's clone of the item" {
   # The worker shape: the store is a peer clone (its own .sync/no-lease), its writes reach the dispatcher
   # only through origin (store_hook's store-sync), never by a shared file. $HOME/.agent is the dispatcher's.
+  # The repo's store-sync on PATH, as tmux-world is: store_hook calls it by name, and a runner has none of its own.
+  printf '#!/bin/sh\nexec "%s/.local/bin/store-sync" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/store-sync" && chmod +x "$SANDBOX/bin/store-sync"
   export STORE_SYNC_CONF="$SANDBOX/store.env" STORE_SYNC_SSH_KEY=/nonexistent
   git init -q --bare -b master "$SANDBOX/store-origin.git"; git init -q --bare -b master "$SANDBOX/store-backup.git"
   printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$SANDBOX/store-origin.git" "$SANDBOX/store-backup.git" > "$STORE_SYNC_CONF"
