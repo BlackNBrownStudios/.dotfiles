@@ -1068,12 +1068,13 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
-/// comes from the runner's `Memo` when it has one; an active state reads only its `today` half,
-/// which holds every active item, so a cold read does not wait on the earlier days' (ar-8853).
+/// comes from the runner's `Memo` when it has one, and reads only its `today` half, which holds
+/// every active item and today's finished ones: a cold read neither waits on the earlier days'
+/// (ar-8853) nor runs a second `agent-queue list` for them (ar-9438).
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
-            "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
+            "all" => return memo.today(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.today(runner).map(|a| active(&a)),
             "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
             "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),

@@ -146,8 +146,9 @@ impl<T> Slot<T> {
 /// The `all` list and the stats `agent-queue` printed: the list kept until the store or a board
 /// sheet moves (`Key`) or `MEMO_SECS` pass, the stats until `MEMO_SECS` pass. Every view in the
 /// process reads these, so a change to the store costs one list run, not one per view per refresh. The list is two reads:
-/// `today` (every active item and today's finished ones), which a queue change runs again, and
-/// `past` (the window's earlier finished days), which only a change in one of those days does.
+/// `today` (every active item and today's finished ones, all `list` reads), which a queue change
+/// runs again, and `past` (the window's earlier finished days, read only for `list_since`), which
+/// only a change in one of those days does.
 pub struct Memo {
     store: PathBuf,
     boards: Vec<PathBuf>,
@@ -219,9 +220,8 @@ impl Memo {
         })
     }
 
-    /// Every active item and each finished in the window, which `list` and `list_since` pick
-    /// from, as `agent-queue list --state all --since <DONE_DAYS - 1 days ago>` lists them save
-    /// the order: `today`'s items in agent-queue's order, then the earlier days' finished ones in
+    /// Every active item and each finished in the window, which `list_since` picks from, as
+    /// `agent-queue list --state all --since <DONE_DAYS - 1 days ago>` lists them save the order: `today`'s items in agent-queue's order, then the earlier days' finished ones in
     /// theirs. When both miss (a cold start), they run side by side on a runner that allows it.
     pub(super) fn items(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
         let (today, past) = match runner.shared() {
