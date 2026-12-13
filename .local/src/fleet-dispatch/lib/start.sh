@@ -68,7 +68,8 @@ worker_plan_ready() {
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
 # the item stays queued, when the head cannot be read or it is stacked on several PRs (one worktree has one
-# base). agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# base), and rc 2 when no checkout here holds that PR's repo (stack_dir), which a run pass holds before a start (here_clone_why).
+# agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -79,7 +80,8 @@ stack_base() {
   set -- $on "$2" "$3"
   [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
   ref=${1#*=}
-  dir=$(so_pr_dir "$ref" "$2")
+  dir=$(stack_dir "$ref" "$2" "$cwd") ||
+    { say "start: $3 is stacked on ${1%%=*}'s open PR $ref, and this machine has no checkout of ${ref%#*} to cut its worktree in; it stays queued"; return 2; }
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
@@ -89,6 +91,21 @@ stack_base() {
     say "start: $3 is stacked on ${1%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12}"
   fi
   base=$sha
+}
+
+# stack_dir <pr ref> <project> <project dir> -> so_pr_dir's checkout of the PR's repo, or nothing when <project dir>
+# is to hold it. rc 1 when the ref names its repo (<owner>/<repo>#<N>) and neither holds it: so_pr_dir found none
+# and no remote of <project dir> has that repo's name. By name alone, as so_pr_dir trusts a checkout (ar-6805): a
+# remote under another name (a renamed repo) holds the item until the map names its checkout. A <project dir> with
+# no remote URL to read counts as holding it, so it moves nothing it cannot tell apart.
+# Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass (2026-12-11, ar-9037).
+stack_dir() {
+  local dir
+  dir=$(so_pr_dir "$1" "$2")
+  [ -z "$dir" ] || { echo "$dir"; return 0; }
+  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || return 0
+  so_dir_repo "$3" "${BASH_REMATCH[1],,}"; [ $? -ne 1 ]
 }
 
 # repo_key <dir> -> one name for the repo <dir> is in: its git common dir, which its worktrees share; rc 1 when
@@ -431,7 +448,7 @@ start_fresh() {
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
-  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is (lease_why).
+  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -543,7 +560,7 @@ cmd_start() {
   fi
   [ -z "$ready" ] || { start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"; start_mark ready; }
   # Each step's seconds, as a kick says its own: a slow start names its slow step (ar-8066).
-  [ -z "$st_times" ] || say "start steps for ${item:-$resume}: $st_times; $(( SECONDS - st_t0 ))s in all"
+  [ -z "$st_times" ] || say "start steps for ${item:-$resume}${host:+ on $host}: $st_times; $(( SECONDS - st_t0 ))s in all"
 
   label="$project: $(cut -c1-60 <<<"${item:-resumed}")"
   [ -z "$agent_work" ] || dispatch_tag "$host" "$server" "$session" "$window" "$target" "$label"
@@ -787,14 +804,14 @@ salvage_line() {
   echo "An earlier run of this item left its unfinished work on branch ${sv%@*} at ${sv##*@} on origin: start from it, not from the trunk (git fetch origin ${sv%@*} && git reset --keep ${sv##*@}, on this worktree's branch). If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
 }
 
-# lost_line <item json> -- an earlier run of the item was lost with its host (settle_item, `lost:`):
+# lost_line <item json> -- an earlier run of the item was lost with its host or to its memory (settle_item, `lost:`):
 # the new session hears where it ran and the status note that run left, the only account of how far it
 # got past its last push. Its work is on salvage_line's branch or pr_line's PR, or nowhere.
 lost_line() {
   local lost note; lost=$(jq -r '.lost // empty' <<<"$1")
   [ -n "$lost" ] || return 0
   note=$(jq -r '.note // ""' <<<"$1"); [[ "$note" == *"; was: "* ]] && note=${note#*; was: } || note=''
-  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
+  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
 }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
