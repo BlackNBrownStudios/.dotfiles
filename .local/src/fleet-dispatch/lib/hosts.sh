@@ -569,15 +569,19 @@ here_harness_why() {
 # here_source_why <harness> -> why this machine cannot run <harness>: its source's row in the claude-acct sources
 # file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for claude or a source this
 # machine reads. razer-laptop has the agy and codex binaries but neither login, so its kit alone cannot tell (ar-7623).
-# A shell asks claude-acct once a source (here_src_home), as pick_item reads every queued item each start.
-declare -gA here_src_home=()
+# It reads here_src_home, which a caller in the pass's own shell fills first (here_src_read), as a $(...) fill is lost.
 here_source_why() {
   local src
   [ "$1" != claude ] || return 0
   src=$(harness_source "$1"); [ -n "$src" ] || return 0
-  [ -n "${here_src_home[$src]+set}" ] || here_src_home[$src]=$(claude-acct source-host "$src" 2>/dev/null)
+  here_src_read "$src"
   [ -z "${here_src_home[$src]}" ] || echo "$1 spends $src, whose login is on ${here_src_home[$src]} (host= in the claude-acct sources file)"
 }
+
+# here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
+# calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
+declare -gA here_src_home=()
+here_src_read() { [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
 # project maps, or, for an item stacked on one open PR, none of that PR's repo: stack_dir), or nothing; a project that

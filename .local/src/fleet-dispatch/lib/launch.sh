@@ -593,8 +593,7 @@ claude_only_cands() {
 # claude. Candidates go in fit order and, within a fit, by their source's rank, lowest first (use it or
 # lose it): claude's is the rank of the account acct_room picked (its rc in the caller's ACCT_RC), every
 # other's the rank of its source in ACCT_ROWS. Claude needs an account with room. Another harness needs
-# its source's room, started here (no PLACE_HOST) its source's login here (here_source_why: razer-laptop held the lease and
-# started codex items there, which exit 'Not logged in', ar-9433), this machine (a fleet worker and a sandbox profile run claude only), an item it can
+# its source's room, this machine (a fleet worker and a sandbox profile run claude only), an item it can
 # hold (takes_plan: a headless one that cannot resume takes no plan item), on a headless one never an
 # excluded kind of work (excluded_kind: deploy, prod, secrets and the rest, pinned or not, and none at
 # all while that list is unreadable), an item of a project its `projects` allowlist names when it has
@@ -607,6 +606,8 @@ claude_only_cands() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
+# A start here (no PLACE_HOST, and not route_unplaced's ROUTE_UNPLACED ask) also needs the harness's source login on
+# this machine (here_source_why): razer-laptop held the lease and started codex items, which exit 'Not logged in' (ar-9433).
 # Refused, it returns 2 rather than 1 when claude was its one candidate (claude_only_cands).
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
@@ -654,7 +655,7 @@ route() {
     elif [ -n "$(harness_sandbox "$h")" ] && ! pwhy=$(sandbox_item_why "$it" "$h" "$m" "$verdict"); then why+=("$h: $pwhy")
     elif [ -z "$m" ]; then why+=("$h: the item names no model: for it")
     elif [ -n "${PLACE_HOST:-}" ] && ! host_runs "$PLACE_HOST" "$h"; then why+=("$h: placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
-    elif [ -z "${PLACE_HOST:-}" ] && [ "${ROUTE_UNPLACED:-0}" = 0 ] && pwhy=$(here_source_why "$h") && [ -n "$pwhy" ]; then why+=("$h: ${pwhy#"$h "}, and this start is here")   # mechanism: route_unplaced's own mark
+    elif [ -z "${PLACE_HOST:-}" ] && [ "${ROUTE_UNPLACED:-0}" = 0 ] && here_src_read "$src" && pwhy=$(here_source_why "$h") && [ -n "$pwhy" ]; then why+=("$h: ${pwhy#"$h "}, and this start is here")   # mechanism: route_unplaced's own mark
     elif ! takes_plan "$h" && [ "$(jq -r .mode <<<"$it")" = plan ]; then why+=("$h: runs headless and cannot resume, and this is a plan item")
     elif [ "$hl" = 1 ] && [ "$erc" = 0 ]; then why+=("$h: runs headless, and this is $excl work (excluded in $MATRIX)")
     elif [ "$hl" = 1 ] && [ "$erc" = 2 ]; then why+=("$h: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match")
