@@ -205,6 +205,8 @@ menu() {
     # some other chip's click and closed the menu (ui control_menu.bats, dotfiles#4030, #4112). The
     # live reload counts as a search, so an Enter while it loads runs once it lands (esc cancels);
     # a wait handed back by a transform does not block in fzf 0.74.1, so it cannot skip that case.
+    # fzf 0.74.1 can drop the final search when a query is typed while a read is in flight; the
+    # wait then never ends and the info line keeps "(..)" until esc (ui tier, ar-6520).
     rows | fzf --ansi --no-sort --layout=reverse --height=100% \
         --delimiter=$'\t' --with-nth=2 \
         --prompt='control> ' \
