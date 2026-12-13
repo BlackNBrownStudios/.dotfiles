@@ -541,6 +541,28 @@ held_slot() {
   assert_output 'queue item in-review (review) names its session'
 }
 
+@test "an item whose host: names another machine claims no tree here (ar-9294)" {
+  # The queue store is synced to every machine, so a review item that ran on hp-victus pinned
+  # the same slot on the workstation too, and the dotfiles pool filled with other hosts' runs.
+  make_repo
+  local n
+  for n in 1 2 3; do git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-$n" origin/main; done
+  export FLEET_HOST=here
+  queue_item review elsewhere-run lab:repo-agent-1
+  sed -i '1a host: there' "$HOME/.agent/queue/review/20261117-000000-elsewhere-run.md"
+  queue_item review here-run lab:repo-agent-2
+  sed -i $'1a host: here \r' "$HOME/.agent/queue/review/20261117-000000-here-run.md"
+  queue_item review no-host lab:repo-agent-3
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run wt_occupied_reason "$WT_ROOT/repo-agent-2"
+  assert_failure
+  assert_output 'queue item here-run (review) names its session'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-3"
+  assert_failure
+  assert_output 'queue item no-host (review) names its session'
+}
+
 @test "a lock with no reason is foreign, and a reworded wt hold is still wt's" {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-bare" origin/main
