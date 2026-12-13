@@ -1137,98 +1137,95 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_run_longer_than_the_window_reads_its_whole_length_from_the_carry() {
-        // one sample an hour, each stamped by run-carry from the one before, as the sampler appends them
-        let cap = 3600.0;
+    /// Sessions w (NEEDS) and s (STALLED) sampled once an hour for 30h, WORKING at 0h, each row stamped
+    /// by run-carry from the log before it, as the sampler appends them.
+    fn hourly_log() -> Vec<Value> {
         let mut log: Vec<Value> = Vec::new();
         for h in 0..=30 {
-            let b = if h == 0 { "WORKING" } else { "NEEDS" };
-            let s = if h == 0 { "WORKING" } else { "STALLED" };
+            let (w, s) = if h == 0 {
+                ("WORKING", "WORKING")
+            } else {
+                ("NEEDS", "STALLED")
+            };
             let row = vals(&format!(
-                r#"{{"epoch":{e},"session_id":"w","bucket":"{b}"}}
+                r#"{{"epoch":{e},"session_id":"w","bucket":"{w}"}}
 {{"epoch":{e},"session_id":"s","bucket":"{s}"}}"#,
                 e = h * 3600
             ));
-            let new = carry(0.0, cap, &log, &row);
+            let new = carry(0.0, 3600.0, &log, &row);
             log.extend(new);
         }
-        assert_eq!(
-            log[0].get("waiting_run_s"),
-            None,
-            "a row in no run carries nothing"
-        );
-        assert_eq!(
-            log[2].get("waiting_run_s"),
-            None,
-            "nor does a run's first sample"
-        );
+        log
+    }
+
+    /// The carry `field` run-carry stamps on `row` after the one `prev` row, read since `since`.
+    fn carried(since: f64, prev: &str, row: &str, field: &str) -> Option<f64> {
+        carry(since, 3600.0, &vals(prev), &vals(row))[0]
+            .get(field)
+            .map(Value::f)
+    }
+
+    #[test]
+    fn a_run_longer_than_the_window_reads_its_whole_length_from_the_carry() {
+        let log = hourly_log();
+        assert_eq!(log[0].get("waiting_run_s"), None, "a row in no run");
+        assert_eq!(log[2].get("waiting_run_s"), None, "a run's first sample");
         assert_eq!(
             log[4].at("waiting_run_s").f(),
             3600.0,
             "the run began at 1h"
         );
         // the window is the last 24h: the runs began 29h before the newest sample
-        let w = window(6.0 * 3600.0, cap, &log).unwrap();
+        let w = window(6.0 * 3600.0, 3600.0, &log).unwrap();
         let by = |id: &str| w.iter().find(|x| x.at("session_id").text() == id).unwrap();
         assert_eq!(by("w").at("waiting_now_min").f(), 29.0 * 60.0);
-        assert_eq!(
-            by("w").at("waiting_min").f(),
-            24.0 * 60.0,
-            "the window's sum stays a rate"
-        );
         assert_eq!(by("s").at("stalled_now_min").f(), 29.0 * 60.0);
-        // a run that ended inside the window takes no carry from before it
+        let sum = by("w").at("waiting_min").f();
+        assert_eq!(sum, 24.0 * 60.0, "the window's sum stays a rate");
+    }
+
+    #[test]
+    fn a_run_that_ended_inside_the_window_takes_no_carry_from_before_it() {
+        let log = hourly_log();
         let mut tail = log.clone();
-        tail.extend(carry(
-            0.0,
-            cap,
+        let next = |at: &[Value], row: &str| carry(0.0, 3600.0, at, &vals(row));
+        tail.extend(next(
             &log,
-            &vals(r#"{"epoch":111600,"session_id":"w","bucket":"WORKING"}"#),
+            r#"{"epoch":111600,"session_id":"w","bucket":"WORKING"}"#,
         ));
-        tail.extend(carry(
-            0.0,
-            cap,
+        tail.extend(next(
             &tail,
-            &vals(r#"{"epoch":115200,"session_id":"w","bucket":"NEEDS"}"#),
+            r#"{"epoch":115200,"session_id":"w","bucket":"NEEDS"}"#,
         ));
         let now_of = |rows: &[Value]| {
-            let w = window(6.0 * 3600.0, cap, rows).unwrap();
-            (w.iter().find(|x| x.at("session_id").text() == "w"))
-                .unwrap()
-                .at("waiting_now_min")
-                .f()
+            let w = window(6.0 * 3600.0, 3600.0, rows).unwrap();
+            let w = w.iter().find(|x| x.at("session_id").text() == "w");
+            w.unwrap().at("waiting_now_min").f()
         };
         assert_eq!(now_of(&tail), 0.0, "the newest sample starts a fresh wait");
         assert_eq!(now_of(&tail[..tail.len() - 1]), 0.0, "answered");
-        // a held, paged-stall or other row ends the run, so the next one starts at nothing
-        let held = carry(
-            0.0,
-            cap,
-            &vals(
-                r#"{"epoch":0,"session_id":"w","bucket":"NEEDS","held":true,"waiting_run_s":900}"#,
-            ),
-            &vals(r#"{"epoch":600,"session_id":"w","bucket":"NEEDS"}"#),
-        );
-        assert_eq!(held[0].get("waiting_run_s"), None);
+    }
+
+    #[test]
+    fn a_carry_ends_on_a_held_row_or_an_unseen_session_and_skips_a_blind_one() {
+        let row = |b: &str| format!(r#"{{"epoch":600,"session_id":"s","bucket":"{b}"}}"#);
+        let held =
+            r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true,"waiting_run_s":900}"#;
+        assert_eq!(carried(0.0, held, &row("NEEDS"), "waiting_run_s"), None);
         // a blind row neither adds nor ends: the run goes on past it with only the plain gaps
-        let blind = carry(
-            0.0,
-            cap,
-            &vals(
-                r#"{"epoch":0,"session_id":"s","bucket":"STALLED","blind":true,"stalled_run_s":900}"#,
-            ),
-            &vals(r#"{"epoch":600,"session_id":"s","bucket":"STALLED"}"#),
+        let blind =
+            r#"{"epoch":0,"session_id":"s","bucket":"STALLED","blind":true,"stalled_run_s":900}"#;
+        assert_eq!(
+            carried(0.0, blind, &row("STALLED"), "stalled_run_s"),
+            Some(900.0)
         );
-        assert_eq!(blind[0].at("stalled_run_s").f(), 900.0);
         // a session unseen since `since` starts its run again
-        let gone = carry(
-            300.0,
-            cap,
-            &vals(r#"{"epoch":0,"session_id":"s","bucket":"STALLED","stalled_run_s":900}"#),
-            &vals(r#"{"epoch":600,"session_id":"s","bucket":"STALLED"}"#),
+        let seen = r#"{"epoch":0,"session_id":"s","bucket":"STALLED","stalled_run_s":900}"#;
+        assert_eq!(
+            carried(0.0, seen, &row("STALLED"), "stalled_run_s"),
+            Some(1500.0)
         );
-        assert_eq!(gone[0].get("stalled_run_s"), None);
+        assert_eq!(carried(300.0, seen, &row("STALLED"), "stalled_run_s"), None);
     }
 
     #[test]
