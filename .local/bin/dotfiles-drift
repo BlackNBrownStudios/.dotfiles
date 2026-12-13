@@ -64,8 +64,9 @@ add() { FINDINGS+=("$1|$2|$3|$4"); }
 # (2026-11-20: a 29s-old merge, checked out 91s later). The arrival time is origin/main's own
 # reflog, not the committer date: under main's merge queue the squash is dated when the queue
 # built it, and #5723 reached main 14h after that date, so a 2-minute-old merge counted at once
-# (2026-12-12). With no reflog, or a wait autopull cannot report, there is no grace, so BEHIND
-# stays as strict as it was.
+# (2026-12-12). The clock starts at this clone's fetch, so a merge first fetched late is reported
+# at most GRACE after that fetch. With no reflog, or a wait autopull cannot report, there is no
+# grace, so BEHIND stays as strict as it was.
 behind_grace() {
   local secs
   secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/dotfiles-autopull" --lock-secs 2>/dev/null)"

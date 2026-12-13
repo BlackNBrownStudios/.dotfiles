@@ -230,6 +230,8 @@ merged_not_checked_out() {
 
 @test "BEHIND: a merge younger than the autopull lock wait is a pull in flight, not drift" {
   # 2026-11-20: the watch tripped on a 29s-old merge that dotfiles-autopull checked out 91s later.
+  # The whole origin/main reflog is younger than the grace here, so this also pins git's
+  # "log only goes back to" fallback: it resolves to the seed, which HEAD has.
   merged_not_checked_out 30
 
   run "$DRIFT" --quiet
