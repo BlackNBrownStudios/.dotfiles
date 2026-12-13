@@ -69,6 +69,41 @@ prs_stub() {
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
 }
 
+@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/empty"
+  stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
+    "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
+    "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
+  run so_gh_pr_files o/game 30
+  assert_failure 1
+  assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
+  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'gh pr view gave no base and head'
+  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'git fetch in'
+  run so_gh_pr_files o/game 33
+  assert_failure 1
+  assert_output '{"message":"Not Found"}'
+  run so_gh_pr_files o/game 34
+  assert_failure 1
+  assert_output --partial 'no error body on stdout'
+}
+
+@test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#24 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
+}
+
 @test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
