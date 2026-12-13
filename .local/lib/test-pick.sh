@@ -521,30 +521,63 @@ _TEST_PICK_CLOSE_AWK='
       return s
     }
     # runs(s): whether a line can run the text of its quotes: a `$(`, a backtick, trap, eval or a `-c`.
-    function runs(s) { return s ~ /\$\(|`/ || s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /[[:space:]]-c([[:space:]]|$)/ || s ~ /(^|[^A-Za-z0-9_])(ba|z|da)?sh[[:space:]]+-[A-Za-z]*c/ }
-    # lit(s): the line with each quote that holds a blank emptied (an open one to the end of the line);
-    # a quote of one word stays, as a callback name or a built one ("cmd_$verb") is.
-    function lit(s,   i, n, c, q, o, w) {
-      n = length(s); q = ""; o = ""
+    function runs(s) { return s ~ /\$\(|`/ || execs(s) }
+    # execs(s): the line hands a string to a shell to run (trap, eval, `-c`), so its quotes are code.
+    # A `-c` counts after a shell, flock, su or script word only: `jq -c`, `stat -c` and `wc -c` run none.
+    function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ }
+    # code(s): the line with the words that call nothing blanked (ar-9354). Those are: a word in a quote
+    # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
+    # a jq program); a name a declaration or read lists; and an argument of a command whose name holds
+    # a `-`, as no function here does, so it is another process (`agent-queue gate`). A quote of one
+    # word stays, as a callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a
+    # command of its own, in a quote too. A line with a backtick, trap, eval or -c is left whole.
+    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, pd, r, j, w, a) {
+      if (s ~ /`/ || runs(s) && s !~ /\$\(/) return s
+      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
-        if (q != "") {
-          if (c == "\\" && q == "\"") { w = w substr(s, i, 2); i++ }
-          else if (c == q) { q = ""; o = o (w ~ /[[:space:]]/ ? "" : w) c }
-          else w = w c
-          continue
-        }
+        if (q == "\047") { if (c == q) q = ""; o = o ((qd || md == 2) && c != q && c ~ /[A-Za-z0-9_]/ ? " " : c); continue }
         if (c == "\\") { o = o substr(s, i, 2); i++; continue }
-        if (c == "\"" || c == "\047") { q = c; w = "" }
+        if (q != "" && c == q) { q = ""; o = o c; continue }
+        if (q == "" && (c == "\"" || c == "\047")) {
+          r = substr(s, i + 1); for (j = 1; j <= length(r); j++) { a = substr(r, j, 1); if (a == "\\" && c == "\"") j++; else if (a == c || c == "\"" && substr(r, j, 2) == "$(") break }
+          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
+        }
+        if ((c == "$" || q == "" && (c == "<" || c == ">")) && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(") {
+          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; q = ""; md = 0; cp = 1; iv = 0; pd = 0; o = o c "("; i++; continue
+        }
+        if (c == "$" && match(substr(s, i + 1), /^(\{[^}]*\}|[A-Za-z0-9_@*#?!-]+)/)) {
+          w = substr(s, i, RLENGTH + 1); o = o (md == 2 || q != "" && qd ? "" : w); i += RLENGTH; if (cp && q == "" && !iv) { cp = 0; md = 0 }; continue
+        }
+        if (match(substr(s, i), /^[A-Za-z0-9_:.-]+/)) {
+          w = substr(s, i, RLENGTH); a = substr(s, i + RLENGTH, 1); i += RLENGTH - 1
+          if (q != "") { o = o (qd || md == 2 ? "" : w); continue }
+          if (iv) { o = o w; continue }
+          if (cp && (a == "=" || a == "+" && substr(s, i + 2, 1) == "=") && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { o = o w; iv = 1; continue }
+          if (cp) {
+            o = o w
+            if (w ~ /^(if|then|do|else|elif|while|until|time)$/) continue
+            cp = 0; md = w ~ /^(local|declare|typeset|readonly|export|unset|read)$/ ? 1 : w ~ /^[A-Za-z][A-Za-z0-9_.]*-[A-Za-z0-9_.-]*$/ ? 2 : 0
+            continue
+          }
+          o = o (md == 2 || md == 1 && a != "=" && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ ? "" : w); continue
+        }
+        if (q == "") {
+          if (c ~ /[[:space:]]/) iv = 0
+          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0 }
+          else if (c == "(") { pd++; cp = 1; md = 0; iv = 0 }
+          else if (c == ")") {
+            if (pd) { pd--; md = 0 }
+            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; sp--; iv = 0 }
+            cp = 0
+          }
+        }
         o = o c
       }
-      return q != "" && w !~ /[[:space:]]/ ? o w : o
+      return o
     }
-    # Quoted words are data (an assignment, a default, an echo, a jq program) unless the line runs
-    # them (ar-9354: `gate` in a jq string of session-outcomes.sh time_use_lines_json, which its top
-    # level calls, picked every fleet-dispatch test).
     function index_line(k, s, data,   c, b, t) {
-      if (!data) { s = nocomment(s); if (!runs(s)) s = lit(s) }
+      if (!data) s = code(nocomment(s))
       split("", c); split("", b); scan(s, c, b)
       for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
       for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
@@ -602,6 +635,16 @@ _TEST_PICK_CLOSE_AWK='
       if (data) {
         if (s ~ /^[[:space:]]*#/ && s !~ /\$\(|`/) return
         k = ds[f] == 2 ? dk[f] : key
+        # A line inside a single quote is data up to its closing quote (a jq or awk program), unless the
+        # line that opened the quote hands it to a shell; what follows is code again under a `$(`.
+        q = substr(pq[f], length(pq[f]))
+        if (ph[f] == "" && !ex[f] && (q == "\047" || q == "a")) {
+          n = length(s)
+          for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "a") i++; else if (c == "\047") break }
+          if (i > n) return
+          rest = substr(pq[f], 1, length(pq[f]) - 1); rest = substr(rest, length(rest))
+          index_line(k, substr(s, i + 1), rest != "" && rest != "("); return
+        }
         if (ph[f] != "" || !tl[f] || runs(s)) { index_line(k, s, 1); return }
         # The body of a quote a line opened as data: only the code after its closing quote is read.
         if (qs[f] != "") return
@@ -611,7 +654,10 @@ _TEST_PICK_CLOSE_AWK='
         for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "\"") i++; else if (c == q) break }
         index_line(k, substr(s, i + 1), 0); return
       }
-      tl[f] = !runs(s)
+      tl[f] = !runs(s); ex[f] = execs(s)
+      # A case label (`gate)`) names a value, not a call; a `)` that closes a `$(` is not one.
+      if (ds[f] != 1 && substr(pq[f], length(pq[f])) != "(" && match(s, /^[[:space:]]*[A-Za-z0-9_.*-]+([[:space:]]*\|[[:space:]]*[A-Za-z0-9_.*-]+)*\)/) && substr(s, RLENGTH + 1, 1) != ")")
+        s = substr(s, RLENGTH + 1)
       if (ds[f] == 0) {
         if ((key !~ /^T/ && fname[key] !~ /(^| )main( |$)/) || !match(s, /(^|[[:space:];&|{(])case[[:space:]]+"?\$\{?1(:?[-=][^}" ]*)?\}?"?[[:space:]]+in([[:space:]]|$)/)) { index_line(key, s, 0); return }
         rs = RSTART; rl = RLENGTH
