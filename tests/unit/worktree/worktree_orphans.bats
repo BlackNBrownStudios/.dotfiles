@@ -833,9 +833,14 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   run cmd_bundle_state "$BUNDLE"
   assert_success
   assert_output 'landed'
-  # a merged PR whose head went on past the archived commit lands it too (ar-9558)
-  local later
+  # a merged PR whose head went on past the archived commit lands it too (ar-9558), a sibling does not
+  local later sibling
   later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  sibling=$(git -C "$MAIN" commit-tree -p "$HEAD_OID^" -m 'another pr' "$HEAD_OID^{tree}")
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$sibling")"
+  run cmd_bundle_state "$BUNDLE"
+  assert_failure 1
+  assert_output $'unlanded\t1 commits\tdetached'
   ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$later")"
   run cmd_bundle_state "$BUNDLE"
   assert_success

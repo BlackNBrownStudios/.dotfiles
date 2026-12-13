@@ -154,9 +154,8 @@ wt_submodule_pushed() {
 # A third: a PR from this branch was MERGED (wt_merged_pr_heads: the PR store), or, with none, any
 # MERGED PR (a detached review checkout, or a validate tree cut from a PR head that moved on before
 # the merge), and HEAD is in that PR's head, or has moved on from it by clean merges of the trunk
-# only (wt_nothing_only_here). A squash merge puts
-# a new commit on the trunk, so HEAD is never its ancestor, and the forge deletes the branch, so
-# there is no upstream left either. Without this every squash-merged worktree was held as "not
+# only (wt_nothing_only_here). A squash merge puts a new commit on the trunk, so HEAD is never
+# its ancestor, and the forge deletes the branch, so there is no upstream left either. Without this every squash-merged worktree was held as "not
 # merged" forever (2026-10-23: unity-core-playground had several of those at 15-20 GB each;
 # 2026-11-18: 4 of 55 home-config trees after the prune, whose PRs are on Forgejo, not the
 # GitHub mirror; 2026-12-08: two detached review trees, archived as 160 MB bundles; 2026-12-13:
@@ -316,6 +315,8 @@ wt_merged_pr_heads() {
 # fail-closed answer. bundle-state's question, asked of a rev that is not <dir>'s HEAD.
 wt_in_merged_pr() {
   local heads out
+  # --ignore-missing would drop a <rev> this repo lacks too, and an empty walk reads as landed.
+  git -C "$1" rev-parse --verify --quiet "$3^{commit}" >/dev/null || return 1
   heads=$(wt_merged_pr_heads "$1" "$2") && [ -n "$heads" ] || return 1
   # shellcheck disable=SC2086 # one oid a word, each checked to be hex
   out=$(wt_revs_not $heads | git -C "$1" rev-list -n 1 --ignore-missing --stdin "$3" --not --remotes 2>/dev/null) || return 1
