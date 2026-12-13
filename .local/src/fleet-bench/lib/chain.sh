@@ -24,7 +24,7 @@ lead_time_json() {
   local t=$1 d n=0 q
   d=$(mktemp -d "$BENCH_READ_CACHE/lead.XXXXXX") && mkdir "$d/released" || return 1
   # a queue that does not read is a failure, not an empty queue (an empty one would read as no lead time to report)
-  bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || return 1
+  bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_SIZES" --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || return 1
   # hub exits 1 on any fault, a channel not probed included, so its exit says nothing here: a read
   # with no rows and an error is a snapshot that did not read (the op says so).
   bench_read $BENCH_RELEASES_CMD > "$d/graph" 2>/dev/null || :
