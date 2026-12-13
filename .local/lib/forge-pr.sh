@@ -202,20 +202,29 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
 # one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
 # diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
-# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, the API's error body on
-# stdout; a too-big diff with no checkout fails too. Why: a train carrying two rebuilt 1M-line scenes never
-# landed (unity-core-playground #3231, 2026-11-24), and a large workflows PR went unstamped (ar-8572).
+# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
+# on stdout; a too-big diff with no checkout, a failed `gh pr view` and a failed git read fail the same way, each
+# with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
+# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
+# went unstamped (ar-8572), and its log line read "()" (ar-9057).
 # Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
 so_gh_pr_files() {
-  local out oids base head
+  local out oids base head diff err why
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
   out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  [ -n "${3:-}" ] || return 1
-  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  (cd "$3" && git fetch -q "${4:-origin}" "$base" "$head" && git diff --name-status -M "$base...$head") | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-  return "${PIPESTATUS[0]}"
+  case $out in *not_available*) ;; '') echo "gh api failed for $1#$2 with no error body on stdout"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  why="the diff of $1#$2 is too big for GitHub to list"
+  [ -n "${3:-}" ] || { echo "$why and no checkout was given to read it from"; return 1; }
+  err=$(mktemp) || { echo "$why and mktemp failed"; return 1; }
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid' 2>"$err") && read -r base head <<<"$oids" && [ -n "$base" ] && [ -n "$head" ] ||
+    { echo "$why, and gh pr view gave no base and head to read it from $3: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  git -C "$3" fetch -q "${4:-origin}" "$base" "$head" 2>"$err" ||
+    { echo "$why, and git fetch in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  # A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
+  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>"$err") ||
+    { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  rm -f "$err"
+  [ -z "$diff" ] || awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
 }
 
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
@@ -226,15 +235,24 @@ so_gh_pr_files() {
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
 # may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
-  local dir repo r
+  local dir repo
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
   repo=${BASH_REMATCH[1],,}
   dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
-  for r in $(git -C "$dir" remote 2>/dev/null); do
-    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
-    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
+  ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
+}
+
+# so_dir_repo <dir> <repo name> -- one of <dir>'s remotes is the repo <repo name> (lowercase, no owner: so_pr_dir); rc 1
+# when <dir> has a remote URL to read and none is, rc 2 when it has none (no checkout there, no remote, no URL read).
+so_dir_repo() {
+  local r u rc=2
+  for r in $(git -C "$1" remote 2>/dev/null); do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null); [ -n "$u" ] || continue
+    rc=1 r=$(url_repo "$u") r=${r,,}
+    [ "${r##*/}" != "$2" ] || return 0
   done
+  return "$rc"
 }
 
 # so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO

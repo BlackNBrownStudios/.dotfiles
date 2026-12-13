@@ -6,12 +6,13 @@
 # run ledger row under a GitHub rate limit, until its reset plus a sync) is not due: the limit clears
 # itself, and one that outlasts it is due then as an ownerless nightly red (ar-230). A repo's row waits the
 # same way while the next run after a one-run red is still open (fleet-sessions' settle, ar-7198).
+# A STALLED headless run (GATEWAY_RUN_JQ) gets no nudge line: no channel reaches it, and takeover_sample takes it over.
 cmd_due() {
   [ -r "$STATE_FILE" ] || die "no state document at $STATE_FILE"
   local out
   # bounded: one entry per shared item, a handful; the held sessions, a handful; a numeric setting
   out="$(jq -r --argjson items "$(shared_items)" --argjson off "$(nudge_held_off)" --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" \
-    "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
+    "$FIN_JQ$KEPT_JQ$GATEWAY_RUN_JQ$CLOSE_NUDGE_JQ$PANE_TAG_JQ$SAY_JQ$ASK_WAIT_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'
     ( (.main // [])[] | select((.escalated | not) and (.owners // []) == [] and (.wait_until // 0) <= now)
       | "nightly red: \(.repo) (\(.reason // "-"))" )
   , ( (.shared // [])[] | select(.escalated | not) | . as $r
@@ -29,7 +30,7 @@ cmd_due() {
   , ( (.sessions // [])[]
       | select(kept | not)
       | ((.own_asks // 0) > 0) as $ask
-      | if close_nudge then empty
+      | if close_nudge or (.bucket == "STALLED" and gateway_run) then empty
         elif (finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not) then
           if ($ask | not) and ((.bucket == "STALLED" and sighted) or held) and (.session_id as $sid | $off | index($sid) | not)
           then "nudge \(.bucket): \(.target)\(ptag) \(.fact // "")\(say_tail)" else empty end
@@ -186,17 +187,20 @@ overdue_due() {
 # sessions wait their turn and how many PRs carry the landing-queue label (landing_queue). overdue_due
 # leaves these rows out, so without this a multi-hour wait behind a stuck slot holder is named by no
 # line (ar-2525). A kept session is the human's, as in overdue_due. The line is keyed by its project
-# alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes.
+# alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes. A session
+# belongs to the project of the worktree its gate runs in (wait_project), not of its window: a unity-core-playground
+# PR gated from a dotfiles window is a unity-core-playground wait (ar-9013). The queue depth (landing_queue) is the
+# depth of the session's own window repo, so only a session whose gate is in its own project contributes it.
 landing_due() {
   # bounded: a numeric setting
   jq -r --argjson min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
     [(.sessions // [])[] | select(.bucket != "PARKED" and .wait_min != null
                                   and (kept | not))]
-    | group_by(.project // "-")[]
+    | group_by(.wait_project // .project // "-")[]
     | max_by(.wait_min) as $l
     | select($l.wait_min >= $min)
-    | ([.[].landing_queue | numbers] | max) as $d
-    | "landing: \($l.project // "-") longest wait \($l.target)\($l | ptag)"
+    | ([.[] | select(.wait_project == null) | .landing_queue | numbers] | max) as $d
+    | "landing: \($l.wait_project // $l.project // "-") longest wait \($l.target)\($l | ptag)"
       + (if $l.wait_repo != null then (if $l.wait_pr != null then " PR \($l.wait_repo)#\($l.wait_pr)" else " gate in \($l.wait_repo)" end)
          elif $l.wait_pr != null then " PR #\($l.wait_pr)"
          elif ($l.pr // "-") != "-" then " PR #\($l.pr)" else "" end) + " \($l.wait_min)m"

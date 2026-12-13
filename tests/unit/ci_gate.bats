@@ -196,11 +196,15 @@ hosted_faults() {
   # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
-  grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  grep -qF 'counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
+  grep -qxF '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' "$1" || echo "weights: POOL_CAP is not the CI_POOL_CAP variable"
+  grep -qF 'count_flags=--with-pool' "$1" || echo "weights: the pool room is not read with the hosted count"
+  grep -qF 'then export SHARD_POOL_MAX=$room; fi' "$1" || echo "weights: the pool room does not lower SHARD_POOL_MAX"
+  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' pool count"
   # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
   # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
   awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
-    /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
+    /counts=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
     /::notice title=hosted shards::/ { k++; if (!n) n = NR }
     n && NR > n && /^      - / && !s { s = NR }
     n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
@@ -231,6 +235,15 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
+  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
+  assert_output --partial "weights: no pool shards notice"
+  sed 's/then export SHARD_POOL_MAX=$room; fi/then :; fi/' "$WF" >"$BATS_TEST_TMPDIR/noroom.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/noroom.yml"
+  assert_output --partial "weights: the pool room does not lower"
+  sed '/^      POOL_CAP:/d' "$WF" >"$BATS_TEST_TMPDIR/nocap.yml"
+  run hosted_faults "$BATS_TEST_TMPDIR/nocap.yml"
+  assert_output --partial "weights: POOL_CAP is not"
   sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "weights: the hosted-free count is read before the pick"
@@ -1172,6 +1185,93 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   assert_failure
 }
 
+# run_queue_reap <runs> <live>: queue-guard's dropped-group step for run 1, the queue ref
+# gh-readonly-queue/main/pr-42-a, under a stub gh whose run list answers <runs> ("<id> <status> <branch>"
+# lines) and logs each cancel, and a stub git whose ls-remote prints each branch of <live> (one a line).
+# QR_LIST_FAIL fails the run list read, QR_GIT_FAIL the ls-remote, QR_CANCEL_FAIL=<id> that run's cancel.
+run_queue_reap() {
+  local d=$BATS_TEST_TMPDIR/qr
+  rm -rf "$d" && mkdir -p "$d/bin"
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
+print([s for s in steps if s.get("name") == "Cancel the runs of dropped groups"][0]["run"])' "$WF" >"$d/step.sh"
+  printf '%s\n' "$1" >"$d/runs"
+  printf '%s\n' "$2" | sed '/./s|^|sha\trefs/heads/|' >"$d/live"
+  touch "$d/calls"
+  cat >"$d/bin/gh" <<EOF
+#!/bin/bash
+case \$* in
+  'api --paginate repos/o/r/actions/runs?event=merge_group&status='*)
+    [ -z "\${QR_LIST_FAIL:-}" ] || exit 1
+    s=\${3##*status=} s=\${s%%&*}
+    awk -v s="\$s" '\$2 == s { print \$1, \$3 }' '$d/runs' ;;
+  'api -X POST repos/o/r/actions/runs/'*/cancel)
+    id=\${4%/cancel} id=\${id##*/}
+    [ "\$id" != "\${QR_CANCEL_FAIL:-}" ] || exit 1
+    echo "cancel \$id" >>'$d/calls' ;;
+  *) echo "unexpected gh \$*" >&2; exit 1 ;;
+esac
+EOF
+  cat >"$d/bin/git" <<EOF
+#!/bin/bash
+[ "\$*" = "ls-remote https://github.com/o/r refs/heads/gh-readonly-queue/*" ] || { echo "unexpected git \$*" >&2; exit 1; }
+[ -z "\${QR_GIT_FAIL:-}" ] || exit 128
+cat '$d/live'
+EOF
+  printf '%s\n' '#!/bin/bash' 'shift; exec "$@"' >"$d/bin/timeout"
+  chmod +x "$d/bin/gh" "$d/bin/git" "$d/bin/timeout"
+  PATH="$d/bin:$PATH" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1 \
+    HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-a bash -e "$d/step.sh"
+}
+
+# A dropped group's run is not cancelled by GitHub and held the pool's shards for hours (ci.md, the merge queue).
+@test "a merge queue run cancels the queued and running runs of dropped groups, never its own or a live group's (ar-9148)" {
+  local runs='1 in_progress gh-readonly-queue/main/pr-42-a
+2 queued gh-readonly-queue/main/pr-43-b
+3 queued gh-readonly-queue/main/pr-41-old
+4 in_progress gh-readonly-queue/main/pr-44-old
+5 pending gh-readonly-queue/main/pr-45-old'
+  local live='gh-readonly-queue/main/pr-42-a
+gh-readonly-queue/main/pr-43-b'
+  run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'merge queue: cancelled 3 run(s) of dropped groups'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output $'cancel 3\ncancel 4\ncancel 5'
+  # Its own run is never cancelled, even on a branch the live read lacks.
+  run run_queue_reap '1 in_progress gh-readonly-queue/main/pr-9-gone' "$live"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  # Inert, and green, when it cannot tell live from dead: its own ref missing, either read failing.
+  run run_queue_reap "$runs" 'gh-readonly-queue/main/pr-43-b'
+  assert_success
+  assert_output --partial "pr-42-a is not among the live queue refs, so no dropped group's run is cancelled"
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  QR_GIT_FAIL=1 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'git ls-remote of the queue refs failed'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  QR_LIST_FAIL=1 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'the merge_group run list read failed'
+  run cat "$BATS_TEST_TMPDIR/qr/calls"
+  assert_output ''
+  # A cancel that fails warns, and the rest still go.
+  QR_CANCEL_FAIL=3 run run_queue_reap "$runs" "$live"
+  assert_success
+  assert_output --partial 'cancelling run 3 (gh-readonly-queue/main/pr-41-old) failed'
+  assert_output --partial 'cancelled 2 run(s)'
+  # The step can never redden the guard: it continues on error, runs after a guard failure, and the job may cancel runs.
+  run python3 -I -c 'import sys, yaml
+j = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]
+s = j["steps"][-1]
+print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes"), j["permissions"].get("actions"))' "$WF"
+  assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
+}
+
 @test "the merge queue runs the gate on the pool: tests.yml triggers on merge_group, never cancels a queue run, and saves no cache from one (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
@@ -1286,4 +1386,53 @@ weights_run() {
   assert_output --partial 'could not list the shard-weights artifacts'
   run weights_run '<html>502</html>'
   assert_failure
+}
+
+# run_group_alive <job> <git rc>: <job>'s first step, the merge queue's dead-group check, under a stub git
+# that logs its arguments and exits <git rc>. Exit 3 with a reason when the job's first step is not that check.
+run_group_alive() {
+  local d=$BATS_TEST_TMPDIR/ga
+  rm -rf "$d" && mkdir -p "$d/bin"
+  python3 -I -c 'import sys, yaml
+s = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"][0]
+ok = s.get("if") == "github.event_name == '"'"'merge_group'"'"'" and s.get("env", {}).get("HEAD_REF") == "${{ github.event.merge_group.head_ref }}"
+print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group check\"; exit 3" % (sys.argv[2], s.get("name") or s.get("uses")))' "$WF" "$1" >"$d/step.sh"
+  printf '%s\n' '#!/bin/bash' "echo \"git \$*\" >>'$d/calls'" "exit $2" >"$d/bin/git"
+  printf '%s\n' '#!/bin/bash' 'shift; exec "$@"' >"$d/bin/timeout"
+  chmod +x "$d/bin/git" "$d/bin/timeout"
+  PATH="$d/bin:$PATH" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 bash -e "$d/step.sh"
+}
+
+# A queue run whose group was dropped or rebuilt is not cancelled, and its queued jobs held the pool (ci.md, the merge queue).
+@test "a merge queue run's late jobs fail at their first step once the group's ref is gone, and run on any other git answer (ar-9105)" {
+  local job
+  # The jobs that carry the check: each one that can start after the group is dropped. Adding or dropping one is deliberate.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
+  assert_output 'fast ui rust notes lint'
+  for job in fast ui rust notes lint; do
+    run run_group_alive "$job" 2
+    assert_failure 1
+    assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'
+    run cat "$BATS_TEST_TMPDIR/ga/calls"
+    assert_output 'git ls-remote --exit-code https://github.com/o/r refs/heads/gh-readonly-queue/main/pr-42-abc123'
+    run run_group_alive "$job" 0
+    assert_success
+    assert_output ''
+    # A network fault or a timeout never fails a live group: the job runs.
+    run run_group_alive "$job" 124
+    assert_success
+    assert_output --partial 'git ls-remote exited 124'
+  done
+}
+
+# A queue shard cut at the 10-minute guard uploaded nothing and held its pod the whole time (ar-9105);
+# the deadline stop reports each cut file as a failing testcase, so the gate reads a cut as red.
+@test "the fast shard stops at its deadline on a merge queue run as on main, never on a pull request" {
+  run python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]["SHARD_STOP"])' "$WF"
+  assert_success
+  assert_output "\${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}"
 }
