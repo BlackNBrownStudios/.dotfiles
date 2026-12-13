@@ -189,8 +189,10 @@
 #                                there are any (the edit-time guard's question, and agent-land's
 #                                dups gate over a PR's changed files). A PATH in a worktree of a repo
 #                                whose main checkout holds corpus files is read in place of its
-#                                main-checkout twin, and not at all when that twin is no corpus
-#                                file; every other file is still read from there.
+#                                main-checkout twin when the twin is a corpus file, beside the
+#                                corpus when it has no twin yet (a new doc), and not at all when
+#                                the twin is no corpus file (a generated copy), as in the main
+#                                checkout; every other file is still read from there.
 #                                Anchor/anchor pairs are not counted: every anchor is
 #                                one generated template.
 #                                AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
@@ -559,9 +561,8 @@ if [ "$MODE" = dups ]; then
   dups_global=$(readlink -e "$CLAUDE_MD" 2>/dev/null)
   # Each --file on a worktree copy, of a repo whose main checkout holds corpus files, is read in place of
   # its main-checkout twin (as the global file too when that is the twin), or beside them when it is new.
-  # Any other path outside the corpus is not read, so it has no pairs: that includes a worktree copy whose
-  # twin exists outside the corpus, like the opencode AGENTS.md spliced from the global file, which paired
-  # with it on every shared-rule edit (ar-9421). Every --file is swapped, so two
+  # Any other path outside the corpus is not read, so it has no pairs, the worktree copy of a non-corpus
+  # file included (the opencode AGENTS.md, spliced from the global file). Every --file is swapped, so two
   # copies one branch adds (#5594 wrote one line into five skills) pair with each other (ar-9115).
   dups_only=""
   for dups_f in "${DUPS_FILES[@]}"; do
