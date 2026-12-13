@@ -341,22 +341,25 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk says a refusal with its reason and exits 1 on a control that showed neither, or an ok with no audit line" {
+@test "agent-web-shot --walk says a refusal with its reason and exits 1 on a control that showed neither, or an ok with no audit line for its own item or row" {
   WALK_AUDIT='{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok"}
-{"at":1,"action":"board.tagged","target":"ar-1","outcome":"ok"}' \
+{"at":1,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}
+{"at":NOW,"action":"board.tagged","target":"- [ ] y <!-- id:ar-10 -->","outcome":"ok"}' \
   WALK_PAGE='{"return-why":{"refused":"the item is not queued"},"return-no-why":{"fail":"Yes is enabled with no why typed"}}' run walk
   assert_line "$(printf 'refused return-why: the item is not queued\t/out/walk-return-why.png')"
   assert_line "$(printf 'fail return-no-why: Yes is enabled with no why typed\t/out/walk-return-no-why.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
-  assert_line --partial "fail tag: the page said done, but actions.jsonl has no board.tag* line naming aw-walk-t or ar-1"
+  assert_line --partial "fail tag: the page said done, but actions.jsonl has no board.tag* line for aw-walk-t or ar-1"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "code: 1"
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk cancels its item and drops its row when the page breaks mid-walk" {
-  WALK_PAGE='{"bump":"raise"}' run walk
-  assert_line "code: raised: the browser went away"
+@test "agent-web-shot --walk says a control the browser failed as its fail, walks on, and still removes its item and row" {
+  WALK_AUDIT=$ALL_AUDITED WALK_PAGE='{"bump":"raise","return-why":{"fail":"Yes said nothing"}}' run walk
+  assert_line "$(printf 'fail bump: the browser failed it: the browser went away\t')"
+  assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
+  assert_line "code: 1"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "

@@ -24,6 +24,7 @@ keptWrite), so a fetch wrapped after the load can never show its not-read line: 
 path at the network layer of its own Firefox, from Marionette's chrome context, before the load.
 """
 import json
+import re
 import signal
 import subprocess
 import sys
@@ -42,6 +43,8 @@ CONTROLS = (("return-no-why", None), ("bump", "queue.bump"), ("tag", "board.tag"
 # How long a control waits in the page for its outcome before it reads as shown nothing, under
 # agent-web-shot's script timeout.
 WAIT_MS = 15000
+# The script timeout of the walk's browser: a control's script chains up to four such waits.
+SCRIPT_TIMEOUT_MS = 4 * WAIT_MS
 # The item and its row reach agent-web's host by store-sync and the notes sync, which no page event
 # names, so the record's page is opened again at this cadence until it shows the record, bounded;
 # each look at a drawn page waits SEEN_WAIT_MS for the record to show.
@@ -132,16 +135,20 @@ def _exit_on_signal(sig, _frame):
     raise SystemExit(128 + sig)
 
 
-def audited(lines, since, prefix, names):
-    """True when an ok audit line at or after `since` has an action starting with `prefix` and
-    names one of `names`."""
+def audited(lines, since, prefix, slug, rid):
+    """True when an ok audit line at or after `since` has an action starting with `prefix` and a
+    target that is the item `slug` or a row line carrying `id:<rid>` (board writes target the raw
+    line), never a longer id that starts with it."""
+    row = re.compile(rf"\bid:{re.escape(rid)}(?![\w-])")
     for line in lines:
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if (isinstance(e, dict) and e.get("at", 0) >= since and e.get("outcome", "ok") == "ok"
-                and str(e.get("action", "")).startswith(prefix) and any(n and n in line for n in names)):
+        if not isinstance(e, dict) or e.get("at", 0) < since or e.get("outcome", "ok") != "ok":
+            continue
+        target = str(e.get("target", ""))
+        if str(e.get("action", "")).startswith(prefix) and (target == slug or row.search(target)):
             return True
     return False
 
@@ -296,8 +303,9 @@ const why = arguments[2];
 
 
 class Walk:
-    """The controls, driven in the scratch browser `m`; `ready(hash)` loads the site's #hash fresh
-    and waits for its drawn mark, `shoot(name)` saves the page and gives its path."""
+    """The controls, driven in the scratch browser `m`; `ready(hash)` loads the site's #hash fresh,
+    waits for its drawn mark and says whether it drew; `shoot(name)` saves the page and gives its
+    path. A browser error, or a page that never draws, raises: run_walk says it as that control's fail."""
 
     def __init__(self, m, rec, ready, shoot):
         self.m, self.rec, self.ready, self.shoot = m, rec, ready, shoot
@@ -312,12 +320,16 @@ class Walk:
         """Load #h again until `probe` finds the record on it: the item and its row reach agent-web's
         host by store-sync and the notes sync, which no page event names. False when it never did."""
         for n in range(SEEN_TRIES):
-            self.ready(h)
+            self.load(h)
             if self.js(probe, *args, wait_ms=SEEN_WAIT_MS) is True:
                 return True
             if n + 1 < SEEN_TRIES:
                 time.sleep(SEEN_EVERY_S)
         return False
+
+    def load(self, h):
+        if not self.ready(h):
+            raise RuntimeError(f"#{h} did not draw (stderr says how)")
 
     def open_item(self):
         return self.seen(f"flow/{self.rec.slug}", SEEN_ITEM)
@@ -341,7 +353,8 @@ class Walk:
 
     def tag(self):
         rid = self.rec.row.partition(":")[2]
-        self.seen(f"projects/all?q={rid}", SEEN_ROW, rid)
+        if not self.seen(f"projects/all?q={rid}", SEEN_ROW, rid):
+            return {"fail": f"row {rid} never showed on the Board"}, self.shoot("tag")
         r = self.js(TAG, rid, WALK_TAG)
         return r, self.shoot("tag")
 
@@ -349,7 +362,7 @@ class Walk:
         self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
         self.chrome(BREAK)
         try:
-            self.ready(f"flow/{self.rec.slug}")
+            self.load(f"flow/{self.rec.slug}")
             seen = self.js(NOT_READ)
             png = self.shoot("action-load")
         finally:
@@ -359,7 +372,7 @@ class Walk:
         return self.js(RETRY), png
 
     def return_why(self):
-        self.ready(f"flow/{self.rec.slug}")
+        self.load(f"flow/{self.rec.slug}")
         r = self.js(RETURN_WHY, WALK_WHY)
         return r, self.shoot("return-why")
 
@@ -372,31 +385,39 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
     since = int(time.time()) - 60  # the audit host's clock may run behind this one
+    fails = 0
     try:
         rec.make()
         walk = Walk(m, rec, ready, shoot)
-        if not walk.open_item():
+        try:
+            shown = walk.open_item()
+        except (RuntimeError, OSError) as e:
+            shown = False
+            print(f"agent-web-shot: --walk: {e}", file=sys.stderr)
+        if not shown:
             print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
-        results = []
+        rid = rec.row.partition(":")[2]
         for control, audit in CONTROLS:
-            r, png = getattr(walk, control.replace("-", "_"))()
+            png = ""
+            try:
+                r, png = getattr(walk, control.replace("-", "_"))()
+            except (RuntimeError, OSError) as e:  # Marionette's refusal, or the browser gone
+                r = {"fail": f"the browser failed it: {e}"}
             r = r if isinstance(r, dict) else {"fail": f"the page answered {r!r}"}
             word = "ok" if "ok" in r else "refused" if "refused" in r else "fail"
-            results.append([word, control, r.get(word) or "", png, audit])
-        # An ok write is an ok only once agent-web's audit has a line for it.
-        if any(w == "ok" and a for w, *_, a in results):
-            names = [slug, rec.row.partition(":")[2]]
-            try:
-                lines, unread = host_run("tail -n 2000 ~/.agent/audit/actions.jsonl").splitlines(), ""
-            except SystemExit as e:
-                lines, unread = [], f"the page said done, but agent-web's audit could not be read ({e})"
-            for res in results:
-                if res[0] == "ok" and res[4] and not audited(lines, since, res[4], names):
-                    res[0], res[2] = "fail", unread or f"the page said done, but actions.jsonl has no {res[4]}* line naming {slug} or {names[1]}"
-        for word, control, reason, png, _ in results:
+            reason = r.get(word) or ""
+            # An ok write is an ok only once agent-web's audit has a line for it.
+            if word == "ok" and audit:
+                try:
+                    lines = host_run("tail -n 2000 ~/.agent/audit/actions.jsonl").splitlines()
+                    if not audited(lines, since, audit, slug, rid):
+                        word, reason = "fail", f"the page said done, but actions.jsonl has no {audit}* line for {slug} or {rid}"
+                except SystemExit as e:
+                    word, reason = "fail", f"the page said done, but agent-web's audit could not be read ({e})"
+            fails += word == "fail"
             print(walk_line(word, control, reason, png), flush=True)
-        return int(any(r[0] == "fail" for r in results))
+        return 1 if fails else 0
     finally:
         if not rec.undo():
             print(f"agent-web-shot: --walk: {slug} or its row is left: see above", file=sys.stderr)

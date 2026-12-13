@@ -3,7 +3,7 @@
 
 usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
        agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
-       agent-web-shot [--base URL] [--cookie NAME=VALUE | --login] --walk --out DIR
+       agent-web-shot --login [--base URL] --walk --out DIR
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
@@ -46,8 +46,9 @@ site is the `agents.` host, plural: `agent.` is no route, a 404 under Traefik's 
 --walk drives agent-web's write controls signed in (return with and without a why, bump, tag, and
 a refused /api/action) on a held queue item and story row it makes and removes itself, printing one
 `ok|refused|fail <control>[: <reason>]<TAB><png>` line per control and exiting 1 on a fail. Only the
-human's add goes into the queue, so it runs from the human's own terminal. With no --base it walks
-the `agents.` host of the site list. How each control is read: ../lib/agent_web_walk.py.
+human's add goes into the queue, so it runs from the human's own terminal. It walks the live site
+only (--login: the record goes in this machine's queue, the audit is read on the lease holder); with
+no --base, the `agents.` host of the site list. How each control is read: ../lib/agent_web_walk.py.
 
 The browser is a scratch one from ../lib/marionette.py: a new profile under ~/.cache/agent-web-shot/,
 removed on exit, and only the Firefox it started is stopped.
@@ -377,6 +378,8 @@ def parse_args():
     if a.walk:
         if a.hashes or a.every_tab or a.time or a.budget is not None or a.waterfall or a.scheme:
             ap.error("--walk takes no HASH, --every-tab, --time, --budget, --waterfall or --scheme")
+        if not a.login:
+            ap.error("--walk needs --login: it walks the live site, whose queue and audit are the fleet's")
         if a.base and len(a.base) > 1:
             ap.error("--walk walks one --base")
     if a.budget is not None or a.waterfall:
@@ -402,14 +405,14 @@ def walk_main(a, bases):
     """--walk: sign in to one base and run agent_web_walk on it; exits with its code."""
     base = walk_base(bases)
     with contextlib.ExitStack() as stack:
-        cookies = stack.enter_context(signed_in([base], a.cookie.split("=")[0])) if a.login else {base: a.cookie}
-        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, {}, DRAW_TIMEOUT_MS))
+        cookies = stack.enter_context(signed_in([base], a.cookie.split("=")[0]))
+        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, {}, agent_web_walk.SCRIPT_TIMEOUT_MS))
         sign_in(m, base, cookies[base])
 
         def shoot(name):
             return save_page(m, a.width, a.height, os.path.join(a.out, f"walk-{name}.png"))
 
-        code = agent_web_walk.run_walk(m, base, lambda h: open_page(m, base, h, f"#{h}"), shoot, on_agent_web_host)
+        code = agent_web_walk.run_walk(m, base, lambda h: open_page(m, base, h, f"#{h}")[0] is not None, shoot, on_agent_web_host)
     sys.exit(code)
 
 
