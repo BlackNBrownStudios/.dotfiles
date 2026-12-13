@@ -5,6 +5,7 @@ A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a pa
 
 import ast
 import base64
+import functools
 import io
 import json
 import os
@@ -344,7 +345,7 @@ def quarantine_report(repo, base, old, t):
     cached = dict(old.get("files") or {})  # {repo path: the sha its cache file holds}
     # a lane from before the repo paths kept bare names: drop them
     files = {p: s for p, s in cached.items() if os.path.dirname(p) in QUARANTINE_DIRS}
-    fetch = lambda path, sha: cached_blob(repo, root, cached, path, sha)  # noqa: E731
+    fetch = functools.partial(cached_blob, repo, root, cached)
     today = t.astimezone().date().isoformat()
     changed = False
     for d in QUARANTINE_DIRS:
