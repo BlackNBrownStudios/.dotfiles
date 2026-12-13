@@ -20,16 +20,18 @@ setup() {
   mkdir -p "$AGENT_ASK_ROOT/agent-runtime" "$FLEET_SHEPHERD_DIR/labels" "$SANDBOX/bin"
   : > "$CALLS"
   # agent-queue show item-1 --json --sid <id>: the item from $ITEM_STATE, $ITEM_SESSIONS, $ITEM_FROM, $ITEM_TAGS, $ITEM_PR,
-  # $ITEM_OPEN_PR and $ITEM_REPORT, or exit 3 (SHOW_UNSEEN) when $ITEM_UNSEEN is set; any other slug is unknown (exit 1).
+  # $ITEM_OPEN_PR and $ITEM_REPORT; with $ITEM_UNSEEN set it exits 3 (SHOW_UNSEEN) after printing that copy, an earlier
+  # run's, or nothing when it is "bare"; any other slug is unknown (exit 1).
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/bin/bash
 echo "agent-queue $*" >> "$CALLS"
 [ "$1 $2" = "show item-1" ] || exit 1
-[ -z "${ITEM_UNSEEN:-}" ] || exit 3
+[ "${ITEM_UNSEEN:-}" != bare ] || exit 3
 jq -n --arg st "$ITEM_STATE" --arg s "$ITEM_SESSIONS" --arg f "${ITEM_FROM:-}" --arg t "${ITEM_TAGS:-}" --arg p "${ITEM_PR:-}" \
   --arg o "${ITEM_OPEN_PR:-}" --arg r "${ITEM_REPORT:-}" \
   '{slug: "item-1", state: $st, sessions: $s, from: $f, tags: $t} + (if $p != "" then {pr: $p} else {} end)
    + (if $o != "" then {open_pr: $o} else {} end) + (if $r != "" then {report: $r} else {} end)'
+[ -z "${ITEM_UNSEEN:-}" ] || exit 3
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_BIN="$SANDBOX/bin/agent-queue" ITEM_STATE=running ITEM_FROM="board:agent-runtime:ar-1" ITEM_SESSIONS="old-sid $S"
@@ -160,8 +162,17 @@ passes() {
 @test "this run's start not yet on this clone or origin (show exits 3) is blocked; the inflight and ask checks still pass it" {
   ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid run bash "$CHECK" <<<"$(stop_payload)"
   blocks
-  ask mine open "$S"
+  ITEM_UNSEEN=bare run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
+  ask mine pending "$S"
   ITEM_UNSEEN=1 run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+}
+
+@test "a landing-train item whose run's start is not here yet (show exits 3) passes on the earlier copy's from: or tag" {
+  ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid ITEM_FROM=auto:train run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+  ITEM_UNSEEN=1 ITEM_STATE=done ITEM_SESSIONS=old-sid ITEM_TAGS="ui auto:train" run bash "$CHECK" <<<"$(stop_payload)"
   passes
 }
 

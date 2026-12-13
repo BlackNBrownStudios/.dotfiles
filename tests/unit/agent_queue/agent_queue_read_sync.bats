@@ -124,6 +124,10 @@ STUB
   AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=new-sid run agent-queue show two --json --sid new-sid
   [ "$status" -eq 3 ]
   assert_output --partial 'its start has not reached this clone'
+  # It still prints the earlier copy, for the keys a run keeps (91-item-open's auto:train exemption).
+  rc=0; out=$(AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=new-sid agent-queue show two --json --sid new-sid 2>/dev/null) || rc=$?
+  [ "$rc" -eq 3 ]
+  [ "$(jq -r '.state + " " + .sessions' <<<"$out")" = "done old-sid" ]
   # Another item's run, or a claude started from the pane under another id, gets the copy found.
   [ "$(AGENT_QUEUE_ITEM=one AGENT_QUEUE_SID=new-sid agent-queue show two --json --sid new-sid | jq -r .state)" = done ]
   [ "$(AGENT_QUEUE_ITEM=two AGENT_QUEUE_SID=child agent-queue show two --json --sid new-sid | jq -r .state)" = done ]

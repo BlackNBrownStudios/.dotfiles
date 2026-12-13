@@ -84,11 +84,12 @@ cmd_next() {
 # show <slug> [--json [--points]] [--sid <id>]: the item's active copy, else its latest done one.
 # --sid <id> asks for the copy a session works (the Stop hooks 91-item-open and 94-self-close): one that does
 # not name <id> on sessions: also reads origin, and when neither names it and <id> is the run fleet-dispatch
-# started for this item ($AGENT_QUEUE_SID with $AGENT_QUEUE_ITEM), it exits 3 (SHOW_UNSEEN) and prints
-# nothing: dispatch claims that id as it starts the run, so a copy without it is an older run's, and this
-# run's start has reached neither this clone nor origin yet.
+# started for this item ($AGENT_QUEUE_SID with $AGENT_QUEUE_ITEM), it exits 3 (SHOW_UNSEEN): dispatch claims
+# that id as it starts the run, so a copy without it is an older run's, and this run's start has reached
+# neither this clone nor origin yet. It still prints that older copy, if any, for the keys an item keeps
+# across runs (from:, tags:; 91-item-open's auto:train exemption).
 cmd_show() {
-  local slug="${1:?usage: agent-queue show <slug>}" f show_j json='' points='' sid=''
+  local slug="${1:?usage: agent-queue show <slug>}" f json='' points='' sid=''
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -119,12 +120,21 @@ cmd_show() {
     lock_read
     f="$(find_item "$slug" any)"
   fi
+  local rc=0
   if [ -n "$sid" ] && [ "$sid" = "${AGENT_QUEUE_SID:-}" ] && [ "$slug" = "${AGENT_QUEUE_ITEM:-}" ] &&
     { [ -z "$f" ] || ! names_sid "$f" "$sid"; }; then
     echo "agent-queue: $slug: no copy here or on origin names $sid, the run fleet-dispatch started for it; its start has not reached this clone" >&2
-    exit "$SHOW_UNSEEN"
+    [ -n "$f" ] || exit "$SHOW_UNSEEN"
+    rc=$SHOW_UNSEEN
   fi
   [ -n "$f" ] || die "no item: $slug"
+  show_print "$f" "$json" "$points" || return
+  return "$rc"
+}
+
+# show_print <file> <json> <points>: cmd_show's output for one item file.
+show_print() {
+  local f="$1" json="$2" points="$3" show_j
   if [ -n "$json" ] && [ -n "$points" ]; then
     item_json "$f" show_j || return
     sizing_join "[$show_j]" | jq -c '.[0]'; return 0

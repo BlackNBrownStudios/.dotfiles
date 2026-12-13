@@ -38,15 +38,16 @@ hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
 # --sid: a copy not naming this session is read again from origin, and exit 3 (SHOW_UNSEEN) is this run's
-# own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389).
+# own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389). It
+# still prints an earlier copy when there is one, whose from: and tags: are this run's too.
 rc=0
 show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json --sid "$SID" 2>/dev/null) || rc=$?
+train='(.from // "") == "auto:train" or ((.tags // "") | test("(^|[ ,])auto:train([ ,]|$)"))'
 case "$rc" in
   0) jq -e --arg s "$SID" '.state == "running" and ((.sessions // "") | split(" ") | index($s)) != null
-       and (.from // "") != "auto:train"
-       and ((.tags // "") | test("(^|[ ,])auto:train([ ,]|$)") | not)
+       and (('"$train"') | not)
        and ((.pr // "") + (.open_pr // "") + (.report // "")) == ""' <<<"$show" >/dev/null 2>&1 || exit 0 ;;
-  3) ;;
+  3) [ -n "$show" ] && jq -e "$train" <<<"$show" >/dev/null 2>&1 && exit 0 ;;
   *) exit 0 ;;
 esac
 
