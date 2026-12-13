@@ -6,11 +6,11 @@
 load 'common'
 
 # queue_item <machine>: a queued item $ITEM (x) long enough that git pairs each move of it as a
-# rename, on origin.
+# rename, on origin, in agent-queue's layout (header, then `---`, then the task), so merge-item reads its header.
 queue_item() {
   local q="$SANDBOX/$1/queue/queued" i
   mkdir -p "$q"
-  { printf -- '---\nslug: %s\n' "${ITEM:-x}"; for i in $(seq 1 20); do printf 'k%s: v%s\n' "$i" "$i"; done; printf -- '---\ntask\n'; } > "$q/${ITEM:-x}.md"
+  { printf -- 'slug: %s\n' "${ITEM:-x}"; for i in $(seq 1 20); do printf 'k%s: v%s\n' "$i" "$i"; done; printf -- '---\ntask\n'; } > "$q/${ITEM:-x}.md"
   on "$1" --now >/dev/null
 }
 
@@ -686,7 +686,7 @@ EOF
   assert_output --partial 'y.md'
 }
 
-@test "an item the holder moved to running while its worker moved it to review settles to the review copy whole, beside a close in the same merge, from either side (ar-3439)" {
+@test "an item the holder moved to running while its worker moved it to review settles to the review copy with the holder's session, beside a close in the same merge, from either side (ar-3439, ar-9080)" {
   for pair in "a b" "b a"; do
     set -- $pair
     peer "h$1$2"
@@ -694,7 +694,7 @@ EOF
     ITEM="c$1$2"; queue_item "h$1$2"
     peer "w$1$2"
     # The holder's dispatch moves both items to running; the worker's sessions hand one to review and close the other.
-    ITEM="v$1$2"; move_item "h$1$2" running 'host: w'
+    ITEM="v$1$2"; move_item "h$1$2" running 'host: w\nsessions: s1'
     ITEM="c$1$2"; move_item "h$1$2" running 'host: w'
     ITEM="v$1$2"; move_item "w$1$2" review 'pr: o#5'
     mkdir -p "$SANDBOX/w$1$2/queue/done/2026-12-09"
@@ -710,6 +710,11 @@ EOF
     refute_line "queue/running/c$1$2.md"
     run show "$ORIGIN" "queue/review/v$1$2.md"
     assert_line 'pr: o#5'
+    # The holder's start record survives the worker's move: without it reap reads the item as ownerless (ar-9080).
+    assert_line 'host: w'
+    assert_line 'sessions: s1'
+    # Disjoint keys merge in full: no copy is left in lost/, which store-sync-age reads as red.
+    [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/w$1$2/.sync/lost" 2>/dev/null)" ]
   done
   # Review against a close from a queued base: the close wins whole.
   ITEM=t
