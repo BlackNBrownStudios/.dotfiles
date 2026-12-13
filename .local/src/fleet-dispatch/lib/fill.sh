@@ -446,6 +446,30 @@ row_item_tags() {
   printf '%s\n' "$tags"
 }
 
+# bake_wait <details> <after/<row>>... -> the #at/ tag (`at/YYYY-MM-DD/HHMM`, local time) a row waits on when a
+# needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
+# sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
+# promote files them; the close comes minutes after the merge) plus N days, or now plus N days when none
+# closed ok. Prints nothing when no needs: line asks it or that time has passed. Why: the #after/ alone
+# cleared at the close, so ar-9045, a check of two days of runs after ar-9044's #5667, started 3 h after
+# it and the human returned it with #at/ by hand (ar-9405).
+bake_wait() {
+  local details="$1" n g fin s t=0 now; shift
+  n=$(grep -iE '^[[:space:]]*(- )?needs:' <<<"$details" | grep -oiE '[0-9]+ days? after [^.;]*merge' | awk 'NR == 1 { sub(/[^0-9].*/, ""); print }')
+  [ -n "$n" ] || return 0
+  now=$(date +%s)
+  for g in "$@"; do
+    fin=$(agent-queue show "${g#after/}" --json 2>/dev/null | jq -r 'select(.status == "ok") | .finished // empty' 2>/dev/null)
+    # date -d '' reads as midnight today, so an empty close is now, never a parse.
+    [ -n "$fin" ] && s=$(date -d "$fin" +%s 2>/dev/null) || s=$now
+    [ "$s" -le "$t" ] || t=$s
+  done
+  t=$(( t + n * 86400 ))
+  [ "$t" -gt "$now" ] || return 0
+  # Rounded up to the minute the tag can name, so it never clears before the wait is over.
+  date -d "@$(( t + 59 ))" +at/%Y-%m-%d/%H%M
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -493,12 +517,28 @@ promote() {
     gwait=$(gate_wait "${gates[*]}" "$key")
     [ -z "$gwait" ] || { say "skip $project: $key $gwait"; return 1; }
     [ "${#passed[@]}" = 0 ] || logline "human start past ${passed[*]}: $project $key"
+    # A row whose needs: line asks N days after the fix it waits on merged waits that long past its
+    # cleared #after/: an #at/ takes that gate's place on the row (bake_wait). A hand start does not wait.
+    if [ -z "${START_NOW:-}" ]; then
+      local afters=() bake brm=()
+      for g in "${gates[@]}"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
+      if [ "${#afters[@]}" -gt 0 ]; then
+        bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
+          'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
+        if [ -n "$bake" ]; then
+          np "$prof" ptask "$project" "${flag[@]}" tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
+            { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
+          say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
+          return 1
+        fi
+      fi
+    fi
     for g in "${gates[@]}"; do
       rm+=(--remove "$g")
       # An #after/ that cleared as stacked leaves the item `after:` that item: it starts on its PR's
       # head (cmd_start) and agent-land merges it once that item closed ok.
       [ -z "${GATE_STACK[$g]:-}" ] || stacks="${stacks:+$stacks,}${GATE_STACK[$g]}"
-      for q in ${GATE_Q[$g]}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
+      for q in ${GATE_Q[$g]:-}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
     done
   fi
   # An epic is never one item: it is taken on by its path (take_epic), its row left open.

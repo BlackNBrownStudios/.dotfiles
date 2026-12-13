@@ -489,6 +489,54 @@ load 'main'
   [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
 }
 
+@test "pull-after: a row whose needs: line asks N days after its fix merged waits on #at/ that long after the fix's close, and starts once it passes (ar-9405)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [/] fix(game): the fix <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] check(game): two days of runs $T #high #after/ga-1 <!-- id:ga-2 -->"
+  row game agent ga-3 "- [ ] feat(game): the doors $T #high #after/ga-1 <!-- id:ga-3 -->"
+  board_row game agent ga-2 '["high", "after/ga-1"]' '["needs: the fix merged, and start no sooner than 2 days after its merge"]'
+  board_row game agent ga-3 '["high", "after/ga-1"]' '["needs: the fix merged"]'
+  # The fix's item closed ok an hour ago, on a whole minute so the tag's minute is exact.
+  local fin at
+  fin=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:00Z)
+  at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
+  started_item ga-1 x:y "" "" human done/2026-12-01
+  sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
+  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  run cmd_pull_after ga-1
+  assert_success
+  assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
+  # The #at/ takes the cleared #after/'s place on the row; the row is not queued. A row with no such line is.
+  run grep -c "ptask game --agent tag --add at/$at --remove after/ga-1 ga-2" "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  assert_equal "$(awk -F'\t' '$1 == "ga-2" { print $2 }' "$NOTES_FIXTURE/rows.game.agent")" "- [ ] check(game): two days of runs $T #high #at/$at <!-- id:ga-2 -->"
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" ga-3
+  # A pass while that time is ahead skips it on the #at/ (the feed fixture is static: it is told the row's tags now).
+  local needs='["needs: the fix merged, and start no sooner than 2 days after its merge"]'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-2 "[\"high\", \"at/$at\"]" "$needs"
+  GATES_LOADED=''; load_gates
+  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-2"}')" "" task
+  assert_failure
+  assert_output --partial "skip game: ga-2 waits on at ${at:0:10}T${at:11:2}:${at:13:2}"
+  [ -z "$(qitem queued ga-2)" ] || fail "ga-2 was queued before its #at/"
+  # Once it has passed the row is queued, with no second wait.
+  sed -i "s|#at/$at|#at/2026-01-01/0000|" "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-2 '["high", "at/2026-01-01/0000"]' "$needs"
+  GATES_LOADED=''; load_gates
+  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-2"}')" "" task
+  assert_success
+  [ -n "$(qitem queued ga-2)" ] || fail "ga-2 was not queued once its #at/ passed"
+  # A fix that closed more than N days ago leaves nothing to wait for: the row is queued at once.
+  row game agent ga-4 "- [ ] check(game): runs since $T #high #after/ga-1 <!-- id:ga-4 -->"
+  board_row game agent ga-4 '["high", "after/ga-1"]' '["needs: 2 days after the fix merged"]'
+  sed -i "s/^finished: .*/finished: $(date -u -d '-3 days' +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem done/2026-12-01 ga-1)"
+  GATES_LOADED=""
+  run cmd_pull_after ga-1
+  assert_success
+  refute_output --partial 'ga-4 waits until'
+  [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
+}
+
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
