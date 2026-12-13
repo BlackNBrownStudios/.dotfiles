@@ -125,6 +125,20 @@ exec claude-acct-room "$@"'
   assert_output $'0\n1\n2'
 }
 
+@test "the picks of a round share one github budget read, a fresh one each round (ar-9444)" {
+  five_items
+  stub fleet-assess '[ "$1" = --github ] || exit 0; echo x >> "$NOTES_FIXTURE/github.log"; echo "github: 4000/5000 REST calls left, resets 13:00"'
+  mkdir "$SANDBOX/share"
+  TMPDIR=$SANDBOX/share run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+  # The pass gate reads it once, then round one gates its picks 2 and 3 and round two its picks 1 and 2: read once
+  # a pick, that was five.
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/github.log")" 3
+  # Each round removes its share when its picks end.
+  assert_equal "$(find "$SANDBOX/share" -mindepth 1 -maxdepth 1 -name 'tmp.*' | wc -l)" 0
+}
+
 # ar-8458: a round waited for its slowest launch before cmd_kick saw .wake move, so a close that landed during the
 # launches waited the rest of the round and the next round's reads, p50 91 s. Launches 1 to 3 hold in wt new until
 # go.1 to go.3 (all three, so a runner slow to start launch 1 cannot let another finish first); the wake lands while they hold, and launch 4 runs (in.4)

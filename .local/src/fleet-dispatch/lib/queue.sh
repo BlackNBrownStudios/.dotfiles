@@ -211,13 +211,23 @@ start_units() {
 # fresh start to the load gate (START_PENDING, pending_load) and live on its account or source in claude-acct's
 # room (CLAUDE_ACCT_PENDING), so a round starts no more on an account or a source's max_live than one start
 # after another did. Sets the caller's gated or usage when the gate or the account read ends the round, yielded when a kick stops for a waiting pass (kick_yields); rc 1 when a pick ended the pass
-# (pick_stop said or settled why).
+# (pick_stop said or settled why). The round's picks share one read each of what no pick of it changes (PICK_SHARE,
+# shared_read): the github budget, the started events, the queue's ladder rows and each route's own room.
 start_round_pick() {
-  local START_PENDING=0 rc i
+  local START_PENDING=0 rc PICK_SHARE
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
+  PICK_SHARE=$(mktemp -d) || PICK_SHARE=''   # none made, each read runs live
+  round_picks; rc=$?
+  [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
+  return "$rc"
+}
+
+# round_picks -- start_round_pick's loop: one pick at a time into the r_* arrays, in the round it opened.
+round_picks() {
+  local rc i
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
     ! kick_yields || { yielded=1; return 0; }
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
