@@ -159,14 +159,29 @@ load 'fleet_dispatch_reap_ended'
     fail "the worker's journal was not read for the item's scopes since its start: $(grep journalctl "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
-  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 oom-killed on razer-laptop: its agent scope ended Failed with result 'oom-kill'; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
+  [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 oom-killed on razer-laptop: an OOM kill ended its agent scope; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'oom-killed on razer-laptop, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the OOM kill'
+}
+
+
+# ar-9368: an oomd kill of a tmux pane scope logs only "systemd-oomd killed N process(es)", no "Failed with result"
+# line (ar-9137 on razer-laptop, 2026-12-12), and reap closed it failed stopped.
+@test "reap re-queues the item whose agent scope systemd-oomd killed with no Failed with result line" {
+  gone_remote_item
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 28 process(es) in this unit.' \
+    'agent-game-fix\x2dcrash-4242.scope: Consumed 5min 10.433s CPU time over 18h 16min wall clock time, 2G memory peak.' > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
+  refute_output --partial 'failed queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
 }
 
 
 @test "negative control: a run whose scope ended with no OOM kill, beside another item's that had one, ends as any gone run does" {
   gone_remote_item
   printf '%s\n' "agent-game-fix\\x2dcrash-4242.scope: Deactivated successfully." \
+    "agent-game-fix\\x2dother-4343.scope: systemd-oomd killed 12 process(es) in this unit." \
     "agent-game-fix\\x2dother-4343.scope: Failed with result 'oom-kill'." > "$NOTES_FIXTURE/ssh.journal"
   run cmd_reap
   assert_success
