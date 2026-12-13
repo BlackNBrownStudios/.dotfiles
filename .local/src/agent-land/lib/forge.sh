@@ -96,11 +96,13 @@ pr_merge() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
-# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue.
+# That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
+# removal reason if any, never "never entered".
+# A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs readerr gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -117,12 +119,18 @@ pr_queue_wait() {
         [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
         why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1].reason // "no reason given") end' <<<"$out")
-        jobs='its merge_group run is not found' run=''
-        if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion,createdAt 2>&1) &&
-          run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0].databaseId // empty' <<<"$runs") && [ -n "$run" ]; then
+        jobs='its merge_group run is not found' run='' readerr=''
+        if ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion,createdAt 2>&1); then
+          ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
+          readerr=$(lastline "$runs")
+        elif ! run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0].databaseId // empty' <<<"$runs" 2>&1); then
+          readerr="unreadable answer: $(lastline "$run")" run=''
+        elif [ -n "$run" ]; then
           jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
           jobs="run $run, failed: ${jobs:-none listed}"
         fi
+        # A failed read says nothing about whether a merge_group run exists, so it never reads as "never entered".
+        [ -z "$readerr" ] || { echo "#$pr is out of $base's merge queue unmerged (${why:-no removal event since the enqueue}), and its merge_group runs could not be read ($readerr): read them (gh run list --event merge_group); a red run is fixed on the PR, no run since the enqueue means merge $base in; push, then re-run" >&2; return 1; }
         # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
         # the PR ever entered the queue (a conflict with the base, an unmet requirement).
         [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run" >&2; return 1; }

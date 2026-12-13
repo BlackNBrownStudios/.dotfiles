@@ -473,7 +473,7 @@ pub fn row_open(id: &str) -> bool {
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
 /// row as a proposal, so it is their word for that shape. It never settles an ask that has a resume of
 /// its own (the answer starts work), an audit, one at the human floor, one the judge sent to the human
-/// as critical, or one whose answer is not among its options.
+/// as critical, one with a check (its check answers it), or one whose answer is not among its options.
 pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, String)> {
     let orders = learn::standing_orders(env.ctx.s("AGENT_ASK_STANDING_FILE"));
     if orders.is_empty() {
@@ -486,6 +486,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
+        || delay::has_check(ask)
     {
         return None;
     }
@@ -668,7 +669,13 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
     let ask = env.ask(file);
     let by = ask.get("judge_settled_by");
     let id = ask.get("id");
-    if by.is_empty() || !joinable(env, &ask) || env.queue().waits(id) || !env.queue().read {
+    // An ask with a check is never joined: the join cancels it, and its check with it (ar-9091).
+    if by.is_empty()
+        || !joinable(env, &ask)
+        || delay::has_check(&ask)
+        || env.queue().waits(id)
+        || !env.queue().read
+    {
         return None;
     }
     let to_id = by.strip_prefix("ask:").filter(|s| !s.is_empty())?;
