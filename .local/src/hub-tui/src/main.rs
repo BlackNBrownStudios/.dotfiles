@@ -158,8 +158,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
           days_left (quarantine.json, which schedules-sync writes; the quarantine-expiry watch
-          reads it). No file prints nothing. Exits 2 when the file cannot be read, 1 when an
-          end is not a date (the other rows still print)
+          reads it). No file prints nothing. Exits 2 when the file cannot be read or a lane's
+          last read failed (its old rows are not listed), 1 when an end is not a date (the
+          other rows still print)
   actions what the fleet's machinery did since WHEN (epoch seconds or RFC 3339): counts per
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
@@ -764,8 +765,8 @@ fn releases_cmd(args: Vec<String>) -> i32 {
 }
 
 /// `hub quarantine soon`: each owner row whose entries end within `SOON_DAYS`, one TSV line each.
-/// No file is no quarantine, as on Infra's Tests; a file that does not parse exits 2, an end that
-/// is not a date 1, so the watch still notes the rows that parsed.
+/// No file is no quarantine, as on Infra's Tests; a file that does not parse or a lane whose last
+/// read failed exits 2, an end that is not a date 1, so the watch still notes the rows that parsed.
 fn quarantine_cmd(args: Vec<String>) -> i32 {
     if args != ["soon"] {
         die(USAGE);
@@ -785,17 +786,21 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             }
         },
     };
-    let (rows, errors) = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
-    for r in &rows {
+    let soon = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
+    for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
             r.repo, r.row, r.entries, r.ends, r.days_left
         );
     }
-    for e in &errors {
+    for e in soon.undated.iter().chain(&soon.unreadable) {
         eprintln!("hub quarantine soon: {e}");
     }
-    i32::from(!errors.is_empty())
+    if !soon.unreadable.is_empty() {
+        2
+    } else {
+        i32::from(!soon.undated.is_empty())
+    }
 }
 
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;

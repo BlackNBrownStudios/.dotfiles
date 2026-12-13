@@ -11,7 +11,8 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   # hub answers `quarantine soon` from $SANDBOX/soon.tsv (a missing file is a parse failure,
-  # exit 2) and prints $SANDBOX/undated (ends that are not dates) to stderr with exit 1;
+  # exit 2), prints $SANDBOX/undated (ends that are not dates) to stderr with exit 1 and
+  # $SANDBOX/lane-error (each lane whose last read failed, as hub words it) with exit 2;
   # notes answers `board --json --id <id>...` with the rows of $SANDBOX/board.json those ids
   # name (every row with no --id, or a failure while $SANDBOX/whole-board-fails exists), logs
   # each lookup's ids to lookups.log and each edit's arguments to notes.log
@@ -19,6 +20,7 @@ setup() {
 #!/usr/bin/env bash
 [ "\$*" = "quarantine soon" ] || exit 2
 cat "$SANDBOX/soon.tsv" 2>/dev/null || { echo "hub quarantine soon: quarantine.json: expected value" >&2; exit 2; }
+[ ! -s "$SANDBOX/lane-error" ] || { cat "$SANDBOX/lane-error" >&2; exit 2; }
 [ ! -s "$SANDBOX/undated" ] || { cat "$SANDBOX/undated" >&2; exit 1; }
 [ ! -e "$SANDBOX/rc1" ] || exit 1
 HUB
@@ -277,6 +279,16 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   run "$REPO_ROOT/.local/bin/quarantine-expiry"
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json'
+}
+
+@test "a quarantine.json lane whose last read failed is unreadable, and no row is noted from its old numbers" {
+  # hub lists the lane that read fine (Org/other) and names the errored one on stderr, exit 2
+  soon $'Org/other\tucp-1\t3\t2026-11-24\t3'
+  echo 'hub quarantine soon: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError)' > "$SANDBOX/lane-error"
+  run "$REPO_ROOT/.local/bin/quarantine-expiry"
+  assert_failure 2
+  assert_output 'unreadable: hub quarantine soon: Org/play: the last read failed (quarantine.py report: ModuleNotFoundError)'
+  [ ! -e "$SANDBOX/notes.log" ]
 }
 
 @test "an owner row with no id keeps its columns and is listed as owned by no row" {

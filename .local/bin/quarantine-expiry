@@ -18,7 +18,8 @@
 # Prints one line per ending owner row, then the totals as the last line.
 # Exit: 0 no entry ends soon, or every one that does has an open owner row holding its note; 1 an
 # entry with no open owner row, a row not noted yet (--dry-run) or that could not be noted, or an
-# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line).
+# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line), a
+# quarantine.json lane whose last read failed included: its rows are an older read's (ar-9349).
 # A noted row is the warning delivered: with entries ending on most days of a 14-day window, a red
 # for every owned entry never cleared (ar-4494, 2026-11-24).
 set -uo pipefail

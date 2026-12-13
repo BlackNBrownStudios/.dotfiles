@@ -362,12 +362,27 @@ pub struct Ending {
     pub days_left: i64,
 }
 
+/// What `ending` read: the rows, each `ends` that is not an ISO date, and each lane whose last
+/// read failed.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Soon {
+    pub rows: Vec<Ending>,
+    pub undated: Vec<String>,
+    pub unreadable: Vec<String>,
+}
+
 /// Every owner row whose entries end within `SOON_DAYS` of `today` and have not ended, the
-/// soonest first, with each `ends` that is not an ISO date as an error. Days count from `ends`,
-/// not the report's `days_left`, so a file synced days ago still warns on the right day.
-pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> (Vec<Ending>, Vec<String>) {
-    let (mut out, mut errors) = (vec![], vec![]);
+/// soonest first, with each `ends` that is not an ISO date as undated. Days count from `ends`,
+/// not the report's `days_left`, so a file synced days ago still warns on the right day. A lane
+/// with `error` set keeps the numbers of an older read, so its rows are not listed as current:
+/// it is unreadable instead (ar-9349).
+pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
+    let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {
+        if let Some(e) = &l.error {
+            unreadable.push(format!("{}: the last read failed ({e})", l.repo));
+            continue;
+        }
         for r in l.rows() {
             let Ok(end) = chrono::NaiveDate::parse_from_str(&r.ends, "%Y-%m-%d") else {
                 errors.push(format!(
@@ -389,7 +404,11 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> (Vec<Ending>, Vec<Str
         }
     }
     out.sort_by(|a, b| (a.days_left, &a.repo, &a.row).cmp(&(b.days_left, &b.repo, &b.row)));
-    (out, errors)
+    Soon {
+        rows: out,
+        undated: errors,
+        unreadable,
+    }
 }
 
 /// The lanes in `text`, or why the file did not parse.
@@ -604,7 +623,12 @@ mod tests {
             row("ucp-4", 1, "2026-11-22", 9),
             row("ucp-5", 1, "11-24", 3),
         ]);
-        let (out, errors) = ending(std::slice::from_ref(&l), day("2026-11-21"));
+        let Soon {
+            rows: out,
+            undated: errors,
+            unreadable,
+        } = ending(std::slice::from_ref(&l), day("2026-11-21"));
+        assert!(unreadable.is_empty(), "{unreadable:?}");
         let got: Vec<(&str, u64, i64)> = out
             .iter()
             .map(|e| (e.row.as_str(), e.entries, e.days_left))
@@ -616,10 +640,31 @@ mod tests {
             ["Org/playground: row ucp-5 ends \"11-24\", not a date"]
         );
         // negative control: 10 days out stays quiet, and so does the day it ends
-        let (far, _) = ending(std::slice::from_ref(&l), day("2026-11-14"));
+        let far = ending(std::slice::from_ref(&l), day("2026-11-14")).rows;
         assert!(far.iter().all(|e| e.row != "ucp-2"), "{far:?}");
-        let (gone, _) = ending(&[l], day("2026-11-24"));
+        let gone = ending(&[l], day("2026-11-24")).rows;
         assert!(gone.iter().all(|e| e.row != "ucp-2"), "{gone:?}");
+    }
+
+    #[test]
+    fn a_lane_whose_last_read_failed_is_unreadable_and_its_old_rows_are_not_ending() {
+        let day = chrono::NaiveDate::parse_from_str("2026-11-21", "%Y-%m-%d").unwrap();
+        let mut stale = lane(vec![row("ucp-1", 2, "2026-11-22", 1)]);
+        stale.error = Some("quarantine.py report: ModuleNotFoundError".into());
+        let mut fresh = lane(vec![row("ucp-2", 3, "2026-11-23", 2)]);
+        fresh.repo = "Org/other".into();
+        let got = ending(&[stale, fresh], day);
+        let rows: Vec<&str> = got.rows.iter().map(|e| e.row.as_str()).collect();
+        assert_eq!(
+            rows,
+            ["ucp-2"],
+            "the stale lane's row is not read as current"
+        );
+        assert_eq!(
+            got.unreadable,
+            ["Org/playground: the last read failed (quarantine.py report: ModuleNotFoundError)"]
+        );
+        assert!(got.undated.is_empty());
     }
 
     #[test]
