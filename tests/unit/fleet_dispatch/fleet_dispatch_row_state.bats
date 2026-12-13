@@ -892,6 +892,26 @@ gz-1 skipped none -"
   assert_output ''
 }
 
+@test "starved: a row-state record older than DISPATCH_STARVED_MIN names nothing, and one before it twice that old is no pass before (ar-5747)" {
+  contract_board
+  row game agent go-15 "- [ ] fix(game): a date for a row $T #after/2026-11-23 <!-- id:go-15 -->"
+  run row_state_write; assert_success
+  run row_state_write; assert_success
+  run stuck_rows
+  assert_equal "${#lines[@]}" 8
+  # A host that retakes the fleet lease keeps its last tenure's record until its first pass: that is no record.
+  touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$ROW_STATE"
+  run stuck_rows
+  assert_success
+  assert_output ''
+  # Its first pass moves that record to the one before: unowned on it is not two passes in a row, so only the dead gate trips.
+  touch "$ROW_STATE"
+  touch -d "-$(( DISPATCH_STARVED_MIN * 2 + 1 )) min" "$ROW_STATE_PREV"
+  run stuck_rows
+  assert_equal "${#lines[@]}" 1
+  assert_line --regexp '^go-15 \(game, waits\): #after/2026-11-23 never clears: '
+}
+
 @test "starved: rows no route moves, unowned on two pass records over the bar, page; one record, a stale or held pair, or a pass at the bar, do not (mighty-dawn P16)" {
   contract_board
   run unowned_streak
