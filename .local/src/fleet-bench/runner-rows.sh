@@ -18,6 +18,9 @@
 # three times since (ar-4272).
 # One bad pass is a row, with no bad_streak debounce: a failed pass is work to fix, while the streak
 # gates only the fleet-liveness page (ar-7123), and the row's key dedups the next pass's filing.
+# The reason is cut at 200 characters, ledger.sh's cap on a why: at 100, playground-train's
+# "1 landed in 2 run(s); conduct exit 1: closed train #3933: its shape gate stopped on #3835" lost
+# the PR it names, and the row read as a stop with an empty reason (ar-9301).
 triage_runner_rows() {
   local c name sd v detail ten rc at
   proof_lib && sd=$(proof_state_dir)
@@ -34,7 +37,7 @@ triage_runner_rows() {
     at=$(stat -c %Y "$sd/$name/last-outcome" 2>/dev/null) || at=   # unread: counted, never hidden
     [ "$rc" != 0 ] || [[ ! "$ten" =~ ^[0-9]+$ ]] || [ -z "$at" ] || [ "$at" -ge "$ten" ] || continue
     detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
-      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
+      | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-200)
     printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \
       "$([ "$v" = FAILED ] && echo '#high' || echo '#low')"
   done
