@@ -551,10 +551,21 @@ def pending(name, t, day=None):
         return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
     if not core:
         return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
-    last, _, _ = read_ledger(f'"repo":"{entry["repo"].lower()}"')
+    # Only a row naming a night title is parsed, a superset of the rows judged below: parsing every run
+    # of the repo cost each agent-queue list that holds a nightly: item 0.27 CPU-s, 0.35 on razer (ar-9436).
+    repo = entry["repo"].lower()
+    titles = [json.dumps(t)[1:-1] for t in {**core, **wide}.values()]
+    mine = f'"repo":"{repo}"'
+
+    def named(line):
+        for title in titles:
+            if title in line:
+                return mine in line.lower()
+        return False
+
+    last, _, _ = read_ledger(pick=named)
     if last is None:
         return [f"no run ledger at {LEDGER}"]
-    repo = entry["repo"].lower()
     full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
                    and r.get("repo", "").lower() == repo and r.get("branch") == entry.get("base")
                    and r.get("created_at") and parse_iso(r["created_at"]) <= t),
