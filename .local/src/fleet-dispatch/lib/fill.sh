@@ -450,28 +450,38 @@ row_item_tags() {
   printf '%s\n' "$tags"
 }
 
-# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed ("land or close stranded PR
-# <owner>/<repo>#<N>") whose PR the forge reads MERGED is closed done with the merge commit as proof, and
-# succeeds, so promote starts nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only
-# to record it (ar-9574). Any other state, or a read that fails, fails, so the row promotes as before.
-STRANDED_PR_ERE='land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
+# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed ("<type>: land or close stranded
+# PR <owner>/<repo>#<N>") whose PR the forge reads MERGED, and whose merge commit is proven on the default branch as
+# reap proves an item's (merge_proof), is closed done with that commit as proof, and succeeds, so promote starts
+# nothing: ar-9348 was promoted 3.5h after its PR merged and a session started only to record it (ar-9574). Any
+# other state, a read or proof that fails, or a close the board refuses, fails with a log line, so the row promotes as before.
+STRANDED_PR_ERE='^- \[.\] (#[^ ]+ )*[a-z]+(\([^)]*\))?: land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)'
 stranded_merged() {
-  local prof="$1" project="$2" lane="$3" key="$4" ref info state oid flag=() out
+  local prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc MERGE_PROOF_REMOTE=origin
   [[ "${5%%<!--*}" =~ $STRANDED_PR_ERE ]] || return 1
-  ref=${BASH_REMATCH[1]}
-  info=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || return 1
-  read -r state oid _ <<<"$info"
+  ref=${BASH_REMATCH[3]} dir=$(so_pr_dir "$ref" "$project")
+  info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
+    { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
+  read -r state oid _ <<<"$info"; oid=${oid#-}
   [ "$state" = MERGED ] || return 1
-  [ "$lane" = agent ] && flag=(--agent)
-  oid=${oid#-}
-  if ! out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref${oid:+ commit:${oid:0:12}}" 2>&1); then
-    say "skip $project: $key's PR $ref is merged, but its row did not close ($out)"
-    return 0
+  if [ -n "$dir" ]; then r=$(so_forge_remote "$dir"); frc=$?; [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; fi
+  if [ -z "$oid" ]; then out='no merge commit'
+  elif [ -z "$dir" ] || [ "${frc:-1}" = 2 ]; then out="no checkout of $ref to prove it on"
+  elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
+  elif ! out=$(merge_proof "$dir" "${ref##*#}" "$r" "$oid" 2>&1); then :
+  else
+    [ "$lane" = agent ] && flag=(--agent)
+    out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref commit:${oid:0:12}" 2>&1) && {
+      candidates_drop "$project" "$lane" "$key"
+      logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
+      settle_event "$project" "row closed: stranded PR already merged" --id "$key" --pr "$ref" --sha "$oid"
+      # stderr, which every caller shows: cmd_start drops promote's stdout, pull-after logs its stderr.
+      printf 'closed %s: %s (PR %s already merged, nothing to promote)\n' "$project" "$key" "$ref" >&2
+      return 0
+    }
   fi
-  candidates_drop "$project" "$lane" "$key"
-  logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
-  settle_event "$project" "row closed: stranded PR already merged" --id "$key" --pr "$ref" ${oid:+--sha "$oid"}
-  echo "closed $project: $key (PR $ref already merged, nothing to promote)"
+  logline "promote $project $key: its stranded PR $ref reads merged, but its row did not close ($out), so it promotes"
+  return 1
 }
 
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue

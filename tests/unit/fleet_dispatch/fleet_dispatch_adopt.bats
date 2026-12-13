@@ -387,20 +387,32 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
 # so a session started only to record the merge.
 @test "promote: a stranded-PR row whose PR is already merged closes as merged and starts no session; an open one promotes" {
   pr_item MERGED
-  printf 'gm-7\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  stranded_rows() {
+    printf 'gm-%s\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-%s -->\n' 7 7 8 8 9 9 > "$NOTES_FIXTURE/rows.game.agent"
+    printf "gm-6\t- [ ] fix(dispatch): the row 'land or close stranded PR o/game#12' reads wrong <!-- id:gm-6 -->\n" >> "$NOTES_FIXTURE/rows.game.agent"
+  }
+  stranded_rows
   run cmd_promote --project game --agent --row gm-7
   assert_failure
   assert_output --partial 'closed game: gm-7 (PR o/game#12 already merged, nothing to promote)'
-  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   grep -qF -- "--proof pr:o/game#12 commit:${OID:0:12}" "$NOTES_FIXTURE/calls.log" || fail "row closed without the merge as proof"
-  grep -q 'gh pr view' "$NOTES_FIXTURE/calls.log" || fail "the PR was not read"
   ! grep -q 'ptask.* start' "$NOTES_FIXTURE/calls.log" || fail "the row was started"
   [ -z "$(qitem queued gm-7)" ] && [ -z "$(qitem running gm-7)" ] || fail "an item was filed for a merged PR"
-  # NEGATIVE CONTROL: the same row on a PR still open promotes as before.
+  # NEGATIVE CONTROLS, each promoting as before: a row that only quotes the phrase, a merge commit not on main, a
+  # PR that cannot be read, a PR still open.
+  run cmd_promote --project game --agent --row gm-6
+  assert_output --partial 'queued game: gm-6'
+  printf 'MERGED 0123456789abcdef0123456789abcdef01234567\n' > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-8
+  assert_output --partial 'queued game: gm-8'
+  : > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-9
+  assert_output --partial 'queued game: gm-9'
   printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
-  printf 'gm-7\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
+  stranded_rows
   run cmd_promote --project game --agent --row gm-7
   assert_success
   assert_output --partial 'queued game: gm-7'
-  [ -n "$(qitem queued gm-7)" ] || fail "an open PR's row was not promoted"
+  for k in 6 7 8 9; do [ -n "$(qitem queued gm-$k)" ] || fail "gm-$k was not promoted"; done
 }
