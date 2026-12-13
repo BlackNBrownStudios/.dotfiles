@@ -825,3 +825,36 @@ PY
   assert_success
   assert_output "True True"
 }
+
+# shard_deadline <SHARD_BEGAN or empty>: the fast step's SHARD_STOP block, run with the fast job's first step
+# as the start stamp it reads; prints its log line. Exit 3 when the first step is not that stamp.
+shard_deadline() {
+  python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" >"$BATS_TEST_TMPDIR/deadline.sh" <<'PY'
+import re, sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+first = job["steps"][0]
+step = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")
+block = re.search(r'^if \[ "\$SHARD_STOP" = true \]; then\n.*?^fi$', step["run"], re.S | re.M).group(0)
+ok = "if" not in first and first.get("run", "").strip() == 'echo "SHARD_BEGAN=$(date +%s)" >>"$GITHUB_ENV"'
+print(block if ok else 'echo "the first step is %s, not the start stamp"; exit 3' % first.get("name"))
+PY
+  SHARD_STOP=true SHARD_GUARD=600 SHARD_STOP_MARGIN=45 SHARD_BEGAN=$1 bash -e "$BATS_TEST_TMPDIR/deadline.sh"
+}
+
+# The event file's mtime read "began 0s ago" on every shard, so a shard whose setup ran past the margin
+# was cut at the guard before its deadline (ar-9383, run 49060757235).
+@test "the fast shard's deadline counts from the job's first step, and warns and falls back to now without a stamp in the guard" {
+  run shard_deadline "$(( $(date +%s) - 93 ))"
+  assert_success
+  assert_output --regexp ', 46[12]s from now; the job began 9[34]s ago$'
+  refute_output --partial '::warning::'
+  # Negative controls: no stamp, or one older than the guard, is now, and says so.
+  run shard_deadline ''
+  assert_success
+  assert_output --partial '::warning::no job start stamp inside the guard'
+  assert_output --regexp ', 555s from now; the job began 0s ago$'
+  run shard_deadline "$(( $(date +%s) - 700 ))"
+  assert_success
+  assert_output --partial '::warning::no job start stamp inside the guard'
+  assert_output --regexp ', 555s from now; the job began 0s ago$'
+}

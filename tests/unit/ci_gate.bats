@@ -1303,11 +1303,13 @@ weights_run() {
 
 # run_group_alive <job> <git rc>: <job>'s first step, the merge queue's dead-group check, under a stub git
 # that logs its arguments and exits <git rc>. Exit 3 with a reason when the job's first step is not that check.
+# fast's start stamp (one date, for the shard deadline) may come before it: it holds nothing.
 run_group_alive() {
   local d=$BATS_TEST_TMPDIR/ga
   rm -rf "$d" && mkdir -p "$d/bin"
   python3 -I -c 'import sys, yaml
-s = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"][0]
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]]["steps"]
+s = steps[1] if steps[0].get("name") == "The job'"'"'s start" else steps[0]
 ok = s.get("if") == "github.event_name == '"'"'merge_group'"'"'" and s.get("env", {}).get("HEAD_REF") == "${{ github.event.merge_group.head_ref }}"
 print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group check\"; exit 3" % (sys.argv[2], s.get("name") or s.get("uses")))' "$WF" "$1" >"$d/step.sh"
   printf '%s\n' '#!/bin/bash' "echo \"git \$*\" >>'$d/calls'" "exit $2" >"$d/bin/git"
@@ -1317,7 +1319,7 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
 }
 
 # A queue run whose group was dropped or rebuilt is not cancelled, and its queued jobs held the pool (ci.md, the merge queue).
-@test "a merge queue run's late jobs fail at their first step once the group's ref is gone, and run on any other git answer (ar-9105)" {
+@test "a merge queue run's late jobs fail at their first check step once the group's ref is gone, and run on any other git answer (ar-9105)" {
   local job
   # The jobs that carry the check: each one that can start after the group is dropped. Adding or dropping one is deliberate.
   run python3 -I -c 'import sys, yaml
