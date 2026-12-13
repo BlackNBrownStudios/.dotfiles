@@ -868,7 +868,6 @@ fn a_held_memo_lists_once_per_ttl_however_many_writes_come_in() {
     r.touch("queue/queued/q.md", "x", 0);
     assert_eq!(list(&r, "active").unwrap().len(), 1);
     assert_eq!(r.runs(), 1);
-    assert_eq!(r.memo.stale_for(), None, "the kept list is current");
     for n in 1..=5u64 {
         r.touch("queue/running/q.md", &format!("w{n}"), 10 * n);
         r.touch(
@@ -885,11 +884,11 @@ fn a_held_memo_lists_once_per_ttl_however_many_writes_come_in() {
     );
     let left = r
         .memo
-        .stale_for()
-        .expect("the kept list is older than the store");
+        .lapse_in()
+        .expect("the kept list stands until its TTL");
     assert!(left > Duration::ZERO && left <= Duration::from_secs(3600));
     r.memo.ttl = Duration::ZERO;
-    assert_eq!(r.memo.stale_for(), None, "a lapsed list stands no longer");
+    assert_eq!(r.memo.lapse_in(), None, "a lapsed list stands no longer");
     list(&r, "active").unwrap();
     assert_eq!(
         r.runs(),
@@ -907,14 +906,19 @@ fn forget_lets_the_next_held_read_list_the_writes_at_once() {
     list(&r, "active").unwrap();
     assert_eq!(r.runs(), 1);
     r.memo.forget();
-    assert_eq!(r.memo.stale_for(), None, "the next read will be current");
+    assert_eq!(r.memo.lapse_in(), None, "the next read lists");
     list(&r, "active").unwrap();
     assert_eq!(r.runs(), 2, "the hub's own write shows at once");
     list(&r, "active").unwrap();
     assert_eq!(r.runs(), 2, "the new list is current and kept");
     r.touch("queue/queued/q.md", "y", 20);
     list(&r, "active").unwrap();
-    assert_eq!(r.runs(), 2, "forget lasts one read: the memo holds again");
+    assert_eq!(
+        r.runs(),
+        2,
+        "forget moves the key once: the memo holds again"
+    );
+    assert!(r.memo.lapse_in().is_some());
 }
 
 #[test]
@@ -923,7 +927,7 @@ fn an_unheld_memo_reports_nothing_held_and_reads_each_write() {
     list(&r, "active").unwrap();
     r.touch("queue/queued/q.md", "x", 10);
     assert_eq!(
-        r.memo.stale_for(),
+        r.memo.lapse_in(),
         None,
         "a caller that never held reads now"
     );

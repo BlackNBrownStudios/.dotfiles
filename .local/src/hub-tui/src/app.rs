@@ -563,7 +563,7 @@ pub enum Msg {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
-    /// A deferred read is armed (`defer`), so another request arms none.
+    /// A deferred read is on its way (`queue_files`), so another request arms none.
     armed: bool,
 }
 
@@ -582,14 +582,6 @@ impl Read {
     pub(crate) fn done(&mut self) -> bool {
         self.busy = false;
         std::mem::take(&mut self.again)
-    }
-    /// True when the caller should arm one deferred read; false while one is armed.
-    pub(crate) fn defer(&mut self) -> bool {
-        !std::mem::replace(&mut self.armed, true)
-    }
-    /// The deferred read's time came, so the next request may arm another.
-    pub(crate) fn disarm(&mut self) {
-        self.armed = false;
     }
 }
 

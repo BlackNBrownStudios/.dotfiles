@@ -1127,7 +1127,7 @@ impl Runner for Held {
 }
 
 #[test]
-fn a_queue_write_the_held_memo_has_not_seen_waits_for_its_lapse_not_a_list_per_write() {
+fn store_writes_wait_for_the_held_memo_lapse_not_a_list_per_write() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);
     let dir = std::env::temp_dir().join(format!("hub-tui-held-{}", std::process::id()));
@@ -1137,12 +1137,11 @@ fn a_queue_write_the_held_memo_has_not_seen_waits_for_its_lapse_not_a_list_per_w
         hub_core::queue::Memo::new(dir.clone(), vec![], std::time::Duration::from_secs(3600));
     memo.hold();
     let held = Arc::new(Held(memo));
-    hub_core::queue::list(held.as_ref(), "active").unwrap();
     a.runner = held.clone();
     a.handle(Msg::QueueFiles);
     assert!(
         a.queue_read.busy,
-        "a write the kept list already holds reads now"
+        "with no list kept the first request reads now"
     );
     // The read replies when it ends: wait for it, not a timer, so no read holds the memo below.
     loop {
@@ -1154,20 +1153,12 @@ fn a_queue_write_the_held_memo_has_not_seen_waits_for_its_lapse_not_a_list_per_w
         }
     }
     assert!(!a.queue_read.busy);
-    let item = dir.join("queued/q.md");
-    std::fs::write(&item, "x").unwrap();
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
-    std::fs::File::options()
-        .write(true)
-        .open(&item)
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
-    for _ in 0..3 {
+    for n in 0..3 {
+        std::fs::write(dir.join(format!("queued/q{n}.md")), "x").unwrap();
         a.handle(Msg::QueueFiles);
         assert!(
             !a.queue_read.busy,
-            "a write the kept list is older than waits for its lapse"
+            "a write waits for the kept list's lapse"
         );
         assert!(a.queue_read.armed);
     }

@@ -46,7 +46,7 @@ impl App {
             }
             Msg::QueueFiles => self.queue_files(),
             Msg::QueueDue => {
-                self.queue_read.disarm();
+                self.queue_read.armed = false;
                 self.queue_files();
             }
             m => self.handle_boards(m),

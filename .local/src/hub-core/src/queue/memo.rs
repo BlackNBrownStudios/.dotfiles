@@ -1,6 +1,7 @@
 //! The read memo: one agent-queue read shared by every caller inside its TTL, the lists keyed on the store's mtimes too.
 
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 /// How many days back, today included, the memo's list reads finished items: the window a
 /// `list_since` or `list(.., "all")` is picked from, and the one `agent-queue stats` covers.
@@ -98,20 +99,7 @@ impl<T> Slot<T> {
         key: impl FnOnce() -> Option<Key>,
         read: impl FnOnce(Option<&Key>) -> Result<T, String>,
     ) -> Result<Arc<T>, String> {
-        self.answer(ttl, false, key, read, |_| false)
-    }
-
-    /// `get`, save that when `held` a kept value under `ttl` old answers even when the store or
-    /// the boards moved since its read (its key's day must still be today's): it is read again
-    /// only once `ttl` lapses, however many writes come in between (`Memo::hold`).
-    pub(super) fn get_held(
-        &self,
-        ttl: Duration,
-        held: bool,
-        key: impl FnOnce() -> Option<Key>,
-        read: impl FnOnce(Option<&Key>) -> Result<T, String>,
-    ) -> Result<Arc<T>, String> {
-        self.answer(ttl, held, key, read, |_| false)
+        self.get_or_lapsed(ttl, key, read, |_| false)
     }
 
     /// `get`, save that a kept value whose key is still `key()` and only `ttl` lapsed answers as
@@ -124,24 +112,11 @@ impl<T> Slot<T> {
         read: impl FnOnce(Option<&Key>) -> Result<T, String>,
         lapsed: impl FnOnce(&Key) -> bool,
     ) -> Result<Arc<T>, String> {
-        self.answer(ttl, false, key, read, lapsed)
-    }
-
-    /// `get_or_lapsed` with `get_held`'s `held`.
-    fn answer(
-        &self,
-        ttl: Duration,
-        held: bool,
-        key: impl FnOnce() -> Option<Key>,
-        read: impl FnOnce(Option<&Key>) -> Result<T, String>,
-        lapsed: impl FnOnce(&Key) -> bool,
-    ) -> Result<Arc<T>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let key = key();
         if let (Some(key), Some((k, at, v))) = (&key, &mut *kept) {
             let fresh = at.elapsed() < ttl;
-            let same = k == key;
-            if (fresh && (same || held && k.since == key.since)) || (same && lapsed(key)) {
+            if k == key && (fresh || lapsed(key)) {
                 if !fresh {
                     *at = Instant::now();
                 }
@@ -156,18 +131,16 @@ impl<T> Slot<T> {
         Ok(v)
     }
 
-    /// How long the kept value still stands under `ttl` when `key()` is no longer its key, so a
-    /// held read answers an older store: None when nothing is kept, it lapsed, or it is current.
-    /// A read running now holds the lock: its key was made before the writes that may have
-    /// woken the caller, so it counts as older and stands the whole `ttl`. Never waits.
-    fn stale_for(&self, ttl: Duration, key: impl FnOnce() -> Option<Key>) -> Option<Duration> {
+    /// How long the kept value still answers when its key is `key()` now: what a caller waits
+    /// before a read lists again. None when nothing is kept, it lapsed, or the key moved, so a
+    /// read now lists. A read running now holds the lock and stands a whole `ttl`. Never waits.
+    fn lapse_in(&self, ttl: Duration, key: impl FnOnce() -> Option<Key>) -> Option<Duration> {
         let Ok(kept) = self.kept.try_lock() else {
             return Some(ttl);
         };
         let (k, at, _) = kept.as_ref()?;
         let left = ttl.checked_sub(at.elapsed()).filter(|d| !d.is_zero())?;
-        let key = key()?;
-        (*k != key && k.since == key.since).then_some(left)
+        (*k == key()?).then_some(left)
     }
 
     /// What a read started by `get_or_lapsed` under `key` found: kept when it is `Ok`, dropped
@@ -184,18 +157,19 @@ impl<T> Slot<T> {
 }
 
 /// The `all` list and the stats `agent-queue` printed: the list kept until the store or a board
-/// sheet moves (`Key`) or `MEMO_SECS` pass (in a process that called `hold`, until they pass),
-/// the stats until `MEMO_SECS` pass. Every view in the process reads these, so a change to the store costs one list run, not one per view per refresh. The list is two reads:
+/// sheet moves (`Key`; in a process that called `hold`, only the day) or `MEMO_SECS` pass, the
+/// stats until `MEMO_SECS` pass. Every view in the process reads these, so a change to the store
+/// costs one list run, not one per view per refresh. The list is two reads:
 /// `today` (every active item and today's finished ones), which a queue change runs again, and
 /// `past` (the window's earlier finished days), which only a change in one of those days does.
 pub struct Memo {
     store: PathBuf,
     boards: Vec<PathBuf>,
     pub(super) ttl: Duration,
-    /// Whether `today` answers its kept read for the whole TTL whatever is written (`hold`).
+    /// Whether `today` is keyed on the day and `forgets` alone, not the store and boards (`hold`).
     held: AtomicBool,
-    /// The next `today` read answers only a kept read that is still current (`forget`).
-    forgot: AtomicBool,
+    /// How many times a held process called `forget`: part of `today`'s held key.
+    forgets: AtomicU64,
     /// How long `past` stands before it is read again: `PAST_SECS`, or the TTL when longer.
     pub(super) past_ttl: Duration,
     /// The runner that reads `past` again on its own thread once only `past_ttl` lapsed: `System`
@@ -217,7 +191,7 @@ impl Memo {
             boards,
             ttl,
             held: AtomicBool::new(false),
-            forgot: AtomicBool::new(false),
+            forgets: AtomicU64::new(0),
             past_ttl: ttl.max(Duration::from_secs(PAST_SECS)),
             background: None,
             today: Slot::new(),
@@ -255,9 +229,21 @@ impl Memo {
         Some(boards)
     }
 
-    /// `today`'s key: the active states, today's done directory and the boards.
+    /// `today`'s key: the active states, today's done directory and the boards; when held, the
+    /// day and the `forget` count alone, so no store or board write moves it and nothing is walked.
     fn today_key(&self) -> Option<Key> {
         let since = days_ago(0);
+        if self.held.load(Ordering::Relaxed) {
+            let files = self.forgets.load(Ordering::Relaxed);
+            return Some(Key {
+                store: Stamp {
+                    files,
+                    ..Stamp::default()
+                },
+                boards: Stamp::default(),
+                since,
+            });
+        }
         Some(Key {
             store: stamp(&self.store, true, &since, None)?,
             boards: self.boards()?,
@@ -291,39 +277,35 @@ impl Memo {
         Ok(Arc::new(today.iter().chain(past.iter()).cloned().collect()))
     }
 
-    /// From now on `today` answers its kept read until the TTL lapses, even when the store or a
-    /// board moved since, so this process lists the queue at most once per TTL however many
-    /// writes come in. Only the interactive hub calls it (`tui`): it is woken by every queue
-    /// write and redraws from what it read, and the fleet writes the store several times a
-    /// minute; its 6 lists in 20 s cost 3 to 4 CPU-s each (ar-9437). Its own writes `forget`.
-    /// agent-web keeps a read per write, since a page loaded after a POST must show it.
+    /// From now on `today` is keyed on the day alone, so it answers its kept read until the TTL
+    /// lapses however many store or board writes come in: this process lists the queue at most
+    /// once per TTL. Only the interactive hub calls it (`tui`): every queue write wakes it, the
+    /// fleet writes the store several times a minute, and its 6 lists in 20 s cost 2 to 4 CPU-s
+    /// each (ar-9437). agent-web keeps a read per write, since a page loaded after a POST must
+    /// show it.
     pub fn hold(&self) {
         self.held.store(true, Ordering::Relaxed);
     }
 
-    /// The next `today` read answers its kept read only when the store and boards are unchanged
-    /// since it, as an unheld memo does: a held process calls it after a write of its own and
-    /// on the human's refresh, so what they did shows at once. Never waits on a read.
+    /// A held process's next `today` read lists the store, so a write of its own or the human's
+    /// refresh shows at once. Never waits on a read.
     pub fn forget(&self) {
-        self.forgot.store(true, Ordering::Relaxed);
+        self.forgets.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// While `hold` keeps a `today` read that the store or boards have moved past, how long it
-    /// still answers: a read woken by a write waits that long to see it, then lists once. None
-    /// when unheld, after `forget`, or when a read now would find the store's current items.
-    pub fn stale_for(&self) -> Option<Duration> {
-        if !self.held.load(Ordering::Relaxed) || self.forgot.load(Ordering::Relaxed) {
+    /// While held, how long `today`'s kept read still answers: a write that wakes the caller
+    /// shows after that long. None when unheld, nothing is kept, it lapsed, or after `forget`.
+    pub fn lapse_in(&self) -> Option<Duration> {
+        if !self.held.load(Ordering::Relaxed) {
             return None;
         }
-        self.today.stale_for(self.ttl, || self.today_key())
+        self.today.lapse_in(self.ttl, || self.today_key())
     }
 
     /// `agent-queue list --state all --since <today>`: every active item and today's finished ones.
     pub(super) fn today(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
-        let held = self.held.load(Ordering::Relaxed) && !self.forgot.swap(false, Ordering::Relaxed);
-        self.today.get_held(
+        self.today.get(
             self.ttl,
-            held,
             || self.today_key(),
             |_| run_list(runner, &["--state", "all", "--since", &days_ago(0)]),
         )
