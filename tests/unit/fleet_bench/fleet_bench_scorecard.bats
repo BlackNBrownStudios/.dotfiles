@@ -141,20 +141,47 @@ waiting_fixture() {
   assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .top[0].target' <<<"$output")" t/w
 }
 
-@test "bottleneck --check waiting: no bound, a bound the window can never reach or a stale sampler exits 2, never a quiet pass (ar-9452)" {
+@test "bottleneck --check waiting: no bound or a stale sampler exits 2, never a quiet pass (ar-9452)" {
   waiting_fixture
   : > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check waiting
   assert_failure 2
   assert_output --partial 'no waiting_session_hours_max'
-  printf '%s\n' waiting_session_hours_max=24 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 3600 + 60)) BENCH_WINDOW_H=24 run "$SUBJECT" bottleneck --check waiting
-  assert_failure 2
-  assert_output --partial 'can never trip'
   printf '%s\n' waiting_session_hours_max=0.5 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 1500)) run "$SUBJECT" bottleneck --check waiting
   assert_failure 2
   assert_output --partial 'older than 20 minutes'
+}
+
+# 2026-12-12 (ar-9480): window_stats read only the 24h window, so a wait or stall that began before it read as
+# about 24h on the Bottlenecks row and in --check. Four samples 10h apart (BENCH_GAP_CAP_MIN at 10h so each gap
+# counts whole): t/w waits on the human and t/s is STALLED in all of them, so at 30h each run is 30h old, and
+# the 24h window holds only the last three samples.
+@test "bottleneck: a wait and a stall that began before the 24h window read their whole length in --check and on the Bottlenecks row, not BENCH_WINDOW_H (ar-9480)" {
+  local i
+  export BENCH_GAP_CAP_MIN=600 BENCH_WINDOW_H=24
+  for ((i = 0; i <= 3; i++)); do
+    { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
+      rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
+    } > "$SNAP"
+    sample_at $((i * 36000))
+  done
+  printf '%s\n' waiting_session_hours_max=25 stalled_session_hours_max=25 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_failure 1
+  assert_output '1 session waiting on you now, unanswered past 25h: t/w 30h'
+  BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output '1 session stalled now, unmoved past 25h: t/s 30h'
+  BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --json
+  assert_success
+  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .detail' <<<"$output")" 't/w 20h (30h unbroken)'
+  assert_equal "$(jq -r '.rows[] | select(.key == "stalled") | .top[0].now_h' <<<"$output")" 30
+  # NEGATIVE CONTROL: a bound past the whole run passes quietly
+  printf '%s\n' waiting_session_hours_max=31 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 108000 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_success
+  assert_output ''
 }
 
 # stub_pools <name value>...: Prometheus answers the pool wait query with those pools' job-hours

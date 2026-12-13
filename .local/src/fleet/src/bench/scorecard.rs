@@ -529,8 +529,10 @@ struct Bottleneck<'a> {
 }
 
 impl Bottleneck<'_> {
-    /// `sess`: a session row with its three biggest sessions.
-    fn sess(&self, key: &str, what: &str, k: &str) -> Value {
+    /// `sess`: a session row with its three biggest sessions by the window's minutes `k`. A session whose
+    /// unbroken run now (`now`) is longer, one that began before the window, also names that whole length,
+    /// so a wait of days does not read as about the window (ar-9480).
+    fn sess(&self, key: &str, what: &str, k: &str, now: &str) -> Value {
         let mut top: Vec<&Value> = self
             .w
             .iter()
@@ -539,14 +541,22 @@ impl Bottleneck<'_> {
             .collect();
         sort_desc(&mut top, |r| f(r.at(k)));
         top.truncate(3);
+        let longer = |r: &Value| Some(f(r.at(now))).filter(|m| *m > f(r.at(k)));
         let detail: Vec<String> = (top.iter())
-            .map(|r| format!("{} {}h", r.at("target").text(), num1(f(r.at(k)) / 60.0)))
+            .map(|r| {
+                let h = format!("{} {}h", r.at("target").text(), num1(f(r.at(k)) / 60.0));
+                match longer(r) {
+                    Some(m) => format!("{h} ({}h unbroken)", num1(m / 60.0)),
+                    None => h,
+                }
+            })
             .collect();
         let top = (top.iter())
             .map(|r| {
                 Value::obj(vec![
                     ("target", r.at("target").clone()),
                     ("h", Value::Num(f(r.at(k)) / 60.0)),
+                    ("now_h", Value::Num(f(r.at(now)) / 60.0)),
                 ])
             })
             .collect();
@@ -640,8 +650,13 @@ impl Bottleneck<'_> {
                 &detail,
             ));
         }
-        rows.push(self.sess("waiting", "Sessions waiting on you", "waiting_min"));
-        rows.push(self.sess("stalled", "Sessions stalled", "stalled_min"));
+        rows.push(self.sess(
+            "waiting",
+            "Sessions waiting on you",
+            "waiting_min",
+            WAITING.0,
+        ));
+        rows.push(self.sess("stalled", "Sessions stalled", "stalled_min", STALLED.0));
         rows.retain(|r| {
             let key = r.at("key").text();
             match self.scope {
@@ -1249,6 +1264,34 @@ mod tests {
         assert!(table.starts_with("| Bottleneck | Hours | Unit | Detail |\n|---|---|---|---|\n| Local runs not passed | 3.5 | editor-hours | of 4.5h on all local runs |\n| Queue under low water | 3 |"));
         assert!(table.ends_with("| br1 | 1 | 2 |\n| br2 | 1 | 1.5 |\n"));
         assert_eq!(d.at("rows").items()[4].at("detail").text(), "s:2 1.3h");
+        // a wait that began before the window names its whole length beside the window's hours (ar-9480)
+        let (null, w) = (
+            v("null"),
+            vs(
+                r#"{"target":"s:9","waiting_min":1440,"waiting_now_min":1740}
+{"target":"s:8","waiting_min":60,"waiting_now_min":60}"#,
+            ),
+        );
+        let b = Bottleneck {
+            scope: "all",
+            pool: &null,
+            low: &null,
+            w: w.iter().collect(),
+            runs: Vec::new(),
+        };
+        let row = b.sess(
+            "waiting",
+            "Sessions waiting on you",
+            "waiting_min",
+            WAITING.0,
+        );
+        assert_eq!(row.at("detail").text(), "s:9 24h (29h unbroken), s:8 1h");
+        assert_eq!(row.at("top").items()[0].at("now_h").f(), 29.0);
+        assert_eq!(
+            f(row.at("h")),
+            25.0,
+            "the row's hours stay the window's sum"
+        );
         let d = bottleneck("all", "null", "null", "");
         assert!(bottleneck_table(&d)
             .contains("| Pool queues | ? | job-hours | prometheus unreadable |"));

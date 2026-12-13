@@ -534,6 +534,12 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
                 &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
             )?;
         }
+        "run-carry" => {
+            flags_only(c, &["--since", "--cap", "--prev", "--rows"])?;
+            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
+            let (prev, rows) = (values_of(c, "--prev")?, values_of(c, "--rows")?);
+            print_lines(&sample::carry(since, cap, &prev, &rows))?;
+        }
         "live" => {
             flags_only(c, &["--progress", "--estimates", "--phases"])?;
             let e = rows_at(c, "--estimates")?;

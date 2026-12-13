@@ -286,16 +286,14 @@ bottleneck_bound() {
 # not paged to the human after a failed takeover (stalled_now_min); waiting (the fleet-waiting watch, ar-9452)
 # one waiting on the human, NEEDS (an ask, a prompt or permission, a plan to approve), not held, paged or not (waiting_now_min).
 # One line naming them, longest first, and exit 1; exit 2 when the sampler is stale (its newest sample older
-# than two cadences, so a dead sampler cannot read as clear) or the bound is unset or not under the window.
+# than two cadences, so a dead sampler cannot read as clear) or the bound is unset. A run that began before the
+# window reads whole (the sampler's carry, ar-9480), so a bound past BENCH_WINDOW_H can trip.
 # Why a run now and not hours summed over the window: a sum is a rate, so every new stall from any cause
 # tripped it again, and a fixed stall stayed in it for 24h; fleet-bottleneck came back after seven merged
 # fixes (ar-8560). The window's sums are the scorecard's Sessions stalled and Sessions waiting on you rows.
 bottleneck_check_now() {
   local c="$1" bound="$1_session_hours_max" t="$2" max last out
   max=$(bottleneck_bound "$bound") || { say "bottleneck --check $c: no $bound in $KPI_THRESHOLDS"; return 2; }
-  # window_stats reads only the window, so a run can never reach it: a bound at or past it would read clear forever.
-  awk -v m="$max" -v w="$BENCH_WINDOW_H" 'BEGIN { exit !(m < w) }' ||
-    { say "bottleneck --check $c: $bound=$max is not under the ${BENCH_WINDOW_H}h window, so it can never trip"; return 2; }
   last=$(jq -s 'map(.epoch) | max // 0' <(progress_cat) 2>/dev/null) || last=0
   [ $((t - ${last:-0})) -le $((BENCH_GAP_CAP_MIN * 60)) ] || { say "bottleneck --check $c: the newest session sample in $DIR is older than $BENCH_GAP_CAP_MIN minutes"; return 2; }
   out=$(window_stats "$t" | bench_store "bottleneck-$c" --stats /dev/stdin --max "$max") ||
