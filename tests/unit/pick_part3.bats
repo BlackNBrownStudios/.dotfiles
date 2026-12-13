@@ -151,6 +151,26 @@ load 'pick'
 }
 
 
+# A test runs agent-queue, never src/queue/hold.rs: #5705's hold.rs change picked no agent_queue file
+# and went green while two agent_queue_holds.bats tests failed (ar-9382).
+@test "a change the fleet crate compiles in picks the tests that run its fronts; a bash tool tree it only hashes does not" {
+  local f
+  PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"for 1 changed"* ]]
+  for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
+  # A path dependency (agent-core) and an input build.rs embeds (board-keys.sh) rebuild the fronts too.
+  for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh; do
+    PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
+    assert_line integ/agent_queue/agent_queue_holds.bats
+  done
+  PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  [[ "$stderr" != *rebuilds* ]] || fail "stderr: $stderr"
+}
+
+
 @test "every broad.txt entry is a real fast-tier file" {
   local f n=0
   while read -r f; do
