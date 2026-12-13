@@ -267,3 +267,120 @@ PY
 host=ws stdin=1 argv=sh -c
 host=ws stdin=unset argv=sh -c"
 }
+
+# --walk (../../.local/lib/agent_web_walk.py) with a fake queue and notes (every command it runs is
+# printed as `run: <argv>`) and a fake page: WALK_PAGE is a JSON map of control to the page's answer,
+# WALK_CALLER the caller kind, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines.
+walk() {
+  python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+active = {}
+def run(argv):
+    print("run: " + " ".join(argv))
+    if argv[:2] == ["agent-panel", "caller"]:
+        return 0, json.dumps({"kind": os.environ.get("WALK_CALLER", "human")}), ""
+    if argv[:2] == ["agent-queue", "add"]:
+        slug = argv[argv.index("--slug") + 1]
+        active[slug] = {"slug": slug, "state": "queued", "row": os.environ.get("WALK_ROW", "agent-runtime:ar-1")}
+        return 0, "", ""
+    if argv[:2] == ["agent-queue", "list"]:
+        return 0, "".join(json.dumps(i) + "\n" for i in active.values()), ""
+    if argv[:2] == ["agent-queue", "cancel"]:
+        active.pop(argv[2], None)
+        return 0, "", ""
+    return 0, "", ""
+page = json.loads(os.environ.get("WALK_PAGE", "{}"))
+class Page:
+    def __init__(self, m, base, rec, ready, shoot):
+        self.rec = rec
+    def open_item(self):
+        return os.environ.get("WALK_SEEN", "1") == "1"
+    def __getattr__(self, name):
+        control = name.replace("_", "-")
+        def drive():
+            r = page.get(control, {"ok": ""})
+            if r == "raise":
+                raise RuntimeError("the browser went away")
+            if control == "return-why" and "ok" in r:
+                active.pop(self.rec.slug, None)  # agent-web's return closed the item
+            return r, f"/out/walk-{control}.png"
+        return drive
+w.Walk = Page
+now = int(time.time())
+audit = os.environ.get("WALK_AUDIT", "").replace("NOW", str(now))
+try:
+    code = w.run_walk(None, "https://agents.example", None, lambda n: f"/out/walk-{n}.png", lambda s: audit, slug="aw-walk-t", run=run)
+except SystemExit as e:
+    code = f"exit: {e}"
+except RuntimeError as e:
+    code = f"raised: {e}"
+print(f"code: {code}")
+print("left: " + " ".join(active))
+PY
+}
+
+ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"ok"}
+{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok","to":"normal"}
+{"at":NOW,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}'
+
+@test "agent-web-shot --walk prints one line per control with its screenshot, the audited oks after the rest, and removes its item and row" {
+  WALK_AUDIT=$ALL_AUDITED run walk
+  assert_success
+  assert_line --index 0 --partial "run: agent-panel caller --json"
+  assert_line --partial "run: agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line "$(printf 'ok return-no-why\t/out/walk-return-no-why.png')"
+  assert_line "$(printf 'ok action-load\t/out/walk-action-load.png')"
+  assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
+  assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
+  assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
+  refute_line --partial "run: agent-queue cancel"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "code: 0"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk says a refusal with its reason and exits 1 on a control that showed neither, or an ok with no audit line" {
+  WALK_AUDIT='{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok"}
+{"at":1,"action":"board.tagged","target":"ar-1","outcome":"ok"}' \
+  WALK_PAGE='{"return-why":{"refused":"the item is not queued"},"return-no-why":{"fail":"Yes is enabled with no why typed"}}' run walk
+  assert_line "$(printf 'refused return-why: the item is not queued\t/out/walk-return-why.png')"
+  assert_line "$(printf 'fail return-no-why: Yes is enabled with no why typed\t/out/walk-return-no-why.png')"
+  assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
+  assert_line --partial "fail tag: the page said done, but actions.jsonl has no board.tag* line naming aw-walk-t or ar-1"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "code: 1"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk cancels its item and drops its row when the page breaks mid-walk" {
+  WALK_PAGE='{"bump":"raise"}' run walk
+  assert_line "code: raised: the browser went away"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk from a caller that is not the human writes nothing: its add would file a board row" {
+  WALK_CALLER=session run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: the caller is session"
+  refute_line --partial "run: agent-queue add"
+  refute_line --partial "run: notes"
+}
+
+@test "agent-web-shot --walk cancels an item whose add filed no row, and drops nothing" {
+  WALK_ROW= run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  refute_line --partial "run: notes"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk fails the open when agent-web never shows its item, and still removes it" {
+  WALK_SEEN=0 run walk
+  assert_line --partial "fail open: agent-web never showed item aw-walk-t"
+  assert_line "code: 1"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "left: "
+}
