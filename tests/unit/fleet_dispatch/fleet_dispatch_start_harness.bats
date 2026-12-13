@@ -351,12 +351,14 @@ trainee_start_ready() {
     'fleet-dispatch run-result t-one' "srt $sid pair=paid:glm result=patch written, 1 file, +2 -1 key=none leak=none")"
   [ ! -e "$run/srt-$sid.json" ] || fail "the srt settings outlived the pane"
   # A pane closed under the replay still removes the settings: tmux-close (reap's or a hand close) hangs up
-  # only the pane's shell, the session leader, and not the viewer it waits on (ar-9572).
-  echo '{}' > "$run/srt-$sid.json"
-  printf '#!/usr/bin/env bash\nkill -HUP $(ps -o sid= -p $$)\nexec sleep 120\n' > "$pane/srt"
-  run timeout 60 setsid env PATH="$pane:$PATH" bash -c "${line#* :: }"
-  assert_equal "$status" 129
-  [ ! -e "$run/srt-$sid.json" ] || fail "a hung-up pane left its srt settings"
+  # only the pane's shell, the session leader, and not the viewer it waits on; a TERM does the same (ar-9572).
+  for sig in HUP TERM; do
+    echo '{}' > "$run/srt-$sid.json"
+    printf '#!/usr/bin/env bash\nkill -%s $(ps -o sid= -p $$)\nexec sleep 120\n' "$sig" > "$pane/srt"
+    run timeout 60 setsid -w env PATH="$pane:$PATH" bash -c "${line#* :: }"
+    assert_equal "$status" 129
+    [ ! -e "$run/srt-$sid.json" ] || fail "a pane closed by $sig left its srt settings"
+  done
 }
 
 @test "run-result: a patch by files and lines, else the item's PR, its note, or its state" {
