@@ -67,17 +67,63 @@ SH
   assert_equal "$(tip "$BACKUP")" "$(tip "$ORIGIN")"
 }
 
-@test "a clone with commits origin lacks is replaced by a fresh clone and the old one is kept" {
+@test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   echo stale > "$SANDBOX/a/queue/stale.md"
   git -C "$SANDBOX/a" add -A && git -C "$SANDBOX/a" commit -q -m stale
+  local before; before=$(tip "$ORIGIN")
   run on a join
   assert_success
   assert_output --partial "fresh peer clone"
   assert_output --partial "the old store is kept at $SANDBOX/a.pre-peer-"
-  [ ! -e "$SANDBOX/a/queue/stale.md" ]
+  assert_output --partial "merged the old store's writes"
   ls "$SANDBOX"/a.pre-peer-*/queue/stale.md
-  [ "$(tip "$ORIGIN")" = "$(git -C "$SANDBOX/a" rev-parse HEAD)" ]
+  assert_equal "$(cat "$SANDBOX/a/queue/stale.md")" stale
+  git -C "$SANDBOX/a" merge-base --is-ancestor "$before" HEAD
+  run on a
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/stale.md)" stale
+}
+
+@test "a stale store's join re-adds none of the files and rows origin deleted, and carries its own writes (ar-9342)" {
+  peer b
+  # Before a's clone: a file and a row origin adds and then drops, which a still holds by hand later.
+  mkdir -p "$SANDBOX/b/gone" && echo early > "$SANDBOX/b/gone/early.md"
+  printf '{"n":0}\n{"n":"old"}\n' > "$SANDBOX/b/queue/events.jsonl"
+  on b >/dev/null
+  rm -r "$SANDBOX/b/gone"
+  printf '{"n":0}\n{"n":1}\n' > "$SANDBOX/b/queue/events.jsonl"
+  mkdir -p "$SANDBOX/b/sessions/agent" && printf '{"s":1}\n' > "$SANDBOX/b/sessions/agent/sessions.jsonl"
+  on b >/dev/null
+  git clone -q "$ORIGIN" "$SANDBOX/a"
+  # After it: origin deletes sessions/agent and a row, and appends one.
+  rm -r "$SANDBOX/b/sessions/agent"
+  printf '{"n":0}\n{"n":2}\n' > "$SANDBOX/b/queue/events.jsonl"
+  on b >/dev/null
+  local before; before=$(tip "$ORIGIN")
+  # The stale store: the dropped file and rows back as dirty and untracked leftovers, beside its own writes.
+  mkdir -p "$SANDBOX/a/gone" && echo early > "$SANDBOX/a/gone/early.md"
+  printf '{"n":"old"}\n{"n":"a"}\n' >> "$SANDBOX/a/queue/events.jsonl"
+  printf '{"s":"a"}\n' >> "$SANDBOX/a/sessions/agent/sessions.jsonl"
+  echo own > "$SANDBOX/a/queue/own.md"
+  run on a join
+  assert_success
+  assert_output --partial "fresh peer clone"
+  assert_output --partial "left out 2 path(s) and 2 row(s) origin had deleted"
+  run on a
+  assert_success
+  assert_output --partial "COMPLETE"
+  # Since origin's deletions, the first sync's commits add only a's own file and row.
+  assert_equal "$(git -C "$ORIGIN" diff --name-only --diff-filter=A "$before" master)" queue/own.md
+  run show "$ORIGIN" sessions/agent/sessions.jsonl
+  assert_failure
+  run show "$ORIGIN" gone/early.md
+  assert_failure
+  assert_equal "$(show "$ORIGIN" queue/events.jsonl | sort)" "$(printf '{"n":"a"}\n{"n":0}\n{"n":2}\n' | sort)"
+  assert_equal "$(show "$ORIGIN" queue/own.md)" own
+  # The old store keeps all of it.
+  grep -qF '{"s":"a"}' "$SANDBOX"/a.pre-peer-*/sessions/agent/sessions.jsonl
+  grep -qF '{"n":"old"}' "$SANDBOX"/a.pre-peer-*/queue/events.jsonl
 }
 
 @test "a fresh-clone join keeps the machine's no-lease marker, so the new peer never takes the lease" {
