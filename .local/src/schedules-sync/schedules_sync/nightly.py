@@ -353,14 +353,14 @@ def quarantine_report(repo, base, old, t):
         if listing is None:  # unchanged since the last pass
             continue
         changed, etags[d] = True, etag
-        shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
+        shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file" and f.get("sha")}
         if not all(shas.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
             return None, None, {}
         files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
         if d == os.path.dirname(QUARANTINE_FILES[0]):
             files.update({p: shas[p] for p in import_closure(QUARANTINE_FILES[0], shas, lambda p: fetch(p, shas[p]))})
         else:
-            files.update({p: s for p, s in shas.items() if s})
+            files.update(shas)
     if not changed and (old.get("report") or {}).get("today") == today:
         return old["report"], etags, files  # same files, same day: the same report
     for path, sha in files.items():
@@ -413,7 +413,7 @@ def import_closure(start, listing, read):
         seen.add(path)
         try:
             tree = ast.parse(read(path))
-        except (SyntaxError, ValueError):
+        except (SyntaxError, ValueError, RecursionError):
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
