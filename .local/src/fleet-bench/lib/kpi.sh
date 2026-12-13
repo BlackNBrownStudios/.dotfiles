@@ -283,22 +283,23 @@ lane_runs() {
 models_json() {
   local since qday eday by="${2:-}" rt qs keep='finished_since($qs) or landed'; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1
   qs=$(date -d "$qday" +%s)
-  # Memory follows the window, not the stores (293M -> under 150M, ar-9434): each item, run and pr-ci row is
-  # cut to the fields read below, an item's canary mode decided first (run_mode_is may read any field), and the
-  # outcome lines stream in as inputs, folded to the sessions those items name. A field the filter starts to
-  # read goes in its input's cut. An item older than the queue window counts only if landed (escaped), but
+  # Memory follows the window, not the stores (ar-9434): each item, run and pr-ci row is cut to the fields
+  # read below, an item's canary mode decided first (run_mode_is may read any field), and the outcome lines
+  # stream in as inputs, folded to the sessions those items name. A field the filter starts to read goes in
+  # its input's cut. The item cut ends on {"ok": true} only when it exits 0, so a cut that died fails the call. An item older than the queue window counts only if landed (escaped), but
   # with role every item names its role to the runs of the window, so then all are kept.
   case ",$by," in *,role,*) keep=true ;; esac
   # bounded: a numeric setting; a number, flag or timestamp; an epoch second or a count
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$qs" --argjson eday "$(date -d "$eday" +%s)" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null \
-       | jq -c --argjson qs "$qs" "$JQ_LIB$rt"'select('"$keep"') | {slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary: run_mode_is("canary")}' 2>/dev/null) \
+       | jq -c --argjson qs "$qs" "$JQ_LIB$rt"'select('"$keep"') | {slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary: run_mode_is("canary")}' && echo '{"ok":true}') \
      --slurpfile runs <(lane_runs | jq -c '{id, ts, item, ran, harness, agent, lane, role, class, outcome}') \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number) | {repo, number, ci_red, gate_runs, gate_red}' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
-    ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
+    ($items | if last == {ok: true} then .[:-1] else error("models: the queue item cut failed") end) as $items
+    | ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
     | ($runs | INDEX(.id)) as $rix | ($voids | INDEX(.id)) as $vix
     | ($ci | INDEX(itemkey)) as $cix | ($sa[0] // {}) as $sp |
     def metered: (.gateway_cost_usd // "") != "";
