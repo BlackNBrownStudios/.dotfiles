@@ -218,13 +218,6 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         EXIT_INBOXED
     );
     assert!(open().is_empty(), "{:?}", open());
-    // ar-9640: the key's next trip is worded past the dropped line, so it is a new proposal (the
-    // drop of one playground-nightly trip held every later trip's red for a week).
-    assert_eq!(
-        add(&format!("{key} 2026-12-01 #size/s"), Some(key)),
-        EXIT_INBOXED
-    );
-    assert_eq!(open().len(), 1, "{:?}", open());
     // NEGATIVE CONTROLS: another key, and an unkeyed line with other words, are new proposals.
     let other = "check(watch): ci-red tripped since";
     assert_eq!(
@@ -239,7 +232,43 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         add("fix(bench): another unkeyed row #size/s", None),
         EXIT_INBOXED
     );
-    assert_eq!(open().len(), 4, "{:?}", open());
+    assert_eq!(open().len(), 3, "{:?}", open());
+}
+
+/// ar-9640: triage turned away one playground-nightly trip's line, and the hold on its key kept
+/// every later trip off the outbox for a week, so the red had no row and no red item. The next
+/// trip is worded past the dropped line (its own day), so it is a new proposal.
+#[test]
+fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
+    let v = vault("keyed-next-trip", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let add = |text: &str| {
+        let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
+            .keyed(Some(key.into()));
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let open = || crate::outbox::lines(&v.p).unwrap();
+    assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
+    let raw = open()[0].raw.clone();
+    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    // NEGATIVE CONTROL: the dropped trip itself is still held.
+    assert_eq!(add(&format!("{key} 2026-12-07 #high")), EXIT_INBOXED);
+    assert!(open().is_empty(), "{:?}", open());
+    assert_eq!(add(&format!("{key} 2026-12-13 #size/s")), EXIT_INBOXED);
+    assert_eq!(open().len(), 1, "{:?}", open());
+    assert!(open()[0].text.contains("2026-12-13"), "{:?}", open());
 }
 
 #[test]
