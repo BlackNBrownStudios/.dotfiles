@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# seat-check - agent-web as the human meets it, for the Sentinel watch agent-web-seat: every tab of
+# every site host timed over https from page load to drawn, and every web command that failed or was
+# refused in the last day. deploy-check times the site once per new binary; this is the guard
+# between deploys (plan how-are-we-at-merry-bengio, P10).
+#
+# Two readings, one line each, then a verdict line Sentinel reads (~/.config/agentctl/SENTINEL.md):
+#   tabs      agent-web-shot --login --time --every-tab --budget WARM_MS, the warm budget in
+#             deploy-check.conf beside this file, so the deploy check and this watch hold one number
+#   commands  the operator audit log (hub_core::audit, ~/.agent/audit/actions.jsonl): entries made
+#             from the web (`via: web`) in the last SEAT_HOURS with an outcome other than ok, which
+#             counts a write refused for its origin (`write.refused`) too
+# Exit 0 both clean; 1 a tab over budget or a failed command, with a `reason:` line naming them;
+# 2 a reading could not be taken, with an `unreadable:` line (Sentinel reads it UNKNOWN, not a trip).
+#
+#   AGENT_WEB_DEPLOY_CHECK_CONF  the conf with WARM_MS (default: deploy-check.conf beside this file)
+#   AGENT_WEB_SHOT               the agent-web-shot to run (default: this checkout's)
+#   AGENT_AUDIT_LOG              the audit log (default: ~/.agent/audit/actions.jsonl)
+set -uo pipefail
+
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+conf="${AGENT_WEB_DEPLOY_CHECK_CONF:-$here/deploy-check.conf}"
+SHOT="${AGENT_WEB_SHOT:-$here/../../bin/agent-web-shot}"
+LOG="${AGENT_AUDIT_LOG:-$HOME/.agent/audit/actions.jsonl}"
+# agent-web-shot --login runs fleet-lease; a probe's PATH may lack ~/.local/bin.
+PATH="$here/../../bin:$PATH"
+# The window the done-when of the plan names: 0 failed web commands for 24 h.
+SEAT_HOURS=24
+# mechanism: a guard on a browser run that never ends (Sentinel's probes have no limit of their own),
+# not an operator setting.
+SHOT_SECS=600
+
+unread=() reasons=()
+
+WARM_MS=''
+# shellcheck source=deploy-check.conf
+if [ -r "$conf" ] && . "$conf" && [[ "$WARM_MS" =~ ^[0-9]+$ ]]; then
+  TMPDIR=$(mktemp -d /tmp/agent-web-seat.XXXXXX) || { echo "unreadable: cannot make a temp dir in /tmp"; exit 2; }
+  export TMPDIR
+  trap 'rm -rf "$TMPDIR"' EXIT
+  err="$TMPDIR/shot.err"
+  out=$(timeout "$SHOT_SECS" "$SHOT" --login --time --every-tab --budget "$WARM_MS" 2>"$err")
+  rc=$?
+  n=$(printf '%s\n' "$out" | grep -c '^[0-9]')
+  # agent-web-shot names the pages over budget, each with its ms, on its last stderr line.
+  over=$(sed -n "s/^agent-web-shot: over $WARM_MS ms: //p" "$err" | tail -n 1)
+  if [ "$rc" -eq 0 ] && [ "$n" -gt 0 ]; then
+    slow=$(printf '%s\n' "$out" | grep '^[0-9]' | sort -n | tail -n 1)
+    echo "tabs: $n under $WARM_MS ms, slowest ${slow#* } ${slow%% *} ms"
+  elif [ "$rc" -eq 1 ] && [ -n "$over" ]; then
+    echo "tabs: $n timed, over $WARM_MS ms: $over"
+    reasons+=("tabs over $WARM_MS ms: $over")
+  elif [ "$rc" -eq 124 ]; then
+    unread+=("agent-web-shot ran past ${SHOT_SECS}s")
+  else
+    unread+=("agent-web-shot exit $rc: $(tail -n 1 "$err")")
+  fi
+else
+  unread+=("no numeric WARM_MS in $conf")
+fi
+
+if [ -r "$LOG" ]; then
+  since=$(( $(date +%s) - SEAT_HOURS * 3600 ))
+  # bounded: one epoch number
+  failed=$(jq -r --argjson since "$since" \
+    'select(.via == "web" and (.at // 0) >= $since and .outcome != "ok")
+     | "\(.at | strflocaltime("%m-%d %H:%M")) \(.action) \(.target // "") \(.outcome)"' "$LOG" 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    unread+=("$LOG is not one JSON entry a line")
+  else
+    nf=$(printf '%s' "$failed" | grep -c .)
+    echo "commands: $nf web commands failed or refused in ${SEAT_HOURS}h"
+    [ "$nf" -eq 0 ] || { printf '  %s\n' "$failed" | cut -c1-200; reasons+=("$nf web commands failed in ${SEAT_HOURS}h, newest: $(printf '%s\n' "$failed" | tail -n 1 | cut -c1-120)"); }
+  fi
+else
+  unread+=("no audit log at $LOG")
+fi
+
+# A trip outranks an unread: what was read is a fault on its own.
+if [ "${#reasons[@]}" -gt 0 ]; then
+  line=''; for r in "${reasons[@]}"; do line+="${line:+; }$r"; done
+  echo "reason: $line"; exit 1
+fi
+if [ "${#unread[@]}" -gt 0 ]; then
+  line=''; for r in "${unread[@]}"; do line+="${line:+; }$r"; done
+  echo "unreadable: $line"; exit 2
+fi
+exit 0
