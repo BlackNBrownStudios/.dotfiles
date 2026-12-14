@@ -97,19 +97,28 @@ cmd_sample() {
 # state_file_step <file> <every min> <timeout s> <name> <cmd...>: run cmd at most every <every> minutes
 # and keep its JSON (it must have .total) as <file>. A failed run keeps the last file and waits the
 # same interval (touch), so a reader's outage (Prometheus, gh, a bill's API) costs one attempt per
-# interval; its as_of_epoch then reads stale on the Costs tab and in the KPI.
+# interval; its as_of_epoch then reads stale on the Costs tab and in the KPI. A failed run leaves
+# <file>.failed until a run succeeds, and every sample inside the wait says the failure again: triage
+# reads a runner's two newest runs without the line as recovered, so a line said once per interval
+# closed and reopened its row about every half hour (ar-9518).
 state_file_step() {
   local file=$1 every=$2 limit=$3 name=$4
   shift 4
-  [ -z "$(find "$file" -mmin "-$every" 2>/dev/null)" ] || return 0
+  local failed="$file.failed" said="$name: the run failed; the last file stays"
+  if [ -n "$(find "$file" -mmin "-$every" 2>/dev/null)" ]; then
+    [ ! -e "$failed" ] || say "$said"
+    return 0
+  fi
   mkdir -p "$(dirname "$file")"
   local tmp="$file.$$.tmp"
   if timeout "$limit" "$@" > "$tmp" 2>/dev/null && jq -e .total "$tmp" >/dev/null 2>&1; then
     mv "$tmp" "$file"
+    rm -f "$failed"
   else
     rm -f "$tmp"
     touch -c "$file"
-    say "$name: the run failed; the last file stays"
+    : > "$failed"
+    say "$said"
   fi
 }
 
