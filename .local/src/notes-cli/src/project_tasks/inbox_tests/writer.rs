@@ -210,7 +210,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         EXIT_INBOXED
     );
     assert_eq!(open().len(), 1, "{:?}", open());
-    // Triage drops the line; within DROPPED_DAYS that line is not proposed again, tags aside.
+    // Triage drops the line; within DROPPED_DAYS that trip is not proposed again, tags aside.
     let raw = open()[0].raw.clone();
     crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
     assert_eq!(
@@ -237,7 +237,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
 
 /// ar-9640: triage turned away one playground-nightly trip's line, and the hold on its key kept
 /// every later trip off the outbox for a week, so the red had no row and no red item. The next
-/// trip is worded past the dropped line (its own day), so it is a new proposal.
+/// trip names its own day after the key, so it is a new proposal.
 #[test]
 fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let v = vault("keyed-next-trip", "", "");
@@ -263,8 +263,12 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
     let raw = open()[0].raw.clone();
     crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
-    // NEGATIVE CONTROL: the dropped trip itself is still held.
+    // NEGATIVE CONTROL: the dropped trip itself is still held, its detail reworded too.
     assert_eq!(add(&format!("{key} 2026-12-07 #high")), EXIT_INBOXED);
+    assert_eq!(
+        add(&format!("{key} 2026-12-07, expected: green #high")),
+        EXIT_INBOXED
+    );
     assert!(open().is_empty(), "{:?}", open());
     assert_eq!(add(&format!("{key} 2026-12-13 #size/s")), EXIT_INBOXED);
     assert_eq!(open().len(), 1, "{:?}", open());
@@ -290,6 +294,36 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     // ar-9640: the key's next trip is another line, which the drop does not hold.
     let next = format!("{key} 2026-11-03");
     assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
+}
+
+/// A key with no incident marker after it (`fix(unit): u failed: <result>`, a `fix(logs)` key
+/// that ends in `:`) holds whole after a drop: its payload varies pass to pass, and each new
+/// wording must not be judged again for the window (ar-9640 review).
+#[test]
+fn a_dropped_key_with_a_varying_payload_holds_its_next_wording() {
+    let v = vault("keyed-payload", "", "");
+    let today = chrono::Local::now().to_rfc3339();
+    for (key, dropped, next) in [
+        (
+            "fix(unit): u.service failed",
+            "fix(unit): u.service failed: exit-code",
+            "fix(unit): u.service failed: signal, oom",
+        ),
+        (
+            "fix(logs): alpha error ab12:",
+            "fix(logs): alpha error ab12: conn 10.0.0.5 refused",
+            "fix(logs): alpha error ab12: conn 10.0.0.6 refused",
+        ),
+    ] {
+        let mut e =
+            crate::ingest::Event::new("dropped", "outbox", "", &format!("#from/x {dropped}"));
+        e.ts = today.clone();
+        crate::ingest::record(&v.p, &e);
+        assert!(
+            proposed_earlier(&v.p, "scratch", key, next).unwrap(),
+            "{key}"
+        );
+    }
 }
 
 /// `id` on `scratch` closed as `how`: done with a PR, a dup of `sc-4`, or dropped with a reason.

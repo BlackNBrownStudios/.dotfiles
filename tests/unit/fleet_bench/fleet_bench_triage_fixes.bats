@@ -998,7 +998,7 @@ final_item() {
   refute_output --partial FAILED
 }
 
-# ar-8684: exit 4 with "inboxed earlier" is a key an open outbox line or a triage drop of the same line within a week already
+# ar-8684: exit 4 with "inboxed earlier" is a key an open outbox line or a triage drop of the same incident within a week already
 # stands for: nothing was written, so the tripped watch has no row, and the pass says so by its key. The
 # row-less watch gets no red item, and says that too (a silent skip hid playground-nightly).
 @test "triage: a tripped watch held as inboxed earlier is named with its hold and its missing row" {
