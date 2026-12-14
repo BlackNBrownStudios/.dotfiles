@@ -23,25 +23,25 @@ print(" ".join(sorted(g.removesuffix("/**") for g in globs if not g.startswith("
 PY
 }
 
-# outside_includes <wf> <root>: each file a front's crates embed with include_str! that sits outside
-# FRONT_INPUTS, one a line (test-only fixtures under a tests/ directory aside)
-outside_includes() {
+# outside_inputs <wf> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts' crates that
+# FRONT_INPUTS does not cover, one a line. That file is the one list of a crate's outside inputs
+# (unit/pick_part3.bats holds it to the sources). A tests/ fixture, and project-name.sh (read only by
+# project-map's project_for_path_matches_the_shell), reach a test alone, never the build.
+outside_inputs() {
   python3 -I - "$1" "$2" <<'PY'
-import os, re, sys, yaml
+import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
-root = os.path.realpath(sys.argv[2])
+crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet")
 out = set()
-for crate in ("agent-core", "project-map", "fleet"):
-    for d, _, fs in os.walk(os.path.join(root, ".local/src", crate, "src")):
-        for f in fs:
-            if not f.endswith(".rs"):
-                continue
-            for m in re.findall(r'include_str!\("([^"]+)"\)', open(os.path.join(d, f)).read()):
-                p = os.path.relpath(os.path.normpath(os.path.join(d, m)), root)
-                if "/tests/" in "/" + p or any(p == i or p.startswith(i + "/") for i in inputs):
-                    continue
-                out.add(p)
+for line in open(sys.argv[2]):
+    f = line.split()
+    if len(f) < 2 or f[0] not in crates:
+        continue
+    p = f[1].rstrip("/")
+    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") for i in inputs):
+        continue
+    out.add(p)
 print("\n".join(sorted(out)))
 PY
 }
@@ -57,12 +57,12 @@ PY
   [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped input went unseen: $output"
 }
 
-@test "every file the fronts' crates embed is in FRONT_INPUTS (ar-8489)" {
-  run outside_includes "$WF" "$BATS_TEST_DIRNAME/../.."
+@test "every outside path the fronts' crates build from is in FRONT_INPUTS (ar-8489)" {
+  run outside_inputs "$WF" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_success
   assert_output ''
-  # Negative control: an embedded conf dropped from FRONT_INPUTS is named.
+  # Negative control: a conf dropped from FRONT_INPUTS is named.
   sed "s# .config/agent-panel/edit-tools.conf # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
-  run outside_includes "$BATS_TEST_TMPDIR/inputs.yml" "$BATS_TEST_DIRNAME/../.."
+  run outside_inputs "$BATS_TEST_TMPDIR/inputs.yml" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_output '.config/agent-panel/edit-tools.conf'
 }

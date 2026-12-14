@@ -448,9 +448,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
-          # What the fleet fronts are built from: queue-bin's cache key list, which ci_gate.bats holds
-          # it to, and the files the crates include_str! from outside them.
-          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json .config/priority/priorities.json .config/agent-panel/edit-tools.conf .config/agent-panel/typed-prefixes.conf .config/agent-panel/harness-prefixes.conf .config/agent-panel/time-use.conf
+          # What the fleet fronts are built from: queue-bin's cache key list, plus each outside path
+          # tests/rust-inputs.txt lists for their crates (unit/ci_front_inputs.bats holds it to both).
+          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json .config/priority/priorities.json .config/agent-panel/edit-tools.conf .config/agent-panel/typed-prefixes.conf .config/agent-panel/harness-prefixes.conf .config/agent-panel/time-use.conf .local/lib/board-keys.sh
         run: |
           base=$PICK_BASE fix= fixnotes= fixbase= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
@@ -1169,7 +1169,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.config/priority/priorities.json', '.config/agent-panel/edit-tools.conf', '.config/agent-panel/typed-prefixes.conf', '.config/agent-panel/harness-prefixes.conf', '.config/agent-panel/time-use.conf', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.config/priority/priorities.json', '.config/agent-panel/edit-tools.conf', '.config/agent-panel/typed-prefixes.conf', '.config/agent-panel/harness-prefixes.conf', '.config/agent-panel/time-use.conf', '.local/lib/board-keys.sh', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
