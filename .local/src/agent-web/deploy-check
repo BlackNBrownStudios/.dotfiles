@@ -15,14 +15,13 @@
 # not run, or a pass of it could not (no conf, the server never answered, agent-web-shot failed).
 #
 #   AGENT_WEB_DEPLOY_CHECK_CONF  the conf (default: deploy-check.conf beside this file)
-#   AGENT_WEB_SHOT               the agent-web-shot to run (default: this checkout's)
+#   AGENT_WEB_SHOT               the agent-web-shot to run (shot-time.sh)
 set -uo pipefail
 
 here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 conf="${AGENT_WEB_DEPLOY_CHECK_CONF:-$here/deploy-check.conf}"
-SHOT="${AGENT_WEB_SHOT:-$here/../../bin/agent-web-shot}"
-# agent-web-shot --login runs fleet-lease; a unit's or a runner's PATH may lack ~/.local/bin.
-PATH="$here/../../bin:$PATH"
+# shellcheck source=shot-time.sh
+. "$here/shot-time.sh"
 UNIT=agent-web.service
 # How many seconds the restarted server gets to answer /healthz. The unit is Type=simple, so
 # systemd sends no ready event; curl's own retry is the wait, bounded by this.
@@ -56,27 +55,20 @@ curl -fsS -o /dev/null --max-time 5 --retry "$READY_SECS" --retry-delay 1 --retr
 # time_pass <name> <budget ms>: one agent-web-shot run; its lines on stdout, and one word in $summary.
 fail=0 summary=()
 time_pass() {
-  local out rc err slow over
-  err=$(mktemp) || die "cannot make a temp file"
-  out=$("$SHOT" --login --time --every-tab --budget "$2" 2>"$err")
-  rc=$?
-  printf '%s\n' "$out"
-  if [ "$rc" -ne 0 ]; then
-    # agent-web-shot names the pages over budget, each with its ms, on its last stderr line.
-    over=$(sed -n "s/^agent-web-shot: \(over $2 ms: .*\)/\1/p" "$err" | tail -n 1)
-    if [ -n "$over" ]; then
-      summary+=("$1 $over")
+  shot_time "$2"
+  printf '%s\n' "$SHOT_OUT"
+  if [ "$SHOT_RC" -ne 0 ]; then
+    if [ -n "$SHOT_OVER" ]; then
+      summary+=("$1 over $2 ms: $SHOT_OVER")
       [ "$fail" -eq 2 ] || fail=1
     else
       # A pass that could not run outranks one over budget: part of the site was never timed.
-      summary+=("$1 pass could not run: $(tail -n 1 "$err")")
+      summary+=("$1 pass could not run: $SHOT_LAST")
       fail=2
     fi
   else
-    slow=$(printf '%s\n' "$out" | sort -n | tail -n 1)
-    summary+=("$1 under $2 ms, slowest ${slow#* } ${slow%% *} ms")
+    summary+=("$1 under $2 ms, slowest $SHOT_SLOWEST")
   fi
-  rm -f "$err"
 }
 
 time_pass cold "$COLD_MS"
