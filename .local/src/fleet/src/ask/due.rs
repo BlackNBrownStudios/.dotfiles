@@ -1276,7 +1276,7 @@ fn batch_cut(env: &Env, today: &str) -> String {
     for r in rows {
         let c: Vec<&str> = r.split('\t').collect();
         let col = |i: usize| c.get(i - 1).copied().unwrap_or("");
-        if col(33).is_empty() && matches!(col(34), "self" | "repo" | "fleet") {
+        if list::batched(&r) {
             let q: String = col(6)
                 .chars()
                 .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })

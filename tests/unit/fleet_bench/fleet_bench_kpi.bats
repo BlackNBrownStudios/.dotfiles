@@ -146,6 +146,7 @@ ask_row() {
   ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
   ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
+  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval   # and is answered by name in the batch sitting
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"

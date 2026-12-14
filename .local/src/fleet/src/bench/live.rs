@@ -93,9 +93,9 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        // The daily batch's own test (agent-ask due.rs batch_cut): an approval the judge levelled
-        // joins it like a question does.
-        batched: or(32).is_empty() && ["self", "repo", "fleet"].contains(&or(33)),
+        // The daily batch's own test: an approval the judge levelled is listed there and answered
+        // in that sitting, so it is no one-at-a-time touch.
+        batched: crate::ask::list::batched(line),
     })
 }
 

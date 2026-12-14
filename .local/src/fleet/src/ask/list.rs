@@ -115,6 +115,14 @@ pub fn row(ask: &Ask, f: &Filter, now: u64) -> Option<String> {
     Some(cells.join("\t"))
 }
 
+/// Whether the daily Decisions batch carries the ask on this `rows` line: one the judge levelled
+/// below critical that is no audit, of any kind (an approval is listed, then answered by name).
+pub fn batched(row: &str) -> bool {
+    let c: Vec<&str> = row.split('\t').collect();
+    let col = |i: usize| c.get(i).copied().unwrap_or("");
+    col(32).is_empty() && matches!(col(33), "self" | "repo" | "fleet")
+}
+
 /// The rows of every ask in `scope` under `root` that `f` keeps, one per file.
 pub fn rows(root: &Path, scope: Scope, f: &Filter, now: u64) -> Vec<String> {
     files(root, scope)
