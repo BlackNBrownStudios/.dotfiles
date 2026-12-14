@@ -5,8 +5,8 @@
 use super::*;
 
 /// A keyed filer triage files for proposes its key once, on the outbox path and while it files
-/// its own row: an open outbox line, or a triage drop within the window, under the key holds the
-/// add, and the filer still takes exit 4 ([`proposed_earlier`]).
+/// its own row: an open outbox line under the key, or a triage drop of the same line within the
+/// window, holds the add, and the filer still takes exit 4 ([`proposed_earlier`]).
 pub(super) fn keyed_earlier(
     p: &Profile,
     writer: &Writer,
@@ -16,7 +16,7 @@ pub(super) fn keyed_earlier(
     let Some(k) = writer.key.as_deref().filter(|_| writer.triages()) else {
         return Ok(None);
     };
-    if !proposed_earlier(p, name, k)? {
+    if !proposed_earlier(p, name, k, text)? {
         return Ok(None);
     }
     println!("inboxed earlier: {text}");

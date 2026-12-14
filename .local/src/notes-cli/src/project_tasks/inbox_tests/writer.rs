@@ -210,14 +210,21 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         EXIT_INBOXED
     );
     assert_eq!(open().len(), 1, "{:?}", open());
-    // Triage drops the line; within DROPPED_DAYS the key is not proposed again.
+    // Triage drops the line; within DROPPED_DAYS that line is not proposed again, tags aside.
     let raw = open()[0].raw.clone();
     crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    assert_eq!(
+        add(&format!("{key} 2026-11-29 #size/m"), Some(key)),
+        EXIT_INBOXED
+    );
+    assert!(open().is_empty(), "{:?}", open());
+    // ar-9640: the key's next trip is worded past the dropped line, so it is a new proposal (the
+    // drop of one playground-nightly trip held every later trip's red for a week).
     assert_eq!(
         add(&format!("{key} 2026-12-01 #size/s"), Some(key)),
         EXIT_INBOXED
     );
-    assert!(open().is_empty(), "{:?}", open());
+    assert_eq!(open().len(), 1, "{:?}", open());
     // NEGATIVE CONTROLS: another key, and an unkeyed line with other words, are new proposals.
     let other = "check(watch): ci-red tripped since";
     assert_eq!(
@@ -232,29 +239,28 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
         add("fix(bench): another unkeyed row #size/s", None),
         EXIT_INBOXED
     );
-    assert_eq!(open().len(), 3, "{:?}", open());
+    assert_eq!(open().len(), 4, "{:?}", open());
 }
 
 #[test]
 fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     let v = vault("keyed-old-drop", "", "");
     let key = "check(watch): bench-stale tripped since";
-    let mut old = crate::ingest::Event::new(
-        "dropped",
-        "outbox",
-        "",
-        &format!("#from/x {key} 2026-11-01"),
-    );
+    let line = format!("#from/x {key} 2026-11-01");
+    let mut old = crate::ingest::Event::new("dropped", "outbox", "", &line);
     old.ts = (chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS + 1)).to_rfc3339();
     crate::ingest::record(&v.p, &old);
-    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
-    // NEGATIVE CONTROL: the same drop today holds the key.
+    assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
+    // NEGATIVE CONTROL: the same drop today holds the line.
     let mut new = old.clone();
     new.ts = chrono::Local::now().to_rfc3339();
     crate::ingest::record(&v.p, &new);
-    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
-    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench", &line).unwrap());
+    // ar-9640: the key's next trip is another line, which the drop does not hold.
+    let next = format!("{key} 2026-11-03");
+    assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
 }
 
 /// `id` on `scratch` closed as `how`: done with a PR, a dup of `sc-4`, or dropped with a reason.
@@ -303,7 +309,11 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
         close_row(&v, &format!("sc-{}", n + 1), how);
     }
     for (n, key) in keys.iter().enumerate() {
-        assert!(!proposed_earlier(&v.p, "scratch", key).unwrap(), "{key}");
+        let filed = format!("{key} 2026-12-01");
+        assert!(
+            !proposed_earlier(&v.p, "scratch", key, &filed).unwrap(),
+            "{key}"
+        );
         let line = format!("{key} 2026-12-09 #size/s");
         let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
             .keyed(Some(key.clone()));
@@ -324,11 +334,11 @@ fn a_key_whose_board_row_closed_done_or_dup_is_proposed_again() {
     }
     // NEGATIVE CONTROL: a line triage skipped from the project's Inbox, before it had a row, holds.
     let key = "check(watch): bench-skipped tripped since";
-    let mut skipped =
-        crate::ingest::Event::new("dropped", "scratch", "", &format!("{key} 2026-12-01"));
+    let line = format!("{key} 2026-12-01");
+    let mut skipped = crate::ingest::Event::new("dropped", "scratch", "", &line);
     skipped.why = Some("improvement: kept in scratch improvements.md".into());
     crate::ingest::record(&v.p, &skipped);
-    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
 }
 
 /// ar-8529: triage on another host drops the line, and only that host's record held the drop, so
@@ -348,7 +358,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     };
     let dropped = |text: &str| crate::ingest::Event::new("dropped", "outbox", "", text);
     // NEGATIVE CONTROL: this host's record alone holds nothing (the bug).
-    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // A drop older than the window, a page edit's, another key's and a line this host's own
     // record never held are no hold.
     let mut old = dropped(&line);
@@ -361,11 +371,14 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
         "key-host",
         &dropped("#from/x check(watch): bench-stale-extra tripped since"),
     );
-    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     ledger("triage-host", &dropped(&line));
-    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
+    // ar-9640: the drop holds that trip's line only, not the key's next trip.
+    let next = format!("{key} 2026-12-13");
+    assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
     // NEGATIVE CONTROL: a key the dropped one only starts with is another watch's.
-    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench").unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", "check(watch): bench", &line).unwrap());
     // A line another host's sweep left in a project's Inbox holds the key too.
     let v = vault("keyed-other-host-inboxed", "", "");
     let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
@@ -375,7 +388,7 @@ fn a_key_another_hosts_triage_dropped_is_proposed_earlier_here() {
     let day = chrono::Local::now().date_naive();
     let text = serde_json::to_string(&moved).unwrap() + "\n";
     std::fs::write(dir.join(format!("{day}.jsonl")), text).unwrap();
-    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
 }
 
 /// A page edit's `dropped` is no triage verdict, so it does not hold a key; a line a sweep left
@@ -388,17 +401,17 @@ fn a_page_edit_holds_no_key_and_an_inboxed_line_does() {
     let mut edited = crate::ingest::Event::new("dropped", "outbox", "", &line);
     edited.why = Some(crate::outbox::PUT_WHY.into());
     crate::ingest::record(&v.p, &edited);
-    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     let mut moved = crate::ingest::Event::new("moved", "outbox", "scratch", &line);
     moved.why = Some(crate::outbox::INBOXED_WHY.into());
     crate::ingest::record(&v.p, &moved);
-    assert!(proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(proposed_earlier(&v.p, "scratch", key, &line).unwrap());
     // NEGATIVE CONTROL: a triage move of the line (`#p: tag`) is not a turn-away.
     let v = vault("keyed-put-moved", "", "");
     let mut plain = moved.clone();
     plain.why = Some("#p: tag".into());
     crate::ingest::record(&v.p, &plain);
-    assert!(!proposed_earlier(&v.p, "scratch", key).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &line).unwrap());
 }
 
 #[test]
