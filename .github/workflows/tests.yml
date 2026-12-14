@@ -1272,14 +1272,16 @@ jobs:
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       - name: The base's fronts match its bash
+        id: match
         if: steps.build.outcome == 'success'
+        continue-on-error: true
         run: |
           mkdir -p base/.local/src/fleet/target/release
           for b in agent-queue claude-acct agent-ask fleet-bench; do
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
           done
-      - if: steps.build.outcome == 'success'
+      - if: steps.match.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: fleet-bin-base
@@ -1485,7 +1487,8 @@ jobs:
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
-  # verdict names; the download does not fail the job.
+  # verdict names, so only fleet-bin-base's download may fail without failing the job; queue-bin
+  # passed, so a fleet-bin that does not download is a CI fault, not a verdict.
   fail-before:
     name: fix tests fail on the base
     needs: [image, weights, queue-bin, queue-bin-base]
@@ -1506,7 +1509,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
-        continue-on-error: true
+        continue-on-error: ${{ needs.weights.outputs.fail-before-base == 'true' }}
         with:
           name: ${{ needs.weights.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
