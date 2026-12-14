@@ -187,7 +187,7 @@ stack_held() {
 # .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
 # the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
 # so_gh_pr_files (the files API, a too-big diff read from the project's checkout), one gh call a requeue, never a
-# pass; a list it cannot read, or an item it has no tags of (adopt-prs read none), stamps nothing and says so in the log.
+# pass; a list it cannot read, or an item it could not read, stamps nothing and says why in the log (so_gh_pr_files names its reason).
 stamp_workflow_scope() {
   local pr=$2 n=${2##*#} repo dir files
   local -n into=$3
