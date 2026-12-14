@@ -466,7 +466,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
 /// evaluation answers them all, so a listing reads each probe once.
 fn op_hold_for(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w);
+    let mut e = hold::Eval::new(&w).cache_rbw();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;

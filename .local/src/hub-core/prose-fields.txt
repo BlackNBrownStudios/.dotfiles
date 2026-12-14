@@ -870,7 +870,6 @@ open settings_page.rs values 1
 open settings_page.rs who 1
 open settings_page.rs why 1
 open sheet_view.rs sheet 1
-open sheet_view.rs text 2
 open shepherd.rs attach 1
 open shepherd.rs flags 1
 open shepherd.rs last 1

@@ -70,8 +70,9 @@ on:
 # run on main cannot replace a pending schedule run, which would drop one of main's full suites.
 # The firing cron is in it too, so a late three-hourly run cannot make the next one replace the
 # pending 04:17 drift sweep. A merge queue run is never cancelled either: each queue entry has its
-# own ref, so no later run shares its group. A run whose group the queue dropped or rebuilt is not
-# cancelled by GitHub either; queue-guard and the jobs that start late fail once the ref is gone (group-alive).
+# own ref, so no later run shares its group. GitHub cancels no run whose group the queue dropped or
+# rebuilt either: its jobs that start late fail once the ref is gone (group-alive), and the next queue
+# run's queue-guard cancels the run (its step Cancel the runs of dropped groups).
 concurrency:
   group: shell-tests-${{ github.ref }}-${{ github.event_name }}${{ github.event.schedule }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}
@@ -137,6 +138,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # The dropped groups' runs its last step cancels. Job-wide, so the guard step holds it too: it runs
+      # no code of the run's (no checkout), and its own job would take one more pool pod a queue run.
+      actions: write
     steps:
       # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
       # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
@@ -197,6 +201,43 @@ jobs:
           [ -n "$own" ] || fail "#$n has no commit in the group its run tests"
           [ -z "$forks" ] || fail "fork head in the group:$forks; a fork's code never runs on the home pool"
           echo "merge queue: #$n and the entries ahead of it are this repo's branches"
+      # GitHub cancels no run whose group the queue dropped (an entry ahead went red or left) or rebuilt
+      # under a new ref (the group passed the ruleset's 60-minute check timeout), and Actions has no event
+      # for a dropped group, so a new group's run is the one that cleans up: on 2026-12-11, 17 queue runs
+      # were queued for 5 live refs, and run 48841736209 held 57 pool shards 1.5 h after its group was
+      # dropped (ar-9114). The runs are listed before the refs are read: a group's ref exists before its
+      # run does, so a listed run whose ref the later read lacks is dead, never one made between the reads.
+      # It cancels nothing when either read fails or this run's own ref is not live (a dead run, or a bad
+      # read), never cancels its own run, and never fails the job: a red queue-guard dequeues the PR.
+      - name: Cancel the runs of dropped groups
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          api=repos/$GITHUB_REPOSITORY
+          inert() { echo "::warning::$1, so no dropped group's run is cancelled"; exit 0; }
+          runs=$(for s in queued in_progress pending; do
+            timeout 15 gh api --paginate "$api/actions/runs?event=merge_group&status=$s&per_page=100" \
+              --jq '.workflow_runs[] | select((.head_branch // "") != "") | "\(.id) \(.head_branch)"' || exit 1
+          done) || inert "the merge_group run list read failed"
+          live=$(timeout 15 git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 'refs/heads/gh-readonly-queue/*') ||
+            inert "git ls-remote of the queue refs failed"
+          live=$(awk '{ sub("^refs/heads/", "", $2); print $2 }' <<<"$live")
+          grep -qxF "${HEAD_REF#refs/heads/}" <<<"$live" || inert "this run's own ref ${HEAD_REF#refs/heads/} is not among the live queue refs"
+          n=0
+          while read -r id branch; do
+            [ -n "$id" ] && [ "$id" != "$GITHUB_RUN_ID" ] || continue
+            ! grep -qxF "$branch" <<<"$live" || continue
+            if timeout 15 gh api -X POST "$api/actions/runs/$id/cancel" >/dev/null; then
+              n=$((n + 1)) && echo "cancelled run $id: its group $branch left the queue"
+            else
+              echo "::warning::cancelling run $id ($branch) failed"
+            fi
+          done <<<"$runs"
+          echo "merge queue: cancelled $n run(s) of dropped groups" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
   # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
@@ -265,8 +306,9 @@ jobs:
     runs-on: *pool
     # Hang guard sized by ci.md, about 2x the job's p90 (ar-9094): 169 green jobs since 2026-12-10 read
     # p50 76 s, p90 131 s, p99 169 s, so the old 3 sat 11 s above p99 and a loaded pod's 136 s pick plus
-    # hosted-busy.sh's count (its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
-    timeout-minutes: 5
+    # hosted-busy.sh's count (then its own 90 s deadline) did not fit (run 48819512266, cut at 180 s).
+    # The count's deadline is now what this guard leaves (WEIGHTS_TIMEOUT_MIN, read by the plan step).
+    timeout-minutes: &weights-timeout 5
     permissions:
       contents: read
       actions: read
@@ -293,6 +335,8 @@ jobs:
       POOL_CAP: ${{ vars.CI_POOL_CAP }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 170
+      # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
+      WEIGHTS_TIMEOUT_MIN: *weights-timeout
     outputs:
       table: ${{ steps.table.outputs.table }}
       picked: ${{ steps.plan.outputs.picked }}
@@ -305,6 +349,11 @@ jobs:
       ui: ${{ steps.jobs.outputs.ui }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
+      # The job's clock: timeout-minutes counts from the job's start, about 2 s before this step
+      # (Set up job), and the plan step gives the hosted count what that leaves.
+      - name: Start the job's clock
+        id: clock
+        run: echo "WEIGHTS_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # A pull request checks out its merge commit; depth 2 brings its first parent, the base
       # tip, so HEAD^1..HEAD is exactly the change. The pick reads path names and text only, so
       # the binaries (fonts, wallpapers, most of the tree's bytes) stay out of the fetch: on ARC
@@ -470,6 +519,11 @@ jobs:
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
             done
             count_flags=; [ -z "$POOL_CAP" ] || count_flags=--with-pool
+            # The count gives up by its own 90 s, or sooner when the job's guard leaves less: what is
+            # left less 30 s for the matrix below, the Set up job before the clock step, and a 5 s last
+            # attempt past the deadline. 90 s alone ran past the guard after a slow pick (runs
+            # 48730403368, 48732841926: cut at 180 s), so the fallback below never ran (ar-8947).
+            export HOSTED_BUSY_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 30 - $(date +%s)))
             if counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID"); then
               read -r busy poolbusy <<<"$counts"
               if [ -n "$HOSTED_CAP" ]; then
