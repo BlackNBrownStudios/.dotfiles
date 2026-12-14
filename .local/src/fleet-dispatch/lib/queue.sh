@@ -118,7 +118,7 @@ start_items() {
     if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
       (( n + fail_run - fails >= cap )) || cap=$(( n + fail_run - fails ))
     fi
-    rd_t=$SECONDS PICK_WHY=''   # this round's pick's why, never an earlier round's
+    rd_t=$SECONDS
     start_round_pick || return 0
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
     [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
@@ -130,10 +130,7 @@ start_items() {
     # the p90 round of 2026-12-12 (797 s) waited 643 s on its serve's two rounds; and a pick that failed with
     # only that round's launches pending looped here with no pick, silent, until a pass waited on the lock
     # (1396 s, ar-9011).
-    if [ -n "${KICK_SERVING:-}" ]; then
-      [ "${#r_it[@]}" -gt 0 ] || [ -z "$PICK_WHY" ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
-      return 0
-    fi
+    [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "${#NO_ROUTE[@]}" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
@@ -237,7 +234,10 @@ start_round_pick() {
       # A pick that fails with launches pending launches them first: the next round picks against what they
       # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve). A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
       # round's launch still running beside a kick's serve (LAUNCHING_N).
-      [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -eq 0 ] || return 0   # mechanism: no serve is none launching
+      if [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
+        [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
+        return 0
+      fi
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
