@@ -499,8 +499,8 @@ kick_serves() {
 }
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
-# round (kick_start: the dispatch hold, PR waits, pace target, room) and the starts that fit, beside the launches
-# rather than after the slowest of them (ar-8458). Each launch still running (round_wait's left, the round's r_*)
+# round (kick_start: the dispatch hold, PR waits, pace target, room) and one round of the starts that fit (start_items
+# ends a serve after one, ar-9011), beside the launches rather than after the slowest of them (ar-8458). Each launch still running (round_wait's left, the round's r_*)
 # is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
 # from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
 # The round's own items are left out of the queue it picks from, as a failed launch is still queued.
