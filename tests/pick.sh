@@ -60,7 +60,9 @@ full() {
 # workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
 # jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
 # removed, or any line of weights (the pick and the shard table), image (the environment the
-# files run in) and fast (the run). Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
+# files run in) and fast (the run). picks (the rust, notes, ui and fail-before picks) is outside on
+# purpose: it reaches no unit or integ result, and ci_gate.bats and fail_before.bats, which pin it, name
+# tests.yml, so they are picked. Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
 PICK_GATE_JOBS='weights|image|fast'
 workflow_reaches_tier() {
   local wf=.github/workflows/tests.yml diff
