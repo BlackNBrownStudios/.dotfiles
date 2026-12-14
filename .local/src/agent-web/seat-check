@@ -7,7 +7,7 @@
 # Two readings, one line each, then a verdict line Sentinel reads (~/.config/agentctl/SENTINEL.md):
 #   tabs      agent-web-shot --login --time --every-tab --budget WARM_MS, the warm budget in
 #             deploy-check.conf beside this file, so the deploy check and this watch hold one number
-#   commands  the operator audit log (hub_core::audit, ~/.agent/audit/actions.jsonl): entries made
+#   commands  the operator audit log (hub_core::audit, actions.jsonl in the audit store): entries made
 #             from the web (`via: web`) in the last SEAT_HOURS with an outcome other than ok, which
 #             counts a write refused for its origin (`write.refused`) too
 # Exit 0 both clean; 1 a tab over budget or a failed command, with a `reason:` line naming them;
@@ -15,12 +15,14 @@
 #
 #   AGENT_WEB_DEPLOY_CHECK_CONF  the conf with WARM_MS (default: deploy-check.conf beside this file)
 #   AGENT_WEB_SHOT               the agent-web-shot to run (shot-time.sh)
-#   AGENT_AUDIT_LOG              the audit log (default: ~/.agent/audit/actions.jsonl)
+#   AGENT_AUDIT_LOG              the audit log (default: actions.jsonl in the audit store)
 set -uo pipefail
 
 here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 conf="${AGENT_WEB_DEPLOY_CHECK_CONF:-$here/deploy-check.conf}"
-LOG="${AGENT_AUDIT_LOG:-$HOME/.agent/audit/actions.jsonl}"
+# shellcheck source=../../lib/agent-store.sh
+. "$here/../../lib/agent-store.sh"
+LOG="${AGENT_AUDIT_LOG:-$(store_dir audit 2>/dev/null)/actions.jsonl}"
 # shellcheck source=shot-time.sh
 . "$here/shot-time.sh"
 # The window the done-when of the plan names: 0 failed web commands for 24 h.
