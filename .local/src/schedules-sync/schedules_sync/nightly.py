@@ -404,7 +404,7 @@ def cached_blob(repo, root, cached, path, sha):
 def import_closure(start, listing, read):
     """`start` and the modules beside it that it imports at any depth: each `import x` or
     `from x import ...`, at top level or in a function, naming an x.py in its directory's `listing`
-    ({repo path: sha}), plus each file of `listing` one of them names by a string literal (the
+    ({repo path: sha}), plus each non-.py file of `listing` one of them names by a bare string literal (the
     playground's playmode_dirs.py opens playmode-dirs.txt beside itself, ar-9503). Read by ast,
     never run; a module that does not parse imports nothing here, and running it names its fault."""
     d = os.path.dirname(start)
