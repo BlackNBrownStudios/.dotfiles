@@ -480,13 +480,15 @@ harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNE
 
 item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
 
+# LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
+# first validate item queued after author $a, from a slurped queue list.
+LIVE_STATES='^(queued|running|waiting|review)$'
+VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
 # field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
 # field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
 # Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
 # validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
-LIVE_STATES='^(queued|running|waiting|review)$'
-VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 live_validate() {
   local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
   if [ -n "$v" ] && [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi

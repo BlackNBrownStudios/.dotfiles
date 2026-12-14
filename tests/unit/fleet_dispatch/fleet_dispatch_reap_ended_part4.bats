@@ -26,7 +26,7 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
-@test "reap: a red watch item in review whose Sentinel reading since its park still trips skips the live recheck; an older reading rechecks (ar-9334)" {
+@test "reap: a red watch item in review whose Sentinel reading since its watch hold still trips skips the live recheck; an older reading rechecks (ar-9334)" {
   pr_item MERGED
   agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
   stub watch-companion-loop 'echo "$*" >> "$NOTES_FIXTURE/watch.calls"; [ "$1" = quarantined ] && exit 0; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
@@ -42,7 +42,13 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   refute grep -q recheck "$NOTES_FIXTURE/watch.calls"
-  # NEGATIVE CONTROL: a reading older than the park decides nothing, so the close rechecks live, and closes on OK.
+  # A review item reap does not hold for its watch (parked on its PR before the merge) rechecks live, however new the reading.
+  rm -f "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  grep -q recheck "$NOTES_FIXTURE/watch.calls" || fail "no live recheck without a watch hold: $(cat "$NOTES_FIXTURE/watch.calls")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # NEGATIVE CONTROL: a reading older than the hold decides nothing, so the close rechecks live, and closes on OK.
+  : > "$NOTES_FIXTURE/watch.calls"
   echo 0 > "$w/spend.lastrun"
   echo 0 > "$NOTES_FIXTURE/watch.rc"
   run cmd_reap

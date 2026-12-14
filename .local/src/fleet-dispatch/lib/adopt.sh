@@ -133,7 +133,7 @@ regate_wait() {
 # ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
 # reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
 # Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
-# found there that has since closed sends it to a live read.
+# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
 pr_twin_owner() {
   local refs twin
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
