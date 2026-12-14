@@ -47,14 +47,47 @@ file_routed() {
 }
 
 # file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
-# filed as written instead: a dup of a line this sweep filed (dup_filed), or an improvement verdict
-# on board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
-# same admission rows) and a line left on that refusal is skipped by every later sweep.
+# filed as written instead: a dup of a line this sweep filed (dup_filed), an improvement verdict on
+# board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep, or an
+# improvement or skip verdict on a blocker (blocker_of): kept or dropped, its gated row reads the
+# outbox gate dead and re-dispatches with the blocker unowned (ar-8824 ran twice in 35 minutes, 2026-12-11).
 file_instead() {
-  local rw
+  local rw blk
   if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
+  if { [ "$2" = improvement ] || [ "$2" = skip ]; } && blk="$(blocker_of "$5" "$6")"; then
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "${7:-${blk%% *}}" agent "$5" "blocks row ${blk#* }, filed as its #after gate; ${10}"
+    return 0
+  fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
   printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+}
+
+# blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on
+# <text>'s item (`agent-queue return <item> --gate outbox/<item>`), or rc 1 when none waits on it.
+blocker_of() {
+  local slug
+  slug="$(from_item "$1")"
+  [ -n "$slug" ] && jq -er --arg g "outbox/$slug" \
+    'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null
+}
+
+# blocker_row <row> <text> <board>: <row> (row_checked's) as it files when <text> is a blocker
+# (blocker_of), past the intake gate: its own urgent or high reason stands (the gate admits it), any
+# other reason gives way to `#why/blocks-work` at `#high`, or `#urgent` when the row said so. Any
+# other row, or none, as it is.
+blocker_row() {
+  local r="$1" slug='' lvl='' t pri='#high'
+  local -a words out=()
+  [ -n "$r" ] && blocker_of "$2" "$3" >/dev/null || { printf '%s\n' "$r"; return 0; }
+  [[ " $r " =~ [[:space:]]#why/([a-z0-9-]+) ]] && slug="${BASH_REMATCH[1]}"
+  [ -z "$slug" ] || lvl="$(reason_priority "$slug")"
+  case "$slug:$lvl" in requested:* | quick-fault:*) ;; *:urgent | *:high) printf '%s\n' "$r"; return 0 ;; esac
+  read -r -a words <<<"$r"
+  for t in "${words[@]}"; do
+    case "${t,,}" in '#urgent') pri='#urgent' ;; '#why/'* | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
+  done
+  printf '%s %s #why/blocks-work\n' "${out[*]}" "$pri"
 }
 
 # board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
@@ -209,8 +242,9 @@ route_ask() {
   # The system lists of the projects a line can go to: its own, or every one for an outbox line.
   local -a sysp=()
   # bounded: harness names, one per harness; a number, flag or timestamp
-  mapfile -t sysp < <(jq -r --argjson src "$srcs" --argjson wide "$wide" \
-    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board")
+  jq_into sysp lines -r --argjson src "$srcs" --argjson wide "$wide" \
+    'if $wide then [.projects[].project] else $src - ["outbox"] end | unique[]' <<<"$board" \
+    || { feed_failed "the projects to list systems for"; return 1; }
   systems="$(systems_of "${sysp[@]}")"
   # The two paragraphs rules/session.md adds: one when a line is a session's, one when it proposes an epic.
   local session_line="" proposal_line="" t
@@ -225,16 +259,26 @@ route_ask() {
   [ "$DRY" = 0 ] || intake_keep "$lines" "$out"
 }
 
+# route_lines <lines json>: route's froms, raws, texts and nears (route declares them), one entry a
+# line; fails when one did not read in full, since a jq that failed reads as no lines and every line
+# would count left with nothing filed (ar-8323).
+route_lines() {
+  local n
+  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$1")
+  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$1")
+  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$1")
+  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$1")
+  n="$(jq -e length <<<"$1")" && [ "${#froms[@]}" = "$n" ] && [ "${#raws[@]}" = "$n" ] && [ "${#texts[@]}" = "$n" ] && [ "${#nears[@]}" = "$n" ] \
+    || { feed_failed "the lines to route"; return 1; }
+}
+
 # route <lines json> <board json> [<answer lines>]: a sweep's untyped lines, each {from, raw,
 # text, details}, `from` being `outbox` or the project whose inbox holds it, filed by the one model
 # call's answers, or by the answers given (a dry run's kept ones, intake_replayed).
 route() {
-  local lines="$1" board="$2" epics out
+  local lines="$1" board="$2" epics out feed
   local -a froms=() raws=() texts=() nears=()
-  mapfile -d '' -t froms < <(jq -j '.[] | .from, "\u0000"' <<<"$lines")
-  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$lines")
-  mapfile -d '' -t texts < <(jq -j '.[] | .text, "\u0000"' <<<"$lines")
-  mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
+  route_lines "$lines" || return 1
   epics="$(epics_open "$board")"
   if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
   local n action id of dest lane plan why how epic rows cands by goal check r from raw text src ctx k near
@@ -248,6 +292,7 @@ route() {
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
   local own rw
+  feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
   while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
@@ -303,7 +348,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")"
+            r="$(blocker_row "$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
@@ -352,7 +397,8 @@ route() {
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.
-  done < <(jq -rR "$ANSWER_JQ" <<<"$out" | LC_ALL=C sort -s -t $'\x1f' -k4,4n)
+  done < <(LC_ALL=C sort -s -t $'\x1f' -k4,4n "$feed")
+  rm -f -- "$feed"
   # A left outbox line names the projects of the nearest outbox lines filed above and below it.
   # One asked again keeps what its first sweep named, since its neighbours then were the person's.
   local m up down

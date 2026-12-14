@@ -254,7 +254,7 @@ lpt() {
 # pool_seats <full> <run> -> "<hosted room> <pool seats>": the hosted room is $SHARD_HOSTED_FREE (the
 # live count) when set, else what a full pick of <full> shards leaves hosted past $SHARD_POOL_MAX
 # (N), else 0; the pool seats are this pick's <run> shards past that room, at most N. A fork has
-# no pool seat. Reads only those variables, so a case in tests/unit/shard.bats pins each branch.
+# no pool seat. Reads only those variables, so a case in tests/unit/shard*.bats pins each branch.
 pool_seats() {
   local full=$1 run=$2 fits=0 seats
   if [ -n "${SHARD_FORK-}" ]; then

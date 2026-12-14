@@ -13,13 +13,13 @@ close_on() {
 }
 
 cmd_cancel() {
-  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" as="" by
+  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" as="" by
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
       --quote) quote="$(oneline "${2:?--quote needs words the human typed}")"; shift 2 ;;
-      *) die "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]" ;;
+      *) die "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]" ;;
     esac
   done
   [ -z "$ask" ] || [ -z "$quote" ] || die "cancel takes --ask or --quote, not both"
@@ -31,6 +31,7 @@ cmd_cancel() {
   f="$(find_item "$slug")"; [ -n "$f" ] || { [ -z "$as" ] || echo "agent-queue: $slug has no item file, so --as $as is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"$why\"" >&2
     cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
+  cancel_row_check "$f" "$as" "$ask$quote"
   why="$(cancel_why "$why" "$ask" "$quote")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" "" "$as"
   unlock
@@ -264,6 +265,36 @@ shape_row_sig() {
   printf '%s' "$out" | sha1sum | cut -c1-12
 }
 
+# clear_shaping_row <row> <profile> <lane> -- a row shaped in place goes back without what shaping left on it: the
+# `shaping` tag and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on, the
+# row's next worker reads "Change no code" as its task and dispatch shapes it again (bk-343, ar-8899). Reads the row as it
+# is now, so a row with neither is no write; a row whose only detail was the paragraph gets an empty brief, which notes
+# writes as no detail lines. Fails when notes does, saying what stayed on the row.
+# Match: fleet-dispatch shape_brief starts its text "Shape agent row " (fleet_dispatch_row_state.bats pins the lead).
+# Called from unstart_row for the row a shaped-in-place return hands back.
+clear_shaping_row() {
+  local row=$1 prof=$2 flag=() feed flags kept had_tag had_para rc=0 p=${1%%:*} k=${1#*:}
+  case "$3" in '' | agent) flag=(--agent) ;; esac
+  feed="$(notes ${prof:+--profile "$prof"} board --json --id "$k" 2>/dev/null)" ||
+    { echo "agent-queue: row $k on $p was not read, so its shaping paragraph stays on it" >&2; return 1; }
+  flags="$(jq -er --arg p "$p" --arg k "$k" '
+    first(.rows[]? | select(.project == $p and .id == $k)) // {}
+    | [((.tags // []) | index("shaping") != null), ([(.details // [])[] | select(startswith("Shape agent row "))] | length > 0)]
+    | map(tostring) | join("\u001f")' <<<"$feed" 2>/dev/null)" && [ -n "$flags" ] ||
+    { echo "agent-queue: row $k on $p was not parsed, so its shaping paragraph stays on it" >&2; return 1; }
+  IFS=$'\x1f' read -r had_tag had_para <<<"$flags"
+  if [ "$had_para" = true ]; then
+    kept="$(jq -r --arg p "$p" --arg k "$k" 'first(.rows[]? | select(.project == $p and .id == $k)) | [(.details // [])[] | select(startswith("Shape agent row ") | not)] | join("\n")' <<<"$feed")"
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" edit "$k" "--brief=$kept" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its \"Shape agent row\" paragraph: notes ${prof:+--profile $prof }ptask $p ${flag[*]} edit $k --brief <its details without it>" >&2; rc=1; }
+  fi
+  if [ "$had_tag" = true ]; then
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" tag --remove shaping "$k" >/dev/null 2>&1 ||
+      { echo "agent-queue: row $k on $p kept its #shaping tag: notes ${prof:+--profile $prof }ptask $p ${flag[*]} tag --remove shaping $k" >&2; rc=1; }
+  fi
+  return "$rc"
+}
+
 # --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
@@ -288,7 +319,7 @@ cmd_return() {
   [ -n "$why" ] || die "a return says why: $usage"
   cancel_check "$why"
   [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
-  local AQ_RETURN_GATES="" own=""
+  local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
     # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
@@ -316,12 +347,12 @@ cmd_return() {
   # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
   if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
     [[ " $(fm_get "$f" tags) " == *" shaping "* ]]; then
-    local was now_sig; was="$(fm_get "$f" shape_sig)"
+    local was now_sig; AQ_SHAPED_ROW=$row; was="$(fm_get "$f" shape_sig)"
     now_sig="$(shape_row_sig "${row%%:*}" "${row#*:}")" ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} on ${row%%:*} was not read; try again once notes answers"
     [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"
     [ "$was" != "$now_sig" ] ||
-      die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done), or name what it waits on with --gate"
+      die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done --status ok), or name what it waits on with --gate"
   elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
     die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
@@ -764,6 +795,18 @@ cancel_check() {
   [ -n "$1" ] || [ -z "$(cancel_who)" ] || die "a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item"
 }
 
+# cancel_row_check <file> <as> <human words> -> die when a session or script cancels an item with a board row and
+# says nothing that ends the row: no --as, and no --ask or --quote (the human's words, which fleet-dispatch reap
+# also drops the row on, cancel_drop). Reap reads such a cancel as a failed run, un-starts the row and the next
+# fill starts it again while the work is moot or owned elsewhere (ar-8161: validate items cancelled for a moved
+# head, owned-by and moot cancels, re-promoted 11-28 to 12-05). The human at a terminal or the Queue tab is not held.
+cancel_row_check() {
+  local row
+  [ -z "$2$3" ] && [ -n "$(cancel_who)" ] || return 0
+  row="$(item_row "$1")"; [ -n "$row" ] || return 0
+  die "$(fm_get "$1" slug) works board row $row, and a plain cancel hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return $(fm_get "$1" slug) --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
+}
+
 # ask_offers_cancel <id> -> whether the ask offers a cancel or drop option (AQ_CANCEL_ANSWERS), the only
 # answer that takes the human's work off the queue (cancel_guard, human-work).
 ask_offers_cancel() {
@@ -870,14 +913,14 @@ cancel_stamp() {
 }
 
 # cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
-# --as says the work needs no run: done (other work did it) or duplicate (another item or row is the same
-# work). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
+# --as says the work needs no run: done (other work did it), duplicate (another item or row is the same
+# work) or moot (nothing needs doing any more: obsolete, superseded, overtaken by a change). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
 # (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).
 cancel_opt() {
   case "$1" in
     --why) why="${2:?--why needs a reason}" ;;
     --ask) ask="${2:?--ask needs an ask id}" ;;
-    --as) as="${2:?--as needs done or duplicate}"
-      case "$as" in done | duplicate) ;; *) die "--as is done or duplicate, not $as" ;; esac ;;
+    --as) as="${2:?--as needs done, duplicate or moot}"
+      case "$as" in done | duplicate | moot) ;; *) die "--as is done, duplicate or moot, not $as" ;; esac ;;
   esac
 }

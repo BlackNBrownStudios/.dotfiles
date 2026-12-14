@@ -5,7 +5,6 @@
 //! the countdown and flushes any laps that have come due.
 
 mod config;
-mod logging;
 mod notify;
 
 use anyhow::{Context, Result};
@@ -167,22 +166,11 @@ fn on_off(b: bool) -> &'static str {
     }
 }
 
-/// Restore default SIGPIPE handling so piping into `head`/`less` exits quietly instead of
-/// panicking (Rust ignores SIGPIPE by default). Same convention as notes-cli.
-#[cfg(unix)]
-fn reset_sigpipe() {
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-}
-#[cfg(not(unix))]
-fn reset_sigpipe() {}
-
 fn main() -> Result<()> {
-    reset_sigpipe();
+    agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
     let cfg = config::resolve()?;
-    let log = logging::Logger::new(cfg.log_file.clone(), cli.verbose);
+    let log = agent_core::cli::Logger::new(cfg.log_file.clone(), cli.verbose);
 
     let now: DateTime<Local> = match &cli.now {
         Some(s) => DateTime::parse_from_rfc3339(s)
@@ -220,7 +208,7 @@ type Apply = fn(&mut Snapshot, DateTime<Local>, &str) -> Vec<timebox_core::Event
 /// What one command run shares: config, log, the clock and the state-dirty flag.
 struct Cx<'a> {
     cfg: &'a config::Config,
-    log: &'a logging::Logger,
+    log: &'a agent_core::cli::Logger,
     now: DateTime<Local>,
     dirty: &'a mut bool,
 }
@@ -447,7 +435,7 @@ impl Cx<'_> {
 fn run(
     cmd: &Cmd,
     cfg: &config::Config,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     snap: &mut Snapshot,
     now: DateTime<Local>,
     dirty: &mut bool,
@@ -796,7 +784,7 @@ fn fire_laps(
     cfg: &config::Config,
     snap: &Snapshot,
     evs: &[timebox_core::Event],
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
 ) {
     let sound_for = |op: &str| {
         snap.alerts

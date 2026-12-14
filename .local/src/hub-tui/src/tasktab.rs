@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{heading, Palette};
+use crate::fmt::{heading, run_said, Palette};
 
 /// What a key on the rows asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -643,14 +643,8 @@ fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
             Kind::Priority => "Priority (urgent, high, normal or low): ".into(),
         };
         Line::styled(format!("{what}{}_", pr.text), p.warn())
-    } else if let Some(r) = &v.running {
-        Line::styled(format!("Running {r}..."), p.dim())
     } else {
-        match &v.said {
-            Some(Ok(s)) => Line::styled(s.clone(), p.good()),
-            Some(Err(e)) => Line::styled(e.clone(), p.bad()),
-            None => Line::raw(""),
-        }
+        run_said(v.running.as_deref(), v.said.as_ref(), p)
     };
     clip_line(l, w)
 }

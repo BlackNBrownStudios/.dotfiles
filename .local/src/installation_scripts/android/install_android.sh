@@ -5,14 +5,14 @@
 
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Source base functions
-source "$BASE_DIR/base_functions.sh"
+source "$SCRIPT_DIR/../base_functions.sh"
 
 # Load configuration
 load_config
 PKG_INSTALL=install_pkg_package PKG_OS=android
+PKG_REFRESH="pkg update -y" PKG_UPGRADE="pkg upgrade -y"
 
 # Helper: Install package with pkg
 install_pkg_package() {
@@ -28,19 +28,6 @@ install_pkg_package() {
         log_info "✓ $package installed"
     else
         log_warn "✗ Failed to install $package"
-    fi
-}
-
-# Override: Update system
-update_system() {
-    log_section "Updating system packages"
-    
-    if pkg update -y &>/dev/null; then
-        log_info "Package lists updated"
-    fi
-    
-    if pkg upgrade -y &>/dev/null; then
-        log_info "Packages upgraded"
     fi
 }
 
@@ -137,29 +124,9 @@ setup_termux() {
 install_all() {
     # Setup Termux-specific
     step base       setup_storage
-    
-    # Create structure
-    step base       create_directories
-    
-    # System updates
-    step base       update_system
-    
-    # Core installations
-    step base       install_basics
-    step dev        install_tools
-    step shell      install_terminal
-    step base       install_runtime
-    
-    # Shell setup
-    step shell      install_zsh
-    step shell      install_oh_my_zsh
-    step shell      install_starship
-    
-    # Development tools
-    step dev        install_nvim
-    step dev        install_tmux
-    step dev        install_lazygit
-    
+
+    install_core_steps
+
     # Additional setup
     step sshkey     setup_ssh_key
     step dev        install_npm_packages

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::broadcast::{self, error::TryRecvError};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, Semaphore, SemaphorePermit};
 use tokio::time::Instant;
 
 mod kept;
@@ -39,6 +39,68 @@ pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
 /// is busy at most a fifth of the time; this default covers the reads under a second or so.
 // mechanism: bounds how often an event reruns a read, not an operator setting
 pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
+
+/// How many refreshes behind a stale answer run at once, server-wide (`limit_refreshes`). Most
+/// are a CLI that keeps about a core busy for seconds (`fleet-bench reds` 20 s, agent-queue 3 to
+/// 4 s), and reads kept from the same moment go stale together, at start and after each burst,
+/// so unbounded they ran a dozen at once and peaked at 5 to 14 cores (ar-8484). The rest wait
+/// for a slot and keep answering their kept read meanwhile.
+// mechanism: bounds how many costly reads run at once, not an operator setting
+pub const REFRESH_SLOTS: usize = 2;
+
+/// How long one refresh holds its slot. A slower one runs on without it, so a hung read holds
+/// back no other cache's refresh for longer than this.
+// mechanism: bounds a stuck read's hold on the others, not an operator setting
+const SLOT_HOLD: Duration = Duration::from_secs(60);
+
+/// The refresh slots, set once at start (`limit_refreshes`). Unset (the tests), a refresh takes
+/// none, so one test's refresh never waits on another's.
+static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+
+/// Run at most `slots` refreshes at once from here on (`REFRESH_SLOTS`).
+pub fn limit_refreshes(slots: usize) {
+    let _ = SLOTS.set(Semaphore::new(slots));
+}
+
+/// Waits for a slot of `slots`, or for a write (`clear`), which is read at once in no slot, as
+/// `after_floor` does for the floor. Returns the slot it got and the clear count the refresh
+/// reads at. With no slots it returns at once.
+async fn slot<T, K>(
+    inner: &Inner<T, K>,
+    slots: Option<&'static Semaphore>,
+    cleared: u64,
+) -> (Option<SemaphorePermit<'static>>, u64) {
+    let Some(slots) = slots else {
+        return (None, cleared);
+    };
+    let woke = inner.wake.notified();
+    tokio::pin!(woke);
+    woke.as_mut().enable();
+    if inner.cleared.load(Ordering::SeqCst) == cleared {
+        tokio::select! {
+            // Never closed, so a permit comes once one is free.
+            permit = slots.acquire() => return (permit.ok(), cleared),
+            _ = woke => {}
+        }
+    }
+    (None, inner.cleared.load(Ordering::SeqCst))
+}
+
+/// Runs `read` holding `permit`, given back when it lands or after `SLOT_HOLD`, whichever comes
+/// first.
+async fn held<F: Future>(permit: Option<SemaphorePermit<'_>>, read: F) -> F::Output {
+    if permit.is_none() {
+        return read.await;
+    }
+    tokio::pin!(read);
+    tokio::select! {
+        r = &mut read => r,
+        _ = tokio::time::sleep(SLOT_HOLD) => {
+            drop(permit);
+            read.await
+        }
+    }
+}
 
 /// The header on an answer made from a kept read that a write since has outdated (`stamped`).
 pub const BEFORE_WRITE: &str = "x-before-write";
@@ -214,10 +276,11 @@ where
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
             // follows and the open page shows it with no further event to prompt it.
-            if k.cleared != now_cleared {
+            let wrote = k.cleared != now_cleared;
+            if wrote {
                 read_before_write();
             }
-            let settled = k.settled && k.cleared == now_cleared;
+            let settled = k.settled && !wrote;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
                 (!no_event).then(|| self.floor.saturating_sub(age))
             } else {
@@ -229,7 +292,12 @@ where
                     let (i, name) = (inner.clone(), self.name);
                     tokio::spawn(async move {
                         let cleared = after_floor(&i, wait, now_cleared).await;
-                        refresh(i, name, key, now_as_of, cleared, read, keep).await;
+                        // A write this server made is what the page just did: read at once, in no slot.
+                        let slots = SLOTS.get().filter(|_| !wrote && cleared == now_cleared);
+                        let (permit, cleared) = slot(&i, slots, cleared).await;
+                        // Started once it has its slot, so its slow-read timing starts there.
+                        let refresh = refresh(i, name, key, now_as_of, cleared, read, keep);
+                        held(permit, refresh).await;
                     });
                 }
             }
@@ -971,6 +1039,86 @@ pub(crate) mod tests {
         settle().await;
         assert_eq!(*c.get((), count(&reads, 8)).await.unwrap(), 7);
         assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    /// Whether a `slot` wait got a slot, and the clear count it returned, from a task of its own.
+    fn wait_for_slot(
+        c: &ReadCache<u32, 60>,
+        slots: &'static Semaphore,
+    ) -> tokio::task::JoinHandle<(bool, u64)> {
+        let i = c.inner();
+        tokio::spawn(async move {
+            let (permit, cleared) = slot(&i, Some(slots), 0).await;
+            (permit.is_some(), cleared)
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_waits_for_a_slot_and_a_stuck_one_gives_it_back() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-test");
+        let (permit, _) = slot(&c.inner(), Some(&SLOT), 0).await;
+        let (done, finish) = tokio::sync::oneshot::channel::<()>();
+        let stuck = tokio::spawn(held(permit, async move {
+            let _ = finish.await;
+            1
+        }));
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "the one slot is held, so the second waits"
+        );
+        // The first is stuck: past SLOT_HOLD it gives the slot back and runs on without it.
+        tokio::time::advance(SLOT_HOLD).await;
+        assert_eq!(waiting.await.unwrap(), (true, 0));
+        done.send(()).unwrap();
+        assert_eq!(stuck.await.unwrap(), 1);
+        assert_eq!(SLOT.available_permits(), 1, "every slot is given back");
+    }
+
+    #[tokio::test]
+    async fn a_landed_refresh_frees_its_slot_for_the_next() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-landed-test");
+        let (permit, _) = slot(&c.inner(), Some(&SLOT), 0).await;
+        let (done, finish) = tokio::sync::oneshot::channel::<()>();
+        let first = tokio::spawn(held(permit, async move {
+            let _ = finish.await;
+        }));
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "the slot is held, so the second waits"
+        );
+        done.send(()).unwrap();
+        first.await.unwrap();
+        assert_eq!(waiting.await.unwrap(), (true, 0));
+    }
+
+    #[tokio::test]
+    async fn a_write_reads_at_once_past_a_refresh_waiting_for_a_slot() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-write-test");
+        let busy = SLOT.acquire().await.unwrap();
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "every slot is busy, so the refresh waits"
+        );
+        c.clear();
+        assert_eq!(
+            waiting.await.unwrap(),
+            (false, 1),
+            "a write wakes it to read at once, in no slot, at the write's clear count"
+        );
+        drop(busy);
+        // Negative control: with no slots (none set, or a refresh after a write) it returns at once.
+        let (permit, cleared) = slot(&c.inner(), None, 1).await;
+        assert!(permit.is_none());
+        assert_eq!(cleared, 1);
     }
 
     /// The announcements, from one channel every test shares (the sink is set once).

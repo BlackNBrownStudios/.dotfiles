@@ -61,17 +61,9 @@ pub fn touch(root: &Path, name: &str) {
 /// A key and the value to write for it.
 pub type Pair = (String, String);
 
-/// `pairs` from `key value` words; None for an odd count.
-pub fn pairs(words: &[String]) -> Option<Vec<Pair>> {
-    if !words.len().is_multiple_of(2) {
-        return None;
-    }
-    Some(
-        words
-            .chunks(2)
-            .map(|kv| (kv[0].clone(), kv[1].clone()))
-            .collect(),
-    )
+/// The pair that writes `v` to key `k`.
+pub fn pair(k: &str, v: &str) -> Pair {
+    (k.to_string(), v.to_string())
 }
 
 /// Why `pairs` cannot be written, as fm_set refused: a key that is not one word (empty, or holding a
@@ -141,6 +133,18 @@ pub fn write(file: &Path, pairs: &[Pair]) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     }
     rewrite(file, |text| with_fields(text, pairs))
+}
+
+/// Write `pairs` and remove `drop`'s lines in one rename, with the lock already held: no reader
+/// sees the fields without the drop (`return`'s pending ask that still has its answer).
+pub fn write_dropping(file: &Path, pairs: &[Pair], drop: &[String]) -> io::Result<()> {
+    if let Some(why) = refused(pairs) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    rewrite(file, |text| {
+        let kept = super::drop::without_keys(&String::from_utf8_lossy(text), drop);
+        with_fields(kept.as_bytes(), pairs)
+    })
 }
 
 /// [`write`] under the project's lock; `held`: the caller holds it already.
@@ -213,8 +217,6 @@ mod tests {
         assert!(refused(&p(&[("a", "1\n2")]))
             .unwrap()
             .contains("span lines"));
-        assert_eq!(pairs(&["a".into()]), None);
-        assert_eq!(pairs(&["a".into(), "1".into()]), Some(p(&[("a", "1")])));
     }
 
     #[test]

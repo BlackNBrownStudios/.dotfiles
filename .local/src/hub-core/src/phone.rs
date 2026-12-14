@@ -478,7 +478,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
     rows.extend(
         home.errors
             .iter()
-            .map(|e| row(Level::Warn, "error", cap(e, ASK_MAX))),
+            .map(|e| row(Level::Warn, "error", cap(e.full(), ASK_MAX))),
     );
     if !i.state.is_null() {
         rows.extend(needs(home, i.now));

@@ -20,7 +20,8 @@ nothing but an exit code, its `--log-failed` output. Each failed job gets:
   test (a test step or a FAIL/Failed line), check (any other step: lint, docs, build), or
   derived (failed only because an earlier job in the run did; listed, never counted), or
   pending (a check that waits for another run, such as the gate line on a PR pushed before its
-  gate; listed, and a run red only on those is pending, not red);
+  gate: a failed step the [pending] steps of the run class rules name, the file schedules-sync
+  stamps a run's `pending_only` from; listed, and a run red only on those is pending, not red);
 - main: the same signature is red on the base branch in the window, so every branch inherits it;
 - green@sha: the same job (exact name) went green on the same commit in the same workflow
   (another run or attempt). A lead, not a verdict: the PR body, a variable, the tests a dispatch
@@ -39,6 +40,8 @@ or a ledger that is stale or does not sync the repo, the script stops fetching, 
 """
 import argparse
 import datetime
+import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -59,12 +62,24 @@ INFRA = [
     (r"Could not resolve host|Temporary failure in name resolution", "dns"),
     (r"early EOF|RPC failed|unexpected disconnect|Connection reset by peer", "network dropped mid-transfer"),
 ]
-# Steps that are red until something else finishes, by design: unity-core-playground's Checks
-# fails "Merge gate line" until the PR body names a green gate for its tree. Matched against the
-# signature. Counted as red, they buried the real Checks reds (pass 1: 73 of 112).
-PENDING = [
-    (r" / Merge gate line :: ", "waits for the PR's gate (pushed before it)"),
-]
+# Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
+# "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
+# class rules, read through their one parser, so fleet-bench's pr-ci rows skip the same runs (ar-8879).
+# Counted as red, they buried the real Checks reds (pass 1: 73 of 112). SCHEDULES_RUN_CLASSES points a
+# test at another rule file, as it does schedules-sync.
+ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../../..")
+PENDING_WHY = "waits for another run (a [pending] step: the PR's gate line, pushed before its gate)"
+
+
+def pending_steps():
+    """-> the [pending] step globs, lowercase, from the run class rules."""
+    spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(ROOT, ".local/lib/ci-run-classes.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    path = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(ROOT, ".config/ci/run-classes.toml")
+    return mod.RunClasses(path).pending["steps"]
+
+
 TIMEOUT = r"exceeded the maximum execution time|timed out after|Timeout of \d+"
 # Case matters: "traceback" inside a Python ResourceWarning is noise, "Traceback (most recent" is not.
 ERROR = re.compile(r"::error::|\b[Ee]rror\b|\bERROR\b|\bFAIL(ED)?\b|\bFailed\b|\bfatal\b|^Traceback \(most|\w(Error|Exception)\b|\bKilled\b")
@@ -309,8 +324,9 @@ def record(src, run, attempt, job):
     }
 
 
-def finish_buckets(records):
-    """Derived first (needs the whole attempt), then test or check for what is left."""
+def finish_buckets(records, pending):
+    """Derived first (needs the whole attempt), then pending (a `pending` glob names the failed
+    step), then test or check for what is left."""
     by_attempt = {}
     for r in records:
         by_attempt.setdefault((r["run"], r["attempt"]), []).append(r)
@@ -323,15 +339,14 @@ def finish_buckets(records):
             if earlier:
                 r["bucket"], r["why"] = "derived", "failed after " + ", ".join(sorted({o["job"] for o in earlier}))
     for r in records:
-        hit = None if r["bucket"] else next((w for p, w in PENDING if re.search(p, r["signature"])), None)
-        if hit:
-            r["bucket"], r["why"] = "pending", hit
+        if not r["bucket"] and any(fnmatch.fnmatchcase(r["step"].lower(), g) for g in pending):
+            r["bucket"], r["why"] = "pending", PENDING_WHY
         elif not r["bucket"]:
             test = TEST_STEP.search(r["step"]) or any(re.search(r"\bFAIL\b|\bFailed\b", e) for e in r["errors"])
             r["bucket"] = "test" if test else "check"
 
 
-def collect(src, runs):
+def collect(src, runs, pending):
     red = [r for r in runs if r["conclusion"] not in ("success", "cancelled", "skipped", "neutral", "action_required") or r.get("attempt", 1) > 1]
     red_ids = {r["databaseId"] for r in red}
     red_shas = {(r["workflowKey"], r["headSha"]) for r in red}
@@ -353,7 +368,7 @@ def collect(src, runs):
                     greens.add(key)
                 elif is_red and job.get("conclusion") in ("failure", "timed_out"):
                     records.append(record(src, run, attempt, job))
-    finish_buckets(records)
+    finish_buckets(records, pending)
     for r in records:
         r["green_sha"] = (r["workflow_key"], r["sha"], r["job"]) in greens
     return records
@@ -446,6 +461,11 @@ def main(argv):
     p.add_argument("--json", action="store_true")
     p.add_argument("--top", type=int, default=25)
     args = p.parse_args(argv[1:])
+    try:
+        pending = pending_steps()
+    except (ValueError, OSError, ImportError) as e:  # ClassRules, a missing rule file or lib, or a python without tomllib
+        print(f"ci-failures: {e}", file=sys.stderr)
+        return 2
     until = parse_time(args.until) if args.until else datetime.datetime.now(datetime.timezone.utc)
     since = until - datetime.timedelta(days=args.days)
     # a Sentinel probe's fix watermark (watch-companion-loop resolve): the runs before the fix are not its red
@@ -458,7 +478,7 @@ def main(argv):
     if args.workflow:
         want = set(args.workflow)
         runs = [r for r in runs if r["workflowName"] in want or r["workflowKey"] in want]
-    records = collect(src, runs)
+    records = collect(src, runs, pending)
     a = analyse(runs, records, args.base, set(args.branch))
     if args.json:
         json.dump({"repo": args.repo, "since": stamp(since), "until": stamp(until), "partial": bool(src.partial),

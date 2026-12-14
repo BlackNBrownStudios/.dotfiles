@@ -42,10 +42,10 @@ rerun_pending() {
   sleep "$CHECKS_QUEUED_POLL"
 }
 
-# head_runs_read <var>: the runs on HEAD into <var>, with the fields rerun_pending and rerun_stuck read.
+# head_runs_read <var>: the runs on HEAD into <var>, with the fields rerun_pending, rerun_stuck and stale_workflow_run read.
 # Status 1 after a read that lost its connection and its retry wait; any other failed read stops at checks.
 head_runs_read() {
-  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt && return 0
+  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt && return 0
   net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
   net_retry "$gh_err"
   return 1
@@ -60,7 +60,7 @@ head_runs_read() {
 # RERUN_START_BUDGET; past it, it stops at checks naming the run, the wait and its failed jobs. Status 1
 # when there is none; a job read that fails counts as none, so the caller's own wait goes on.
 rerun_stuck() {
-  local run jobs age id wf att failed what cap="$((RERUN_START_BUDGET / 60)).$((RERUN_START_BUDGET % 60 / 6))m"
+  local run jobs age id wf att failed what cap="$(start_cap)"
   IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
     gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
     jq -r --slurpfile r <(printf '%s\n' "$run") '(.jobs // []) as $j
@@ -73,6 +73,53 @@ rerun_stuck() {
   echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $cap"
   sleep "$CHECKS_QUEUED_POLL"
 }
+
+# stale_workflow_run <runs json>: whether an open first-attempt run on HEAD has a job still queued past
+# RERUN_START_BUDGET while <remote>/<base> changed that run's workflow, or a local workflow or action it
+# calls (one level deep), after the run was created; then it merges the base up (catch_up), pushes, and
+# cancels that run, so the new run reads the fixed file. A pull_request run reads its workflows from the
+# merge ref of its push, so a job asking for a runner label no runner has never starts until the head is
+# pushed again: #5113 fixed skill-lint.yml on main and every PR cut before it waited on skill lint through
+# handoff after handoff (ar-8382). A queued job whose workflow the base has not touched holds nothing (a
+# busy pool queues for tens of minutes), and a base edit to it that fixed nothing costs one push to the
+# back of the pool, so this fires once per land (stale_done). A read that fails is named and
+# counts as none: status 1, and the wait goes on as before.
+stale_done=''
+stale_workflow_run() {
+  local run id wf made job age path called=() fix sha subj out repo="${pr_ref%#*}" cap="$(start_cap)"
+  [[ $pr_ref == */*#* ]] && [ -z "$stale_done" ] || return 1
+  while IFS= read -r run; do
+    IFS=$'\t' read -r id wf made < <(jq -r '[.databaseId, (if (.workflowName // "") == "" then "-" else .workflowName end),
+      (.createdAt | fromdateiso8601)] | @tsv' <<<"$run" 2>/dev/null) || continue
+    gh_read out run view "$id" "${R[@]}" --json jobs </dev/null || { echo "checks: reading the jobs of $wf run $id for a stale workflow failed: $(lastline "$gh_err")"; continue; }
+    # a queued job's startedAt can be empty or zero, so the run's createdAt stands in
+    # bounded: a number, flag or timestamp
+    IFS=$'\t' read -r age job < <(jq -r --argjson made "$made" '[(.jobs // [])[] | select(.status | IN("queued", "pending", "requested"))
+      | [(now - (if (.startedAt // "") > "2000" then .startedAt | fromdateiso8601 else $made end) | floor), .name]]
+      | sort_by(-.[0]) | .[0] // empty | @tsv' <<<"$out" 2>/dev/null) || continue
+    [[ $age =~ ^[0-9]+$ ]] && [ "$age" -ge "$RERUN_START_BUDGET" ] || continue
+    gh_read path api "repos/$repo/actions/runs/$id" --jq .path </dev/null || { echo "checks: reading the workflow file of $wf run $id failed: $(lastline "$gh_err")"; continue; }
+    [[ $path == .github/* ]] || continue
+    path=${path%%@*}
+    # the wait may have outlived the land's own fetch, and the fix may be newer
+    out=$(git fetch -q "$remote" 2>&1) || echo "checks: fetching $remote for a stale workflow failed: $(lastline "$out")"
+    mapfile -t called < <(git show "$remote/$base:$path" 2>/dev/null | sed -nE "s#^[[:space:]-]*uses:[[:space:]]*['\"]?\./([^'\"[:space:]@]+).*#\1#p" | sort -u)
+    fix=$(git log --format='%H %ct %s' "HEAD..$remote/$base" -- ${called[@]+"${called[@]}"} "$path" </dev/null 2>/dev/null | awk -v t="$made" '$2 > t {print; exit}')
+    [ -n "$fix" ] || continue
+    sha=${fix%% *} subj=${fix#* * } stale_done=$id
+    echo "checks: $wf run $id on the head has had its job $job queued $(since "$age"), past the $cap CI budget, and $remote/$base changed $path${called[*]:+ or what it calls} after the run was created (${sha:0:10} $subj): merging $remote/$base up for a run on the fixed workflow"
+    # The cancel waits for the push: a merge that conflicts or a push refused exits here, and the run stands.
+    catch_up workflow || true
+    out=$(gh run cancel "$id" "${R[@]}" 2>&1) && out='cancelled it' || out="its cancel failed ($(lastline "$out"))"
+    echo "checks: pushed the merge $(git rev-parse --short HEAD) of $remote/$base for $wf run $id, and $out"
+    return 0
+  done < <(jq -c --arg cut "$(($(date +%s) - RERUN_START_BUDGET))" '($cut | tonumber) as $cut | .[] | select(.status != "completed" and (.conclusion // "") == "" and (.attempt // 1) == 1
+    and (.databaseId // 0) > 0 and ((.createdAt // "") | (try fromdateiso8601 catch now)) <= $cut)' <<<"$1" 2>/dev/null)
+  return 1
+}
+
+# start_cap: RERUN_START_BUDGET as the stop lines read it, "9.5m" for 570.
+start_cap() { echo "$((RERUN_START_BUDGET / 60)).$((RERUN_START_BUDGET % 60 / 6))m"; }
 
 # since <seconds>: a wait as a person reads it, "45s" under two minutes, else whole minutes.
 since() { if [ "$1" -lt 120 ]; then echo "${1}s"; else echo "$(($1 / 60))m"; fi; }
@@ -154,7 +201,8 @@ checks_by_conclusion() {
     return 0
     ;;
   PENDING)
-    echo "checks: the watch timed out with checks still pending; continuing"
+    head_runs_read runs && stale_workflow_run "$runs" ||
+      echo "checks: the watch timed out with checks still pending; continuing"
     return 1
     ;;
   NONE)
@@ -220,17 +268,34 @@ wait_handoff() {
   exit 6
 }
 
-# handoff_note: what the next session reads: the landing to re-run, as this one was started.
+# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
+# seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
+# a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
+# superseded PR, a merge commit, an admin or outage merge) keeps the bare agent-land argv. The flags come from the
+# values the main parser already read, so no flag's value is mistaken for one.
+REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local a argv=''
+  local a argv='' wflags='' top cmd how
   for a in "${LAND_ARGV[@]}"; do argv+=" $(printf '%q' "$a")"; done
+  cmd="agent-land$argv"
+  how="the landing it was running"
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
+  if [ -f "$top/$REPO_LAND_WRAPPER" ] && [ -z "$verdict$sup$repo_from${admin[*]:-}" ] && [ "$method" = --squash ]; then
+    wflags=" --item $(printf '%q' "$item")"
+    [ -z "$plan" ] || wflags+=" --plan $(printf '%q' "$plan")"
+    [ -z "$phase" ] || wflags+=" --phase $(printf '%q' "$phase")"
+    [ "$partial" -eq 0 ] || wflags+=" --partial"
+    cmd="$top/$REPO_LAND_WRAPPER --title <the PR title, used only if no PR is open>$wflags"
+    how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
+  fi
   cat <<EOT
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran
 
 The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
-The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), the landing it was running:
+The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
 
-    agent-land$argv
+    $cmd
 
 It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
 EOT
@@ -570,7 +635,7 @@ own_head() {
 checks_policy() {
   [ -z "$strict" ] || return 0
   local repo="${pr_ref%#*}"
-  strict=yes required=no
+  strict=yes required=no queue=no
   [ "$repo" != "$pr_ref" ] || return 0
   pr_branch_policy "$repo" "$base"
 }
@@ -767,6 +832,9 @@ head_run_replaces() {
   esac
 }
 
+# catch_up before|after [<waits>]|workflow: merge <remote>/<base> into a head behind it and push, status 1 once pushed,
+# 0 when nothing was merged. before and after may land or wait behind a move that cannot touch the head;
+# workflow (stale_workflow_run) always merges, since the head's run cannot start without the base's fix.
 catch_up() {
   local out behind
   out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
@@ -791,7 +859,7 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
+  elif [ "${1:-}" = before ] && [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
     # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
     # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
     # The cheap file test goes first, the picker next, the gh read last.
@@ -835,7 +903,7 @@ catch_up() {
   # Push HEAD to the PR's own head branch: a bare `git push` under push.default=simple refuses when
   # the local branch name differs from its upstream (agent-11 -> feat/x, PR #1252), and the upstream
   # itself can be the base (a worktree cut from origin/main tracks it).
-  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || fail push "$(lastline "$out")"
+  out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || push_refused "$out"
   echo "fetch: merged $remote/$base ($behind behind) into the head and pushed it"
   [ -z "$subs" ] || printf '%s\n' "$subs"
   pr_await_mergeable

@@ -29,7 +29,7 @@ use crate::actmenu::{self, Menu};
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Table};
 use crate::flowline::{self, LineView};
-use crate::fmt::{clock, heading, Palette};
+use crate::fmt::{clock, heading, run_said, Palette};
 use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
@@ -708,7 +708,7 @@ pub fn page(
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let mut out = rail(flow, v, p, w);
     for e in &q.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
     }
     // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
     out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
@@ -935,16 +935,7 @@ fn candidates(
 }
 
 fn status_line(v: &QueueView, p: Palette, w: usize) -> Line<'static> {
-    let l = if let Some(r) = &v.running {
-        Line::styled(format!("Running {r}..."), p.dim())
-    } else {
-        match &v.said {
-            Some(Ok(s)) => Line::styled(s.clone(), p.good()),
-            Some(Err(e)) => Line::styled(e.clone(), p.bad()),
-            None => Line::raw(""),
-        }
-    };
-    clip_line(l, w)
+    clip_line(run_said(v.running.as_deref(), v.said.as_ref(), p), w)
 }
 
 #[cfg(test)]

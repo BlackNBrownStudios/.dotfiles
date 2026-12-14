@@ -280,6 +280,7 @@ async fn serve() -> Result<()> {
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
     cache::announce_to(events.clone());
+    cache::limit_refreshes(cache::REFRESH_SLOTS);
     let watch_off = WatchOff::default();
     watch(events.clone(), watch_off.clone())?;
     let (stop, stopping) = watch::channel(false);
@@ -320,6 +321,14 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .route("/api/phone/rm", post(phone::rm))
         .route("/api/phone/edit", post(phone::edit))
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
+}
+
+/// The probe and the phone token's verdicts, both with no key: the second holds counts and times
+/// only, so a watch needs no Secret (`phone::health`).
+fn health_routes() -> Router<Shared> {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz/phone", get(phone::health))
 }
 
 /// The Log tab's per-record routes: one read-only table over each record.
@@ -388,7 +397,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
@@ -411,7 +420,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
-        .route("/healthz", get(|| async { "ok" }))
+        .merge(health_routes())
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
         .route("/static/{name}", get(static_file))
@@ -1037,7 +1046,7 @@ async fn directory(
 }
 
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
-/// build is kept while each read under it is the same one (`cards::home`).
+/// build is kept while each read under it is the same one (`cards::home_from`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     home_built(s).await.map(|(home, _)| home)
 }
@@ -1050,13 +1059,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let reads = cards::HomeReads {
-        parts: parts?,
-        feed: feed?,
-        queue,
-        infra,
-    };
-    Ok((cards::home(reads.clone()).await?, reads))
+    cards::home_from(&cards::API_HOME, parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the

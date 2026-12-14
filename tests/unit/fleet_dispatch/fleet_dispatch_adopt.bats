@@ -40,6 +40,70 @@ prs_stub() {
   assert_output --partial '/fix-ci o/game#2'
 }
 
+@test "adopt-prs: a stranded PR that changes .github/workflows is stamped needs:workflow-scope, one too big for GitHub's files list from the checkout, one that does not is not (ar-8572)" {
+  # #23's diff is too big for GitHub to list (422 not_available): so_gh_pr_files reads base...head from the project's
+  # clone, whose remote is named o/game so so_pr_dir trusts it; its head adds a workflow.
+  git init -q --bare "$SANDBOX/o/game.git"
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin "$SANDBOX/o/game.git"
+  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  base=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
+  mkdir -p "$SANDBOX/repos/game/.github/workflows"; : > "$SANDBOX/repos/game/.github/workflows/ci.yml"
+  git -C "$SANDBOX/repos/game" add -A; git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q -m head
+  head=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
+  git -C "$SANDBOX/repos/game" push -q origin "$head:refs/heads/big" "$base:refs/heads/main"
+  git -C "$SANDBOX/repos/game" reset -q --hard "$base"
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#21 SUCCESS MERGEABLE
+  stranded o/game#22 SUCCESS MERGEABLE
+  stranded o/game#23 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "api repos/o/game/pulls/21/files "*) printf "src/a.rs\n.github/workflows/ci.yml\n" ;; "api repos/o/game/pulls/22/files "*) echo src/b.rs ;;
+    "api repos/o/game/pulls/23/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
+    "pr view 23 -R o/game --json baseRefOid,headRefOid "*) echo "'"$base $head"'" ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
+  assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
+  assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
+}
+
+@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/empty"
+  stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
+    "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
+    "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
+  run so_gh_pr_files o/game 30
+  assert_failure 1
+  assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
+  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'gh pr view gave no base and head'
+  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'git fetch in'
+  run so_gh_pr_files o/game 33
+  assert_failure 1
+  assert_output '{"message":"Not Found"}'
+  run so_gh_pr_files o/game 34
+  assert_failure 1
+  assert_output --partial 'no error body on stdout'
+}
+
+@test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#24 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
+}
+
 @test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
@@ -230,7 +294,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   adopt_closed adopt "closing, this went stale"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  assert_output --partial 'un-started game: gm-7 (queue item fix-crash ended failed)'
+  assert_output --partial 'un-started game: gm-7 (queue item fix-crash ended failed, stopped)'
   grep -qF -- '- [ ] chore(review)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not handed back"
 }
 

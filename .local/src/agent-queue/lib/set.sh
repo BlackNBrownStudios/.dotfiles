@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, bump, rehome, retask, comment, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 cmd_bump() {
@@ -25,17 +25,44 @@ cmd_bump() {
   esac
 }
 
-# place <slug> (--after <slug> | --first | --clear): the human's place in the queue, a `pos:` number on a queued item.
+# place_step_target <slug> (--up | --down) -> the slug to drop it after, or @first, @stay (already at the end) or @red
+# (a red keeps its own place). The slugs a red does not head, in queue order: a step never passes a red.
+place_step_target() {
+  local snap
+  snap="$(collect queued)" || die "could not read the queue"
+  jq -e --arg s "$1" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $1"
+  jq -r --arg x "$1" --arg m "$2" '
+    [.[] | select(((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null) | .slug] as $o
+    | ($o | index($x)) as $i
+    | if $i == null then "@red"
+      elif $m == "--up" then (if $i == 0 then "@stay" elif $i == 1 then "@first" else $o[$i - 2] end)
+      else (if $i == ($o | length) - 1 then "@stay" else $o[$i + 1] end) end' <<<"$snap" || die "could not work out the place"
+}
+
+# place <slug> (--after <slug> | --first | --up | --down | --clear): the human's place in the queue, a `pos:` number on a queued item.
 # ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
 # the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
 # item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
 # pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
-# ahead of every placed one; --clear drops its place. The order is read before the lock (it asks notes), the writes
-# take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
+# ahead of every placed one; --clear drops its place. --up and --down move the item one step in the queue order, over the
+# items a red does not head (--up at the head and --down at the tail change nothing; ar-8544). fleet-dispatch's pass_order
+# starts placed items in pos order, ahead of urgent, chain and short items (queue.sh). The order is read before the lock
+# (it asks notes), the writes take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
 # (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
 cmd_place() {
-  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
+  local usage="usage: agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
   local f snap plan s p
+  case "$mode" in
+    --up | --down)
+      [ -z "$target" ] || die "$mode takes no slug: $usage"
+      target="$(place_step_target "$slug" "$mode")" || exit 1
+      case "$target" in
+        @red) die "$slug is red: a red item keeps its own place" ;;
+        @stay) echo "$slug -> already at the $([ "$mode" = --up ] && echo head || echo tail) of the order"; return 0 ;;
+        @first) mode=--first target='' ;;
+        *) mode=--after ;;
+      esac ;;
+  esac
   case "$mode" in
     --after) [ -n "$target" ] && [ "$target" != "$slug" ] || die "--after needs another queued item's slug: $usage" ;;
     --first | --clear) [ -z "$target" ] || die "$mode takes no slug: $usage" ;;
@@ -77,11 +104,11 @@ cmd_place() {
   echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
 }
 
-# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= a queue item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
-    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")"; [ -n "${AGENT_QUEUE_ITEM:-}" ] || check_pr_known "$(pr_list "$2")" "$3" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -183,14 +210,18 @@ cmd_set() {
 }
 
 # check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
-# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
-# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
+# on it. A queue item's session ($AGENT_QUEUE_ITEM set, the item's own or another's) adds a PR to pr: or open_pr: only when its
+# body has the line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
 # refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
 # AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
 # then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+# The own session too: ar-8864's found its work merged by ar-8855's PR, set pr= to it with a repo that does not exist,
+# then merged= and done ok, so reap could prove no merge and its row sat started for days (ar-5747). Work another
+# item's merged PR did is agent-queue drop --done-by.
 check_pr_claim() {
-  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
-  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body drop=
+  [ -n "$me" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ "$me" != "$slug" ] || drop=". Another item's merged PR that did this work: agent-queue drop $slug --done-by <its ref> --why \"<what it did>\""
   f="$(find_item "$slug" any)"
   [ -n "$f" ] || return 0
   old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
@@ -199,9 +230,31 @@ check_pr_claim() {
     [[ "${old,,}" != *" ${ref,,} "* ]] || continue
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
-      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; check the <owner>/<repo> (gh repo view) and retry, or land it with agent-land --item $slug$drop"
     tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    [ "$me" != "$slug" ] ||
+      die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
+}
+
+# check_pr_known <pr list> [slug] -- a pr: written outside a queue item's session (set pr= with $AGENT_QUEUE_ITEM unset,
+# and add --pr) names a PR its forge knows; inside one, check_pr_claim's body read already fails on it (ar-5747). A ref whose
+# repo name has a checkout here (so_pr_dir), or one the item already lists, passes with no read: close_row proves by that
+# name, and GitHub redirects a moved owner. Any other is read once, and one gh says does not exist (so_pr_view rc 3; a
+# Forgejo 404 reads as a failed read there) is refused: no merge proof can find it, so close_row holds its row on
+# reap_stuck for DISPATCH_ORPHAN_HOURS. A failed read passes, since a forge that did not answer proves nothing.
+# agent-land and fleet-dispatch prove their own refs (AQ_PR_PROVEN). Why: a session recorded ar-8864's pr: as
+# kblack0610/dotfiles#5473 (the repo is BlackNBrownStudios/.dotfiles), and its row read as open work for 2h22m, the
+# chain KPI merged_open_rows red (2026-12-11, ar-6521); ar-77's kblack0610/dotfiles#802 was the same (ar-4702).
+check_pr_known() {
+  local ref old="" f rc
+  [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ -z "${2-}" ] || ! f="$(find_item "$2" any)" || [ -z "$f" ] || old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) "
+  for ref in $1; do
+    [[ "$ref" == */*#* ]] && [[ "${old,,}" != *" ${ref,,} "* ]] && [ -z "$(so_pr_dir "$ref")" ] || continue
+    rc=0; so_pr_view "$ref" "" number .number >/dev/null 2>&1 || rc=$?
+    [ "$rc" != 3 ] || die "pr=$ref: gh says there is no such PR or repo (or this token cannot see it), so no merge proof can find it and the item's row stays open; record the <owner>/<repo>#<N> of the PR's URL (gh pr view <N> -R <owner>/<repo> --json url)"
   done
 }
 
@@ -233,7 +286,7 @@ repoint_takes() {
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
 # open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
 # or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
-# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
+# refuses only a PR a queue item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2
@@ -355,12 +408,15 @@ cmd_rehome() {
 # unstart_row <row> <profile> <lane> [<why>] -- un-start that board row through notes, the rows' one
 # writer (the agent lane's flag and the profile as mark_row gives them); given a why, drop it
 # undelivered instead (return --drop). Fails when notes does, with the command to run by hand in
-# UNSTART_HINT. The caller has let the queue lock go.
+# UNSTART_HINT. The caller has let the queue lock go. The row a shaped-in-place return hands back (AQ_SHAPED_ROW,
+# cmd_return) is cleaned first (clear_shaping_row), and one that cannot be stays started, so no pass reads it open with
+# "Change no code" on it (ar-8899).
 unstart_row() {
   local row=$1 prof=$2 flag=() verb=unstart why=()
   case "$3" in '' | agent) flag=(--agent) ;; esac
   [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
+  [ "$row" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$row" "$prof" "$3" || return 1
   command -v notes >/dev/null &&
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
 }
@@ -393,7 +449,7 @@ unstart_takes() {
 # --brief`), and the item's body is then the snapshot of the new task; a row that cannot be
 # rewritten leaves both as they were.
 cmd_retask() {
-  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was row prof flag=() words out
+  local slug="${1:?usage: agent-queue retask <slug> [task...]}" f text tmp was cm row prof flag=() words out
   shift
   if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
   [ -n "$(printf '%s' "${text:-}" | tr -d '[:space:]')" ] || die "no task: pass it as arguments or on stdin"
@@ -417,12 +473,56 @@ cmd_retask() {
     [ -n "$f" ] && [ "$(state_of "$f")" = queued ] ||
       die "$slug started while its row was rewritten: row ${row#*:} has the new brief, its session the old; tell the session"
   fi
-  was="$(fm_body "$f" | awk 'NR==1')"
+  was="$(fm_body "$f" | awk 'NR==1')" cm="$(fm_comments "$f")"
   item_write_ok "$f"
   tmp="$(mktemp "$(dirname "$f")/.retask.XXXXXX")" || die "cannot write in $(dirname "$f")"
-  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; } > "$tmp" && mv -- "$tmp" "$f"
+  # The comment block is the human's word to the item, not its task: the new task keeps it.
+  { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; [ -z "$cm" ] || printf '\n## Comments\n%s\n' "$cm"; } > "$tmp" && mv -- "$tmp" "$f"
   item_event item-set "$f" --why "task rewritten, was: $was"
   echo "$slug: task rewritten"
+}
+
+# comment <slug> [--by <author>] [text...] -- add one line, `<UTC time> <author>: <text>`, to an active item's
+# `## Comments` block (COMMENTS_AWK), from args or stdin like add, on one line. A comment is what the human (or an
+# agent) tells the item's next run: it stays on the item through a requeue, and `show --json` returns it as
+# `comments`, never in `task`, so a brief prints it once. A done item is refused: its run is over.
+# The author is the calling session's id or item (cancel_who), as cancel records cancelled_by:; a caller with
+# neither (the hub, agent-web, which drop both) names it with --by; only at a terminal (stderr a tty) is it `human`
+# by default, so a script or service that lost its session env cannot write as the human. A session's --by is refused.
+cmd_comment() {
+  local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
+  local slug="${1:?$usage}" by="" text="" who f cm line tmp
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --by) by="${2:?--by needs an author}"; shift 2 ;;
+      --) shift; break ;;
+      -*) die "$usage" ;;
+      *) break ;;
+    esac
+  done
+  who="$(cancel_who)"
+  if [ -n "$who" ]; then
+    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
+    by="$who"
+  fi
+  if [ -z "$by" ]; then [ -t 2 ] && by=human || die "comment from a script or service needs --by <author>"; fi
+  [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
+  if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
+  text="$(oneline "${text:-}" | tr -d '\001-\037\177')"
+  [ -n "$text" ] || die "no comment: pass it as arguments or on stdin"
+  line="$(now_utc) $by: $text"
+  lock
+  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug: a done item's run is over"
+  cm="$(fm_comments "$f")"
+  item_write_ok "$f"
+  tmp="$(mktemp "$(dirname "$f")/.comment.XXXXXX")" || die "cannot write in $(dirname "$f")"
+  # The file without its trailing blank lines, then the line: under the block when there is one, else a new block.
+  { printf '%s' "$(cat -- "$f")"; [ -n "$cm" ] || printf '\n\n## Comments'; printf '\n%s\n' "$line"; } > "$tmp" && mv -- "$tmp" "$f" ||
+    { rm -f -- "$tmp"; die "$slug: the comment was not written"; }
+  unlock
+  item_event item-set "$f" --why "comment by $by"
+  echo "$slug: commented"
 }
 
 # attribute <slug> -- credit an item by the files its PR changed, repo-relative paths on stdin.
@@ -514,10 +614,10 @@ set_file_keys() {
 }
 
 # client_set_guard <set args...> -- `set <slug> project=<p>` moves an item into a project: refused for a
-# client's project as an add is (client_guard).
+# client's project as an add is (`store client-refuse`, src/queue/additem.rs).
 client_set_guard() {
-  local a key
+  local a
   for a in "$@"; do
-    case "$a" in project=?*) key="$(project_lookup "${a#project=}")" || key="${a#project=}"; client_refuse "$key" ;; esac
+    case "$a" in project=?*) aq_store client-refuse --map "$AQ_MAP" --project "${a#project=}" || exit 1 ;; esac
   done
 }

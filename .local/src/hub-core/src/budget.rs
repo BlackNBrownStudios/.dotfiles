@@ -142,7 +142,8 @@ pub struct Budget {
     pub as_of: Option<i64>,
     pub stale: bool,
     /// What needs a look, one line each, worst first. Empty when all is well.
-    pub needs: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::nexts")]
+    pub needs: Vec<Shown>,
     pub groups: Vec<Group>,
     /// The web's bills table: every group's bills in reading order under one view (`view`), and
     /// its summary. Empty until a surface asks for a view, and sent even then, so a view that
@@ -356,7 +357,7 @@ pub fn build(f: &File, now: i64) -> Budget {
         partial: f.partial.clone(),
         as_of: Some(f.as_of_epoch),
         stale,
-        needs,
+        needs: needs.iter().map(|n| Shown::next(n)).collect(),
         groups,
         by_project: shares(&f.by_project),
         by_lane,
@@ -551,7 +552,7 @@ mod tests {
             .iter()
             .flat_map(|g| &g.bills)
             .all(|x| x.name != "lazer"));
-        assert!(b.needs.iter().all(|n| !n.contains("lazer")));
+        assert!(b.needs.iter().all(|n| !n.text().contains("lazer")));
         // negative control: the same line with no payer is our bill, over its cap, and needs a look
         let mut f = file(&[]);
         f.lines.iter_mut().for_each(|l| l.paid_by = None);

@@ -13,7 +13,7 @@ background. The Waybar module both renders the live countdown and, on each poll,
 
 - `crates/timebox-core` - pure logic (state machine, computed elapsed, recurring laps,
   stats, the JSONL event log). Reused verbatim by the future HTTP API / web backend.
-- `crates/timebox-cli` - the `timebox` binary: CLI + the Waybar `status --json` module.
+- `crates/timebox-cli` - the `timebox` binary: CLI + the Waybar `status --json` module. It shares the logger, the SIGPIPE reset and `~` expansion with notes-cli through the `agent-core` path dependency (feature `cli`), so the repo checkout must hold `.local/src/agent-core` to build it.
 
 ## Install
 

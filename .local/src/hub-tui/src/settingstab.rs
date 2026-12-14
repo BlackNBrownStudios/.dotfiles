@@ -9,7 +9,7 @@
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
-use hub_core::layout::{self, Tab};
+use hub_core::layout;
 use hub_core::settings_live::Live;
 use hub_core::settings_page::{Group, Item, Page, RunnerRow};
 use ratatui::text::{Line, Span};
@@ -52,13 +52,9 @@ fn failed_read(r: &Read, on: &str) -> bool {
     }
 }
 
-pub fn tab() -> &'static Tab {
-    layout::resolve("settings").expect("hub_core::layout has a settings tab")
-}
-
 /// The inner tab a word opens: an inner id or a section id; anything else is the first, Fleet.
 pub fn shown(word: &str) -> &'static str {
-    layout::inner_tab(tab(), Some(word)).map_or("", |i| i.id)
+    layout::inner_tab(innertabs::of("settings"), Some(word)).map_or("", |i| i.id)
 }
 
 /// The tally line above the tables: what is set off its default, and what needs the operator.
@@ -106,7 +102,7 @@ fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
 /// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet).
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let on = shown(on);
-    let mut out = vec![innertabs::strip(tab(), on, &[], p, w)];
+    let mut out = vec![innertabs::strip(innertabs::of("settings"), on, &[], p, w)];
     let Some(read) = read else {
         out.push(Line::styled("Reading the settings...", p.dim()));
         return out;

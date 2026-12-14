@@ -295,3 +295,25 @@ JSON
   assert_failure 3
   assert_output --partial "no store 'no-such-store'"
 }
+
+@test "store_dir reads a registry named after the file loaded, and one the primed table lacks (ar-8600)" {
+  run bash -c ". '$LIB' && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir holds && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir plans"
+  assert_success
+  assert_line --partial "/holds"
+  assert_line --partial "/plans"
+  run bash -c ". '$LIB' && AGENT_STORES_REGISTRY='$R/.config/agent-stores/stores.json' store_dir nope"
+  assert_failure 2
+}
+
+@test "agent-store.sh loads even when _AGENT_STORE_LIB is inherited with no functions behind it (ar-8600)" {
+  run env _AGENT_STORE_LIB=/elsewhere bash -c ". '$REPO_ROOT/.local/lib/ask-store.sh' && declare -F store_dir _as_real"
+  assert_success
+}
+
+@test "_as_real resolves a file at the root and a symlinked file (ar-8600)" {
+  ln -s "$LIB" "$BATS_TEST_TMPDIR/link.sh"
+  run bash -c ". '$LIB' && _as_real /script && echo \"\$_AS_REAL\" && _as_real '$BATS_TEST_TMPDIR/link.sh' && echo \"\$_AS_REAL\""
+  assert_success
+  assert_line --index 0 "/script"
+  assert_line --index 1 "$LIB"
+}

@@ -41,7 +41,6 @@ BREAK = re.compile(SEP + r"(break|exit)" + END)
 SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
 PGREP_F = re.compile(r"(?:^|[;&|(){}\s`])(?:pgrep|pidwait)(?![^;&|\n]*?\s(?:-[A-Za-z]*x|--exact))\s"
                      r"(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
@@ -108,7 +107,7 @@ def heredoc_lines(cmd):
     while i < len(lines):
         line = lines[i]
         flags, q = quote_flags(line, q)
-        m = next((m for m in HEREDOC.finditer(line) if not flags[m.start()]), None)
+        m = next((m for m in hooklib.HEREDOC.finditer(line) if not flags[m.start()]), None)
         body = []
         if m:
             for b in lines[i + 1:]:

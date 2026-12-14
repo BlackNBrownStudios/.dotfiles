@@ -7,6 +7,7 @@ use crate::settings_live::Holds;
 
 mod promote;
 pub(crate) mod rail;
+mod snapshot_counts;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
@@ -992,7 +993,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
 #[test]
 fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
     let q = Queue {
-        errors: vec![format!("{LIST_FAILED}: boom")],
+        errors: vec![crate::display::Shown::note(&format!("{LIST_FAILED}: boom"))],
         ..Queue::default()
     };
     let r = build(Some(&q), None, &stages());
@@ -1397,7 +1398,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
 }
 
 #[test]
-fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
+fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figure() {
     use crate::table::View;
     use crate::tasks::{self, Row};
     let today = "2026-12-07";
@@ -1417,8 +1418,10 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
     };
+    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
     assert!(!rail.nodes.is_empty());
-    for n in rail.nodes.iter().filter(|n| n.key != "done") {
+    // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
+    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
@@ -1438,7 +1441,6 @@ fn a_rail_count_is_its_stage_lists_total_and_done_the_shipped_count() {
         "{:?}",
         running.subs
     );
-    assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
 }
 
 #[test]
@@ -1447,4 +1449,45 @@ fn the_rail_carries_human_in_loop_from_its_stages_and_is_quiet_while_off() {
     assert!(!build(None, None, &st).human_in_loop);
     st.human_in_loop = true;
     assert!(build(None, None, &st).human_in_loop);
+}
+
+#[test]
+fn human_in_loop_holds_every_link_with_a_switch_and_reads_as_its_own_switch_not_a_hold_to_release()
+{
+    let mut st = stages();
+    let at = |r: &Rail, k: &str| {
+        let l = link_at(r, k);
+        (l.state, l.switch, l.stop.clone())
+    };
+    let off = build(None, None, &st);
+    assert_eq!(at(&off, "promote").0, LinkState::On, "off changes nothing");
+    st.human_in_loop = true;
+    let on = build(None, None, &st);
+    for k in ["promote", "dispatch", "land"] {
+        assert_eq!(
+            at(&on, k),
+            (
+                LinkState::Held,
+                Toggle::HumanInLoop,
+                Some("human in loop".to_string())
+            ),
+            "{k}"
+        );
+    }
+    // Intake has no switch to stop.
+    assert_eq!(at(&on, "intake").1, Toggle::None);
+    assert_eq!(
+        serde_json::to_value(link_at(&on, "promote")).unwrap()["switch"],
+        "human-in-loop"
+    );
+    // A move its stage governs reads held too.
+    assert!(on
+        .nodes
+        .iter()
+        .flat_map(|n| n.moves.iter())
+        .filter(|m| matches!(m.switch.as_deref(), Some("promote" | "dispatch" | "land")))
+        .all(|m| m.held));
+    // A hold of its own keeps its release: the human lifts it, and the setting still stops the stage.
+    let held = switched();
+    assert_eq!(link_at(&held, "promote").switch, Toggle::Release);
 }

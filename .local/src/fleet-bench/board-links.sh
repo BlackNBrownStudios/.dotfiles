@@ -23,7 +23,8 @@
 #     its item queued), in whole days since it was filed
 #   urgent_boards (urgent_per_board): the triaged #urgent agent rows not yet started (as urgent), counted
 #     per board, most first; past the cap, urgent no longer says what starts first
-#   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off
+#   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off, aged by
+#     the day the nightly sweep last had its chance at (notes-cli project_sweep::swept_day)
 board_links() {
   local t=$1 feed done verdicts active lost later='[]'
   feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1

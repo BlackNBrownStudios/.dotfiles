@@ -207,7 +207,7 @@ sails through every clean Stop, indefinitely - this step is the safeguard, not a
      images, stray `*.tmp`, throwaway test output in the working tree.
    - **Next time, keep big artifacts off `/tmp` entirely.** Anything over about 1 GB (disk
      images, Unity or Windows builds, tarballs) goes to disk, e.g.
-     `~/.cache/claude-artifacts/<session-id>/`, not `/tmp` or the scratchpad.
+     `~/.cache/claude-artifacts/<session-id>/`, not `/tmp` or the scratchpad. <!-- skill-drift: ignore (the directory is made on use) -->
 6. **Release the worktree.** Inside tmux or a background session, step 3 does this: `fire` runs `wt reap --after-kill` behind the kill, under the same dirty and unpushed checks. Do not run `wt done` there: step 3 already armed the same teardown, which waits for the Stop pipeline and your closing message. Outside tmux, hand the slot back yourself:
 
    ```bash

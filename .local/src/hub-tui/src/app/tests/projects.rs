@@ -509,7 +509,7 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
     let note = hub_core::focus::Note {
         exists: true,
         date: Some("2026-11-05".into()),
-        prev: Some("2026-11-04".into()),
+        prev_target: Some("2026-11-04".into()),
         markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };

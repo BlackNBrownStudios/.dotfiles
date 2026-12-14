@@ -41,7 +41,7 @@ set -uo pipefail
 : "${FLEET_BLOCKED_MIN_AGE:=300}" # a process this old (s) with a thread in D state gets a blocked row
 : "${FLEET_GH_LOW:=1000}"        # GitHub REST calls left under this, with over 20 min to the reset -> LOW
                                  # (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min)
-: "${FLEET_GH_PROBE_REPO:=kblack0610-lab/.dotfiles}" # any repo the token reads: both buckets are per user
+: "${FLEET_GH_PROBE_REPO:=BlackNBrownStudios/.dotfiles}" # any repo the token reads: both buckets are per user
 : "${GH_CALLERS_WINDOW_S:=600}"  # gh_callers counts the call log over this many seconds
 : "${FLEET_GH_PROBE_TTL_S:=300}" # the actions/workflows reading is reused this long: fleet-dispatch asks every pass and each ask spent one of that bucket's calls (172 REST an hour, 2026-11-13)
 : "${FLEET_HOST_BUSY_MAX:=90}"  # a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
@@ -80,7 +80,7 @@ fleet_verdict() {
       -v ht="$FLEET_HOT_TCTL" -v htx="$FLEET_HOT_LOAD_X" -v ct="$FLEET_CRIT_TCTL" 'BEGIN {
     x = (c > 0) ? l / c : 0
     hot = (t != "-" && t + 0 >= ht && x >= htx)
-    # fleet-dispatch assess_why matches "HOLD tctl ... critical" so no floor goes past it: keep the wording.
+    # fleet-dispatch assess_why matches "HOLD tctl ... critical" to name the temperature in its hold: keep the wording.
     if (t != "-" && t + 0 >= ct) { printf "HOLD tctl %s C >= %s C critical\n", t, ct; exit }
     if (x >= hx)  { printf "HOLD load %.1fx cores >= %sx\n", x, hx; exit }
     if (m < hm)   { printf "HOLD memory %d%% free < %d%%\n", m, hm; exit }

@@ -29,7 +29,6 @@ BUDGET_DEFAULT_CALLS_HOUR=120
 . "$(dirname "${BASH_SOURCE[0]}")/calls.sh"
 # shellcheck source=../../../lib/settings.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
-AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 budget_state() { printf '%s/%s' "$(proof_state_dir)" "$1"; }
 # The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 BUDGET_HELD_WHY="at its budget cap"

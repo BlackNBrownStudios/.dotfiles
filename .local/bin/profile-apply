@@ -3,33 +3,9 @@
 # This script is sourced by .zprofile on TTY login
 # It reads the current profile and conditionally starts Hyprland
 
-# Profile directory locations
-PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/profile"
-PROFILES_DIR="$PROFILE_DIR/profiles"
-CURRENT_PROFILE="$PROFILE_DIR/current"
-
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-profile_info() {
-    echo -e "${BLUE}[profile]${NC} $1"
-}
-
-profile_warn() {
-    echo -e "${YELLOW}[profile]${NC} $1"
-}
-
-profile_error() {
-    echo -e "${RED}[profile]${NC} $1"
-}
-
-profile_ok() {
-    echo -e "${GREEN}[profile]${NC} $1"
-}
+# Plain text, no colour: the status lines of a login shell, which must not load a printer lib
+# (say.sh defines say, warn and ok in the shell the user keeps).
+profile_info() { echo "[profile] $1"; }
 
 # Only run on TTY1 (primary virtual console)
 # This prevents running when SSH'd in or on other TTYs
@@ -43,12 +19,16 @@ if [[ -n "$DISPLAY" || -n "$WAYLAND_DISPLAY" ]]; then
     return 0 2>/dev/null || exit 0
 fi
 
+# Past the two early returns, so a shell that is not tty1's loads nothing more.
+. "$HOME/.local/lib/profile-dir.sh"   # PROFILE_DIR, PROFILES_DIR
+CURRENT_PROFILE="$PROFILE_DIR/current"
+
 # Load profile settings
 if [[ -f "$CURRENT_PROFILE" ]]; then
     source "$CURRENT_PROFILE"
 else
     # No profile set - show available profiles and stay in terminal
-    profile_warn "No profile configured"
+    profile_info "No profile configured"
     if [[ -d "$PROFILES_DIR" ]]; then
         echo "Available profiles:"
         for profile in "$PROFILES_DIR"/*; do

@@ -357,6 +357,7 @@ const totals = (o) => ({ calls: 0, errors: 0, tokens: 0, cost: null, p50_ms: nul
 const LIST_COLS = {
   runs: ["started", "took", "result", "detail"], activity: ["when", "outcome", "text"], recent_calls: ["when", "took", "model", "cost", "tokens", "ok", "trace"],
   rules: ["rule", "calls", "scored", "precision", "false_defer", "live"], cells: ["type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised"],
+  steps: ["when", "action", "project", "id", "line", "why", "lane", "by"],
 };
 // One list as agent-web infra.rs `paged` sends it: page 1 of `shown` rows, its summary counting all.
 const listTable = (rows, cols, shown) => {
@@ -369,9 +370,11 @@ const listTable = (rows, cols, shown) => {
 const served = (p) => {
   const { runs = [], activity = [], ...out } = p;
   const { recent = [], ...calls } = p.calls;
-  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [] };
+  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [], steps: p.extras.steps || [] };
   if (p.registry.eval) { const { rules, ...e } = p.registry.eval; out.registry = { ...p.registry, eval: e }; }
-  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; out.extras = { ...p.extras, judge: j }; }
+  out.extras = p.extras;
+  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; out.extras = { ...out.extras, judge: j }; }
+  if (p.extras.steps) { const { steps, ...x } = out.extras; out.extras = x; }
   out.tables = Object.fromEntries(Object.entries(lists).map(([k, rows]) => [k, listTable(rows, LIST_COLS[k], p.shown)]));
   return { ...out, calls };
 };
@@ -463,8 +466,8 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
   assert.match(h, /<td>7d<\/td><td class="n">30\+<\/td>/, "a partial week is a floor");
   assert.match(h, /Calls<\/h2><div class="cline warn">7d is a floor: the week starts past the tail read<\/div>/, "the floor is said once, under the head");
   assert.match(h, /<span class="tl">filed<\/span><span class="tv">5<\/span>/);
-  assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td><td class="muted">inbox-triage<\/td>/, "an intake step names its id, route and writer");
-  assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td>/, "and the row it became and why");
+  assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td>/, "an intake step names its id and route");
+  assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td><td class="muted">inbox-triage<\/td>/, "and the row it became, why and its writer");
   assert.match(h, /<td>API_TOKEN<\/td><td class="wrap muted">\(set\)<\/td>/);
   assert.match(h, /href="#sessions\/runners">All runners<\/a>/);
   // Each head is its title and a count; a failed run or call tones it, and what fed the
@@ -489,7 +492,7 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const h = await openPage("inbox-triage", { "inbox-triage": page });
   assert.match(h, /line 0/);
   assert.doesNotMatch(h, /line 1/, "the activity stops at the server's page");
-  for (const pre of ["ur", "ua", "uc"]) assert.match(h, new RegExp(`<div data-tbl="${pre}">`), pre);
+  for (const pre of ["ur", "ua", "uc", "us"]) assert.match(h, new RegExp(`<div data-tbl="${pre}">`), pre);
   assert.match(h, /rows 1-1 of 3<\/span><\/nav>/, "a list longer than its page carries a pager");
   assert.deepEqual(h.match(/data-more="[^"]*"/g), ['data-more="conf"'], "the conf alone is cut in place");
   assert.match(h, /data-more="conf">\+2 more</);
@@ -518,8 +521,10 @@ test("a runner page's lists are tables paged by the server, each under its own k
   assert.match(d, /<a href="#log\/verdicts">all on Log<\/a>/);
   assert.doesNotMatch(d, /data-more="dispatch"/);
   const step = base.extras.steps[0];
-  const steps = await openPage("inbox-triage", { "inbox-triage": { ...page, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } } });
-  assert.doesNotMatch(steps, /the second step/);
+  const steps = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage", { shown: 1, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } }) });
+  assert.doesNotMatch(steps, /the second step/, "the intake steps stop at the server's page");
+  assert.match(steps, /rows 1-1 of 2<\/span><\/nav>/);
+  assert.match(steps, /<div data-tbl="us">/);
   assert.match(steps, /<a href="#log\/actions\?q=source:ingest&amp;hours=168">all on Log<\/a>/);
   assert.doesNotMatch(steps, /data-more="steps"/);
   // Negative control: a page whose lists fit draws every row, no pager and no +N more.

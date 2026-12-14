@@ -102,3 +102,21 @@ EOF
   run prom_textfile_target "$ws"
   assert_output "$ws"
 }
+
+@test "prom_tool_mode: no argument or --json is json, publish is publish, help is usage 0, anything else usage" {
+  usage() { echo "usage ${1:-2}"; exit "${1:-2}"; }
+  local a
+  for a in "" --json; do prom_tool_mode "$a"; assert_equal "$MODE" json; done
+  prom_tool_mode publish; assert_equal "$MODE" publish
+  run prom_tool_mode --help
+  assert_success; assert_output 'usage 0'
+  run prom_tool_mode bogus
+  assert_failure 2; assert_output 'usage 2'
+}
+
+@test "prom_tool_scratch: TMP is a fresh dir the EXIT trap removes" {
+  run bash -c ". '$REPO_ROOT/.local/lib/prom-textfile.sh'; die() { exit 1; }; prom_tool_scratch; echo \"\$TMP\""
+  assert_success
+  [ -n "$output" ]
+  [ ! -e "$output" ]
+}

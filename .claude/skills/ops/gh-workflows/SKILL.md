@@ -40,11 +40,13 @@ Use whenever the user asks to interact with GitHub. Prefer this over any GitHub 
 gh pr list -L 10
 gh pr list --state all --author @me
 
-# View a PR (diff, checks, comments)
-gh pr view <number>
-gh pr view <number> --json state,statusCheckRollup,reviewDecision
-gh pr diff <number>
-gh pr checks <number>
+# Read a PR: name the fields you use and project them. A bare `gh pr view` prints the body and
+# every comment, and `--json` with no `--jq` prints each field whole; statusCheckRollup, body,
+# files and commits are the kilobytes (a raw read averaged 3.8 KB, 2026-12-08).
+gh pr view <number> --json state,mergeStateStatus,reviewDecision --jq '[.state,.mergeStateStatus,.reviewDecision]|@tsv'
+gh pr view <number> --json body --jq .body | rg '^(Item|Task):'   # one line of the body
+gh pr checks <number>                                                # check state, one line a check
+gh pr diff <number>                                                  # a review needs the whole diff
 
 # Create a PR - always pass body via HEREDOC for multi-line content
 gh pr create --title "short title under 70 chars" --body "$(cat <<'EOF'

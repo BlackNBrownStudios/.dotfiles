@@ -6,6 +6,10 @@
 
 load 'main'
 
+# faulted: as ranked, for a row the feed ranks as a fault (its `fault` bit, notes-cli Rank::fault). It lives in
+# this file, not common.bash, so the fail-before run on the base fails on the label, not on a missing helper.
+faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.rows"; }
+
 @test "candidates: a live dispatched session does not hold its project" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
@@ -110,6 +114,22 @@ load 'main'
   agent-queue move other-work done --status ok >/dev/null
   run picks "$(c_area k 1)" 1
   assert_equal "$(jq -r .key <<<"$output")" k
+}
+
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
+  verdict game agent k dispatch S 1 wilds
+  started_item queued-work '' '' wilds '' queued
+  started_item requeued-pr '' '' combat '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  run busy_areas
+  assert_equal "$output" '["game/combat"]'
+  run picks "$(c_area k 1)" 1
+  assert_equal "$(jq -r .key <<<"$output")" k
+  agent-queue move queued-work running >/dev/null
+  run busy_areas
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
+  run picks "$(c_area k 1)" 1
+  assert_output ''
 }
 
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
@@ -266,11 +286,12 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   row app agent 'app split' "- [ ] refactor(app): split the loader #urgent"
   row app agent 'app delete' "- [ ] refactor(app): delete the old loader #low"
   for k in 'game fix' 'app feat' 'app docs' 'app split'; do ranked "${k%% *}" agent "$k" "$(fk 3 0 1)"; done
-  for k in 'app fix' 'app stale' 'app delete'; do ranked app agent "$k" "$(fk 3 2 1)"; done
+  for k in 'app stale' 'app delete'; do ranked app agent "$k" "$(fk 3 2 1)"; done
+  faulted app agent 'app fix' "$(fk 3 2 1)"
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'app fix app stale app delete game fix app feat app docs app split'
-  assert_equal "$(jq -r 'select(.key == "app fix") | .why' <<<"$output")" 'cleanup, personal, #low, bug, beta'
+  assert_equal "$(jq -r 'select(.key == "app fix") | .why' <<<"$output")" 'cleanup, personal, #low, fault, beta'
   assert_equal "$(jq -r 'select(.key == "game fix") | .cleanup' <<<"$output")" 1
   # Empty scope turns it off: back to the feed rank.
   DISPATCH_CLEANUP_PROJECTS="" run cmd_suggest --json
@@ -376,19 +397,29 @@ game low: fleet, #low, beta, 4d old"
   assert_failure
 }
 
-@test "rank: at one feed rank a fix row goes before a feat row, and why calls it a bug" {
+@test "rank: a fault of any kind goes before a non-fault of its priority, and why calls it a fault from the feed's bit alone" {
   export DISPATCH_TODAY=2026-11-05
   project game beta "$SANDBOX/repos/game"
   row game agent 'game feat' "- [ ] feat(game): a new mode #high $T #c1104"
   row game agent 'game fix' "- [ ] fix(game): the score is wrong #high $T #c1104"
+  row game agent 'game hole' "- [ ] chore(game): close the open port #high #why/access-hole $T #c1104"
+  row game agent 'game unmarked fix' "- [ ] fix(game): the timer drifts #high $T #c1104"
   row game agent 'game urgent feat' "- [ ] feat(game): the menu #urgent $T #c1104"
-  ranked game agent 'game feat' "$(fk 3 1 1 2026-11-04)"
-  ranked game agent 'game fix' "$(fk 3 1 1 2026-11-04)"
-  ranked game agent 'game urgent feat' "$(fk 3 0 1 2026-11-04)"
+  # Feed ranks as notes-cli Rank::key prints them, with no due date and day 20761 (2026-11-04): a #high
+  # fault 53, a #high non-fault 55, an #urgent non-fault 51 (the live board's hc-1853 reads 53020794).
+  local plain=55020761 fault=53020761
+  ranked game agent 'game feat' "$plain"
+  faulted game agent 'game fix' "$fault"
+  faulted game agent 'game hole' "$fault"
+  # Negative control: a fix row the feed does not mark as a fault reads no label, whatever its kind.
+  ranked game agent 'game unmarked fix' "$plain"
+  ranked game agent 'game urgent feat' 51020761
   run cmd_suggest --json
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game urgent feat,game fix,game feat'
-  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'fleet, #high, bug, beta, 1d old'
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game urgent feat,game fix,game hole,game unmarked fix,game feat'
+  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game hole") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game unmarked fix") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
   assert_equal "$(jq -r 'select(.key == "game feat") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
 }
 
@@ -447,7 +478,7 @@ game low: fleet, #low, beta, 4d old"
 }
 
 @test "candidates: a kind that is off and a parent row never reach the judge; suggest says why" {
-  jq -n '{fix: {rank: 0, label: "bug", entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
+  jq -n '{fix: {rank: 0, entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
           feat: {rank: 1, entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
           chore: {rank: 1, entry: "/one-shot", rung: "build", exit: "pr", enabled: false},
           decide: {rank: 1, entry: "", rung: "human", exit: "ask", enabled: false},
@@ -549,6 +580,39 @@ game low: fleet, #low, beta, 4d old"
   # Negative control: no ask tag, no such line.
   run item_brief "$(it '')"
   refute_output --partial 'already decided'
+}
+
+@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
+  agent-ask() { :; }
+  local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
+  it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
+  # Never run: every comment.
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T01:00:00Z human: old'
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Requeued after a run that started at 02:00: only the comment after it, in the cloud brief and the resume brief too.
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  refute_output --partial 'human: old'
+  # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
+  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
+  # Negative control: no comment after the start, or none at all, prints no heading.
+  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  refute_output --partial 'Comments left'
+  run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
+  refute_output --partial 'Comments left'
+  # Cap: the last five of seven.
+  c=$(jq -cn '[range(1; 8) | {at: "2026-12-10T0\(.):00:00Z", by: "human", text: "n\(.)"}]')
+  run item_brief "$(it '{}')"
+  assert_line '  2026-12-10T07:00:00Z human: n7'
+  assert_line '  2026-12-10T03:00:00Z human: n3'
+  refute_output --partial 'human: n2'
 }
 
 @test "item_brief: a session starts on its kind's entry, by the item's type or its title's prefix; /one-shot otherwise" {

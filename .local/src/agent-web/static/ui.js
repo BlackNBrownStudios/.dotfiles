@@ -395,9 +395,11 @@ const cfold = (k, summary, inner, open, section) =>
   fold("cfold", summary, inner, { k, open: section ? secOpen(open, k) : open && open[k] });
 // A page that has not drawn yet: the read's error (text) as an error card, else the wait word (text).
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
+// One error's words: a display::Shown's full words, or a plain string from a source still sending one.
+const errText = (e) => (typeof e === "string" ? e : shownFull(e));
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
-const errPanels = (errs) => (errs || []).filter(Boolean).map(errCard).join("");
+const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");
 // A page drawn from its last good read whose re-read failed: says so and why (text), above what it
 // kept; nothing when the last read was good.
 const stalePanel = (err) => (err ? errPanel(`Last read kept, ${NOT_READ} again: ${err}`, { card: true }) : "");

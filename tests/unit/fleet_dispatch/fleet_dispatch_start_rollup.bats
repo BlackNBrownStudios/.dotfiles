@@ -150,6 +150,28 @@ lane_event() {
   assert_output 0
 }
 
+# ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
+@test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
+  stacked_pair
+  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  agent-queue set base open_pr=Org/harness#7
+  legacy validate-base "after: base\ntags: validate\nreview_pr: Org/harness#7" --project game "check(validate): base, Org/harness#7"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
+  assert_failure
+  assert_output --partial "this machine has no checkout of Org/harness to cut its worktree in; it stays queued"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued validate-base)" ] || fail "validate-base left the queue"
+  # NEGATIVE CONTROL: stacked on a PR of its project's own repo, it is cut in that checkout from the PR head.
+  agent-queue set base open_pr=Org/game#7
+  legacy validate-own "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-own
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+}
+
 @test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
@@ -431,6 +453,29 @@ EOF
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
+# ar-8740: a PR of a split item (another open PR names the item) lands --partial, so its validate brief must too.
+@test "a validate brief for a partial PR of a split item lands it with agent-land --partial" {
+  started_item fix-crash lab:game-agent-9 run
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  # agent-land refuses --partial beside --plan/--phase, so an author holding one open phase gets neither on a partial brief.
+  printf '# p\n\n## Phases\n\n- [ ] P1 only\n' > "$SANDBOX/plan.md"
+  agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=1 >/dev/null
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
+  refute_output --partial '--phase'
+  # NEGATIVE CONTROL: the same author on a full landing keeps its plan and phase.
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial "--item fix-crash --plan $SANDBOX/plan.md --phase 'P1 only' --verdict"
+  agent-queue set fix-crash plan= phases= >/dev/null
+  # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
+  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
+  refute_output --partial 'item fix-crash --partial'
+}
+
 # validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
 @test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
   started_item fix-crash lab:game-agent-9 run
@@ -520,4 +565,47 @@ EOF
   assert_failure 4
   assert_output --partial 'land-12 not started: its PR o/game#13 already merged; closed done'
   assert_equal "$(agent-queue show land-12 --json | jq -r .state)" done
+}
+
+# 2026-12-08 (ar-8533): shoudl-we-put-some-resilient-dif-p7 went back to the queue while its session sat idle in
+# unity-core-playground agent-19, and a pass started agent-24 on it, which landed #3693: one item, two live sessions.
+# A requeue drops `session:` but keeps `sessions:`, so the start reads the old conversation from there.
+@test "start --item refuses an item a Claude conversation of its own still runs, and leaves it queued; once that ends it starts (ar-8533)" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  agent-queue add --project game --slug twice "work it once" >/dev/null
+  agent-queue claim twice --sid conv-old >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-old"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item twice
+  assert_failure 6
+  assert_output --partial 'start: twice is still live in Claude conversation conv-old; it stays queued'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued twice)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends, the same start goes ahead.
+  rm "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item twice
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
+}
+
+@test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  CLAUDE_CODE_SESSION_ID=conv-a agent-queue add --project game --running --slug both "both" >/dev/null
+  agent-queue claim both --sid conv-b >/dev/null
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-a"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session s1 \
+    --cwd "$SANDBOX/repos/game" --resume conv-b --item both
+  assert_failure
+  assert_output --partial 'start: both is still live in Claude conversation conv-a; end it before resuming conv-b'
+  assert_not_called 'claude --'
+  # NEGATIVE CONTROL: with conv-a ended, the resume goes ahead.
+  rm "$HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session s1 \
+    --cwd "$SANDBOX/repos/game" --resume conv-b --item both
+  assert_success
+  assert_called 'AGENT_QUEUE_ITEM=both '
 }

@@ -169,6 +169,32 @@ SH
   assert_equal "$(jq -r '.silent[0].why' "$SANDBOX/state.json")" 'ran agent-panel, which exited 127'
 }
 
+@test "end to end: the workers' panels are read at once, each read timed, their rows in roster order (ar-8456)" {
+  landed_fixture
+  worker_ssh
+  printf '        hp-victus:\n          ansible_host: 192.0.2.27\n' >> "$FLEET_INVENTORY"
+  mkfifo "$SANDBOX/meet"
+  # Each worker's read waits for the other's at a fifo: read one after another, the first waits out its 5 s and both read silent.
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+case "\$1" in
+  *.26) timeout 5 sh -c 'echo hi > "\$0"' "$SANDBOX/meet" || exit 255 ;;
+  *) timeout 5 sh -c 'read -r l < "\$0"' "$SANDBOX/meet" || exit 255 ;;
+esac
+shift
+PATH="$SANDBOX/remote-bin:\$PATH" exec bash -c "\$*"
+SH
+  export FLEET_SESSIONS_PROFILE="$BATS_TEST_TMPDIR/prof.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  assert_equal "$(jq -r 'select(.host != null) | .target' <<<"$output" | paste -sd' ')" 'razer-laptop@lab/s1:1 hp-victus@lab/s1:1'
+  run cut -f1 "$FLEET_SESSIONS_PROFILE"
+  assert_line remote@razer-laptop
+  assert_line remote@hp-victus
+  assert_line rows
+}
+
 @test "end to end: carrying on is in the reason, never the fact, so a busy/idle flip pages once" {
   landed_fixture
   PANEL_STATUS=busy panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -549,7 +575,7 @@ SH
   [ "$(verdict '{bucket: "PARKED", idle_min: 100, labels: ["stay"]}')" = "keep: stay: kept open as the human asked, quiet 100m of 24h" ]
   # An open plan phase holds nothing, as for a live row; only the item to close is left: after, for the shepherd to close.
   [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["next phase: 3"]}')" = "now: quiet 9000m, nothing to land" ]
-  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
   [ "$(verdict '{bucket: "PARKED", blockers: ["its item s is running here"]}')" = "keep: parked: its claude is gone, work is left here" ]
   # A headless run's replay: the shepherd never types into its opencode TUI; fleet-dispatch reap closes it.
   [ "$(verdict '{activity: "done", bucket: "DONE", idle_min: 600}')" = "keep: headless run: fleet-dispatch reap closes its replay once its item leaves review" ]
@@ -597,7 +623,7 @@ SH
   [ "$(verdict '{bucket: "LANDED", finished: false, next_phase: "3", item: {slug: "s", is: "own"}, blockers: ["next phase: 3"]}')" = "now: quiet 90m, nothing to land" ]
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
@@ -683,7 +709,7 @@ SH
   [ "$(verdict '{bucket: "CHAT", labels: ["chatty"]}')" = "now: quiet 90m, nothing to land" ]
 }
 
-@test "close verdict: session.KEEP_HAND_OPEN off releases a stay or chat label once the row is DONE with no ask open, on is today's behaviour (ar-8242)" {
+@test "close verdict: session.KEEP_HAND_OPEN off (the registry default) releases a stay or chat label once the row is DONE with no ask open, on holds it to the 24h timer (ar-8242, ar-8545)" {
   local lab want
   for lab in stay chat; do
     # On (the default): the label holds to the 24h timer, DONE or not.
@@ -701,9 +727,9 @@ SH
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # Without the argument (an older caller, fleet-close-diff on an old tree) the label holds as before.
+  # Without the argument (an older caller, fleet-close-diff on an old tree) the switch reads as its default, off: a DONE label closes (ar-8545).
   [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == keep ]]
+    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == now ]]
 }
 
 @test "close verdict: one chain whoever started the session" {
@@ -1324,6 +1350,47 @@ exec %q "$@"
   PANEL_IDLE_S=300 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+}
+
+@test "a fleet worker's session that ended on an API Error reads it from the worker's transcript, not 'clean, nothing on the branch' (ar-8599)" {
+  landed_fixture
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  # no PR, a clean tree, nothing ahead and idle: the row hp-victus dotfiles-agent-7 filed as clean (2026-12-09)
+  : > "$LEDGER_DIR/prs.tsv"
+  PANEL_IDLE_S=3600 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  worker_ssh
+  # its running item joins the worker's row by session id (ar-5878), so the row reads "its item is running here", not CHAT
+  queue_item running lab:s1
+  sed -i '/^---$/i sessions: sid-9' "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  # the worker row carries `end`: the workstation cannot read a transcript that lives on the worker
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r 'select(.host == "razer-laptop") | .bucket' <<<"$output")" = STALLED ]
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" = 'turn ended on API Error 403' ]
+  [ "$(jq -r 'select(.host == "razer-laptop") | .fact' <<<"$output")" = 'STALLED turn ended on API Error 403 at 2026-11-13T09:51' ]
+  # negative controls: a later message (the nudge worked), and a last line that is not the CLI's error marker
+  api_error_transcript "$SANDBOX/t.jsonl" after
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" != 'turn ended on API Error 403' ]
+  api_error_transcript "$SANDBOX/t.jsonl"
+  sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.host == "razer-laptop") | .reason' <<<"$output")" != 'turn ended on API Error 403' ]
+}
+
+@test "a local session at a clean, idle branch whose transcript ended on an API Error is STALLED on it too (ar-8599)" {
+  landed_fixture
+  PANEL_TRANSCRIPT="$SANDBOX/t.jsonl"
+  api_error_transcript "$SANDBOX/t.jsonl"
+  : > "$LEDGER_DIR/prs.tsv"
+  PANEL_IDLE_S=3600 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .reason <<<"$output")" = 'turn ended on API Error 403' ]
+  sed -i 's/"isApiErrorMessage":true,//' "$SANDBOX/t.jsonl"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" != 'turn ended on API Error 403' ]
 }
 
 @test "a second API Error at a later minute is a new fact, and a finished session is left to DONE (ar-2143)" {

@@ -6,7 +6,9 @@
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
-# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
+# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
+# paged the human about after a failed takeover (`takeover_paged`) is sampled paged: true: it waits on the
+# human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560).
 # Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
@@ -20,7 +22,8 @@ sample_rows() {
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)' <<<"$doc" || return 1
+       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)
+       + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -29,7 +32,7 @@ sample_rows() {
 # scores, kept in its own fields, so it never feeds back into the ratios it is made from.
 new_estimates() {
   bench_store new-estimates --now "$1" --default-min "$BENCH_DEFAULT_PHASE_MIN" --basis-min "$BENCH_BASIS_MIN_N" \
-    --cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX" \
+    "${CAL_FLAGS[@]}" \
     --progress <(progress_cat) --estimates "$ESTIMATES" --scores "$SCORES"
 }
 
@@ -141,20 +144,10 @@ live_now() {
 }
 
 cmd_eta() {
-  if [ "${1:-}" = --json ]; then
-    latest_live | jq -c "$JQ_LIB"'{target, session_id, phases_done, phases_total, finished,
-      eta: (.eta.cal_eta // .eta.eta // null), eta_epoch: (.eta | shown_eta),
-      raw_eta_epoch: (.eta.eta_epoch // null), factor: (.eta.factor // null), late_min,
-      phase_since_epoch, phase_active_base,
-      phase_min: (if .eta == null then null
-                  elif .eta.phases_total > .eta.phases_done then (.eta | phase_s | round) / 60 | floor
-                  else .eta.per_phase_min end),
-      basis: (.eta | basis_label)}'
-    return
-  fi
-  latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")",
-      (if .finished then "finished" else eta_cell end), (.eta | basis_label // "-")] | @tsv' |
-    awk -F'\t' '{ printf "%-42s %-6s %-10s %s\n", $1, $2, $3, $4 }'
+  case "${1:-}" in
+    --json) latest_live | bench_store eta --json ;;
+    *) latest_live | bench_store eta ;;
+  esac
 }
 
 cmd_report() {
@@ -163,20 +156,17 @@ cmd_report() {
   last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   echo "Live sessions (sampled $last; ETA from measured phase times, x the basis's measured ratio once it has $BENCH_CAL_MIN_N scores)"
   printf '%-42s %-6s %-8s %-10s %s\n' SESSION PHASE BUCKET ETA BASIS
-  latest_live | jq -r "$JQ_LIB"'[.target, "\(.phases_done // "-")/\(.phases_total // "-")", .bucket,
-      (if .finished then "finished" else eta_cell end), (.eta | basis_label // "-")] | @tsv' |
-    awk -F'\t' '{ printf "%-42s %-6s %-8s %-10s %s\n", $1, $2, $3, $4, $5 }'
+  latest_live | bench_store eta --report
   echo
   echo "ETA accuracy (error = actual finish - predicted; ratio = actual/predicted duration)"
   if [ ! -s "$SCORES" ]; then
     echo "  nothing scored yet: an ETA is scored when its session finishes"
   else
-    jq -rs "${CAL_ARGS[@]}" "$JQ_LIB"'
+    bench_store accuracy --scores "$SCORES" --text "${CAL_FLAGS[@]}"
+    jq -rs "$JQ_LIB"'
       def line($label; err; rat): if length == 0 then empty else
         "  \($label): \(length) scored, median error \(map(err) | median) min, median |error| \(map(err | fabs) | median) min, median ratio \(map(rat // empty) | median // "-")" end;
       def line($label): line($label; .error_min; .ratio);
-      (accuracy($minn; $lo; $hi) | .[]
-        | "  \(.basis): \(.n) scored, median error \(.median_error_min) min, median |error| \(.median_abs_error_min) min, median ratio \(.median_ratio // "-")"),
       (map(select(.cal_eta_epoch != null)) | group_by(.basis | kind) | .[]
         | line("\(.[0].basis | kind) calibrated"; .cal_error_min; .cal_ratio)),
       (map(select(.horizon_min < 120)) | line("horizon under 2h")),
@@ -206,13 +196,13 @@ cmd_report() {
 cmd_accuracy() {
   [ "${1:-}" = --json ] || { echo "usage: fleet-bench accuracy --json" >&2; return 2; }
   [ -s "$SCORES" ] || return 0
-  jq -cs "${CAL_ARGS[@]}" "$JQ_LIB"'accuracy($minn; $lo; $hi) | .[]' "$SCORES"
+  bench_store accuracy --scores "$SCORES" "${CAL_FLAGS[@]}"
 }
 
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
 # capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
-# blind: true, BLIND, never stalled_min),
+# blind: true, BLIND, never stalled_min), the unbroken stall up to its newest sample (stalled_now_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}

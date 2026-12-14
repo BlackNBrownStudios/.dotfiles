@@ -61,11 +61,11 @@ jobs:
       # .local/lib the dotfiles-repos.sh that skill-drift sources for PUB and PRIV, and
       # .local/src/skill-drift its own function libs.
       # The caller's project map, when it has one (the private repo), adds the own system ids.
-      # The public dotfiles repo: kblack0610-lab/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
+      # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.server_url == 'https://github.com' && 'kblack0610-lab/.dotfiles' || 'Kblack0610/.dotfiles' }}
-          ref: ${{ github.repository == 'kblack0610-lab/.dotfiles' && github.sha || 'main' }}
+          repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
+          ref: ${{ github.repository == 'BlackNBrownStudios/.dotfiles' && github.sha || 'main' }}
           path: .skill-lint
           sparse-checkout: |
             .local/bin

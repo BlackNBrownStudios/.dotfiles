@@ -202,11 +202,12 @@ check_fixture() {
   assert_output '[["ar-579","improved",0.5,0.25,"1765"]]'
 }
 
-@test "retro check: regressed files one #high revert row and claims it from the new value; a rerun files nothing" {
+@test "retro check: regressed files one #high find-the-cause row and claims it from the new value; a rerun files nothing" {
   kpi_setup; kpi_fixture; check_fixture
   "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
-  assert_output 'ptask agent-runtime --agent add fix(kpi): revert 983, merged_prs went from 8 to 2 #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  # no done item landed ar-3, so the bare pr:983 names no repo
+  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
@@ -216,6 +217,25 @@ check_fixture() {
   refute grep -q ' add ' "$NLOG"
   run outcome
   assert_output --partial NOOP
+}
+
+@test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
+  kpi_setup; kpi_fixture
+  claim ar-579 revert_rate 0.1 max 0.1 16
+  jq -n '{rows: [{id: "ar-579", state: "done", closed: "'"$(date -u -d @$((T0 - 15 * 86400)) +%F)"'", marker: "id:ar-579 done pr:1765 commit:1b81d639af25", prs: ["1765"]}]}' > "$BOARD.feed"
+  # the item that landed the row carries the repo; another row's item with the same number does not count
+  printf '%s\n' '{"slug":"ar-579","row":"agent-runtime:ar-579","pr":"Kblack0610/.dotfiles#1765 kblack0610/.dotfiles-private#202"}' \
+    '{"slug":"ar-9","row":"agent-runtime:ar-9","pr":"o/other#1765"}' > "$SANDBOX/done.jsonl"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  BENCH_DONE_ITEMS_CMD=done-stub run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep ' add ' "$NLOG"
+  assert_output --partial 'add fix(kpi): find why revert_rate went from 0.1 to 0.25 after Kblack0610/.dotfiles#1765; revert it only if it is the cause #kpi/revert_rate #high #size/s --detail'
+  # NEGATIVE CONTROL: before ar-8315 this row read "fix(kpi): revert 1765, ...", a revert of a bare number
+  refute grep -qE 'revert [0-9]' "$NLOG"
+  run jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict, .pr]]' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[["ar-579","regressed","Kblack0610/.dotfiles#1765"]]'
 }
 
 @test "upsert: a key a person started on the human sheet is neither filed nor reopened; an open copy dispatch left there is a stray, so the key is filed again (ar-6265)" {
@@ -327,6 +347,31 @@ check_fixture() {
   run grep -c -- '--agent edit ar-33 --text ' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since hand' "$BOARD"
+  assert_output 1
+}
+
+@test "upsert: a row filed as written with its leading #from/fleet-bench is found by its key, so a pass edits it and files no twin (ar-8618)" {
+  kpi_setup
+  printf 'board.md\t2\t#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s\t- [ ] #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->\n' >> "$BOARD"
+  rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  run up
+  assert_success
+  assert_output --partial '0 added'
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 0
+  # twice more: still the one open row on the key
+  run up
+  run up
+  run grep -c 'triage-coverage tripped since' "$BOARD"
+  assert_output 1
+  run grep -c -- '--agent add' "$NLOG"
+  assert_output 0
+  # Negative control: with no row on the key the same pass files exactly one
+  : > "$NLOG"
+  rows=$(printf '%s\t%s\t%s\n' 'check(watch): other-watch tripped since' 'check(watch): other-watch tripped since 2026-12-08' '#high')
+  run up
+  run grep -c -- '--agent add' "$NLOG"
   assert_output 1
 }
 

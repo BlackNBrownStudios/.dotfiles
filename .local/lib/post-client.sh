@@ -1,7 +1,29 @@
 # shellcheck shell=bash
 # post-client.sh: what the one-provider post clients (bluesky-post, discord-post, mastodon-post)
 # share: a private work dir for the curl config and the response, one post at a time per machine,
-# and reading the response's headers and retry waits. The caller sets MAX_WAIT.
+# and reading the response's headers and retry waits, and the arguments of the two text posters. The
+# caller sets MAX_WAIT, and defines die and usage.
+
+# The rbw folder of the studio's marketing accounts (bluesky, mastodon): discord-post keeps its own.
+MARKETING_FOLDER=marketing
+
+# post_args "$@": the arguments bluesky-post and mastodon-post share. Sets $dry from --dry-run, and $text from
+# what follows the flags, or from stdin when nothing does; -h and --help print usage, and any other flag is an
+# error. A flag of one poster's own is taken off first, before the call.
+post_args() {
+  dry=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1; shift ;;
+      -h|--help) usage ;;
+      --) shift; break ;;
+      -*) die "unknown flag $1" 2 ;;
+      *) break ;;
+    esac
+  done
+  if [ $# -gt 0 ]; then text="$*"; else text="$(cat)"; fi
+  [ -n "${text//[[:space:]]/}" ] || die "empty text" 2
+}
 
 # post_begin <name>: $work, a mode-700 dir removed on exit (the curl config there holds the
 # token), then the machine's <name>.lock, held until exit so a second post waits its turn.

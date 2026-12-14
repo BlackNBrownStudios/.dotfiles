@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use crate::display::Shown;
 use crate::reading::NO_DATA;
 
 mod table;
@@ -61,7 +62,8 @@ pub struct Sess {
     pub agent: Option<String>,
     pub account: Option<String>,
     pub project: Option<String>,
-    pub title: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub title: Option<crate::display::Shown>,
     pub item: Option<String>,
     /// Its dollars by model; empty on a row written before the rows carried it.
     pub models: std::collections::BTreeMap<String, f64>,
@@ -122,7 +124,8 @@ pub struct History {
     /// Days from the first snapshot to the newest with no figure: no file, or a $0 or null total.
     pub missing: usize,
     pub stale: bool,
-    pub note: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
     /// The last `CHART_DAYS` calendar days, oldest first, a gap where a day has no figure.
     pub chart: Vec<Bar>,
     /// Every month with a priced day, oldest first: its total, $/day in the tip.
@@ -187,7 +190,7 @@ pub fn build(all: &[Day], today: &str) -> History {
     let (Some(first), Some(last)) = (all.first(), days.last()) else {
         return History {
             why: Some("no snapshot with a fleet figure yet (agent-usage tokens snapshot)".into()),
-            note: NOTE.into(),
+            note: Shown::note(NOTE),
             ..History::default()
         };
     };
@@ -225,7 +228,7 @@ pub fn build(all: &[Day], today: &str) -> History {
         missing: (span as usize).saturating_sub(days.len()),
         // the newest snapshot is of yesterday; older means the nightly run stopped
         stale: day_number(today) - day_number(&last.date) > 1,
-        note: NOTE.into(),
+        note: Shown::note(NOTE),
         chart: chart(all, newest),
         months: month_bars(days),
         table: None,
@@ -758,12 +761,16 @@ fn opened_series(all: &[Day], d: &Day, sid: &str, newest: &str) -> Option<Series
 
 /// A session's name in the table: its title, else its queue item, else its agent, else its id.
 fn name(s: &Sess) -> String {
-    [&s.title, &s.item, &s.agent]
-        .into_iter()
-        .flatten()
-        .find(|t| !t.is_empty())
-        .cloned()
-        .unwrap_or_else(|| s.sid.chars().take(8).collect())
+    [
+        s.title.as_ref().map(|t| t.full()),
+        s.item.as_deref(),
+        s.agent.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|t| !t.is_empty())
+    .map(str::to_string)
+    .unwrap_or_else(|| s.sid.chars().take(8).collect())
 }
 
 /// `YYYY-MM-DD` for a `day_number`.

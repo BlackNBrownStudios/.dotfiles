@@ -54,12 +54,12 @@ load 'common'
 }
 
 # ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
-@test "cancel --as done or duplicate records cancel_as:, needs a why, and takes no other value" {
+@test "cancel --as done, duplicate or moot records cancel_as:, needs a why, and takes no other value" {
   "$AQ" add --project game --from shepherd --slug d1 "d1"
   "$AQ" add --project game --from shepherd --slug d2 "d2"
   "$AQ" add --project game --from shepherd --slug d3 "d3"
   run "$AQ" cancel d1 --as gone --why "x"
-  assert_failure; assert_output --partial "is done or duplicate, not gone"
+  assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" cancel d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
   [ -n "$(item queued d1)" ]
@@ -77,6 +77,34 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
   assert_success
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
+}
+
+# ar-8161: sessions cancelled moot, stale and owned-by work plainly, and agent-land so cancelled a validate item
+# whose PR head moved; reap read each as a failed run, un-started the row, and the next fill ran it again.
+@test "a session's plain cancel of a row item is refused; --as moot or a terminal cancel closes it" {
+  "$AQ" add --project game --from board:game:g2-7 --slug r1 "row work" >/dev/null
+  "$AQ" add --project game --from shepherd --slug r2 "linked row work" >/dev/null
+  "$AQ" set r2 row=game:g2-8 >/dev/null
+  "$AQ" add --project game --from board:game:g2-9 --slug r3 "row work, the human's hand" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --why "moot: the loader rewrite removed it"
+  assert_failure
+  assert_output --partial "r1 works board row game:g2-7, and a plain cancel hands that row back to run again"
+  # Owned by another item: the refusal points at a return gated on the owner's row (agent_queue_move.bats tests that gate).
+  assert_output --partial "agent-queue return r1"
+  assert_output --partial "--gate after/<that item's row id>"
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --why "stale"
+  assert_failure; assert_output --partial "r2 works board row game:g2-8"
+  [ -n "$(item queued r1)" ] && [ -n "$(item queued r2)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --as moot --why "moot: the loader rewrite removed it"
+  assert_success
+  [ "$(field "$(done_item r1)" cancel_as)" = moot ]
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --as moot --why "stale: the watch it fixed is gone"
+  assert_success
+  [ "$(field "$(done_item r2)" cancel_as)" = moot ]
+  # NEGATIVE CONTROL: the human at a terminal is not held, and records no canceller.
+  run "$AQ" cancel r3
+  assert_success
+  [ -z "$(field "$(done_item r3)" cancel_as)" ]
 }
 
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".

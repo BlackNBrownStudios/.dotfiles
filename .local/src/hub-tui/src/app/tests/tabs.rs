@@ -1156,6 +1156,53 @@ fn only_a_run_starting_or_ending_wakes_the_jobs_page() {
     assert!(is_job_file(&a.paths, &a.paths.unity_runs));
 }
 
+/// agentctl's dir and each job dir are watched flat: a job's own tree (an opencode lane's
+/// sandbox) took one inotify watch per dir in it (ar-8903). A job dir made later is watched too.
+#[test]
+fn the_jobs_watch_stops_at_each_job_dir() {
+    use notify::event::{CreateKind, EventKind};
+    let mut a = app(Tab::Infra);
+    let st = std::env::temp_dir().join(format!("hub-tui-jobdirs-{}", std::process::id()));
+    std::fs::create_dir_all(st.join("opencode-nim/run/tmp/bats-run-x")).unwrap();
+    std::fs::write(st.join("runs.jsonl"), "").unwrap();
+    a.paths.agentctl = st.clone();
+    let w = a.watched();
+    let _ = std::fs::remove_dir_all(&st);
+    assert!(w.contains(&(st.clone(), false)));
+    assert!(w.contains(&(st.join("opencode-nim"), false)));
+    assert!(w
+        .iter()
+        .all(|(p, _)| !p.starts_with(st.join("opencode-nim/run"))));
+    assert!(
+        !w.contains(&(st.join("runs.jsonl"), false)),
+        "a file is no job dir"
+    );
+    let made = |kind, p: PathBuf| notify::Event::new(kind).add_path(p);
+    let folder = EventKind::Create(CreateKind::Folder);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("dream"))),
+        Some(st.join("dream"))
+    );
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))),
+        None
+    );
+    let job = |e: &notify::Event| job_msg(&a.paths, e);
+    assert!(matches!(
+        job(&made(folder, st.join("dream"))),
+        Some(Msg::JobDir(_))
+    ));
+    assert!(matches!(
+        job(&made(folder, st.join("dream/run"))),
+        Some(Msg::Files)
+    ));
+    let file = EventKind::Create(CreateKind::File);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))),
+        None
+    );
+}
+
 #[test]
 fn a_read_opening_a_watched_file_is_not_a_change() {
     use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, ModifyKind};

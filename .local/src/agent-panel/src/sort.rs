@@ -204,9 +204,15 @@ pub fn state_file() -> Option<PathBuf> {
     panels_file("agent-panel.sort")
 }
 
+/// What a panel was last left in, read with `load` from its state `file` (`state_file` of the
+/// sort or the dispatched view): the default when there is no file.
+pub(crate) fn left_in<T: Default>(file: Option<PathBuf>, load: fn(&Path) -> T) -> T {
+    file.map(|f| load(&f)).unwrap_or_default()
+}
+
 /// The sort the panel was last left in, project when none.
 pub fn saved() -> Sort {
-    state_file().map(|f| load(&f)).unwrap_or_default()
+    left_in(state_file(), load)
 }
 
 /// The custom order: `panels/agent-panel.order`, one target per line.

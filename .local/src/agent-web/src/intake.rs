@@ -49,7 +49,7 @@ impl Cache {
             .await
             .unwrap_or_else(|e| {
                 Arc::new(Gathered {
-                    errors: vec![e],
+                    errors: vec![hub_core::display::Shown::note(&e)],
                     ..Gathered::default()
                 })
             })

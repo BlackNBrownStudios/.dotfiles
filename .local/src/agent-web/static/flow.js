@@ -37,13 +37,15 @@ function railNode(n, open) {
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
-// a session's claim is `held` with no button (its holder releases it), and unread holds draw only
+// a session's claim and `human.in_loop` are `held` with no button (its holder releases the claim, the
+// human sets the setting off), and unread holds draw only
 // the state word.
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
   if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
   if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">held</button>`;
   if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  if (l.switch === "human-in-loop") return `<span class="rsw held" title="human.in_loop is on: the human sets it off in Settings">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
 }
 
@@ -152,7 +154,8 @@ const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function railStop(e, isLink) {
   if (!e.stop) return "";
   const text = !isLink ? `Stopped: ${e.stop}` : e.state === "held" ? railCap(e.stop) : `Paused: ${e.stop}`;
-  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
+  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "") +
+    (isLink && e.switch === "human-in-loop" ? `<div class="muted">The human sets human.in_loop off in Settings; no hold stands to release.</div>` : "");
 }
 
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's

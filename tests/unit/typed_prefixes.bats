@@ -18,14 +18,14 @@ setup() {
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
-  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep ask fd
-  shep="$(tool_file fleet-shepherd)" ask="$(tool_file agent-ask)" # split tools: the whole text
+  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep fd
+  shep="$(tool_file fleet-shepherd)" # split tools: the whole text
   fd="$(tool_file fleet-dispatch)"; cat "$REPO_ROOT/.local/src/fleet-dispatch/validate.sh" >> "$fd"   # the entry, its libs and validate.sh: the whole text
   sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$fd"
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$fd" | sort -u
   sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$shep"
   sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$shep"
-  sed -n 's/.*"\(Answer to ask \)\$.*/\1/p' "$ask" | sort -u
+  sed -n 's/.*format!("\(Answer to ask \){.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/deliver.rs" "$REPO_ROOT/.local/src/fleet/src/ask/reopen.rs" | sort -u   # agent-ask's deliver and reopen, in Rust
   sed -n 's/.*format!("\(This session was [a-z]*\) .*/\1/p' "$REPO_ROOT/.local/src/fleet/src/acct/park/text.rs"   # claude-acct's park and move text, in Rust
 }
 

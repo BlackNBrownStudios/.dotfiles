@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of five files (fleet_dispatch_run_trainee.bats, _part2 to _part5), split so CI shards can spread them, each under ci.md's
+# One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 
@@ -8,7 +8,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a batch review whose start failed stays queued and the next pass starts it on the floor, filing no second one (ar-3788)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
@@ -42,7 +42,7 @@ load 'fleet_dispatch_run_trainee'
 # Plan trainee-steady-queue P4: the review leaves Claude's critical path when no account has room.
 @test "trainee floor: with no Claude room the batch review goes to lanes.yaml reviewer_fallback (codex), with room it stays on opus; no fallback waits" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
@@ -91,7 +91,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a board row that names no file is promoted and started; its diff's files are checked instead (ar-4739)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts" "$r/crate/src" "$r/web"
@@ -119,7 +119,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a row is judged with its full brief, as promote queues it; one whose detail lines name a path outside the repo is not promoted (ar-2488)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_DETAIL_CHARS=20
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0 DISPATCH_DETAIL_CHARS=20
   fleet_state 8
   row game agent tr-brief "- [ ] fix(menu): tidy the pause menu #pts/1 #high $T <!-- id:tr-brief -->"
   row game agent tr-plain "- [ ] fix(menu): fix the pause title #pts/1 #low $T <!-- id:tr-plain -->"
@@ -139,7 +139,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: the harness whose last trainee start is oldest walks the board first, not the first by name, and trainee-pool shows that order (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   fleet_state 8
   # atrain sorts before gotrain by name and spends its own free source, as nim did before opencode-go.
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'

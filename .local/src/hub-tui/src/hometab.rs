@@ -168,7 +168,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
         Span::styled(format!("since {}", n.since_label), p.dim()),
     ]));
     for e in &n.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let next = next_fix(n, v.fixes).map(|(name, _)| name);
     if !n.rows.is_empty() {
@@ -395,7 +395,7 @@ fn head(
     let mut out: Vec<_> = h
         .errors
         .iter()
-        .map(|e| clip_line(Line::styled(e.clone(), p.warn()), w))
+        .map(|e| clip_line(Line::styled(e.text().to_string(), p.warn()), w))
         .collect();
     out.extend(chain_lines(chain, p, w));
     out.push(Line::raw(""));
@@ -905,7 +905,7 @@ mod tests {
                 },
             ],
             ok_line: "Infra, Delivery, Costs ok".into(),
-            errors: vec!["watches: no such dir".into()],
+            errors: vec![hub_core::display::Shown::note("watches: no such dir")],
             ..Default::default()
         }
     }

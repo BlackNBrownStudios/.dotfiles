@@ -243,3 +243,27 @@ PY
   assert_line --index 0 "https://site.example https://agents.site.example"
   assert_output --partial "name each --base"
 }
+
+@test "agent-web-shot --login runs its script on the lease holder through fleet-host-run, passing stdin only when it has some" {
+  stub="$BATS_TEST_TMPDIR/bin"; mkdir -p "$stub"
+  printf '#!/bin/sh\necho ws\n' >"$stub/fleet-lease"
+  # Records the host, the command and FLEET_SSH_STDIN, then runs the command as fleet_host_run would.
+  printf '#!/bin/sh\nh=$1; shift; echo "host=$h stdin=${FLEET_SSH_STDIN:-unset} argv=$1 $2" >>"%s/calls"\nexec "$@"\n' "$BATS_TEST_TMPDIR" >"$stub/fleet-host-run"
+  chmod +x "$stub"/*
+  PATH="$stub:$PATH" run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+print(shot.on_agent_web_host("echo out"), end="")
+print(shot.on_agent_web_host("cat", stdin="the-key\n"), end="")
+shot.on_agent_web_host("echo no >&2; exit 3")
+PY
+  assert_failure
+  assert_line --index 0 out
+  assert_line --index 1 the-key
+  assert_line --index 2 "agent-web-shot: --login: on ws: no"
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/calls")" "host=ws stdin=unset argv=sh -c
+host=ws stdin=1 argv=sh -c
+host=ws stdin=unset argv=sh -c"
+}

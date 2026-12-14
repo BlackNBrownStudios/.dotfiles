@@ -17,9 +17,9 @@
 //! STATIC, for every project, agent-touched or not. Created lazily, the cost was lost
 //! evidence: work finished with no note to record the proof in, so the proof is gone.
 
-use crate::logging::Logger;
 use crate::md;
 use crate::projects;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};

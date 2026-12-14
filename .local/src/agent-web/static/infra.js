@@ -58,7 +58,7 @@ function spaceSection(sp) {
   const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
   // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
   return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
-    INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note);
+    INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
 // The tab's tables, each with its view keys' prefix in the URL, written from agent-web infra.rs TABLES.

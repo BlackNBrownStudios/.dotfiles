@@ -120,7 +120,7 @@ pub fn page(
         out[0].spans[0].style = p.bad();
     }
     for s in &c.says {
-        out.extend(wrapped("", s, p.warn(), p, w));
+        out.extend(wrapped("", s.full(), p.warn(), p, w));
     }
     let rows: Vec<Vec<Cell>> = shown.iter().map(|r| row(r, p)).collect();
     let none = if c.products.is_empty() {
@@ -163,7 +163,7 @@ pub fn dept(c: Option<&Coverage>, key: &str, id: &str, p: Palette, w: usize) -> 
         let mut out: Vec<Line<'static>> = c
             .says
             .iter()
-            .flat_map(|s| wrapped("  ", s, p.warn(), p, w))
+            .flat_map(|s| wrapped("  ", s.full(), p.warn(), p, w))
             .collect();
         out.push(Line::styled(
             format!("  {key} has no {id} row in Coverage."),
@@ -424,6 +424,8 @@ pub(crate) mod tests {
         }
     }
 
+    const NO_NUMBERS: &str = "Not read: kb_project_number: no VictoriaMetrics";
+
     /// garden, a beta game whose Legal is red; demo, an app nothing feeds.
     pub fn coverage() -> Coverage {
         let mut legal = row_of("legal", DCell::Red);
@@ -532,7 +534,7 @@ pub(crate) mod tests {
             amber: 1,
             off: 7,
             departments: departments(),
-            says: vec!["Not read: kb_project_number: no VictoriaMetrics".into()],
+            says: vec![Shown::note(NO_NUMBERS)],
         }
     }
 

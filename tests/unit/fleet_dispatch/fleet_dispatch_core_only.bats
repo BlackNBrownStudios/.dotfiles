@@ -2,7 +2,7 @@
 # fleet-dispatch, the core-only switch (#dispatch/core, DISPATCH_CORE_PROJECTS): a core project starts a row only when its
 # kind is core in kinds.json and its parent epic is a standing, stage or #core epic (do-we-have-faeture-vivid-goblet P1).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 8 (estimated: four tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 14 (estimated: four tests, each a candidates walk of a small board, and one of three dry-run passes; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -52,6 +52,27 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   assert_equal "$(keys game)" 'game-1,game-4,game-5'
   # NEGATIVE CONTROL: a project that is not core starts every leaf row, as before.
   assert_equal "$(keys web)" 'web-1,web-2,web-3,web-4,web-5,web-6'
+}
+
+# 2026-12-09: dodginballs feat items queued before the project went core-only started anyway, as only promote read the verdict.
+@test "core-only: a queued item whose row the core project parks waits at the start, while a core item and a hand item still start (ar-8752)" {
+  core_board
+  export ACCT_FLEET_CAP=4
+  agent-queue add --project game --slug feat-item "feat(game): a new mode" >/dev/null
+  agent-queue add --project game --slug core-item "fix(game): the story load hangs" >/dev/null
+  agent-queue add --project game --slug hand-item "feat(game): a hand add with no row" >/dev/null
+  agent-queue set feat-item row=game:game-2 >/dev/null
+  agent-queue set core-item row=game:game-1 >/dev/null
+  # NEGATIVE CONTROL first: with no core switch the pass starts all three.
+  export DISPATCH_CORE_PROJECTS=''
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(grep -o 'would start queue item [a-z-]*' <<<"$output" | sort | paste -sd,)" 'would start queue item core-item,would start queue item feat-item,would start queue item hand-item'
+  export DISPATCH_CORE_PROJECTS=game
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'queue item feat-item waits: core-only: game starts core work only, and a feat row is not core'
+  assert_equal "$(grep -o 'would start queue item [a-z-]*' <<<"$output" | sort | paste -sd,)" 'would start queue item core-item,would start queue item hand-item'
 }
 
 @test "core-only: the reason names core-only and the row's kind or its epic, and a lifted switch returns every row" {

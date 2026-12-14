@@ -99,7 +99,7 @@ pub struct Flow {
     /// release names (a Forgejo-only repo), else nothing in the window.
     pub release_empty: String,
     /// What the runs ledger and the releases snapshot could not read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The window `name` names, else the default: (its name, its length).

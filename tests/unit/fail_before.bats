@@ -100,14 +100,14 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 @test "a tracked link into a crate's build runs on base through the base's own build, never this checkout's (ar-8489)" {
   # The agent-queue shape: .local/bin/q links to a git-ignored build, so a fresh worktree of the base
   # has the link and no build. The base's build subtracts, the bug; this checkout's, the fix, adds.
-  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release" "$BATS_TEST_TMPDIR/base-build"
+  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release" "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release"
   ln -s ../src/q/target/release/q "$FIX/.local/bin/q"
   printf 'target/\n' >>"$FIX/.gitignore"
   commit link
   git -C "$FIX" branch -f base
-  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/q"
+  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q"
   printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/target/release/q"
-  chmod +x "$BATS_TEST_TMPDIR/base-build/q" "$FIX/.local/src/q/target/release/q"
+  chmod +x "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q" "$FIX/.local/src/q/target/release/q"
   printf '@test "q adds" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/q" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/q.bats"
   commit fix
   FAIL_BEFORE_BASE_BUILD=$BATS_TEST_TMPDIR/base-build run fail_before
@@ -235,6 +235,22 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   NOTES_BIN="$FIX/bin/notes" run fail_before
   assert_success
   assert_output --partial '"notes says new": fails on base for the bug'
+}
+
+@test "a NOTES_BIN case that passes on the base says a notes-cli fix needs a Rust test" {
+  unset NOTES_BIN
+  # The stub holds the fix (prints new), as a notes built from HEAD does.
+  printf '#!/bin/sh\necho new\n' >"$FIX/bin/notes"
+  chmod +x "$FIX/bin/notes"
+  printf '@test "notes says new" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n  run "$NOTES_BIN"\n  [ "$output" = new ]\n}\n' >"$FIX/tests/unit/notes_case.bats"
+  commit fix
+  NOTES_BIN="$FIX/bin/notes" run fail_before
+  assert_failure 1
+  assert_output --partial '"notes says new": passed on base'
+  assert_output --partial 'prove that fix with a Rust test and change no bats case'
+  unset NOTES_BIN
+  run fail_before
+  refute_output --partial 'prove that fix with a Rust test and change no bats case'
 }
 
 @test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {

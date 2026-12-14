@@ -732,7 +732,7 @@ route_info() {
   assert_success
 }
 
-# rpd_reads <requests> -- Prometheus answers route_rpd's query with that many requests today
+# rpd_reads <requests> -- Prometheus answers store route-rpd's query with that many requests today
 rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vector", result: [{metric: {}, value: [0, $n]}]}}' > "$SANDBOX/gw/rpd.json"; }
 
 @test "sources: room --source --model refuses a route once its requests since 00:00 UTC reach the source's rpd" {
@@ -793,7 +793,7 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   [[ "$stderr" == *"codex2: rpd caps a gateway route, so a codex source has none"* ]] || fail "$stderr"
 }
 
-# queue_items <item json>... -- agent-queue answers source_live (--state running) and route_paced
+# queue_items <item json>... -- agent-queue answers source_live (--state running) and store route-paced
 # (--state all --since) from these items, and nothing else
 queue_items() {
   printf '%s\n' "$@" > "$SANDBOX/queue.jsonl"

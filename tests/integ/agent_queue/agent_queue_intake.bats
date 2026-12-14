@@ -40,10 +40,10 @@ load 'common'
 # the outbox 17 times and never ran, so ConvergenceDrift fired on 8 hosts.
 @test "agent-land's merge-owed step (a land caller) goes in from an item's session; without the pull it is board-only" {
   # NEGATIVE CONTROL: the same add with no pull is an item's follow-up, and the queue does not take it
-  run env -u AGENT_CALLER_FAKE AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "chore(after-merge): apply (left by o/game#1)"
+  run env -u AGENT_CALLER_FAKE AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "check(deploy): apply (left by o/game#1)"
   assert_failure
   assert_output --partial "only the board fills the queue"
-  run env AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "chore(after-merge): apply (left by o/game#2)"
+  run env AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "check(deploy): apply (left by o/game#2)"
   assert_success
   [ "$(field "$(item queued after-merge-a-2-game)" from)" = item:ship ]
 }

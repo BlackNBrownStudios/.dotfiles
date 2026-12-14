@@ -10,37 +10,6 @@ usage_probe() {
         "$HARNESSES" 2>/dev/null
 }
 
-# source_host <name> -> the host that reads the source, when the row's host= names hosts that are not this
-# one: the first it names. Nothing when this host reads it, or the row names no host.
-source_host() {
-    [[ -f "$SRC_CONF" ]] || return 0
-    awk -v me="${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" -v n="$1" '
-        /^[ \t]*#/ || NF < 3 || $1 != n { next }
-        { for (i = 4; i <= NF; i++) if ($i ~ /^host=/) { h = substr($i, 6); if (index("," h ",", "," me ",") == 0) { split(h, a, ","); print a[1] } exit } }' "$SRC_CONF"
-}
-
-# read_remote <host> <name> -> the source's usage JSON as its host reads it: `claude-acct usage-source` there,
-# over fleet_host_run, told it is <host> so it reads the row itself. A host= row's login (agy, codex) is on its
-# host only, and the fleet lease holder paces the runs it places there wherever it runs: razer-laptop holding
-# the lease read no agy row, so the agy trainee lanes stood shut from 2026-12-02 (ar-7623). The call is bounded
-# there (CLAUDE_ACCT_REMOTE_TIMEOUT, 45 s: past agy's own 30), and a host that did not answer (ssh 255, or that
-# bound) is remembered for TTL ($CACHE/host-<host>.failed), so its rows cost one wait a TTL, not one each a call.
-read_remote() {
-    local out rc=0 failed="$CACHE/host-$1.failed"
-    if [[ -f "$failed" ]] && (( $(date +%s) - $(stat -c %Y "$failed") < TTL )); then
-        echo "claude-acct: $2: its host $1 did not answer $(( $(date +%s) - $(stat -c %Y "$failed") )) s ago (exit $(cat "$failed")); asked again after ${TTL} s" >&2
-        return 1
-    fi
-    declare -F fleet_host_run >/dev/null || . "$ACCT_BIN/../lib/fleet-hosts.sh" ||
-        { echo "claude-acct: $2: no fleet-hosts.sh, so its host $1 cannot be asked" >&2; return 1; }
-    out=$(fleet_host_run "$1" timeout -k 5 "${CLAUDE_ACCT_REMOTE_TIMEOUT:-45}" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?   # mechanism: a guard past agy's own bound
-    if (( rc == 255 || rc == 124 )) && mkdir -p "$CACHE"; then echo "$rc" > "$failed"; fi
-    if (( rc != 0 )) || ! jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
-        echo "claude-acct: $2: its host $1 did not read it (exit $rc; host= in $SRC_CONF)" >&2; return 1
-    fi
-    printf '%s\n' "$out"
-}
-
 # sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" per line of the
 # sources file, max_live the cap a provider's request limit sets (cap_of, empty when none) and basis how it was reached. Each cap is the setting
 # source.<name>.<opt>: a live override of one (SOURCE_OVERRIDES, `source.<name>.<opt>=<value>` words read
@@ -67,7 +36,7 @@ sources() {
         for opt in ${SOURCE_OVERRIDES:-}; do [[ "$opt" != "source.$name."* ]] || opts+=" ${opt#"source.$name."}"; done
         for opt in $opts; do
             case "$opt" in
-                host=*) ;;   # where the row is read (source_host), not a cap
+                host=*) ;;   # where the row is read (store source-host), not a cap
                 reserve=*) reserve=${opt#reserve=} ;;
                 rpm=*) rpm=${opt#rpm=} ;;
                 run_rpm=*) run_rpm=${opt#run_rpm=} ;;
@@ -117,7 +86,7 @@ cap_of() {
 }
 
 # runs_in <total> <per run> -> the whole runs the total carries, 1 at least: the rpm cap (cap_of) and a
-# priced route's starts a window (route_paced).
+# priced route's starts a window (claude-acct store route-paced, acct/route.rs).
 runs_in() { awk -v a="$1" -v b="$2" 'BEGIN { n = int(a / b); print (n < 1 ? 1 : n) }'; }
 
 # rows_in -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" for every row usage_json reads:
@@ -320,169 +289,6 @@ read_agy() {
     return 1
 }
 
-# gateway_curl <key file> <path> [curl args] -> the gateway's answer to that key. The key goes in on
-# stdin, off the process list.
-gateway_curl() {
-    local url key file=$1 path=$2
-    shift 2
-    url=$(jq -er '.gateway.url' "$HARNESSES" 2>/dev/null) && key=$(cat "$file" 2>/dev/null) || return 1
-    curl -sS -m 10 -K - "$@" "$url$path" <<< "header = \"Authorization: Bearer $key\"" 2>/dev/null
-}
-
-# gateway_get <key file> <path> -> the gateway's JSON for that key.
-gateway_get() { gateway_curl "$1" "$2" -f; }
-
-# gateway_refused <key file> <model> <team|key> -> the spend the gateway refuses this key at for that
-# budget, nothing while it admits it. The gateway enforces a counter it publishes nowhere: on
-# 2026-11-08 it refused at $380 with /team/info at $204, so a refusal is its only reader, and
-# count_tokens passes the same check and bills nothing. The model is one the key may call, or the
-# refusal would be about the model.
-gateway_refused() {
-    local body re='Budget has been exceeded! '
-    [[ -n "$2" ]] || { echo "claude-acct: ${1##*/}: no model to run the budget probe with; the spend is the recorded one" >&2; return 0; }
-    [[ "$3" == team ]] && re+='Team=[^ ]+ '
-    re+='Current cost: ([0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?),'
-    body=$(gateway_curl "$1" /v1/messages/count_tokens -X POST -H 'content-type: application/json' \
-        -d "$(jq -nc --arg m "$2" '{model: $m, messages: [{role: "user", content: "x"}]}')")
-    if [[ "$body" =~ $re ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-    elif [[ "$body" != *'Budget has been exceeded'* && ( -z "$body" || "$body" == *'"error"'* ) ]]; then
-        echo "claude-acct: ${1##*/}: the budget probe could not tell; the spend is the recorded one" >&2
-    fi
-}
-
-# route_refused <key file> <model> -> why the gateway refuses that model's route now, nothing while it
-# admits it or cannot say. A deployment budget (litellm_params max_budget per budget_duration, which
-# /v1/model/info shows the key) is the router's, not the key's: /key/info never carries it and
-# count_tokens skips the router, so a run past it retried "No deployments available - crossed budget"
-# while room said ok (ar-165, 2026-11-18: go (glm-5.3) at $3.05 of $2.85 per 5h, its key at $13.85 of
-# $68.80). Only a route with a budget_duration, or one the gateway sheds now (route_shed), is probed,
-# with one completion capped at 1 token: the router refuses it before any call when the window is spent,
-# the upstream answers 429 while it rate-limits the route, and it bills a few tokens when neither.
-# A plan's own window refusal ("usage limit reached (monthly, resets in 13d 5h)", OpenCode Go's
-# GoUsageLimitError) refuses on any route probed (budgeted or shed): it is no passing 429, and the gateway's
-# budgets mirror only Go's 5h window, so a spent month read as room and dispatch ran 24 go runs into
-# it on 11-27 and 11-28 (ar-4225).
-# The verdict is cached for TTL like a source's reading, so a pass's retries send one probe. A plan's
-# window refusal is held until the reset it names (the epoch in <cache>.until): each probe of a spent
-# route is a failed request, and one per Go route per dispatch pass was enough of a quiet hour's traffic
-# to fire LiteLLMHighFailureRate (11-28 22:06Z, ar-4225). Extra Usage turned on early: delete
-# $CACHE/route-* to probe again.
-route_refused() {
-    local info='' body cache="$CACHE/route-${2//[^A-Za-z0-9._-]/_}.txt" why='' re='crossed budget.*: ([0-9]+(\.[0-9]+)?) >= ([0-9]+[smhdw])'
-    local plan_re='[Uu]sage limit reached \(([^,)]+), resets in ([^)]+)\)' now held=0 last=0 t reset until
-    now=$(date +%s)
-    until=$(cat "$cache.until" 2>/dev/null); [[ "$until" =~ ^[0-9]+$ ]] || until=0
-    if [[ -f "$cache" ]] && (( now - $(stat -c %Y "$cache") < TTL || now < until )); then cat "$cache"; return 0; fi
-    # A route with no budget that is not shed is cached as room too, so a pass asks Prometheus once a TTL.
-    if ! info=$(route_info "$1" "$2"); then
-        info=''
-        route_shed "$1" "$2" || { mkdir -p "$CACHE" && : > "$cache"; return 0; }
-    fi
-    body=$(gateway_curl "$1" /v1/chat/completions -m 30 -X POST -H 'content-type: application/json' \
-        -d "$(jq -nc --arg m "$2" '{model: $m, max_tokens: 1, messages: [{role: "user", content: "x"}]}')")
-    if [[ "$body" =~ $re ]]; then
-        why=$(printf 'the gateway refuses %s: its deployment budget of $%s per %s is spent ($%.2f)' "$2" \
-            "$(jq -r '.max_budget // "?"' <<< "${info:-null}")" "${BASH_REMATCH[3]}" "${BASH_REMATCH[1]}")
-    elif [[ "$body" == *'crossed budget'* ]]; then
-        why="the gateway refuses $2: its deployment budget is spent"
-    elif [[ "$body" =~ $plan_re ]]; then
-        why="the upstream refuses $2: its ${BASH_REMATCH[1]} usage limit is spent, resets in ${BASH_REMATCH[2]}"
-        reset=${BASH_REMATCH[2]}
-        # "13d 5h" drops its minutes, so the hold runs one smallest unit past it rather than just short.
-        local -A unit=([w]=604800 [d]=86400 [h]=3600 [m]=60 [s]=1)
-        for t in $reset; do
-            [[ "$t" =~ ^([0-9]+)([wdhms])$ ]] || { held=0; last=0; break; }
-            last=${unit[${BASH_REMATCH[2]}]}
-            held=$((held + 10#${BASH_REMATCH[1]} * last))
-        done
-        held=$((held + last))
-        (( held > 0 )) || echo "claude-acct: ${1##*/}: $2 resets in \"$reset\", which is not read; its refusal is cached for TTL only" >&2
-    # Only on a shed route: on a budgeted one a 429 that Prometheus does not show may be a passing one.
-    elif [[ -z "$info" && "$body" == *RateLimitError* ]]; then
-        why="the upstream refuses $2: it answers 429, a rate limit or a spent quota"
-    elif [[ -z "$body" || "$body" != *'"choices"'* ]]; then
-        echo "claude-acct: ${1##*/}: the route probe for $2 could not tell; its deployment budget is not read" >&2
-        return 0
-    fi
-    mkdir -p "$CACHE" && printf '%s' "$why" > "$cache"
-    if (( held > 0 )); then echo $((now + held)) > "$cache.until.$$" && mv -f "$cache.until.$$" "$cache.until"
-    else rm -f "$cache.until"; fi
-    printf '%s' "$why"
-}
-
-# route_entry <key file> <model> -> the route's /v1/model/info entry as {params: its litellm_params, id:
-# its model_info.id}, rc 1 when the gateway lists no such route or does not answer. Cached for TTL, since
-# route_refused and route_paced both ask it on one start.
-route_entry() {
-    local cache="$CACHE/route-entry-${2//[^A-Za-z0-9._-]/_}.json" info
-    if [[ -s "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )); then cat "$cache"; return 0; fi
-    info=$(gateway_get "$1" /v1/model/info | jq -ce --arg m "$2" '[.data[]? | select(.model_name == $m)
-        | {params: (.litellm_params // {}), id: (.model_info.id // null)}] | first // empty') || return 1
-    mkdir -p "$CACHE" && printf '%s\n' "$info" > "$cache"
-    printf '%s\n' "$info"
-}
-
-# route_info <key file> <model> -> the route's litellm_params when it has a deployment budget (a
-# budget_duration), rc 1 when it has none or the gateway does not answer.
-route_info() { route_entry "$1" "$2" | jq -ce '.params | select(.budget_duration != null)'; }
-
-# route_shed <key file> <model> -> rc 0 when the gateway sheds the route now: Prometheus reads its
-# deployment (model_info.id) at litellm_deployment_state above 0, the reading LiteLLMUpstreamUnhealthy
-# fires on; rc 1 while it reads 0 or cannot be read. A free route has no budget for route_refused to
-# probe, so dispatch started runs into beam-free on 11-20 and 11-21 while OpenCode answered 429 past its
-# daily quota (ar-4229). A route that serves costs no probe; a shed one is probed, and the probe's first
-# 200 once the upstream recovers puts the deployment back at state 0.
-route_shed() {
-    local id out
-    id=$(route_entry "$1" "$2" | jq -re '.id // empty') && [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
-    out=$(prom_q "max(litellm_deployment_state{model_id=\"$id\"}) > 0") ||
-        { echo "claude-acct: ${1##*/}: Prometheus is unreadable, so whether the gateway sheds $2 is not read" >&2; return 1; }
-    jq -e '.data.result | length > 0' <<< "$out" >/dev/null 2>&1
-}
-
-# route_rpd <model> <rpd> -> the requests the gateway took on <model> (requested_model) since 00:00 UTC,
-# read from Prometheus; nothing when it cannot be read, which reads as room and says so on stderr, as
-# route_shed does. room --source refuses a start at <rpd> or more: beam-free 429s past about 2,000
-# requests a UTC day (home-config apps/litellm/README.md), and route_shed sees that only once the
-# upstream already refuses, so starts went in as the quota ran out (ar-5732). increase() extrapolates,
-# and reads nothing in the first scrape or two after midnight (0), so the count is near, not exact:
-# the rpd headroom under the provider's limit covers it.
-route_rpd() {
-    local now secs out n
-    [[ "$1" != *[\"\\]* ]] || return 0
-    now="${CLAUDE_ACCT_NOW:-$(date +%s)}"; secs=$(( now % 86400 )); (( secs > 0 )) || secs=1
-    out=$(prom_q "sum(increase(litellm_proxy_total_requests_metric_total{requested_model=\"$1\"}[${secs}s]))" "$now") ||
-        { echo "claude-acct: Prometheus is unreadable, so today's requests on $1 are not read against its rpd $2" >&2; return 0; }
-    n=$(jq -r '.data.result[0].value[1] // "0" | tonumber | floor' <<< "$out" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n"
-}
-
-# route_paced <key file> <model> <source> <run_usd> -> why the route takes no more starts this window,
-# nothing while it does: its deployment budget (max_budget per budget_duration, route_info) over what
-# one run costs (the source's run_usd) is the runs a window carries, 1 at least, and that many runs on
-# the route started inside the last budget_duration (any state: a run that ended still spent the window).
-# A run is on the route when its harness spends <source> and maps its model to <model> (harnesses.json
-# models, an opencode id less its provider). The 11-19 go canary lane started 8 runs into one $2.85
-# window, each refused at its first message (ar-3902): this paces every start on the source, canaries too.
-route_paced() {
-    local info max dur secs cap n now day
-    info=$(route_info "$1" "$2") || return 0
-    IFS=$'\t' read -r max dur < <(jq -r '[.max_budget // "", .budget_duration // ""] | @tsv' <<< "$info")
-    [[ "$max" =~ $NUM_RE && "$dur" =~ ^([0-9]+)([smhdw])$ ]] || return 0
-    local -A unit=([s]=1 [m]=60 [h]=3600 [d]=86400 [w]=604800)
-    secs=$(( BASH_REMATCH[1] * unit[${BASH_REMATCH[2]}] ))
-    cap=$(runs_in "$max" "$4")
-    now="${CLAUDE_ACCT_NOW:-$(date +%s)}"; day=$(date -d "@$((now - secs))" +%F)
-    # bounded: arithmetic, one number
-    n=$(agent-queue list --json --state all --since "$day" 2>/dev/null | jq -s --slurpfile H "$HARNESSES" --arg s "$3" --arg m "$2" --argjson cut $((now - secs)) '
-        [.[] | select(.started != null and ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut))
-         | ($H[0].harnesses[.agent // ""] // {}) as $h | select($h.source == $s)
-         | (($h.models // {})[.model // ""] // "") | if $h.launcher == "opencode" then sub("^[^/]*/"; "") else . end
-         | select(. == $m)] | length' 2>/dev/null) || return 0
-    [[ "$n" =~ ^[0-9]+$ ]] && (( n >= cap )) || return 0
-    printf '%s runs started on %s in the last %s, all its $%s a window carries at $%s a run' "$n" "$2" "$dur" "$max" "$4"
-}
-
 # budget_usage [refused spend] -> a LiteLLM budget object (spend, max_budget, budget_reset_at) in the
 # usage shape: percent of the budget spent, the reset, no pace line. A refused spend replaces the
 # recorded one, being the number the gateway acts on.
@@ -507,27 +313,27 @@ codex_refused_since() {
 
 # fetch_source <name> <kind> <ref> -> the usage JSON of one source, cached for TTL like fetch, except
 # that a codex refusal written since the cache makes it stale (codex_refused_since). A row another host
-# reads (source_host) is that host's answer (read_remote).
+# reads (store source-host) is that host's answer (store read-remote).
 fetch_source() {
     local name="$1" kind="$2" ref="$3" cache="$CACHE/$1.json" out tmp info refused home
     if [[ -s "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )) &&
         ! { [[ "$kind" == codex ]] && codex_refused_since "$ref" "$cache"; }; then cat "$cache"; return 0; fi
-    home=$(source_host "$name")
-    if [[ -n "$home" ]]; then out=$(read_remote "$home" "$name")
+    home=$(acct_route source-host "$name")
+    if [[ -n "$home" ]]; then out=$(acct_route read-remote "$home" "$name")
     else case "$kind" in
         codex) out=$(read_codex "$ref") ;;
         litellm-key|litellm-team)
             [[ -r "$ref" ]] || { echo "claude-acct: $name: no key file $ref" >&2; return 1; }
-            info=$(gateway_get "$ref" /key/info | jq -e .info) ||
+            info=$(acct_route gateway-get "$ref" /key/info | jq -e .info) ||
                 { echo "claude-acct: $name: could not read the key's info from the gateway" >&2; return 1; }
-            refused=$(gateway_refused "$ref" "$(jq -r '.models[0] // empty' <<< "$info")" "${kind#litellm-}")
+            refused=$(acct_route gateway-refused "$ref" "$(jq -r '.models[0] // empty' <<< "$info")" "${kind#litellm-}")
             if [[ "$kind" == litellm-key ]]; then
                 out=$(budget_usage "$refused" <<< "$info")
             else
                 local team
                 team=$(jq -er .team_id <<< "$info") ||
                     { echo "claude-acct: $name: the key is in no team" >&2; return 1; }
-                out=$(gateway_get "$ref" "/team/info?team_id=$team" | jq -e .team_info | budget_usage "$refused") ||
+                out=$(acct_route gateway-get "$ref" "/team/info?team_id=$team" | jq -e .team_info | budget_usage "$refused") ||
                     { echo "claude-acct: $name: could not read team $team from the gateway" >&2; return 1; }
             fi ;;
         agy) out=$(read_agy "$ref") ;;
@@ -672,11 +478,13 @@ session_rate() {
 }
 
 # usage_json [nospend] -> one JSON object per Claude account; with USAGE_SOURCES=1 (all_json) also
-# one per source, in the same shape. state: ok or unread.
+# one per source, in the same shape. state: ok or unread. The row is the Rust core's (`store usage-row`,
+# acct/usage.rs: sustain, on_pace, run_out, rank, room and its why, the week gone, the reset times);
+# this reads each source and hands it the numbers the settings and the lives give.
 # nospend skips Prometheus, so a `cl` off the LAN does not wait out its timeout.
 usage_json() {
-    local name kind dir json rc state now resets start gone used over live spend lives rate slack reserve
-    local own_reserve max_live parent win paced srclive row_reserve email working cost read_at run_usd basis rpd
+    local name kind dir json rc state now live spend lives rate slack reserve
+    local own_reserve max_live parent srclive row_reserve email working cost read_at run_usd basis rpd alert
     srclive='{}'; [[ "${USAGE_SOURCES:-0}" == 1 ]] && srclive=$(source_live)
     # The room verdict is for automatic starts, so the machine-mode level scales its slack and reserve;
     # pick's rank, which `cl` uses, keeps the conf's own reserve.
@@ -696,16 +504,6 @@ usage_json() {
             # the cache file outlives its TTL, so its age is when the account was last read
             [[ "$kind" == claude ]] && read_at=$(stat -c %Y "$CACHE/$name.json" 2>/dev/null)
         fi
-        used=$(jq -r '.seven_day.utilization // empty' <<< "$json")
-        resets=$(jq -r '.seven_day.resets_at // empty' <<< "$json")
-        resets=$([[ -n "$resets" ]] && date -d "$resets" +%s 2>/dev/null)
-        gone=""
-        win=$(jq -r '.window // empty' <<< "$json"); win=${win:-$WEEK}
-        paced=$(jq -r 'if .paced == false then false else true end' <<< "$json")
-        if [[ -n "$resets" && -n "$used" && "$paced" == true ]]; then
-            start=$((resets - win))
-            gone=$(awk -v n="$now" -v s="$start" -v w="$win" 'BEGIN { g = (n - s) * 100 / w; print (g < 0 ? 0 : g > 100 ? 100 : g) }')
-        fi
         if [[ "$kind" == claude ]]; then
             read -r live working cost < <(LC_ALL=C awk -F'\t' -v w="@$dir" -v i="~@$dir" '
                 $1 == w { n++; c += $2 } $1 == i { l++ } END { printf "%d %d %s\n", n + l, n, c + 0 }' <<< "$lives")
@@ -714,135 +512,17 @@ usage_json() {
         # A source's own reserve is scaled by the machine-mode level like the default one.
         row_reserve=$reserve
         [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
-        # bounded: a number, flag or timestamp; a number or flag with a null or zero default
-        jq -cn --arg name "$name" --arg dir "$dir" --arg email "$email" --arg state "$state" \
-            --arg kind "$kind" --argjson window "$win" --slurpfile paced <(printf '%s\n' "$paced") --arg parent "$parent" --arg max_live "$max_live" --arg alert "$alert" --arg basis "$basis" --arg run_usd "$run_usd" --arg rpd "$rpd" \
-            --slurpfile usage <(printf '%s\n' "$json") --arg used "$used" --arg gone "$gone" \
-            --arg resets "$resets" --arg read_at "$read_at" --argjson live "${live:-0}" --argjson working "${working:-0}" --argjson cost "${cost:-0}" --argjson spend "$spend" \
-            --argjson now "$now" --argjson reserve "${own_reserve:-$RESERVE_PCT}" --argjson rate "$rate" \
-            --argjson room_slack "$slack" --argjson room_reserve "$row_reserve" "$OVER_JQ$JQ_EPOCH"'
-            def num: if . == "" then null else tonumber end;
-            # What is left of the week, as points an hour to the reset, less what the live sessions
-            # there already burn: lower is better. One hour per spare point, so the account whose
-            # remainder would otherwise be lost at its reset gets the work. An account its sessions
-            # already empty before the reset ranks behind every one with room, and among those the
-            # one its sessions empty last goes first. A 5h window near full goes last.
-            # Points an hour the rest of the week can carry to the reset, landing at 100% on it.
-            def sustain: (100 - (.week_used // 0)) / (if .resets == null then $window / 3600 else ([(.resets - $now) / 3600, 0.1] | max) end);
-            # When used falls back to the week gone plus the slack, the moment room drops `pace`:
-            # with no spend the clock catches up at 100 points a week; at this burn, only when burn
-            # is under that line. null when it is after the reset (the reset puts it on pace anyway).
-            def on_pace($b):
-                if .week_used == null or .week_gone == null then null
-                elif .week_used <= .week_gone + $room_slack then $now
-                else ((100 * 3600 / $window) - $b) as $g
-                    | if $g <= 0 then null
-                      else ($now + (.week_used - .week_gone - $room_slack) / $g * 3600 | floor) as $t
-                        | if .resets != null and $t >= .resets then null else $t end
-                      end
-                end;
-            # When the working sessions empty the window at their burn now (working x rate, the estimator
-            # room judges committed by); null with no burn, or when it lasts to the reset. Past the
-            # limit it is a time already gone, as capped says.
-            def run_out:
-                if .week_used == null or .resets == null or (.paced | not) or .burn <= 0 then null
-                else ($now + (100 - .week_used) / .burn * 3600 | floor) as $t
-                    | if $t >= .resets then null else $t end
-                end;
-            def rank:
-                (.week_used // 0) as $u
-                | sustain as $carry
-                | (if $u >= 100 then 1e9
-                   elif $carry > .burn then ([1 / ($carry - .burn), 999] | min)
-                   else 1e3 + .burn / (100 - $u) end)
-                  + (if (.five_hour // 0) >= 100 - $reserve then 1e6 else 0 end);
-            # The verdict on an automatic start, the one place the rule is written. reasons lists every
-            # refusal, in this order: unread, capped (window empty, or the plan says its limit is
-            # reached), reserve (inside the last of the window), pace (past the line after slack),
-            # five_hour (its window inside the reserve), committed (its working sessions already use the
-            # rest of the window, past BURN_OVER_PCT), max_live (as many running items as the provider request limit carries); reason is
-            # the first, or ok. A source whose parent pool is spent also gets `parent`, after reserve
-            # (all_json). A dollar budget (paced false) has no pace line and no committed burn. A
-            # dispatch floor may lift pace only, so it reads reasons == ["pace"]. over_points is the points past the
-            # line after slack; headroom_points the same, signed (for a budget: points left before the
-            # reserve) and null with no window.
-            def room($slack; $reserve):
-                .week_used as $u | (.week_gone // 0) as $g | (.five_hour // 0) as $f
-                | (if .state == "unread" then ["unread"] else
-                     [if ($u != null and $u >= 100) or .reached then "capped" else empty end,
-                      if $u != null and $u >= 100 - $reserve and $u < 100 then "reserve" else empty end,
-                      if .paced and $u != null and $u > $g + $slack then "pace" else empty end,
-                      if $f >= 100 - $reserve then "five_hour" else empty end,
-                      if .paced and sustain * over <= .burn then "committed" else empty end,
-                      if .max_live != null and .live >= .max_live then "max_live" else empty end]
-                   end) as $no
-                | {ok: ($no == []), reason: ($no[0] // "ok"), reasons: $no,
-                   over_points: (if $u == null or (.paced | not) then 0 else ([$u - $g - $slack, 0] | max) end),
-                   headroom_points: (if $u == null then null elif .paced then $g + $slack - $u else 100 - $reserve - $u end),
-                   capped: (($u // 0) >= 100 or $f >= 100 or .reached), slack: $slack, reserve: $reserve};
-            # why: the first refusal in a sentence, for every reader that says it (room, pick,
-            # dispatch); "it has room" when there is none.
-            def room_why:
-                def pts: ceil | "\(.) point\(if . == 1 then "" else "s" end)";
-                .room as $r
-                | if $r.reason == "unread" then "its usage cannot be read"
-                  elif $r.reason == "capped" then "out of its week"
-                  elif $r.reason == "reserve" then "\(.week_used | floor)% of its week used, inside the last \($r.reserve)% kept for the human"
-                  elif $r.reason == "pace" then
-                    "\($r.over_points | pts) over its weekly pace (\(.week_used | floor)% used, \((.week_gone // 0) | floor)% of its week gone, \($r.slack | pts) of slack)"
-                  elif $r.reason == "five_hour" then (if (.five_hour // 0) >= 100 then "its 5h window is spent" else "its 5h window at \(.five_hour | floor)%" end)
-                  elif $r.reason == "committed" then "its \(.working) working sessions use the rest of its week before the reset"
-                  elif $r.reason == "max_live" then "its \(.live) live sessions are all it takes (\($basis))"
-                  else "it has room" end;
-            {name: $name, kind: $kind, dir: $dir, email: $email, state: $state,
-             paced: $paced[0], window: $window, reserve: $room_reserve, plan: ($usage[0].plan // null), reached: ($usage[0].reached // false),
-             parent: (if $parent == "" then null else $parent end), alert: ($alert != "off"), max_live: (if $max_live == "" then null else ($max_live | tonumber) end),
-             max_live_basis: (if $basis == "" then null else $basis end), run_usd: (if $run_usd == "" then null else ($run_usd | tonumber) end),
-             rpd: (if $rpd == "" then null else ($rpd | tonumber) end),
-             usd_used: ($usage[0].usd_used // null), usd_max: ($usage[0].usd_max // null),
-             five_hour: ($usage[0].five_hour.utilization // null),
-             five_hour_resets: ($usage[0].five_hour.resets_at | epoch),
-             week_used: ($used | num), week_gone: ($gone | num),
-             resets: ($resets | num), read_at: ($read_at | num), live: $live, working: $working, working_cost: $cost,
-             # points an hour its working sessions burn: their Opus-equivalents (working_cost) times
-             # the fleet rate per Opus session (an idle or waiting session spends nothing, ar-1682; a
-             # Sonnet one less than an Opus one, ar-3230)
-             burn: ($cost * $rate), rate: $rate,
-             usd_24h: (if $email == "" or $spend == null then null else ($spend[$email] // 0) end)}
-            | .sustain = (if .week_used == null or (.paced | not) then null else sustain end)
-            | .run_out = run_out
-            | .on_pace_idle = on_pace(0) | .on_pace_burn = on_pace(.burn)
-            | .rank = rank
-            | .room = room($room_slack; $room_reserve)
-            | .room.why = room_why'
+        acct_store usage-row --name "$name" --kind "$kind" --dir "$dir" --email "$email" --state "$state" \
+            --parent "$parent" --max-live "$max_live" --alert "$alert" --basis "$basis" --run-usd "$run_usd" --rpd "$rpd" \
+            --read-at "$read_at" --live "${live:-0}" --working "${working:-0}" --cost "${cost:-0}" --spend "$spend" \
+            --now "$now" --reserve "${own_reserve:-$RESERVE_PCT}" --rate "$rate" --slack "$slack" --room-reserve "$row_reserve" \
+            --week "$WEEK" <<< "$json"
     done < <(rows_in)
 }
 
 # all_json [nospend] -> usage_json over the Claude accounts and the sources, a source whose parent
 # pool is spent, unread or inside its reserve refused for `parent`: one key of a pool has room only
-# when the pool does.
+# when the pool does (`store fold`).
 all_json() {
-    USAGE_SOURCES=1 usage_json "$@" | jq -c -s '
-        (INDEX(.[]; .name)) as $by
-        | .[]
-        | ($by[.parent // ""].room.reasons // []) as $p
-        | if (.parent // "") != "" and ($by[.parent] == null) then
-            .room.reasons = ["parent"] + [.room.reasons[] | select(. != "parent")]
-            | .room.ok = false | .room.reason = "parent"
-            | .room.why = "its parent \(.parent) is not a source in the sources file"
-          elif ($p | any(. == "unread" or . == "capped" or . == "reserve")) then
-            def first_group: . == "unread" or . == "capped" or . == "reserve";
-            .room.reasons |= ([.[] | select(first_group)] + ["parent"] + [.[] | select(first_group | not) | select(. != "parent")])
-            | .room.ok = false | .room.reason = .room.reasons[0]
-            | if .room.reason == "parent" then .room.why = "its pool \(.parent) is spent or inside its reserve" else . end
-          else . end'
-}
-
-# day_time <epoch> -> "Thu 19:00", "11-30 16:00" when it is more than 6 days out (a weekday would
-# read as this coming one), or - when there is none
-day_time() {
-    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-    if [[ -z "$1" || "$1" == null ]]; then printf -- -
-    elif (( $1 - now > 6 * 86400 )); then date -d "@$1" '+%m-%d %H:%M'
-    else date -d "@$1" '+%a %H:%M'; fi
+    USAGE_SOURCES=1 usage_json "$@" | acct_store fold
 }

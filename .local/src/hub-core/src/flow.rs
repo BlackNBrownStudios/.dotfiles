@@ -12,9 +12,10 @@
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
 //! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
-//! own counts instead (`Rail::build_counted`): each state's but done's is its table's total, the
-//! stage's preset over the task list (`tasks::stage_counts`); done stays the shipped count every
-//! surface reads, its table listing every close.
+//! own counts instead (`Rail::build_counted`): a queue state's is its table's total, the
+//! stage's preset over the task list (`tasks::stage_counts`); done, the inbox and the agent backlog
+//! stay the one figure every surface reads (the shipped count, the snapshot's two), their tables
+//! listing every close, every live line and every open agent row.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -29,6 +30,7 @@ use crate::queue::{Queue, Recent, State, Stats};
 use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
+use crate::tasks::SNAPSHOT_COUNTED;
 use crate::vocab::Level;
 use agent_core::stages::{MoveDef, StateDef};
 
@@ -312,7 +314,9 @@ impl LinkState {
 
 /// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
 /// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
-/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be read or it names no hold.
+/// while a session's claim stops it (its holder releases it), `human-in-loop` while `human.in_loop`
+/// stops it with no hold of its own (the human's setting, not a hold anyone could release), and `none`
+/// while its holds cannot be read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -320,6 +324,8 @@ pub enum Toggle {
     Hold,
     Release,
     Locked,
+    #[serde(rename = "human-in-loop")]
+    HumanInLoop,
     None,
 }
 
@@ -1040,20 +1046,22 @@ struct Ctx<'a> {
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
-    /// Each stage's count off the task list (`tasks::stage_counts`), which wins over the
-    /// queue's and the snapshot's for every state but done: the rail then says what the list it
-    /// opens holds.
+    /// Each queue stage's count off the task list (`tasks::stage_counts`), which wins over the
+    /// queue's for every state but done, the inbox and the backlog: the rail then says what the
+    /// list it opens holds.
     counts: Option<&'a BTreeMap<String, u64>>,
 }
 
 impl Ctx<'_> {
     /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
-    /// but done's: it is the items shipped today, the bar's, Home's, the hub's and tmux's one
-    /// figure, while its table lists every close (failed, checks, closed rows) (ar-8396).
+    /// but done's, the inbox's and the backlog's: done is the items shipped today, the inbox and
+    /// the backlog are the snapshot's two counts, each the bar's, Home's, the hub's and tmux's one
+    /// figure, while a table lists every close (failed, checks, closed rows) or every live line
+    /// and row, which move after the snapshot (ar-8396, ar-8423).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
         let (count, to, table) = sourced(id, self.queue, self.p, self.now);
         let count = match self.counts {
-            Some(c) if id != "done" => c.get(id).map(u64::to_string),
+            Some(c) if !SNAPSHOT_COUNTED.contains(&id) => c.get(id).map(u64::to_string),
             _ => count,
         };
         (count, to, table)
@@ -1235,6 +1243,7 @@ impl Ctx<'_> {
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
+            (None, None, _) if self.stages.human_in_loop => Toggle::HumanInLoop,
             _ => Toggle::Hold,
         };
         let (problems_n, problems) = problems(s);
@@ -1338,8 +1347,10 @@ impl Rail {
         Rail::build_counted(queue, read, stages, now, None)
     }
 
-    /// [`Rail::build`] with each state's count but done's taken from `counts` (agent-web passes
-    /// `tasks::stage_counts` over the list its Flow tables read); a state `counts` lacks has none.
+    /// [`Rail::build`] with each queue state's count taken from `counts` (agent-web passes
+    /// `tasks::stage_counts` over the list its Flow tables read); a queue state `counts` lacks
+    /// has none. Done, the inbox and the backlog ignore `counts` and keep their sourced figure
+    /// (`tasks::SNAPSHOT_COUNTED`).
     pub fn build_counted(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,

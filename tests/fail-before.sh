@@ -21,8 +21,10 @@
 # notes"), which counts as skipped. bats inherits the variable, so with NOTES_BIN set to a built notes
 # those cases run on the base against it. tests.yml's fail-before job builds one and sets it for a
 # fix whose changed file reads NOTES_BIN (ar-7956). That notes is built from HEAD, not the base: a bug
-# fixed in notes-cli's own source reads as passed on the base. FAIL_BEFORE_BASE_BUILD, the base's own
-# crate builds, serves the base's links into them (below).
+# fixed in notes-cli's own source reads as passed on the base, so the proof of such a fix is a Rust
+# test (cargo test, the notes job) with no changed bats case, which passes this check (ar-8463). With
+# NOTES_BIN set, a run that finds no failing case says so. The base's links into the fleet crate's
+# build get the base's own build instead (FAIL_BEFORE_BASE_BUILD, below).
 # Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
@@ -96,20 +98,17 @@ git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
 [ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
-# to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory of the base's binaries by file
-# name (tests.yml's fail-before job downloads it, ar-8489). Without one the links dangle, the verdict
-# says so, and a case that runs one fails from a missing piece.
+# to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
+# the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies
+# each in. A copy whose --version refuses still runs its exec'd verbs, so that only warns. Without a
+# base build the links dangle, the verdict says so, and a case that runs one fails from a missing piece.
 # shellcheck source=../.local/lib/crate-links.sh
 . "$ROOT/.local/lib/crate-links.sh"
-links=$(crate_links "$tree/base")
-if [ -n "$links" ] && [ ! -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
+if [ -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
+  crate_borrow "$FAIL_BEFORE_BASE_BUILD" "$tree/base" || echo "fail-before: the base tree's crate builds named above may not run there" >&2
+elif [ -n "$(crate_links "$tree/base")" ]; then
   echo "fail-before: no base build at FAIL_BEFORE_BASE_BUILD (${FAIL_BEFORE_BASE_BUILD:-unset}), so the base's links into a crate's build dangle"
 fi
-while IFS=$'\t' read -r _ t; do
-  b=${FAIL_BEFORE_BASE_BUILD:-}/${t##*/}
-  [ -n "${FAIL_BEFORE_BASE_BUILD:-}" ] && [ ! -e "$t" ] && [ -f "$b" ] || continue
-  mkdir -p "${t%/*}" && cp -p "$b" "$t"
-done <<<"$links"
 
 total=0 real=0 ran=0
 while read -r f; do
@@ -146,4 +145,5 @@ if [ "$real" -gt 0 ]; then
   exit 0
 fi
 echo "fail-before: none of the $total new or changed tests fails on base $short for the bug's reason: a fix's test must fail without the fix, from the bug, not from a missing command, file or helper (tests/fail-before.sh)"
+[ -z "${NOTES_BIN:-}" ] || echo "fail-before: NOTES_BIN is a notes built from HEAD: if the bug is in notes-cli's own source, a case reading NOTES_BIN passes here, so prove that fix with a Rust test and change no bats case (a fix PR with none changed passes this check); a bug in a script that calls notes keeps its NOTES_BIN case (ar-8463)"
 exit 1

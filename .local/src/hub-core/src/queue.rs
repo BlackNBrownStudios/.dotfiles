@@ -19,6 +19,7 @@ use agent_core::fmt::usd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::Notes;
 use crate::links::{Kind, Link};
 use crate::release_graph::pr_ref;
 use crate::session_actions::{argv, Runner};
@@ -173,8 +174,12 @@ pub struct Item {
     /// `yes` while an item that landed one PR still has its final landing to make.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub note: Option<crate::display::Shown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -665,7 +670,7 @@ impl Item {
             State::Review => Wait::Merge,
             State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
             State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if said(&self.note).is_some() => Wait::Parked,
+            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
             State::Waiting => Wait::Question,
             _ => return None,
         })
@@ -1063,16 +1068,17 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
-/// comes from the runner's `Memo` when it has one.
+/// comes from the runner's `Memo` when it has one; an active state reads only its `today` half,
+/// which holds every active item, so a cold read does not wait on the earlier days' (ar-8853).
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
             "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
-            "active" => return memo.items(runner).map(|a| active(&a)),
-            "waiting" => return memo.items(runner).map(|a| in_state(&a, State::Waiting)),
-            "running" => return memo.items(runner).map(|a| in_state(&a, State::Running)),
-            "review" => return memo.items(runner).map(|a| in_state(&a, State::Review)),
-            "queued" => return memo.items(runner).map(|a| in_state(&a, State::Queued)),
+            "active" => return memo.today(runner).map(|a| active(&a)),
+            "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
+            "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),
+            "review" => return memo.today(runner).map(|a| in_state(&a, State::Review)),
+            "queued" => return memo.today(runner).map(|a| in_state(&a, State::Queued)),
             _ => {}
         }
     }
@@ -1215,7 +1221,7 @@ pub struct Queue {
     pub items: Vec<Item>,
     pub stats: Option<Stats>,
     pub verdict: Option<crate::queue_verdict::Verdict>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// Each item's own session as fleet-sessions last saw it (`sessions`), None when that state
     /// was not read fresh, so a running row then says only `running`.
     pub sessions: Option<HashMap<String, Health>>,
@@ -1236,7 +1242,10 @@ pub(crate) const LIST_FAILED: &str = "agent-queue list";
 impl Queue {
     /// False when `agent-queue list` failed, so `items` is empty for want of a read, not for want of items.
     pub fn list_read(&self) -> bool {
-        !self.errors.iter().any(|e| e.starts_with(LIST_FAILED))
+        !self
+            .errors
+            .iter()
+            .any(|e| e.full().starts_with(LIST_FAILED))
     }
 
     /// The items shipped and the checks closed since local midnight at `now` (epoch seconds), over
@@ -1276,11 +1285,11 @@ impl Queue {
         let mut q = Queue::default();
         match items {
             Ok(items) => q.items = items,
-            Err(e) => q.errors.push(format!("{LIST_FAILED}: {e}")),
+            Err(e) => q.errors.note(format!("{LIST_FAILED}: {e}")),
         }
         match stats {
             Ok(s) => q.stats = Some(s),
-            Err(e) => q.errors.push(e),
+            Err(e) => q.errors.note(e),
         }
         q
     }
@@ -1290,7 +1299,7 @@ impl Queue {
     pub fn read_prs(&mut self, runner: &dyn Runner) {
         match pr_live::kept(runner, &self.items) {
             Some(Ok(p)) => self.prs = Some(p),
-            Some(Err(e)) => self.errors.push(format!("PR store: {e}")),
+            Some(Err(e)) => self.errors.note(format!("PR store: {e}")),
             None => {}
         }
     }

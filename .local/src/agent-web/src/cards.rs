@@ -101,20 +101,48 @@ pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
 /// are in, so a cold queue and a cold releases read wait twice this.
 const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page answers in about this
 
-/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid. The widget takes all of
-/// it whole; the Overview and the site roots take it drawn (`Card::drawn`), each site's own
-/// (`cards::site`). Home reads only Work's (`get`).
-/// Each read is kept with its time (`last`), for a reader that answers in a bounded time.
-pub(crate) async fn read(s: &Shared) -> Vec<Card> {
+/// How often the widget and the push read every card, at most. Their readers are machines (the
+/// phone widget about every 15 s, agent-mqtt-publish every 45 s, hub-figure on each fleet host
+/// every 60 s), and each full read reruns every tab's stale source, so with no page open they
+/// held agent-web at about 1 core and peaked at 4 to 7.5 (ar-8484). One full read costs about
+/// 90 CPU-seconds of CLIs (`fleet-bench reds` and `models`, `settings`, agent-queue), so at this
+/// floor it averages about 0.3 core. Inside it they answer the last full read; an open page reads
+/// its own sources at their floors.
+// mechanism: bounds how often a machine reader reruns every source, not an operator setting
+const READ_EVERY: i64 = 300;
+
+/// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
+/// The widget takes all of it whole; the Overview and the site roots take it drawn
+/// (`Card::drawn`), each site's own (`cards::site`). Home reads only Work's (`get`).
+/// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
+/// read within `READ_EVERY` of the last one answers that one. One runs at a time (`FLIGHT`), so
+/// the warm-up, the push and the widget behind one in flight take its answer instead of each
+/// starting another.
+pub(crate) async fn read(s: &Shared) -> (Vec<Card>, i64) {
+    let _one = FLIGHT.lock().await;
     let started = hub_core::jobs::now();
-    let all = every(s, None).await;
-    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    // Reads overlap (push, warm-up, widget, Overview): one that started earlier and landed later
-    // does not replace a newer one.
-    if last.as_ref().is_none_or(|(_, at)| *at <= started) {
-        *last = Some((all.clone(), started));
+    let kept = LAST.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(kept) = recent(kept.as_ref(), started) {
+        return kept;
     }
-    all
+    let all = every(s, None).await;
+    *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some((all.clone(), started));
+    (all, started)
+}
+
+/// Held by the full card read in flight (`read`).
+static FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long after `now` a full read that started at `at` lets the next one start (`READ_EVERY`).
+pub(crate) fn due(at: i64, now: i64) -> Duration {
+    Duration::from_secs((at + READ_EVERY - now).clamp(0, READ_EVERY) as u64)
+}
+
+/// The kept full read when it started less than `READ_EVERY` before `now`. A clock set back
+/// past it reads again rather than keep it until the clock catches up.
+fn recent(last: Option<&(Vec<Card>, i64)>, now: i64) -> Option<(Vec<Card>, i64)> {
+    last.filter(|(_, at)| (0..READ_EVERY).contains(&(now - at)))
+        .cloned()
 }
 
 /// Every card, each source waited on at most `wait` (`source`), the kept draw over them (`drawn`).
@@ -225,8 +253,88 @@ pub(crate) struct HomeReads {
     pub(crate) infra: Arc<InfraRead>,
 }
 
+/// Home over its four reads, as `/api/home` (`home_built`) and the cards (`home_of`) both build
+/// it. A failed read or build is logged on stderr naming which one, so a Needs you card that errors
+/// leaves its cause in the journal.
+pub(crate) async fn home_from(
+    log: &Logged,
+    parts: Result<Arc<crate::HomeParts>, String>,
+    feed: Result<Arc<Result<Feed, String>>, String>,
+    queue: Result<crate::queue::Reads, String>,
+    infra: Result<Arc<InfraRead>, String>,
+) -> Result<(Arc<Home>, HomeReads), String> {
+    let built = match reads_of(parts, feed, queue, infra) {
+        Ok((parts, feed, queue, infra)) => {
+            let reads = HomeReads {
+                parts,
+                feed,
+                queue,
+                infra,
+            };
+            match home(reads.clone()).await {
+                Ok(h) => Ok((h, reads)),
+                Err(e) => Err(("the build", e)),
+            }
+        }
+        Err(failed) => Err(failed),
+    };
+    if let Some(line) = log.next(built.as_ref().err()) {
+        eprintln!("{line}");
+    }
+    built.map_err(|(_, e)| e)
+}
+
+/// Home's reads in the order it takes them, or the first that failed, named.
+fn reads_of<P, F, Q, I>(
+    parts: Result<P, String>,
+    feed: Result<F, String>,
+    queue: Result<Q, String>,
+    infra: Result<I, String>,
+) -> Result<(P, F, Q, I), (&'static str, String)> {
+    Ok((
+        parts.map_err(|e| ("the home parts read", e))?,
+        feed.map_err(|e| ("the board feed read", e))?,
+        queue.map_err(|e| ("the queue read", e))?,
+        infra.map_err(|e| ("the infra read", e))?,
+    ))
+}
+
+/// The last Home failure one builder logged: one that repeats on every request logs once, and a
+/// build that lands clears it, so the same failure coming back later logs again. One per builder,
+/// so the two never clear or overwrite each other's line.
+pub(crate) struct Logged {
+    site: &'static str,
+    last: std::sync::Mutex<Option<String>>,
+}
+/// `/api/home`'s builder (`home_built`).
+pub(crate) static API_HOME: Logged = Logged::new("/api/home");
+/// The cards' builder (`home_of`), which `/widget.json`'s needs figures read.
+static CARDS_HOME: Logged = Logged::new("cards");
+
+impl Logged {
+    const fn new(site: &'static str) -> Self {
+        Logged {
+            site,
+            last: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The line to log for this outcome: None for a build that landed or a repeat of the last.
+    fn next(&self, failed: Option<&(&str, String)>) -> Option<String> {
+        let site = self.site;
+        let line = failed
+            .map(|(which, e)| format!("agent-web: Home not built for {site}: {which} failed: {e}"));
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == line {
+            return None;
+        }
+        last.clone_from(&line);
+        line
+    }
+}
+
 /// Home over its reads, built once per set of them; a build that panicked is its error.
-pub(crate) async fn home(r: HomeReads) -> Result<Arc<Home>, String> {
+async fn home(r: HomeReads) -> Result<Arc<Home>, String> {
     let key = (
         Same::of(&r.parts),
         Same::of(&r.feed),
@@ -508,21 +616,11 @@ async fn home_of(
     queue: &Src<crate::queue::Reads>,
     infra: &Src<Arc<InfraRead>>,
 ) -> Src<Arc<Home>> {
-    let reads = match (parts, feed, queue, infra) {
-        (Some(p), Some(f), Some(q), Some(i)) => (|| {
-            Ok(HomeReads {
-                parts: p.clone()?,
-                feed: f.clone()?,
-                queue: q.clone()?,
-                infra: i.clone()?,
-            })
-        })(),
-        _ => return None,
+    let (Some(p), Some(f), Some(q), Some(i)) = (parts, feed, queue, infra) else {
+        return None;
     };
-    Some(match reads {
-        Ok(r) => home(r).await,
-        Err(e) => Err(e),
-    })
+    let built = home_from(&CARDS_HOME, p.clone(), f.clone(), q.clone(), i.clone()).await;
+    Some(built.map(|(home, _)| home))
 }
 
 /// Every card drawn over `src`, the kept draw while each of its reads is the same one; a draw
@@ -544,6 +642,63 @@ async fn drawn(cache: &Cards, src: Sources) -> Arc<Vec<Card>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_home_build_logs_the_read_that_failed_once() {
+        let log = Logged::new("test");
+        let last = || log.last.lock().unwrap().clone();
+        let parts = Ok(Arc::new(crate::HomeParts {
+            state: serde_json::Value::Null,
+            open: Ok(Vec::new()),
+        }));
+        let feed = Err("notes board exited 1".to_string());
+        let built = home_from(&log, parts, feed, Err("q".into()), Err("i".into())).await;
+        // The card keeps the read's own words; the journal line names the read.
+        assert_eq!(built.err().as_deref(), Some("notes board exited 1"));
+        let line =
+            "agent-web: Home not built for test: the board feed read failed: notes board exited 1";
+        assert_eq!(last().as_deref(), Some(line));
+        // The same failure on the next request is already in the journal.
+        let failed = ("the board feed read", "notes board exited 1".to_string());
+        assert_eq!(log.next(Some(&failed)), None);
+        // Another cause logs; a build that lands logs nothing and lets the old cause log again.
+        let build = ("the build", "panicked".to_string());
+        let said = log.next(Some(&build)).unwrap();
+        assert!(said.ends_with("the build failed: panicked"), "{said}");
+        assert_eq!(log.next(None), None);
+        assert!(log.next(Some(&build)).is_some());
+        // Each read is named by its own place: the first that failed wins.
+        let ok = || Ok::<(), String>(());
+        let e = || Err::<(), String>("x".into());
+        let which = |r: Result<((), (), (), ()), (&'static str, String)>| r.unwrap_err().0;
+        assert_eq!(which(reads_of(e(), e(), ok(), ok())), "the home parts read");
+        assert_eq!(which(reads_of(ok(), ok(), e(), ok())), "the queue read");
+        assert_eq!(which(reads_of(ok(), ok(), ok(), e())), "the infra read");
+        assert!(reads_of(ok(), ok(), ok(), ok()).is_ok());
+    }
+
+    #[test]
+    fn a_machine_read_inside_the_floor_answers_the_last_full_read() {
+        let kept = (reading(1_000), 1_000);
+        let at = |now| recent(Some(&kept), now).map(|(_, at)| at);
+        assert_eq!(at(1_000), Some(1_000));
+        assert_eq!(
+            at(1_000 + READ_EVERY - 1),
+            Some(1_000),
+            "inside the floor: kept"
+        );
+        // Negative controls: past the floor, with nothing kept, or with the clock set back, it reads.
+        assert_eq!(at(1_000 + READ_EVERY), None);
+        assert!(recent(None, 1_000).is_none());
+        assert_eq!(at(999), None);
+        // A reader put off by the floor reads again when it ends, never before and never later.
+        assert_eq!(
+            due(1_000, 1_010),
+            Duration::from_secs((READ_EVERY - 10) as u64)
+        );
+        assert_eq!(due(1_000, 1_000 + READ_EVERY + 5), Duration::ZERO);
+        assert_eq!(due(1_000, 900), Duration::from_secs(READ_EVERY as u64));
+    }
 
     #[test]
     fn home_draws_work_cards_and_the_widget_every_card() {

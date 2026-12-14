@@ -78,14 +78,12 @@ pub struct CostsView {
     pub inner: &'static str,
 }
 
-/// Costs' layout entry: its sections and inner tabs.
-fn tab() -> &'static layout::Tab {
-    layout::resolve("costs").expect("costs is a tab")
-}
+/// Costs' id in the layout: its sections and inner tabs.
+const TAB: &str = "costs";
 
 /// The inner tab a word names strictly: an inner id, or a section id for the one holding it.
 fn inner_named(word: &str) -> Option<&'static str> {
-    innertabs::named(tab(), word)
+    innertabs::named(innertabs::of(TAB), word)
 }
 
 impl Default for CostsView {
@@ -112,7 +110,7 @@ impl Default for CostsView {
             tokens: TokensView::default(),
             langfuse: None,
             consumers: None,
-            inner: layout::inner_tab(tab(), None).map_or("", |i| i.id),
+            inner: innertabs::first(TAB),
         }
     }
 }
@@ -244,7 +242,7 @@ impl CostsView {
         }
         match code {
             KeyCode::Left | KeyCode::Right => {
-                self.inner = innertabs::step(tab(), self.inner, code == KeyCode::Left);
+                self.inner = innertabs::step_key(TAB, self.inner, code);
             }
             KeyCode::Char('/') => self.typing = Some(self.q.clone()),
             KeyCode::Char(c @ ('b' | 'B')) => {
@@ -478,9 +476,10 @@ impl CostsView {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let b = self.board(c);
-        let mut out = vec![innertabs::strip(tab(), self.inner, &b.amber, p, w)];
+        let tab = innertabs::of(TAB);
+        let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(tab(), Some(self.inner)).map_or(&[][..], |i| i.sections);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
         for sec in shown {
             at.push((*sec, out.len()));
             match *sec {
@@ -533,7 +532,7 @@ impl CostsView {
         out.push(clip_line(Line::from(direct(b, p)), w));
         out.push(clip_line(Line::from(sources(b, p)), w));
         for e in &b.errors {
-            out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
         }
         if let Some(note) = b.unpriced {
             out.push(clip_line(Line::styled(note, p.warn()), w));
@@ -670,7 +669,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     } else {
         wrote
     };
-    for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
+    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
     out.push(clip_line(
@@ -1008,7 +1007,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             w,
         ));
         for n in &b.needs {
-            let words: Vec<&str> = n.split(' ').collect();
+            let words: Vec<&str> = n.full().split(' ').collect();
             for l in wrap(&words, " ", w.saturating_sub(2)) {
                 out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
             }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a `run` pass on the trainee floor: its gates, the gateway, its ladder slots, batch reviews and trainee landers.
-# One of five files (fleet_dispatch_run_trainee.bats, _part2 to _part5), split so CI shards can spread them, each under ci.md's
+# One of six files (fleet_dispatch_run_trainee.bats, _part2 to _part6), split so CI shards can spread them, each under ci.md's
 # 220 s per-file ceiling (ar-8050, ar-5740; _part2 weighed 381 s until it was split into _part2 and _part5). The setup and
 # fixtures all five use are in fleet_dispatch_run_trainee.bash beside them.
 # shard-seconds: 140 (measured, PR run 47779928209 scaled to the 422 s main table; main's table replaces it once it lists this file)
@@ -11,7 +11,7 @@ load 'fleet_dispatch_run_trainee'
 @test "fleet_first: a trainee floor start goes to a worker that lists trainee and runs its harness, while this machine has room" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control: the worker lists trainee but does not run gotrain, so the run starts here.
@@ -34,7 +34,7 @@ load 'fleet_dispatch_run_trainee'
 # razer-laptop at load 4 (ar-3507); an unreadable Claude usage shut it too, though a trainee spends none.
 @test "trainee floor: with no Claude usage readable and this machine over its pace it starts on a free worker; an agent-hold still shuts it" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   acct main:unread
   over_pace_here
@@ -82,7 +82,7 @@ load 'fleet_dispatch_run_trainee'
 # 2026-11-19: the floor read only judged day_picks rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
 @test "trainee floor: it draws from every open agent row, unjudged ones too; a row a failed or skip verdict holds, or a human row, stays out; a tier-3 row keeps the tier-3 gate" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"

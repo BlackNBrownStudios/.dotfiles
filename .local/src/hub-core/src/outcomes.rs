@@ -124,7 +124,8 @@ pub struct Ran {
     pub calls: u64,
     pub session_id: String,
     pub project: String,
-    pub title: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub title: Option<crate::display::Shown>,
     pub updated: Option<String>,
 }
 
