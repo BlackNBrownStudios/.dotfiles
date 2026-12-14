@@ -26,7 +26,7 @@ pub(crate) fn is_ifs(c: char) -> bool {
 }
 
 /// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
-fn say(msg: &str) {
+pub(super) fn say(msg: &str) {
     if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
         eprintln!("fleet-bench: {msg}");
     }
@@ -442,7 +442,7 @@ impl Ctx {
                 self.watch_title(name, &SHAPE_SINCE.to_string())
             ),
             "alert" => format!(
-                "check(alert): {name} firing, {} tripped since 2026-01-01, expected: -",
+                "check(alert): {name} firing since 2026-01-01, {} tripped since 2026-01-01, expected: -",
                 self.alert_watch
             ),
             "runner" => format!("fix(runner): {name} is FAILED: -"),

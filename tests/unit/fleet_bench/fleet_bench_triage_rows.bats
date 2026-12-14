@@ -526,11 +526,13 @@ key_of() {
 
 @test "board keys: an alert row's key is its alert, host and 'firing'" {
   assert_equal "$(key_of 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-01, expected: -')" 'check(alert): NodeDown hp-victus firing'
+  assert_equal "$(key_of 'check(alert): NodeDown hp-victus firing since 2026-10-31, alertmanager-fleet tripped since 2026-11-01, expected: -')" 'check(alert): NodeDown hp-victus firing'
 }
 
 @test "board keys: a red row's key is its item, one word or two, and 'is red'" {
   assert_equal "$(key_of 'check(red): watch voice-puck is red')" 'check(red): watch voice-puck is red'
   assert_equal "$(key_of 'check(red): voice-puck is red')" 'check(red): voice-puck is red'
+  assert_equal "$(key_of 'check(red): watch voice-puck is red since 2026-12-14 #low')" 'check(red): watch voice-puck is red'
 }
 
 @test "board keys: a flipped-red watch row's key carries its row prefix, name and trip day" {

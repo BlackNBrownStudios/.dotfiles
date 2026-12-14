@@ -275,6 +275,53 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     assert!(open()[0].text.contains("2026-12-13"), "{:?}", open());
 }
 
+/// ar-9641: fleet-triage's check(red) and check(alert) titles had nothing after the key, so one
+/// dropped line held every later red of that item or alert for DROPPED_DAYS. They now carry the
+/// day the red began, as check(watch) does, in the shape triage.rs writes them.
+#[test]
+fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
+    let v = vault("keyed-red-again", "", "");
+    let open = || crate::outbox::lines(&v.p).unwrap();
+    let cases = [
+        ("check(red): watch voice-puck is red", " #low"),
+        (
+            "check(alert): NodeDown hp-victus firing",
+            ", alertmanager-fleet tripped since 2026-12-07, expected: - #high",
+        ),
+    ];
+    for (key, rest) in cases {
+        let add = |text: String| {
+            let w = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false)
+                .keyed(Some(key.into()));
+            intake::file(
+                &v.p,
+                &v.log,
+                "scratch",
+                &text,
+                &[],
+                None,
+                None,
+                Lane::Agent,
+                &w,
+                None,
+            )
+            .unwrap()
+        };
+        assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
+        let raw = open()[0].raw.clone();
+        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+        // NEGATIVE CONTROL: the dropped red itself is still held.
+        assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
+        assert!(open().is_empty(), "{key}: {:?}", open());
+        // the same key red again two days later, inside DROPPED_DAYS, is a row to file
+        assert_eq!(add(format!("{key} since 2026-12-09{rest}")), EXIT_INBOXED);
+        assert_eq!(open().len(), 1, "{key}: {:?}", open());
+        assert!(open()[0].text.contains("2026-12-09"), "{:?}", open());
+        let raw = open()[0].raw.clone();
+        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("clear")).unwrap();
+    }
+}
+
 #[test]
 fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     let v = vault("keyed-old-drop", "", "");
