@@ -97,10 +97,8 @@ cmd_sample() {
 # state_file_step <file> <every min> <timeout s> <name> <cmd...>: run cmd at most every <every> minutes
 # and keep its JSON (it must have .total) as <file>. A failed run keeps the last file and waits the
 # same interval (touch), so a reader's outage (Prometheus, gh, a bill's API) costs one attempt per
-# interval; its as_of_epoch then reads stale on the Costs tab and in the KPI. A failed run leaves
-# <file>.failed until a run succeeds, and every sample inside the wait says the failure again: triage
-# reads a runner's two newest runs without the line as recovered, so a line said once per interval
-# closed and reopened its row about every half hour (ar-9518).
+# interval; its as_of_epoch then reads stale on the Costs tab and in the KPI. Until a run succeeds,
+# <file>.failed makes every sample say the failure, so triage never reads it as recovered (ar-9518).
 state_file_step() {
   local file=$1 every=$2 limit=$3 name=$4
   shift 4
