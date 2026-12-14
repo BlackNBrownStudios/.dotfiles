@@ -150,7 +150,8 @@ ask_row() {
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"
-  assert_output '[1.1,0.3,8640,8640,"past"]'
+  # 7d holds ten waits, so its p90 is the ninth, the human hour; 28d's twelve put the pending ask at its p90
+  assert_output '[1.1,0.3,60,8640,"past"]'
   # negative control: without the pending ask the p90 is the human hour; the cancelled asks and the judge's answer are not in either number
   grep -v '^p1' "$ASKSALL" > "$ASKSALL.new" && mv "$ASKSALL.new" "$ASKSALL"
   run "$SUBJECT" kpi
