@@ -136,7 +136,7 @@ ask_row() {
   ask_row h4 answered $((T0 - d)) $((T0 - d + 300)) "" ""               # in-session capture, no answered_by
   ask_row h5 answered $((T0 - 4*d)) $((T0 - 4*d + 1200)) human ""       # answered outside the asking chat
   ask_row r1 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session"   # a reply in the asking chat closed it, dated by closed_at
-  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" fleet approval   # an approval is never batched
+  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" "" approval   # an approval the judge never levelled is not batched
   ask_row a1 answered $((T0 - 10*d)) $((T0 - 2*d)) human "" UTC "" "" self choice j1   # nor is an audit; posted before the 7d window, so its wait is 28d only
   ask_row j1 answered $((T0 - 3*d)) $((T0 - 3*d + 60)) judge ""
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"                       # waited 7200 min, then cancelled
@@ -145,6 +145,7 @@ ask_row() {
   # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
   ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
+  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"
