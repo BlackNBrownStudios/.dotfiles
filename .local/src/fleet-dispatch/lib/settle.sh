@@ -441,8 +441,11 @@ settle_held() { stage_held land >/dev/null; }
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
 # merged: commit in the checkout of the repo its PR names, with proof "pr:<N> commit:<sha12>"; with no proof the
-# row is left started and the reason logged once (reap_stuck), so a false close never happens. A close notes
-# refuses (an open child row) goes the same way: its first error line is logged, keyed on the row so a changing error is one fact.
+# row is left started and the reason logged once (reap_stuck), so a false close never happens. A close notes refuses
+# for open child rows un-starts the row (row_parent_unstart, as agent-land and agent-queue do): notes closes it with the
+# last child. Left started, no item owned it and it read as board_orphan_started (ar-9698: ar-9091 and ar-9136 sat two
+# days under ar-9193 and ar-9360). Any other refusal goes the same way as no proof: its first error line is logged, keyed on
+# the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
@@ -486,6 +489,13 @@ close_row() {
     return 0
   fi
   if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
+    if r=$(row_parent_unstart "$1" "$key" "$err" ${prof:+--profile "$prof"} ptask "$project" "${flag[@]}"); then
+      reap_unstuck "$1"
+      logline "$r"
+      settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
+      echo "$r"
+      return 0
+    fi
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
     reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: ${err:-notes gave no reason}" \
       "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"

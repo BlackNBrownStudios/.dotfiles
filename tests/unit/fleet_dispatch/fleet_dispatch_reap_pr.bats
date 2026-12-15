@@ -131,19 +131,19 @@ OUT
 # A close notes refuses was a bare "failed" line on every pass that never said why (ucp-2587).
 @test "reap: a close notes refuses logs its error once, row left started" {
   pr_item MERGED
-  echo 'error: fix crash has 2 open child row(s) (gm-7, gm-8); finish them first' > "$NOTES_FIXTURE/ptask.done.fail"
+  echo 'error: fix crash: the agent sheet is locked by another writer' > "$NOTES_FIXTURE/ptask.done.fail"
   run cmd_reap
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s) (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -qF 'closing game row fix crash failed: fix crash: the agent sheet is locked by another writer' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
-  # The error changing (a child closed) is the same fact: no new line.
-  echo 'error: fix crash has 1 open child row(s) (gm-8); finish them first' > "$NOTES_FIXTURE/ptask.done.fail"
+  # The error changing is the same fact: no new line.
+  echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it reaches the agent board as a red once.
@@ -158,6 +158,28 @@ OUT
   assert_output --partial 'closed game: fix crash'
   assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   grep -qF -- '- [x] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
+}
+
+
+# ar-9698: a landed parent notes refused for open children stayed started with no item, and board_orphan_started
+# counted it for two days (ar-9091 under ar-9193, ar-9136 under ar-9360). It waits un-started, as agent-land leaves it.
+@test "reap: a merged PR's row notes refuses for open children is un-started to close with them, no stuck line" {
+  pr_item MERGED
+  echo 'error: fix crash has 2 open child row(s) (gm-7, gm-8); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/ptask.done.fail"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-crash: board row fix crash un-started, it closes with its open children (gm-7, gm-8)'
+  refute_output --partial 'closed game'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
+  grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  ! grep -qF 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL" || fail "logged as a failed close"
+  assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
+  # A later pass finds the row no longer started and leaves it: no second un-start, no board row.
+  DISPATCH_ORPHAN_HOURS=0
+  run close_row fix-crash
+  assert_success
+  refute_output --partial 'un-started'
+  assert_not_called 'notes --profile bnb ptask game --agent add'
 }
 
 
