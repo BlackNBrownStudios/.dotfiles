@@ -175,6 +175,28 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   export BUNDLE HEAD_OID
 }
 
+@test "archive keeps a tree when the git repo it would write the bundle into does not ignore bundles" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/store/archive/worktrees"
+  git init --quiet "$SANDBOX/store"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b work origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_failure 2
+  assert_output --partial "does not ignore"
+  [ -d "$wt" ]
+  [ -z "$(ls "$WT_ARCHIVE_DIR"/repo/ 2>/dev/null)" ]
+  printf 'archive/worktrees/**/*.bundle\n' > "$SANDBOX/store/.gitignore"
+  run cmd_archive "$wt"
+  assert_success
+  [ ! -d "$wt" ]
+  ls "$WT_ARCHIVE_DIR"/repo/repo-agent-1@*.bundle
+  [ -z "$(git -C "$SANDBOX/store" status --porcelain --untracked-files=all -- archive)" ]
+}
+
 @test "archive keeps a tree whose history shares no commit with any remote" {
   make_repo
   export WT_ARCHIVE_DIR="$SANDBOX/archive"

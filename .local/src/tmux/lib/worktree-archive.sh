@@ -33,9 +33,9 @@ bundle_rooted() {
 # Uncommitted changes, untracked files included and ignored ones (Library/, builds, .env) not,
 # go into the archive commit through a temporary index, so the tree's own index is not touched.
 # The bundle holds that commit and its history minus what any remote has, at
-# $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle, which stays on this machine (the agent store's .gitignore
-# keeps bundles out of its git, ar-9646); `wt revive <bundle>` puts it back. The tree
-# goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
+# $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle, which stays on this machine: the agent
+# store's .gitignore keeps bundles out of its git (ar-9646). `wt revive <bundle>` puts it back.
+# The tree goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
 # claimed, a submodule holds work, a nested repo is no submodule, the bundle holds a foreign history), 2 when its state cannot be read or the bundle could not be
 # written or verified.
 cmd_archive() {
@@ -118,6 +118,10 @@ wt_archive_tree() {
   dir="${WT_ARCHIVE_DIR:-$(store_dir archive --write)/worktrees}" || { panel_fail "kept $name: no archive store"; return 2; }
   mkdir -p "$dir/$repo" && chmod 700 "$dir" || { panel_fail "kept $name: cannot create $dir/$repo"; return 2; }
   file="$dir/$repo/$name@$(date -u +%Y%m%dT%H%M%SZ).bundle"
+  # A bundle in a git store must be one it ignores (the agent store's .gitignore, ar-9646): a
+  # committed one went to the store's backup, which refuses a file over 100 MB (ar-9633).
+  git -C "$dir" check-ignore -q -- "$file" 2>/dev/null
+  [ $? != 1 ] || { panel_fail "kept $name: the git repo at $dir does not ignore $file, so it would commit the bundle; ignore archive/worktrees/**/*.bundle there"; return 2; }
   out=$(git -C "$main" bundle create "$file" "$ref" --not --remotes 2>&1) &&
     out=$(git -C "$main" bundle verify "$file" 2>&1) && bundle_rooted "$file" "$name" "$main"
   rc=$?
