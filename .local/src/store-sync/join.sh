@@ -28,7 +28,6 @@ cmd_join() {
   # the old one's own writes in.
   local new="$STORE.peer-new-$stamp" clone_err
   clone_err=$(net origin clone -q --single-branch -b "$BRANCH" "$url" "$new" 2>&1 | tail -n 1)
-  [ -z "$clone_err" ] || printf '%s\n' "$clone_err" >&2
   # A fresh clone has no commits of its own, so backup's copy is as safe a start as origin's. The note keeps the
   # origin clone's own error: origin can answer and still fail the clone (cachyos-rog 2026-12-12, fetch-pack
   # "invalid index-pack output"), and "origin unreachable" sent that one the wrong way (hc-2082).
@@ -37,7 +36,7 @@ cmd_join() {
     net backup clone -q --single-branch -b "$BRANCH" "$STORE_BACKUP_URL" "$new" 2>&1 | tail -n 1 >&2
     [ ! -d "$new/.git" ] || echo "store-sync: origin clone failed (${clone_err:-no error line}); cloned backup, and writes go there until origin answers" >&2
   fi
-  [ -d "$new/.git" ] || die "clone of $url failed"
+  [ -d "$new/.git" ] || die "clone of $url failed${clone_err:+: $clone_err}"
   # The no-lease marker is this machine's policy, not the store's (home-config's fleet-worker role
   # and the fleet-agent entrypoint write it), so it follows the machine into the new clone, before
   # the swap: a fleet-lease renew in between would otherwise take the lease on a worker.
