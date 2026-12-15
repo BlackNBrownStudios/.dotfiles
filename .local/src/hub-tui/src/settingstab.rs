@@ -214,7 +214,7 @@ fn registry(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'stati
     let mut out = vec![tally(page, p, w), Line::raw("")];
     out.extend(table(&read.fleet, t, p, w));
     out.extend(hint(
-        "Set or end a value in agent-web's Settings, or with `settings set` and `settings end` and the KEY.",
+        "Set or end a value in agent-web's Settings, or with `settings set KEY` and `settings end KEY`.",
         p,
         w,
     ));
