@@ -186,3 +186,31 @@ load 'fleet_dispatch_reap_ended'
   # The lost run's session stays named on the item: the Stop hook's fence for a host that wakes up.
   assert_equal "$(agent-queue show fix-crash --json | jq -r .lost)" 'razer-laptop sid-a'
 }
+
+
+@test "reap: a parked PR is read once a reap, before its loop; a reading that moved since is confirmed live before a lander is queued (ar-9642)" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  # A state read pops the next line of pr.seq (none left: unreadable); any other gh call reads pr.state.
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  printf 'OPEN - %s NONE\n' "$h1" > "$NOTES_FIXTURE/pr.seq"; : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_equal "$(grep -c 'statusCheckRollup,mergeable' "$NOTES_FIXTURE/calls.log")" 1
+  refute_output --partial 'could not read'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Green at the reap's start, a new head with no checks by the time its owner is chosen: no lander yet.
+  printf 'OPEN - %s PASS\nOPEN - %s NONE\n' "$h1" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
+  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander.
+  printf 'OPEN - %s PASS\nOPEN - %s PASS\n' "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+}
