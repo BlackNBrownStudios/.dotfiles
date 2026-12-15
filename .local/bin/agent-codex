@@ -3,7 +3,9 @@
 #
 #   agent-codex run [codex exec args...]   codex exec --json in this pane: claims the thread on
 #                                          $AGENT_QUEUE_ITEM when it starts (the outcome join),
-#                                          prints messages and commands as they finish
+#                                          prints messages and commands as they finish; one in which
+#                                          codex names no thread (no login on the host) records
+#                                          end_reason refused, so reap does not read it as stopped
 #   agent-codex resume [--salvage BRANCH@SHA] THREAD [codex exec resume args...] [PROMPT]
 #                                          the same for `codex exec resume`: that thread goes on,
 #                                          here, once --salvage's branch is checked out at its SHA
@@ -23,17 +25,23 @@ CODEX_BIN="${CODEX_BIN:-codex}"
 trap : TERM HUP
 
 # stream <codex exec args...> -- codex exec with them (--json among them), its events printed as they
-# finish; rc is codex's.
+# finish; rc is codex's. Sets TID to the thread codex named (empty when it named none) and CLAIMED when
+# that thread is on $AGENT_QUEUE_ITEM's sessions:. lastpipe: the loop runs in this shell, so both outlive it.
+# The claim reads /dev/null: on the pipe it could eat codex's next events.
 stream() {
-  local item="${AGENT_QUEUE_ITEM:-}" rc
+  local item="${AGENT_QUEUE_ITEM:-}" rc line
+  TID='' CLAIMED=''
+  shopt -s lastpipe
   set +e
   "$CODEX_BIN" exec "$@" </dev/null 2>&1 | while IFS= read -r line; do
     case "$line" in
       '{"type":"thread.started"'*)
-        tid=$(jq -r .thread_id <<<"$line")
-        printf 'codex thread %s\n' "$tid"
-        [ -z "$item" ] || agent-queue claim "$item" --sid "$tid" >/dev/null ||
-          printf 'agent-codex: could not claim %s on %s\n' "$tid" "$item" >&2 ;;
+        TID=$(jq -r .thread_id <<<"$line")
+        printf 'codex thread %s\n' "$TID"
+        if [ -n "$item" ]; then
+          if agent-queue claim "$item" --sid "$TID" </dev/null >/dev/null; then CLAIMED=1
+          else printf 'agent-codex: could not claim %s on %s; tried again when codex ends\n' "$TID" "$item" >&2; fi
+        fi ;;
       '{'*)
         jq -r 'select(.type == "item.completed") | .item
           | if .type == "agent_message" then "\n\(.text)\n"
@@ -46,6 +54,30 @@ stream() {
   rc=${PIPESTATUS[0]}
   set -e
   return "$rc"
+}
+
+# record_thread <codex rc> -- the run ended: reap reads how it ended from the rollout of a thread on the
+# item's sessions:, and with none it records stopped (fleet-dispatch item_end). So a thread the claim in
+# stream missed is claimed again now, and a `refused` an earlier call in this run left goes, as this thread's
+# rollout says how the run ended. A run in which codex named no thread and exited failing on its own records
+# end_reason refused, which item_end reads ahead of any older run's thread: codex turned the run away before
+# its first turn (no login on that host: razer-laptop ran pmp-476 and a trainee batch so, 2026-12-11,
+# ar-9391), and nothing the model did ended it. One its timeout or a signal ended (124, 129, 137, 143) is left
+# to the classifiers. Says why when it cannot; never fails the run.
+record_thread() {
+  local item="${AGENT_QUEUE_ITEM:-}"
+  [ -n "$item" ] || return 0
+  if [ -n "$TID" ]; then
+    [ -n "$CLAIMED" ] || agent-queue claim "$item" --sid "$TID" </dev/null >/dev/null ||
+      { echo "agent-codex: could not claim thread $TID on $item; reap will read no rollout for this run" >&2; return 0; }
+    [ "$(agent-queue show "$item" --json </dev/null 2>/dev/null | jq -r '.end_reason // ""')" != refused ] ||
+      agent-queue set "$item" end_reason= </dev/null >/dev/null ||
+      echo "agent-codex: could not clear the refused an earlier call left on $item" >&2
+    return 0
+  fi
+  case "$1" in 0 | 124 | 129 | 137 | 143) return 0 ;; esac
+  agent-queue set "$item" end_reason=refused </dev/null >/dev/null ||
+    echo "agent-codex: codex named no thread, and $item could not record end_reason refused" >&2
 }
 
 # salvage -- the run ended: when its item is still open with no PR and this checkout holds work the
@@ -90,13 +122,17 @@ checkout() {
     { echo "agent-codex: this worktree is not $branch at ${sha:0:12}; not resuming" >&2; return 2; }
 }
 
-cmd_run() { local rc=0; stream --json "$@" || rc=$?; salvage; return "$rc"; }
+cmd_run() { local rc=0; stream --json "$@" || rc=$?; record_thread "$rc"; salvage; return "$rc"; }
 
 cmd_resume() {
   local rc=0
   if [ "${1:-}" = --salvage ]; then checkout "${2:?--salvage needs <branch>@<sha>}"; shift 2; fi
   [ -n "${1:-}" ] || { echo "agent-codex resume: no thread id" >&2; return 2; }
+  local thread=$1
   stream resume --json "$@" || rc=$?
+  # A resume that ran is its thread's, whether or not codex named it again; one that failed naming none was turned away.
+  [ "$rc" != 0 ] || TID=${TID:-$thread}
+  record_thread "$rc"
   salvage
   return "$rc"
 }
@@ -104,5 +140,5 @@ cmd_resume() {
 case "${1:-}" in
   run) shift; cmd_run "$@" ;;
   resume) shift; cmd_resume "$@" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

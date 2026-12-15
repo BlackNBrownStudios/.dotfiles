@@ -28,20 +28,27 @@ with_reads() {
   return "$rc"
 }
 
-# bench_read <cmd...> -> the command's output and status. Under with_reads each distinct command
+# bench_read [--once] <cmd...> -> the command's output and status. Under with_reads each distinct command
 # line runs once and every later caller gets that answer, a concurrent section included (it waits
 # on the lock); outside one, the command just runs. A failed read is not kept, so the next caller
-# tries it again. The queue's done read alone is about 3 s and 10 MB, and the KPIs took it four
-# times (ar-4590).
+# tries it again; with --once the failure is kept too, for a read whose caller has an answer for
+# "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
+# cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
+# the KPIs took it four times (ar-4590).
 bench_read() {
+  local once=0
+  [ "${1:-}" != --once ] || { once=1; shift; }
   [ -n "${BENCH_READ_CACHE:-}" ] && command -v flock >/dev/null || { "$@"; return; }
   local f rc=0
   f="$BENCH_READ_CACHE/read.$(printf '%s\0' "$@" | sha1sum | cut -d' ' -f1)"
   {
     flock 9
-    if [ ! -e "$f.ok" ]; then
+    if [ "$once" = 1 ] && [ -e "$f.rc" ]; then
+      rc=$(<"$f.rc"); rc=${rc:-1}
+    elif [ ! -e "$f.ok" ]; then
       "$@" >"$f.out" 9>&- || rc=$?
-      [ "$rc" -ne 0 ] || : >"$f.ok"
+      # the status of the run whose output .out holds; only a --once caller reads it
+      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"; else echo "$rc" >"$f.rc"; fi
     fi
     cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
   } 9>"$f.lock"
@@ -81,13 +88,14 @@ outcomes_by_session() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_latest -> {session_id: the newest outcome row, cut to what models_json reads}. prs keeps each PR's
+# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
+# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
 # escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
 # that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
 # read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
 # other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_by_session '{harness, cost_usd, cost_by_model, models, class, system,
+  outcomes_newest "" '{session_id, harness, cost_usd, cost_by_model, models, class, system,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 
