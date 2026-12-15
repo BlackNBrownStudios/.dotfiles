@@ -18,8 +18,7 @@ cmd_throughput() {
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
   snap=$(prom_snapshot "$to") || snap='null'
   merges=$(merge_rows "$to" "$from")
-  # The exporter's own quantiles over the jobs finished in 24h; a recorded fixture has none. GitHub's
-  # runners' quantiles are pool github-hosted, as in the pools check (POOL_HOSTED), so a pool's p50 is its own.
+  # The exporter's own quantiles over the jobs finished in 24h, GitHub's runners' as pool github-hosted (POOL_HOSTED); a fixture has none.
   [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q "label_replace(github_job_queue_seconds, $POOL_HOSTED)" "$to" | jq -r '.data.result[] | [.metric.pool, .metric.quantile, .value[1]] | @tsv')
   # Merges and the snapshot grow with the window and the fleet, so they go by file, never --arg (128 KB each).
   # bounded: a number, flag or timestamp
