@@ -493,6 +493,21 @@ human_floor_start() {
 # pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
 acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
 
+# shared_read <key> <command...> -> the command's stdout, stderr and rc, read once a round of picks: the first
+# call in the round (PICK_SHARE, start_round_pick) runs it and keeps all three under <key>, each later call of the
+# round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
+# Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
+# nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
+# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444).
+shared_read() {
+  local f
+  [ -n "${PICK_SHARE:-}" ] || { "${@:2}"; return; }
+  f=$PICK_SHARE/${1//\//%}
+  [ -e "$f.rc" ] || { "${@:2}" >"$f.out" 2>"$f.err"; echo "$?" >"$f.rc"; }
+  cat "$f.out"; [ ! -s "$f.err" ] || cat "$f.err" >&2
+  return "$(<"$f.rc")"
+}
+
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
 # pick of a round reads afresh, since a start moves the burn: acct_rows). Its pick, the best account with room; while a
@@ -598,6 +613,15 @@ short_floor_start() {
   return "$rc"
 }
 
+# started_epochs <now> -> the epoch second of each dispatch `started` event in the WAKE_SETTLE_MIN minutes before
+# <now>, one a line; an event whose time cannot be parsed reads as <now>. pending_load's read, shared by a round.
+started_epochs() {
+  notes log --days 2 --json 2>/dev/null |
+    # bounded: two epoch seconds
+    jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null
+}
+
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
@@ -616,17 +640,16 @@ pending_load() {
   local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
   now=$(date +%s)
-  eps=$(notes log --days 2 --json 2>/dev/null |
-    # bounded: two epoch seconds
-    jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
-      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)
+  eps=$(shared_read started-epochs started_epochs "$now")
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
+  # The epochs may be a round's shared read (shared_read), taken before now: the window is cut again here.
+  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v win="$(( WAKE_SETTLE_MIN * 60 ))" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
     NF { age = now - $1; if (age < 0) age = 0
+         if (age > win) next
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
@@ -959,7 +982,7 @@ gate() {
   fi
   # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (cluster_item, in pick_item)
   # and starts that spend the gateway (load_gateway_down, in route and floor_gate).
-  github=$(fleet-assess --github 2>/dev/null)
+  github=$(shared_read github fleet-assess --github 2>/dev/null)
   case "$github" in
     '' | *unreadable*) why+=("github budget unreadable") ;;
     *LOW*) why+=("$github") ;;

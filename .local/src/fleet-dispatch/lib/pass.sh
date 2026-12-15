@@ -198,6 +198,7 @@ pass_steps_end() {
 # it got, records it, exits 143.
 pass_stopped() {
   trap - TERM
+  [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
   exit 143
