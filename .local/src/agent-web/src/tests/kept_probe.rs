@@ -56,7 +56,7 @@ async fn a_request_from_the_deploy_check_starts_no_refresh() {
     let shot = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bin/agent-web-shot"),
     )
-    .unwrap();
+    .expect("agent-web-shot is read from .local/bin beside this crate");
     let ua = shot
         .lines()
         .find_map(|l| l.strip_prefix("KEPT_UA = \""))

@@ -9,6 +9,7 @@
 # then again on the warm server, against WARM_MS. The budgets are deploy-check.conf beside this
 # file. --kept has agent-web answer each request from its kept reads and start no refresh, so the
 # check costs no reread of every cache (ar-9704); a read with nothing kept is still read and timed.
+# A refresh's time is outside it: the journal's "refresh slow" lines carry that.
 #
 # Prints each pass's `<ms> <host> #<tab>` lines, then one summary line: the slowest tab of each pass
 # when every tab drew within budget, else each tab over it with its ms.

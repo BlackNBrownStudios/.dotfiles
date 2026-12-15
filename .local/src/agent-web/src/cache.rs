@@ -166,7 +166,7 @@ pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
 }
 
 /// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
-/// the deploy check runs, puts it there (the same literal is in that script). The check's two
+/// the deploy check runs, puts it there (the script's user agent carries this token). The check's two
 /// passes ask every tab just after a restart, and the refreshes they started held agent-web at
 /// 160 CPU-s 90 s after a landing, against 17 after a restart with no check (ar-9704).
 pub const KEPT_UA: &str = "agent-web-kept";
