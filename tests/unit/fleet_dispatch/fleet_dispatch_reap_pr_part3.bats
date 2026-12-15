@@ -183,3 +183,45 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'try 1 of 2'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "queued|"
 }
+
+
+@test "reap: a Forgejo branch PR is looked for only among the PRs updated since the item started, and a PR opened seconds ago is still found (ar-9665)" {
+  fj_branch_item
+  SO_FORGEJO_PAGE=2
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; echo "[]"'
+  local now it st
+  now=$(date +%s)
+  # ago <seconds ago> [zone] -> a Forgejo updated_at; the forge writes its own zone, so one page uses +01:00.
+  ago() { TZ=${2:-UTC} date -d "@$((now - $1))" +%FT%T%:z | sed 's/+00:00$/Z/'; }
+  fjpr() { fj_pr_json "$1" false open "$2" "$WORK" | jq -c --arg u "$3" '. + {updated_at: $u}'; }
+  st=$(date -u -d "@$((now - 600))" +%FT%TZ)
+  it=$(agent-queue show tk --json | jq -c --arg s "$st" '.started = $s')
+  # Opened seconds ago: page 1, and page 1 already reaches PRs last touched before the run (less the skew), so it is the only page read.
+  printf '[%s,%s]' "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  printf '[%s]' "$(fjpr 5 other "$(ago 9000)")" > "$NOTES_FIXTURE/fj.page2"
+  run branch_pr "$it"
+  assert_success
+  assert_output "o/game#9"
+  grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls" || fail 'the list was not read most recently updated first'
+  refute grep -q 'page=2' "$NOTES_FIXTURE/fj.urls"
+  # A page whose PRs were all touched since the run (and the skew) reads on, until a page reaches past it.
+  printf '[%s,%s]' "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 300 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  printf '[%s,%s]' "$(fjpr 7 work "$(ago 1200)")" "$(fjpr 6 other "$(ago 9000)")" > "$NOTES_FIXTURE/fj.page2"
+  printf '[%s]' "$(fjpr 5 other "$(ago 9500)")" > "$NOTES_FIXTURE/fj.page3"
+  : > "$NOTES_FIXTURE/fj.urls"
+  run branch_pr "$it"
+  assert_success
+  assert_output "o/game#7"
+  grep -q 'page=2' "$NOTES_FIXTURE/fj.urls" || fail 'page 2 was not read'
+  refute grep -q 'page=3' "$NOTES_FIXTURE/fj.urls"
+  # NEGATIVE CONTROL: an item with no started reads every page, as before, so a PR past any cutoff is found.
+  printf '[%s,%s]' "$(fjpr 7 other "$(ago 1200)")" "$(fjpr 6 other "$(ago 9000)")" > "$NOTES_FIXTURE/fj.page2"
+  printf '[%s]' "$(fjpr 5 work "$(ago 9500)")" > "$NOTES_FIXTURE/fj.page3"
+  : > "$NOTES_FIXTURE/fj.urls"
+  run branch_pr "$(jq -c 'del(.started)' <<<"$it")"
+  assert_success
+  assert_output "o/game#5"
+  grep -q 'page=3' "$NOTES_FIXTURE/fj.urls" || fail 'page 3 was not read'
+  refute grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls"
+}

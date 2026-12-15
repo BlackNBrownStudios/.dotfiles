@@ -14,6 +14,9 @@ declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || r
 # SO_FORGEJO_ERR says why a Forgejo read failed: rc 1 = no token or the read failed (worth a retry),
 # rc 2 = the host is not listed (never called). Seams: SO_CURL SO_RBW.
 SO_FORGEJO_PAGE=50   # Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever limit asks for
+# SO_FJ_EPOCH: a jq def, epoch, of a Forgejo timestamp: RFC 3339 in the server's zone (Z or +HH:MM), which fromdateiso8601 reads only as Z.
+SO_FJ_EPOCH='def epoch: sub("\\.[0-9]+"; "") | capture("^(?<t>.{19})(?<z>Z|(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
+  | ((.t + "Z") | fromdateiso8601) - (if .z == "Z" then 0 else (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end);'
 SO_FORGEJO_TOKEN=""
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
 # state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape. headRefName is `#N`, the
@@ -148,18 +151,28 @@ so_map_forgejo() {
 # pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
 # It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
-# fleet-dispatch branch_pr reads its item's PR through it.
+# [since], an epoch (the item's run start), bounds a Forgejo read: the list comes most recently updated first and
+# paging stops after the first page that reaches a PR last updated before since less SO_BRANCH_PR_SKEW. A PR
+# whose head is the run's sha was opened, pushed or merged after the run started, so it is on a page read, and
+# one opened seconds ago is on page 1. Read to the end, home-config's ten pages took 27 s of every reap that
+# looked for a review item's PR (ar-9665). fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
+SO_BRANCH_PR_SKEW=3600   # covers clock skew between host and forge, and a restart that pushed no new commit
 so_branch_prs() {
-  local repo prs page=1 got all='' rc=0
+  local repo prs page=1 got all='' rc=0 q='pulls?state=all' since=-1 more
   repo=$(so_forgejo_repo "$1") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     so_forgejo_auth "$repo" || return 1
+    [[ ! "${4:-}" =~ ^[0-9]+$ ]] || { since=$(($4 - SO_BRANCH_PR_SKEW)) q+='&sort=recentupdate'; }
     while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
-      got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
+      got=$(so_forgejo_get "$repo" "$q&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
       all+="$got"$'\n'
-      [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || break
+      # A full page reads on, unless since is set and the page reaches it (a PR with no readable updated_at never does).
+      # bounded: two integers
+      more=$(jq -r --argjson n "$SO_FORGEJO_PAGE" --argjson s "$since" "$SO_FJ_EPOCH"'
+        length >= $n and ($s < 0 or ([.[].updated_at | epoch? // empty] | min // $s) >= $s)' <<<"$got" 2>/dev/null)
+      [ "$more" = true ] || break
       page=$((page + 1))
     done
     jq -cse --arg b "$2" --arg sha "${3:-}" 'add // [] | [.[]
