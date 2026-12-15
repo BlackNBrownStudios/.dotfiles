@@ -32,8 +32,9 @@ fn owner_args(name: &str, content: &str, writer: &Writer) -> Option<Vec<String>>
 }
 
 /// Whether a live queue item other than the writer's own owns this filing's cause or PR: the
-/// queue's answer is named on stderr and the filing is refused (exit 3). A queue that cannot be
-/// asked is warned about and the row files without the check, as [`overlap`] does.
+/// filing is refused (exit 3) with the queue's answer line on stdout, which is how a caller tells
+/// this refusal from a twin's (a twin prints nothing there), and named on stderr. A queue that
+/// cannot be asked is warned about and the row files without the check, as [`overlap`] does.
 pub(super) fn owned_elsewhere(name: &str, content: &str, writer: &Writer) -> bool {
     let (Some(bin), Some(args)) = (writer.queue.as_deref(), owner_args(name, content, writer))
     else {
@@ -42,8 +43,10 @@ pub(super) fn owned_elsewhere(name: &str, content: &str, writer: &Writer) -> boo
     match ask_queue(bin, &args, &[0, 3]) {
         Ok((0, _)) => false,
         Ok((_, said)) => {
-            let mut f = said.lines().next().unwrap_or("").split('\t');
+            let line = said.lines().next().unwrap_or("");
+            let mut f = line.split('\t');
             let (what, slug) = (f.next().unwrap_or("?"), f.next().unwrap_or("?"));
+            println!("{line}");
             eprintln!("owned by live item {slug} ({what}), so nothing was added");
             true
         }

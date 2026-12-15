@@ -60,9 +60,10 @@ say_rowless() {
 # never pile up lines. An add runs only for a key with no open row, and passes its cause and key
 # (`ptask add --cause --key`), so the writer takes no other key's row for its near twin (ar-4296: two
 # alerts on one label, or one alert on two hosts, were twins, and the second had no row for days); an
-# exit 3 says the red has an owner already, an open twin or a live queue item that owns its cause
-# (`agent-queue owner-check`, ar-9810), so it is said, counted in UPSERT_OWNED and is no write. A
-# key with no open row but one with its cause closed in the board
+# exit 3 with the owning item's line on stdout is a live queue item that owns the red's cause
+# (`agent-queue owner-check`, ar-9810): said, counted in UPSERT_OWNED and no write. Any other exit 3
+# is a red with no row, and no item, since triage_promote queues its cause's row: a failed write,
+# never filed. A key with no open row but one with its cause closed in the board
 # feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
 # cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
 # 2026-11-18); the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
@@ -130,7 +131,11 @@ board_upsert() {
       out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "fleet-bench" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
-        3) say "$p: an open row or a live queue item already owns its cause, so no new row"; owned=$((owned + 1)) ;;
+        3) if [ -n "$out" ]; then
+             say "$p: live item $(cut -f2 <<<"$out") owns its cause, so no new row"; owned=$((owned + 1))
+           else
+             say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p")
+           fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;

@@ -149,7 +149,8 @@ case "$4" in
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
-  add) [ -z "$ADD_RC" ] || exit "$ADD_RC"
+  # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
+  add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
        n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
        # a --cause rides in the marker with its --origin, as notes writes it

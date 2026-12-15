@@ -826,7 +826,8 @@ enum PtaskCmd {
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
         /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
-        /// asks `agent-queue owner-check` and is refused (exit 3) when a live item owns either
+        /// asks `agent-queue owner-check` and is refused (exit 3, the owning item's line on stdout)
+        /// when a live item owns either
         #[arg(long, value_name = "PR")]
         pr: Option<String>,
         /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",

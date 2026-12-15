@@ -402,13 +402,13 @@ check_fixture() {
   assert_output 1
 }
 
-@test "upsert: a filing the board door refuses (exit 3, a live item owns its cause) is a no-op, so the runner records NOOP (ar-9810)" {
+@test "upsert: a filing the board door refuses because a live item owns its cause (exit 3, the owner on stdout) is a no-op, so the runner records NOOP (ar-9810)" {
   kpi_setup
   rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
-  ADD_RC=3 run up
+  ADD_RC=3 ADD_OUT=$'cause:x\tfix-item\trunning\t' run up
   assert_success
-  assert_output --partial 'already owns its cause'
+  assert_output --partial 'live item fix-item owns its cause'
   assert_output --partial '1 owned already'
   refute_output --partial 'board write failed'
   run outcome
