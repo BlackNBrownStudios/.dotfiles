@@ -23,7 +23,8 @@
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
 #                     the branch from that commit, not the trunk (fleet-dispatch: a phase
 #                     stacked on its dependency's open PR), refused when it is not there
-#                     after the fetch.
+#                     after the fetch. Exits 75 (EX_TEMPFAIL) when every agent-N
+#                     slot is taken or busy, here or on the --host worker.
 #                                                                               [Prefix+F]
 #   (no verb)         pick a worktree. Enter lands in its session, ctrl-n cuts a new one,
 #                     ctrl-x reaps the row under the cursor, ctrl-r reloads. Typed, NOT
@@ -96,6 +97,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/session-outcomes.sh
 . "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
+# shellcheck source=../../lib/exit-codes.sh
+. "${SELF%/*}/../../lib/exit-codes.sh" || exit 1             # EX_TEMPFAIL: new's exit when no slot is free (wt_next_slot)
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
