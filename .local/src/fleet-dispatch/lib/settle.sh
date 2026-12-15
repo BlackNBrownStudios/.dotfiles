@@ -489,15 +489,7 @@ close_row() {
     return 0
   fi
   if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
-    # Only a started row: notes' unstart is a no-op that exits 0 on an open one (land_row's `open`), which would
-    # read as un-started on every pass while the refusal went unlogged.
-    if [[ $line == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$key" "$err" ${prof:+--profile "$prof"} ptask "$project" "${flag[@]}"); then
-      reap_unstuck "$1"
-      logline "$r"
-      settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
-      echo "$r"
-      return 0
-    fi
+    ! parent_wait "$1" "$key" "$line" "$err" "$pr" "$oid" "$prof" "$project" "${flag[@]}" || return 0
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
     reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: ${err:-notes gave no reason}" \
       "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
@@ -507,6 +499,19 @@ close_row() {
   logline "closed $project $lane row on merge proof ($out): $key"
   settle_event "$project" "row closed on merge proof" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
   echo "closed $project: $key (queue item $1, PR $pr merged)"
+}
+
+# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when the close notes
+# refused was a started parent's, for open child rows: un-started (row_parent_unstart), it closes with the last child,
+# said once. Only a started row: notes' unstart is a no-op that exits 0 on an open one (land_row's `open`), which would
+# read as un-started on every pass while the refusal went unlogged. rc 1 leaves the refusal to close_row's reap_stuck.
+parent_wait() {
+  local r
+  [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
+  reap_unstuck "$1"
+  logline "$r"
+  settle_event "$8" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$2" --pr "$5" --sha "$6"
+  echo "$r"
 }
 
 # settle_row <slug> -- an item with a row that ended failed or cancelled hands it back: un-start it
