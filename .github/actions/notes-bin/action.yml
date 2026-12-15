@@ -1,7 +1,7 @@
 name: notes binary
 description: >-
   The built notes binary the NOTES_BIN bats cases run, at .local/src/notes-cli/target/debug/notes: the
-  Actions cache's copy when the crates it is built from are unchanged, else a cargo build in the rust
+  Actions cache's copy when the crates it is built from and the files they embed are unchanged, else a cargo build in the rust
   image (the cargo cache restored first). The tests.yml fail-before job runs it for a fix whose changed
   test file reads NOTES_BIN, so the case runs on the base instead of skipping (ar-7956). The notes job
   has the same steps inline and also saves the binary on main; tests/unit/ci_gate.bats checks that the
@@ -20,7 +20,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .local/src/notes-cli/target/debug/notes
-        key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+        key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '.config/agent-panel/*.conf', '.config/priority/priorities.json', '.config/comms-lint/channels.toml', '.config/inbox-triage/rules/priority-reasons.tsv', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', 'tests/fixtures/at-gates.tsv', 'tests/fixtures/admission/admission.json', 'tests/fixtures/agent-board.tsv', '!.local/src/*/target/**') }}
     - if: steps.bin.outputs.cache-hit != 'true'
       uses: ./.github/actions/cargo-cache
       with:

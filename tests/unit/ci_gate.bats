@@ -814,9 +814,11 @@ jq --arg e "$e" --arg s "$s" \
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
   printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
-  printf '%s\n' '#!/bin/bash' 'echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
   chmod +x "$d/bin/"* "$d/tests/"*
+  weights_step "$1" clock >"$d/clock.sh"
   weights_step "$1" base >"$d/base.sh"
   weights_step "$1" "$2" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $2 step read from $1"
@@ -824,7 +826,7 @@ EOF
   : >"$d/env"
   (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$3 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
-    bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
+    bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
 @test "a pull request picks against its first parent; a merge queue run, the schedule and a manual run pick every file, and no push trigger is left" {
@@ -861,6 +863,42 @@ print(sorted(on))' "$WF"
 on = yaml.safe_load(open(sys.argv[1]))[True]
 print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
   assert_output "['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch']"
+}
+
+# busy_deadline_faults <wf>: what is wrong with the hosted count's deadline in the plan step, run
+# under a count stub that gives up. The deadline is what timeout-minutes leaves after the clock step
+# less 30 s, so the fallback runs before the guard cuts the job (runs 48730403368, 48732841926, ar-8947).
+busy_deadline_faults() {
+  local min want got
+  min=$(python3 -I -c 'import sys, yaml
+j = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]
+print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-minutes"] else "")' "$1")
+  [ -n "$min" ] || { echo "weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes"; return; }
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=$min STUB_BUSY_RC=1 run_weights "$1" plan pull_request >"$BATS_TEST_TMPDIR/busy.out" 2>&1 ||
+    { echo "weights: the plan step failed when the count gave up"; return; }
+  grep -q 'could not read the load' "$BATS_TEST_TMPDIR/busy.out" || echo "weights: no warning when the count gave up"
+  grep -qx 'shard hosted-free=0' "$BATS_TEST_TMPDIR/w/calls.log" || echo "weights: a count that gave up left hosted room"
+  want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
+  # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
+  [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
+}
+
+@test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {
+  run busy_deadline_faults "$WF"
+  assert_success
+  assert_output ''
+  # A count that reads sizes hosted from it.
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 0' run run_weights "$WF" plan pull_request
+  assert_success
+  run grep -x 'shard hosted-free=50' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_success
+  # Negative controls: a fixed deadline, and an env that is not the guard, are each named.
+  sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
+  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"
+  assert_output --partial "weights: the count's deadline is '90', not about"
+  sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
+  run busy_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
+  assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
 }
 
 @test "the weights job names a job idle exactly when its pick is empty (a schedule run has no fix check), and the ui job skips on its pick" {
@@ -1091,16 +1129,17 @@ queue_safe() {
 
 # run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
 # a stub gh that fails its first [fails] reads (0) and then answers from <queue json>, the queue in order
-# ([{number, repo}], repo null for a deleted one): each entry's ref gh-readonly-queue/main/pr-<n>-base
-# heads commit c<n>, the compare of main to c42 lists c<n> for each entry up to #42 (c42 itself when #42
-# has no ref) with status QG_STATUS (ahead), and pulls/<n> has head.repo.full_name <repo>. sleep logs its seconds.
+# ([{number, repo, ref}], repo null for a deleted one, ref false for one whose ref the queue deleted):
+# each entry's ref gh-readonly-queue/main/pr-<n>-base (the run's own is pr-42-base) heads commit c<n>, the
+# compare of main to c42 lists c<n> for each entry up to #42 (c42 itself when #42 is not in the queue)
+# with status QG_STATUS (ahead), and pulls/<n> has head.repo.full_name <repo>. sleep logs its seconds.
 run_queue_guard() {
   local d=$BATS_TEST_TMPDIR/qg
   rm -rf "$d" && mkdir -p "$d/bin"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
 print([s for s in steps if s.get("id") == "guard"][0]["run"])' "$1" >"$d/step.sh"
-  jq -c '[.[] | {ref: "refs/heads/gh-readonly-queue/main/pr-\(.number)-base", object: {sha: "c\(.number)"}}]' <<<"$2" >"$d/refs.json"
+  jq -c '[.[] | select(.ref != false) | {ref: "refs/heads/gh-readonly-queue/main/pr-\(.number)-base", object: {sha: "c\(.number)"}}]' <<<"$2" >"$d/refs.json"
   jq -c --arg st "${QG_STATUS:-ahead}" '(map(.number) | index(42)) as $i
     | [if $i == null then .[].number, 42 else .[:$i + 1][].number end | {sha: "c\(.)"}]
     | {status: $st, total_commits: length, commits: .}' <<<"$2" >"$d/compare.json"
@@ -1122,7 +1161,7 @@ esac
 EOF
   printf '%s\n' '#!/bin/bash' "echo \"sleep \$1\" >&2" >"$d/bin/sleep"
   chmod +x "$d/bin/gh" "$d/bin/sleep"
-  (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 \
+  (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-base \
     HEAD_SHA=c42 BASE_REF=refs/heads/main bash -e step.sh)
 }
 
@@ -1155,10 +1194,17 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   run run_queue_guard "$wf" '[{"number":41,"repo":null},{"number":42,"repo":"o/r"}]'
   assert_failure
   assert_output --partial 'fork head in the group: #41 (a deleted repo)'
-  # Fail closed: a commit in the group that no queue ref heads (here #42's own) runs nothing.
+  # A run of a group the queue dropped (its own ref gone, as when an entry ahead left: ar-9445) says the
+  # group is stale, before it reads the compare.
   run run_queue_guard "$wf" '[{"number":41,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial 'commit c42 in the group heads no queue ref'
+  assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-base is gone (the queue dropped or merged this group)'
+  run grep -c compare "$BATS_TEST_TMPDIR/qg/calls"
+  assert_output 0
+  # Fail closed: a commit in the group that no queue ref heads (here #41's) runs nothing.
+  run run_queue_guard "$wf" '[{"number":41,"repo":"o/r","ref":false},{"number":42,"repo":"o/r"}]'
+  assert_failure
+  assert_output --partial 'commit c41 in the group heads no queue ref (an entry ahead may have left the queue'
   # A head not ahead of the base (a rebuilt group's stale run) runs nothing either.
   QG_STATUS=diverged run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]'
   assert_failure
