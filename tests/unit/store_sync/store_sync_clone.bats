@@ -1151,7 +1151,7 @@ EOF
   run on a --now
   assert_success
   assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "retried every 30 min"
+  assert_output --partial "retried every 30 min by the bulk pass"
   assert_equal "$(show "$ORIGIN" queue/one.md)" "state: running"
   assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
   # The stamp was left untouched, so the retry is still due: the timer's bulk pass tries backup.

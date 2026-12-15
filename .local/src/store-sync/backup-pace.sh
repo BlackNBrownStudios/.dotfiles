@@ -8,13 +8,14 @@
 # 60 s, settled no item for 7 hours.
 BACKUP_RETRY_S=1800
 
-# backup_due: whether this sync tries backup. One with no failure streak always; one in a streak
-# once per BACKUP_RETRY_S, timed by the backup-tried stamp that track_backup sets when a streak
-# starts. A --now sync (cmd_sync's mode; sync_lock widens one that takes a bulk-want to all) is never
-# due and leaves the stamp alone, so the retry stays due for the bulk pass: each retry holds the sync
-# lock for its whole upload, and on 2026-12-11 a failing GitHub push held a worker's new queue items
-# 7 minutes behind the started rows the notes sync had carried (hc-2065). Decided once per sync (BACKUP_DUE), so a second
-# round, which a merge retry or an origin merge that moved HEAD runs, keeps the first round's answer.
+# backup_due: whether this sync tries backup (status 0; BACKUP_DUE=1 holds it back). One with no failure
+# streak always; one in a streak once per BACKUP_RETRY_S, timed by the backup-tried stamp that track_backup
+# sets when a streak starts. A --now sync (cmd_sync's mode; sync_lock widens one that takes a bulk-want to
+# all) is never due and leaves the stamp alone, so the retry stays due for the bulk pass: each retry holds
+# the sync lock for its whole upload, and on 2026-12-11 a failing GitHub push held a worker's new queue
+# items 7 minutes behind the started rows the notes sync had carried (hc-2065). Decided once per sync
+# (BACKUP_DUE), so a second round, which a merge retry or an origin merge that moved HEAD runs, keeps the
+# first round's answer.
 backup_due() {
   local tried="$SYNC_DIR/backup-tried"
   if [ -z "${BACKUP_DUE:-}" ]; then
@@ -61,10 +62,11 @@ backup_cannot_take() {
 # sync_paced <remote>: sync_one, except a failing backup not yet due while origin takes writes,
 # which returns 1 (down) with FETCH_ERR saying why. Offline, backup is the only copy and is tried.
 sync_paced() {
-  local first
+  local first by=""
   if [ "$1" = backup ] && [ -z "${down[origin]:-}" ] && ! backup_due; then
     read -r first _ < "$BACKUP_FAILS"
-    FETCH_ERR="refusing HEAD for $(( ($(date +%s) - ${first:-0}) / 60 )) min, retried every $((BACKUP_RETRY_S / 60)) min"
+    [ "${mode:-}" != now ] || by=" by the bulk pass"
+    FETCH_ERR="refusing HEAD for $(( ($(date +%s) - ${first:-0}) / 60 )) min, retried every $((BACKUP_RETRY_S / 60)) min$by"
     return 1
   fi
   sync_one "$1"
