@@ -1085,6 +1085,7 @@ impl App {
             let r = action_table::find(a.name())
                 .ok_or_else(|| format!("no action {}", a.name()))
                 .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            queuedue::forget_memo(runner.as_ref());
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
@@ -1096,8 +1097,9 @@ impl App {
     }
 
     /// The queue is read through agent-queue (hub_core::queue), never from its files: on
-    /// start (Home counts it), on a write under the queue dir, on `r`, after an action,
-    /// and on the tick when there is no file watch.
+    /// start (Home counts it), on a write under the queue dir (`queue_files`), on `r`, after an
+    /// action, and on the tick when there is no file watch. `r` and an action `forget` the held
+    /// memo's list first, so they show the store as it is.
     pub fn read_queue(&mut self) {
         if self.queue_read.want() {
             let tx = self.tx.clone();
@@ -1133,6 +1135,7 @@ impl App {
         let runner = self.runner.clone();
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
+            queuedue::forget_memo(runner.as_ref());
             audited(e, &r);
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
@@ -1237,6 +1240,7 @@ impl App {
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
+            queuedue::forget_memo(runner.as_ref());
             audited(
                 entry("queue.added", &add.project).to(serde_json::json!({ "task": add.task })),
                 &r,
@@ -1270,6 +1274,7 @@ impl App {
             } else {
                 (proposals::reject(runner.as_ref(), &id), "proposal.rejected")
             };
+            queuedue::forget_memo(runner.as_ref());
             audited(entry(action, &id), &r);
             let _ = tx.send(Msg::ProposalActed(said("proposal", r)));
         });
