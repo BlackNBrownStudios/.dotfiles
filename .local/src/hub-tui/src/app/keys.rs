@@ -623,7 +623,7 @@ impl App {
     /// Settings' Fleet and Bars table keys (`settingstab::Tables`); a changed view scrolls to the top.
     pub(super) fn settings_key(&mut self, k: KeyEvent) -> bool {
         let read = self.polls.settings.data.as_ref();
-        match self.stt.key(self.on.settings, k, read) {
+        match self.on.tables.key(self.on.settings, k, read) {
             Took::No => false,
             Took::Typing => true,
             Took::View => {

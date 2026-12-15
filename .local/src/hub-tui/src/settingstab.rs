@@ -67,14 +67,15 @@ impl Tables {
         }
     }
 
-    /// Whether a query is being typed on inner tab `on`'s table.
-    pub fn typing(&self, on: &str) -> bool {
-        self.of(on).is_some_and(|t| t.typing.is_some())
-    }
-
-    /// Whether inner tab `on` draws a table, so the footer names its keys.
-    pub fn has(on: &str) -> bool {
-        matches!(shown(on), "fleet" | "bars")
+    /// The footer on inner tab `on`: the query's keys while one is typed, the table's keys on
+    /// Fleet and Bars, the page's on Switches and Watches; `tabs` names the tab keys.
+    pub fn footer(&self, on: &str, tabs: &str) -> String {
+        let table = match self.of(on) {
+            Some(t) if t.typing.is_some() => return crate::app::QUERY_HINT.into(),
+            Some(_) => "/ query  f state  s sort  S asc/desc  x clear  ",
+            None => "",
+        };
+        format!("<-/-> part  {table}j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit")
     }
 
     /// One key on inner tab `on`'s table over the rows `read` holds: what it did (`Took::No` on
@@ -694,7 +695,7 @@ mod tests {
         for c in q.chars() {
             assert_eq!(t.key(on, key(c), None), Took::Typing);
         }
-        assert!(t.typing(on));
+        assert!(t.of(on).is_some_and(|t| t.typing.is_some()));
         assert_eq!(t.key(on, KeyEvent::from(KeyCode::Enter), None), Took::View);
     }
 
@@ -736,7 +737,14 @@ mod tests {
         // Bars keeps its own view, and Switches has no table
         assert!(t.bars.is_default() && draw(&t, "bars").contains("1 of 1"));
         assert_eq!(t.key("switches", key('/'), Some(&r)), Took::No);
-        assert!(!t.typing("switches") && !Tables::has("switches") && Tables::has("bars"));
+        assert!(t.of("switches").is_none());
+        assert!(
+            !t.footer("switches", "0-9").contains("/ query"),
+            "no table, no table keys"
+        );
+        assert!(t
+            .footer("bars", "0-9")
+            .contains("<-/-> part  / query  f state"));
         // Esc clears a view not the table's own, then gives the key back
         assert_eq!(
             t.key("fleet", KeyEvent::from(KeyCode::Esc), Some(&r)),
