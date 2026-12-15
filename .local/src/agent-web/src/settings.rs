@@ -497,7 +497,10 @@ mod tests {
         assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
         assert_eq!(v["fleet"]["table"]["total"], 3);
         assert_eq!(v["fleet"]["rows"][0]["section"], "Hooks");
-        assert_eq!(v["bars"]["table"]["state"], "changed", "the k keys are Bars' own");
+        assert_eq!(
+            v["bars"]["table"]["state"], "changed",
+            "the k keys are Bars' own"
+        );
         assert_eq!(v["bars"]["table"]["total"], 1);
         let ids: Vec<_> = v["groups"]
             .as_array()
@@ -505,7 +508,11 @@ mod tests {
             .iter()
             .map(|g| g["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["queue", "dispatch"], "only Flow's sections stay groups");
+        assert_eq!(
+            ids,
+            ["queue", "dispatch"],
+            "only Flow's sections stay groups"
+        );
         assert!(v.get("projects").is_none());
         assert!(v.get("tally").is_some());
     }

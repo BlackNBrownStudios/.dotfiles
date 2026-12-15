@@ -261,7 +261,9 @@ fn recent_changes_sort_by_the_second_not_the_weekday_they_show() {
 }
 
 fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static str) -> SettingRow {
-    let (label, desc) = key.rsplit_once('.').map_or((key, ""), |(_, n)| (n, "caps the slots"));
+    let (label, desc) = key
+        .rsplit_once('.')
+        .map_or((key, ""), |(_, n)| (n, "caps the slots"));
     SettingRow {
         item: crate::settings_page::Item {
             key: key.into(),
@@ -273,7 +275,12 @@ fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static 
             overridden: source != "default",
             description: desc.into(),
             detail: Shown::note(&format!("{key} is read by fleet-dispatch every pass")),
-            by: if source == "default" { "-" } else { "agent-web" }.into(),
+            by: if source == "default" {
+                "-"
+            } else {
+                "agent-web"
+            }
+            .into(),
             ..Default::default()
         },
         section: section.into(),
@@ -310,7 +317,10 @@ fn keys(v: &View) -> Vec<String> {
 #[test]
 fn a_setting_chip_keeps_what_it_names() {
     let on = |chip: &str| keys(&View::new::<SettingRow>("", chip, "", ""));
-    assert_eq!(on("changed"), ["pace.RESERVE_PCT", "hook.locate-read-nudge.ON"]);
+    assert_eq!(
+        on("changed"),
+        ["pace.RESERVE_PCT", "hook.locate-read-nudge.ON"]
+    );
     assert_eq!(on("window"), ["hook.locate-read-nudge.ON"]);
     assert_eq!(on("stale"), ["pace.RESERVE_PCT"]);
     assert_eq!(on("human"), ["human.IN_LOOP"]);
@@ -331,13 +341,21 @@ fn a_word_finds_a_setting_by_its_key_description_or_detail_and_section_filters()
     assert_eq!(q("section:hooks"), ["hook.locate-read-nudge.ON"]);
     assert_eq!(q("section:\"human in loop\""), ["human.IN_LOOP"]);
     assert_eq!(q("source:window"), ["hook.locate-read-nudge.ON"]);
-    assert!(q("nowhere-in-any-row").is_empty(), "a word in no row keeps none");
+    assert!(
+        q("nowhere-in-any-row").is_empty(),
+        "a word in no row keeps none"
+    );
 }
 
 #[test]
 fn a_setting_value_sorts_as_a_number_and_since_by_its_second() {
-    let by = |col: &str, dir: &str| keys(&View::new::<SettingRow>("section:capacity", "", col, dir));
-    assert_eq!(by("value", "asc"), ["pace.SLOTS", "pace.RESERVE_PCT"], "9 before 10");
+    let by =
+        |col: &str, dir: &str| keys(&View::new::<SettingRow>("section:capacity", "", col, dir));
+    assert_eq!(
+        by("value", "asc"),
+        ["pace.SLOTS", "pace.RESERVE_PCT"],
+        "9 before 10"
+    );
     let since = keys(&View::new::<SettingRow>("", "", "since", "asc"));
     assert_eq!(
         since[..2],
@@ -352,24 +370,28 @@ fn a_setting_row_serializes_as_its_item_plus_its_section() {
     assert_eq!(v["key"], "pace.RESERVE_PCT");
     assert_eq!(v["section"], "Capacity");
     assert_eq!(v["since_at"], 100);
-    assert!(v.get("item").is_none(), "the item's fields are the row's own");
+    assert!(
+        v.get("item").is_none(),
+        "the item's fields are the row's own"
+    );
 }
 
 #[test]
 fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
-    let group = |id: &str, title: &str, inner: &'static str, keys: &[&str]| crate::settings_page::Group {
-        id: id.into(),
-        title: Shown::name(title),
-        inner: inner.into(),
-        items: keys
-            .iter()
-            .map(|k| crate::settings_page::Item {
-                key: (*k).into(),
-                ..Default::default()
-            })
-            .collect(),
-        runners: vec![],
-    };
+    let group =
+        |id: &str, title: &str, inner: &'static str, keys: &[&str]| crate::settings_page::Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items: keys
+                .iter()
+                .map(|k| crate::settings_page::Item {
+                    key: (*k).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            runners: vec![],
+        };
     let groups = [
         group("capacity", "Capacity", "fleet", &["pace.A", "pace.B"]),
         group("kpi", "KPI bars", "bars", &["kpi.x"]),
@@ -383,7 +405,11 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
         .collect();
     assert_eq!(
         got,
-        [("pace.A", "Capacity"), ("pace.B", "Capacity"), ("hook.y", "Hooks")]
+        [
+            ("pace.A", "Capacity"),
+            ("pace.B", "Capacity"),
+            ("hook.y", "Hooks")
+        ]
     );
     assert_eq!(setting_rows(&groups, "bars").len(), 1);
 }
