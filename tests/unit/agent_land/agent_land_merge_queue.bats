@@ -142,7 +142,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main, no red to fix; merge origin/main in, resolve, push, then re-run agent-land"
+  assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main or an entry ahead of it in the queue, no red to fix; merge origin/main in (once that entry lands), resolve, push, then re-run agent-land"
   refute_output --partial 'fix the red'
   refute_output --partial 'fix-ci'
   refute_line 'landed #42'
