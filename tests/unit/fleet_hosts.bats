@@ -406,6 +406,12 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
+  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
+  echo 75 > "$NOTES_FIXTURE/ssh.rc"
+  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
+  assert_equal "$status" 75
+  assert_output --partial 'no free slot on hp-victus'
+  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and

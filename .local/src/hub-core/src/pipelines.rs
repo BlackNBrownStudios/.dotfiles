@@ -109,25 +109,20 @@ impl Row for Pipeline {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "state" => text(&self.state),
-            "repo" => text(&self.project),
-            "pipeline" => text(&self.pipeline),
-            "file" => text(self.file_name()),
-            "trigger" => text(&self.trigger),
-            "nightly" => text(&self.nightly),
-            "schedule" => text(&self.schedule),
-            "next" => num(self.next),
-            "last" => num(self.last),
+            "state" => Val::dash(&self.state),
+            "repo" => Val::dash(&self.project),
+            "pipeline" => Val::dash(&self.pipeline),
+            "file" => Val::dash(self.file_name()),
+            "trigger" => Val::dash(&self.trigger),
+            "nightly" => Val::dash(&self.nightly),
+            "schedule" => Val::dash(&self.schedule),
+            "next" => Val::int(self.next),
+            "last" => Val::int(self.last),
             "pass" => self.pass.map_or(Val::None, |p| Val::Num(f64::from(p))),
             "runs" => Val::Num(self.runs as f64),
-            "usual" => num(self.usual),
-            "p90" => num(self.p90),
+            "usual" => Val::int(self.usual),
+            "p90" => Val::int(self.p90),
             "running" if self.running > 0 => Val::Num(self.running as f64),
             _ => Val::None,
         }

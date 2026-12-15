@@ -7,6 +7,26 @@ use super::*;
 /// The agent-queue a filer asks which live items hold its candidate rows (`agent-queue overlaps`).
 pub(crate) const QUEUE_BIN: &str = "agent-queue";
 
+/// The agent-queue a close asks whether a live item holds a parent ([`super::close_spent_parents`]):
+/// [`QUEUE_BIN`], and in a test the stand-in its thread set ([`QUEUE`]), none by default.
+#[cfg(not(test))]
+pub(super) fn queue_bin() -> String {
+    QUEUE_BIN.to_string()
+}
+
+#[cfg(test)]
+pub(super) fn queue_bin() -> String {
+    QUEUE.with(|q| q.borrow().clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This test thread's agent-queue: a path that does not exist (a queue that holds nothing)
+    /// until the test sets a stand-in.
+    pub(crate) static QUEUE: std::cell::RefCell<String> =
+        std::cell::RefCell::new("/nonexistent/agent-queue".to_string());
+}
+
 /// The least [`share`] of title words that reads as the same work. Calibrated on the 951 agent rows
 /// filed 2026-12-01 and 12-02: the rewrite ar-7418 shares 30% with the phase row ar-7411 it
 /// duplicated, and no unrelated row came within 10% of it. Under [`MIN_SIMILAR`]'s floor of 20, a

@@ -107,24 +107,33 @@ hold_ledger() {
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
 }
 
-# hold_moved <merges, one a line> -> the merges, one a line, each GitHub repo the run ledger does not list renamed to the slug
-# GitHub answers for it (repo_moved, origin-repo.sh). A merge is recorded under its repo's slug at the time, and a moved repo's
-# old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
-# its merges from before then read "not in the run ledger" and were held against nothing. A repo
-# that did not move, a failed read, an unreadable list, or a move to a slug the ledger does not list keeps its
-# slug, which hold_reds then names.
-hold_moved() {
+# moved_map <slugs, one a line> -> {lowercase old slug: the slug GitHub answers}, the one old -> new map of
+# fleet-bench: each owner/repo the run ledger does not list that moved (repo_moved, origin-repo.sh) to
+# one it lists. A record keeps its repo's slug at the time, and a moved repo's old slug is in no list:
+# Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then BlackNBrownStudios/.dotfiles.
+# A repo that did not move, a failed read, an unreadable list, a Forgejo host/owner/repo, or a move to
+# a slug the ledger does not list is left out, so its slug stands.
+moved_map() {
   local listed repo to moved='{}'
-  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
-  [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
+  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null </dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
+  [ -n "$listed" ] || { echo '{}'; return 0; }
   while IFS= read -r repo; do
-    to=$(repo_moved "$repo" "$listed") || continue
+    to=$(repo_moved "$repo" "$listed" </dev/null) || continue
     jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
     moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
-  done < <(jq -rn --argjson l "$listed" '[inputs.repo] | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
+  done < <(jq -Rrn --argjson l "$listed" '[inputs | ascii_downcase | select(test("^[^/]+/[^/]+$"))] | unique[] | select(IN($l[]) | not)')
+  printf '%s\n' "$moved"
+}
+
+# hold_moved <merges, one a line> -> the merges, one a line, each repo renamed by moved_map: a merge of a
+# moved repo from before its move read "not in the run ledger" and was held against nothing. A slug
+# moved_map leaves out stays, which hold_reds then names.
+hold_moved() {
+  local moved
+  moved=$(jq -r '.repo' <<<"$1" | moved_map)
   # bounded: one old -> new slug pair per moved repo
-  jq -c --argjson m "$moved" '.repo = ($m[.repo] // .repo)' <<<"$1"
+  jq -c --argjson m "$moved" '.repo = ($m[.repo | ascii_downcase] // .repo)' <<<"$1"
 }
 
 # hold_runs <owner/repo> -> the runs main's pushes started, from main_runs (exit 3: the run ledger

@@ -50,6 +50,7 @@ mod releases;
 mod remote;
 mod reports;
 mod reqlog;
+mod restarts;
 mod schedules;
 mod sessions;
 mod settings;
@@ -158,6 +159,7 @@ struct AppState {
     push: push::Pusher,
     /// What `/api/phone*` reads from the environment: the HA token, and the `notes` it runs.
     phone: phone::Config,
+    restarts: restarts::Sources,
     /// `/api/watch` as served: the fleet state with its asks, and the shepherd's transitions.
     watch: cache::EventCache<(Bytes, bool), WATCH_SECS>,
 }
@@ -217,6 +219,7 @@ fn new_state(
         handoffs: auth::Handoffs::default(),
         sites,
         phone,
+        restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
@@ -323,12 +326,12 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
-/// The probe and the phone token's verdicts, both with no key: the second holds counts and times
-/// only, so a watch needs no Secret (`phone::health`).
+/// The probe and the keyless health documents: no credential and nothing from a request, so a watch needs no Secret.
 fn health_routes() -> Router<Shared> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/healthz/phone", get(phone::health))
+        .route("/healthz/restarts", get(restarts::health))
 }
 
 /// The Log tab's per-record routes: one read-only table over each record.
@@ -544,10 +547,12 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),

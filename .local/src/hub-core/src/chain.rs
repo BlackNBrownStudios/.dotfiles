@@ -223,13 +223,21 @@ fn running_rows(f: &Feeds) -> Rows {
         } else {
             format!(", PR {pr}")
         };
-        let line = format!("{} {}{said}, {}{on_pr}", s.project, s.task, s.runs_on);
+        let line = format!(
+            "{} {}{said}, {}{on_pr}",
+            s.project,
+            s.task.full(),
+            s.runs_on
+        );
         let state = if s.bucket == "STALLED" {
             "stuck"
         } else {
             "working"
         };
-        cells(line, &[&s.project, state, &pr, &idle, &s.runs_on, &s.task])
+        cells(
+            line,
+            &[&s.project, state, &pr, &idle, &s.runs_on, s.task.full()],
+        )
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
@@ -257,11 +265,11 @@ fn running_rows(f: &Feeds) -> Rows {
 fn machine_line(h: &BarHost) -> String {
     let named = |cs: &[Count]| {
         cs.iter()
-            .map(|c| format!("{} {}", c.name, c.n))
+            .map(|c| format!("{} {}", c.part, c.n))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut line = format!("{} {} running", h.name, h.running);
+    let mut line = format!("{} {} running", h.host, h.running);
     if h.stuck > 0 {
         line += &format!(", {} stuck", h.stuck);
     }
@@ -310,8 +318,8 @@ fn review_rows(f: &Feeds) -> Rows {
             "no checks".to_string()
         };
         let pr = s.pr.as_deref().unwrap_or_default();
-        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
-        cells(line, &[&format!("#{pr}"), &ci, &s.project, &s.task])
+        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task.full());
+        cells(line, &[&format!("#{pr}"), &ci, &s.project, s.task.full()])
     };
     Rows {
         list: prs.iter().map(row).collect(),

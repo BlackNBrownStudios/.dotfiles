@@ -265,6 +265,19 @@ loose_fixture() {
   assert_output 'plan_rows_loose 1 (max 0)'
 }
 
+@test "chain: plan_rows_loose counts no row of a plan approved before the cutover, which no agent link files (ar-9112)" {
+  loose_fixture
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 60 ))
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: the same plan approved after the cutover leaves its epic's row loose
+  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 3600 ))
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
+}
+
 # loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
 # is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
 loose_from_item_fixture() {

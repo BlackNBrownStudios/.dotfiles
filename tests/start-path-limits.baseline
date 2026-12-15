@@ -1,0 +1,26 @@
+# The start-path time limits with no measured: marker when that rule landed (tests/lint-policy-defaults.py),
+# one '<file> <NAME>' line each. It only shrinks: measure each, mark it '# measured: <evidence> p99 <N>s',
+# then delete its line. A new limit never gets a line here.
+.local/lib/fleet-hosts.sh FLEET_FETCH_SECS
+.local/lib/fleet-hosts.sh FLEET_ROSTER_MAX_SECS
+.local/lib/fleet-hosts.sh FLEET_ROSTER_RETRY_SECS
+.local/lib/fleet-hosts.sh FLEET_SSH_TIMEOUT
+.local/lib/fleet-hosts.sh _FH_PANEL_SECS
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_CLOSE_COMMENT_S
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_GRANT_READ_S
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_WORKFLOW_SCOPE_GH_S
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_WORKFLOW_SCOPE_RETRY_S
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_WORKFLOW_SCOPE_TTL_S
+.local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
+.local/src/fleet-dispatch/fleet-dispatch PLANNED_REBOOT_WINDOW_S
+.local/src/fleet-dispatch/fleet-dispatch REAP_WAIT_S
+.local/src/fleet-dispatch/fleet-dispatch REAP_WATCH_WAIT_S
+.local/src/fleet-dispatch/fleet-dispatch WORKER_CALL_SECS
+.local/src/fleet-dispatch/fleet-dispatch WORKER_RECORD_SECS
+.local/src/fleet-dispatch/lib/core.sh FLEET_SSH_DEADLINE
+.local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT
+.local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT
+.local/src/tmux/lib/worktree-orphans.sh timeout
+.local/src/tmux/lib/worktree-repo.sh WT_FETCH_TIMEOUT
+.local/src/tmux/lib/worktree-rows.sh WT_LOCK_WAIT
+.local/src/tmux/lib/worktree-state.sh WT_SETTLE_SECS

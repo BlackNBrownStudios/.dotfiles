@@ -102,6 +102,15 @@ wt_end_orphans() {
   [ -z "$(wt_orphans_inside "$1")" ] || panel_fail "kept $(basename "$1"): an orphan daemon outlived SIGTERM"
 }
 
+# wt_end_leftovers <path> -- clear what dead runs left in <path>, once reap or recycle has
+# judged it free: its orphan processes (wt_end_orphans), then srt placeholders (wt_srt_unmask),
+# which wt_dirty_count does not count as work and git would refuse as untracked files. Never
+# on a tree anyone is in, so a live sandbox's mount point is never touched.
+wt_end_leftovers() {
+  wt_end_orphans "$1" || return 1
+  wt_srt_unmask "$1"
+}
+
 # wt_process_inside <path> -- true when any process but an orphan has its working directory
 # in <path> or below. A build, a test run or a subagent's shell holds no tmux pane, and a tree
 # deleted under one fails it halfway.
@@ -252,19 +261,21 @@ wt_occupied_reason() {
 # in worktree.sh, because dirty-mains sources this part on its own.
 : "${WT_HOST:=${FLEET_HOST:-$(uname -n | cut -d. -f1)}}"
 
-# wt_queue_claim <path> -- print why the queue owns <path>: the first running, waiting or review
+# wt_queue_claim <path> -- print why the queue owns <path>: the first running or waiting
 # item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
 # is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
 # item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
 # razer-laptop items held 54 of 99 dotfiles slots here and `new` found no free slot (ar-9173).
 # An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
 # which may quote any session line. A queue it cannot read claims the tree too: a reaper that
-# fails open is the bug this check exists for.
+# fails open is the bug this check exists for. A review item claims nothing: its PR head is pushed,
+# its lander works in `gh pr checkout`, and restore brings back running and waiting items only;
+# review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
 wt_queue_claim() {
   local name f out rc
   local -a files=()
   name=$(panel_session_name "$1")
-  for f in "$WT_QUEUE_DIR"/{running,waiting,review}/*.md; do
+  for f in "$WT_QUEUE_DIR"/{running,waiting}/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 1

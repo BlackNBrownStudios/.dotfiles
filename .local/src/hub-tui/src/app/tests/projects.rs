@@ -489,6 +489,35 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
 }
 
 #[test]
+fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scrolls_to_top() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    a.runner = Arc::new(Fake::default());
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    a.handle(Msg::Tab(Tab::Settings, None));
+    a.handle(key(KeyCode::Char('/')));
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "fleet",
+        "Right is the query's while one is typed"
+    );
+    a.handle(key(KeyCode::Char('x')));
+    a.scroll = 7;
+    a.handle(key(KeyCode::Enter));
+    assert_eq!(a.on.tables.fleet.view.q, "x");
+    assert_eq!(a.scroll, 0, "a new view starts at the top");
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "bars",
+        "with no query typed, Right steps the inner tab"
+    );
+    assert!(
+        a.on.tables.bars.view.q.is_empty(),
+        "each table keeps its own view"
+    );
+}
+
+#[test]
 fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);

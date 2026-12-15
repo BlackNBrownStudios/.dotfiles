@@ -22,6 +22,7 @@ overlap	item	live work overlaps the item's row
 live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
 checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
 harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it
+slot	item	every worktree slot of the item's repo is taken here (wt new exited 75 this pass), and no fleet worker with a free one takes it
 sprint	item	a running sprint holds the slots
 share	item	the project's share cap is full
 pace	item	the fleet is at its pace target

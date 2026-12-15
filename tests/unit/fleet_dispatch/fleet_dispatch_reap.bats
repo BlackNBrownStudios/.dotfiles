@@ -552,13 +552,16 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # the brief is several lines, so the add is matched across them
   tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
-  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
+  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
   # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
   assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
+  # a file kept as proof goes in the evidence store, which the pass makes (ar-9787)
+  assert_output --partial "saved as ${AGENT_STORE_DIR:-$HOME/.agent}/evidence/gm-5-<what>-<date>-<time>.<ext>, its path named in the proof."
+  assert [ -d "${AGENT_STORE_DIR:-$HOME/.agent}/evidence" ]
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
   assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
   assert_output --partial 'Every gap row carries both the goal: and the check: line'
@@ -574,6 +577,17 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # a returned item keeps the slug spent
   agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
   reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+}
+
+@test "reap queues no verify item when the evidence store does not resolve, never one with an empty brief (ar-9787)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  jq 'del(.stores.evidence)' "$REPO_ROOT/.config/agent-stores/stores.json" >"$SANDBOX/stores.json"
+  AGENT_STORES_REGISTRY="$SANDBOX/stores.json" run reconcile_epics
+  assert_failure
+  assert_output --partial 'the evidence store did not resolve'
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }
 

@@ -695,10 +695,10 @@ epics_fixture() {
   chmod +x "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
-  # one board read and one trace of the shared prefix for the batch, then each plan alone reads the board and
-  # traces its own tag (e has no proposal)
+  # one read of the board's epics and one trace of the shared prefix for the batch (the epics alone: the whole feed
+  # was 1.7 s on hp-victus, ar-9144), then each plan alone reads the board and traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
-  assert_output $'board --json\nlog --trace #plan/ --json\nboard --json\nlog --trace #plan/a --json\nboard --json\nlog --trace #plan/b --json\nboard --json\nlog --trace #plan/c --json\nboard --json\nlog --trace #plan/d --json'
+  assert_output $'board --json --epics\nlog --trace #plan/ --json\nboard --json --epics\nlog --trace #plan/a --json\nboard --json --epics\nlog --trace #plan/b --json\nboard --json --epics\nlog --trace #plan/c --json\nboard --json --epics\nlog --trace #plan/d --json'
   # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
   # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
   jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
@@ -708,7 +708,7 @@ epics_fixture() {
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'c.md\tepic gm-8\nd.md\tnone\nc.md\tepic gm-8'
   run cat "$SANDBOX/calls"
-  assert_output $'board --json\nlog --trace #plan/d --json\nboard --json'
+  assert_output $'board --json --epics\nlog --trace #plan/d --json\nboard --json --epics'
   rm "$SANDBOX/board"
   # a record that cannot be read is unknown for every plan, one with no match none
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"

@@ -6,7 +6,7 @@
 //! every minute while it shows (Prometheus has no push); a project page's checks line keeps its
 //! own read, so opening a project does not evict the tab's.
 
-use crate::cache::{failed, ReadCache};
+use crate::cache::{failed, off, ReadCache};
 use crate::infra::ViewQuery;
 use axum::extract::Query as UrlQuery;
 use axum::http::{header, StatusCode};
@@ -210,9 +210,9 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
         }
         r
     };
-    match tokio::task::spawn_blocking(read).await {
+    match off(read).await {
         Ok(s) => render(&s, &q),
-        Err(e) => failed(&["rows"], e.to_string()),
+        Err(e) => failed(&["rows"], e),
     }
 }
 
@@ -620,17 +620,17 @@ mod tests {
     fn an_app_status_page_sends_its_incidents_as_a_table_under_ri() {
         use hub_core::app_status::Incident;
         let inc = |check: &str, from: i64, to: Option<i64>| Incident {
-            check: check.into(),
+            check_name: check.into(),
             from,
             to,
             fails: 1,
-            text: String::new(),
+            text: hub_core::display::Shown::default(),
         };
         let p = AppStatus {
             app: "home".into(),
             groups: vec![],
             unchecked: vec![],
-            banner: String::new(),
+            banner: hub_core::display::Shown::default(),
             level: hub_core::releases::Level::Ok,
             newest: None,
             context: vec![],

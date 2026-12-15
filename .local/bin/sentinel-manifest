@@ -101,6 +101,12 @@ it compiles, has a group and reads the same to fleet-triage as to YAML.
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
 
+`evidence_lines: <n>` is optional: how many lines of a tripped probe's output the loop keeps in
+`<watch>.out`, the evidence triage reads, in place of SENTINEL_OUT_LINES (40). A watch whose evidence is one
+fault a line sets it so a storm keeps every line: alertmanager-fleet's 36 alerts printed 75 lines, the cut
+kept one alert, and triage filed the fallback row for none (ar-9644). `validate` requires an integer from
+1 to 1000.
+
 `flows:` is an optional list of part names: which parts of the fleet the watch probes. Plain
 `validate` checks its shape; `validate --strict` also checks each name is in `parts`. Plain
 `validate` must not check names: the loop runs it every pass and sends a failing manifest to
@@ -238,6 +244,7 @@ METRIC_OPS = ("<", "<=", ">", ">=", "==", "!=")
 # The four page levels (~/.local/src/docs/priority.md). The loop read any other word as normal with
 # only a log line to say so; `medium` sat in two manifests that way.
 LEVELS = ("low", "normal", "high", "urgent")
+EVIDENCE_LINES_MAX = 1000  # a bound on <watch>.out, which every red pass rewrites and list --long prints
 
 # The four legibility axes a reader needs to act on a page at 3am.
 #
@@ -486,6 +493,14 @@ def bookkeeping_errors(doc):
     """`bookkeeping:` is a boolean, so a quoted "true" is not read as false."""
     if "bookkeeping" in doc and not isinstance(doc["bookkeeping"], bool):
         return ["bookkeeping must be true or false (a YAML boolean)"]
+    return []
+
+
+def evidence_lines_errors(doc):
+    """`evidence_lines:` is an integer from 1 to EVIDENCE_LINES_MAX, the `tail -n` count the loop keeps."""
+    v = doc.get("evidence_lines")
+    if "evidence_lines" in doc and (isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= EVIDENCE_LINES_MAX):
+        return [f"evidence_lines must be an integer from 1 to {EVIDENCE_LINES_MAX} (lines of probe output kept as evidence)"]
     return []
 
 
@@ -940,7 +955,7 @@ def cmd_validate(path, strict=False):
 
     errors.extend(flows_shape_errors(doc) + tools_lease_errors(doc))
     errors.extend(system_shape_errors(doc))
-    errors.extend(bookkeeping_errors(doc))
+    errors.extend(bookkeeping_errors(doc) + evidence_lines_errors(doc))
 
     probe = scalar(doc.get("probe"))
     if not probe:

@@ -257,7 +257,8 @@ load 'fleet_dispatch_run_harness_part2'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'no repo to cut a worktree from'
   assert_output --partial 'started queue item fix-menu on razer-laptop'
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu $LAUNCH_ENV"
+  mask_sid "$NOTES_FIXTURE/calls.log"
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu AGENT_QUEUE_SID=SID $LAUNCH_ENV"
   # Negative control: a local start still needs the checkout here.
   agent-queue add --project game --slug fix-hud --priority high "Fix the hud" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud

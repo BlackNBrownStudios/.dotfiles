@@ -43,6 +43,8 @@ STORE="$(store_root)"
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
+# shellcheck source=../lib/unit-stop-reason.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # follow's stop reason
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # The leases, and the one `use_lease` points the functions below at (NAME, REF, LOCAL).
 LEASES="${FLEET_LEASE_NAMES:-fleet tools}"
@@ -468,15 +470,18 @@ lanes() {
 }
 
 # follow <0|1>: start the enabled persistent singleton units on the holder (1), stop them elsewhere.
+# A stop leaves its reason in the unit's stop-reason file first, for the unit's stop hook (agent-web-exit).
 follow() {
-  local u
+  local u why
   while IFS= read -r u; do
     [ -n "$u" ] || continue
     if [ "$1" = 1 ]; then
       systemctl --user is-enabled -q "$u" 2>/dev/null && ! systemctl --user is-active -q "$u" 2>/dev/null &&
         systemctl --user start --no-block "$u" && echo "fleet-lease: started $u"
     elif systemctl --user is-active -q "$u" 2>/dev/null; then
-      systemctl --user stop --no-block "$u" && echo "fleet-lease: stopped $u: $ME does not hold the $NAME lease"
+      why="$ME does not hold the $NAME lease"
+      note_stop_reason "$u" "fleet-lease: $why"
+      if systemctl --user stop --no-block "$u"; then echo "fleet-lease: stopped $u: $why"; else drop_stop_reason "$u"; fi
     fi
   done < <(units)
   return 0

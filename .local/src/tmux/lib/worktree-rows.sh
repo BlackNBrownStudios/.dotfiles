@@ -119,7 +119,8 @@ cmd_preview() {
 # ── Verbs ────────────────────────────────────────────────────────────────────
 
 # wt_next_slot <repo-name> <main-repo> -- `N<TAB>fresh` or `N<TAB>recycle` for the
-# lowest agent-N that `new` may take.
+# lowest agent-N that `new` may take; rc EX_TEMPFAIL (75) when all 99 are taken or
+# busy: fleet-dispatch holds that start for a slot to free instead of counting a failed launch (ar-9531).
 #
 # fresh: the directory is gone and no session holds the name. A branch left from an earlier
 # cut does not pin the slot: every cut starts on a new name (wt_branch_name), so nothing
@@ -138,6 +139,7 @@ cmd_preview() {
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
 wt_next_slot() {
   local repo="$1" main="$2" n=1 path owner fresh=''
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' # one store read for the scan (wt_merged_heads_warm)
   while [ "$n" -le 99 ]; do
     path="$WT_ROOT/$repo-agent-$n"
     if wt_slot_claimed "$repo-agent-$n"; then
@@ -149,6 +151,7 @@ wt_next_slot() {
       # way, and asking tmux first is 45ms.
       if ! wt_session_exists "$repo-agent-$n" &&
         owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
+        { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm; } &&
         wt_reap_reason "$path" >/dev/null; then
         printf '%s\trecycle\n' "$n"
         return 0
@@ -173,7 +176,8 @@ wt_next_slot() {
     printf '%s\tfresh\n' "$fresh"
     return 0
   fi
-  panel_fail "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy" || return 1
+  panel_warn "no free slot: $WT_ROOT/$repo-agent-{1..99} are all taken or busy"
+  return "$EX_TEMPFAIL"
 }
 
 # wt_recycle <path> <n> <base> -- put an idle worktree on a new branch (wt_branch_name) at <base>.
@@ -183,7 +187,7 @@ wt_next_slot() {
 # per agent. The branch it was on goes the way `reap` sends it -- `-d`, never `-D`.
 wt_recycle() {
   local path="$1" branch base="$3" old main
-  wt_end_orphans "$path" || return 1
+  wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
   main=$(wt_main_repo "$path") || return 1
   branch=$(wt_branch_name "$main" "$2")
