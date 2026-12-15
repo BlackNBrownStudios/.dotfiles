@@ -306,6 +306,16 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
+/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+fn row_tags(t: &Target) -> String {
+    let needs = needs_tags(t.f.tags);
+    t.gate_tags
+        .iter()
+        .chain(&needs)
+        .map(|g| format!(" #{g}"))
+        .collect()
+}
+
 /// A new row: proposed, added with the item's brief and tags, then started (or its twin or refusal dealt with).
 fn file_new(t: &Target, code: &str, said: &mut Said) {
     let f = t.f;
@@ -334,13 +344,7 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
     } else {
         format!(" #{}", f.priority)
     };
-    let gt: String = t
-        .gate_tags
-        .iter()
-        .chain(&needs_tags(f.tags))
-        .map(|g| format!(" #{g}"))
-        .collect();
-    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{gt}"));
+    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{}", row_tags(t)));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let (rc, out) = t.n.call(
         &t.lab,
