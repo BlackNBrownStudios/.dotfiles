@@ -113,17 +113,21 @@ load 'common'
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   local old fresh
   old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ) fresh=$(date -u -d '-10 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\n' \
-    "$old" "$fresh" "$old" > "$LEDGER_DIR/prs.tsv"
+  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\ne\t5\tOPEN\tPASS\th5\t-\t\t\t\t\tq\t%s\nf\t6\tOPEN\tPASS\th6\t-\t\t\t\t\t\t%s\n' \
+    "$old" "$fresh" "$old" "$old" "${old%Z}.123Z" > "$LEDGER_DIR/prs.tsv"
   local q='{"slug":"s1","state":"running","pr":"o/r#1"}
 {"slug":"s2","state":"running","pr":"o/r#2"}
 {"slug":"s3","state":"running","pr":"o/r#3"}
-{"slug":"s4","state":"running","pr":"o/r#4"}'
-  # green and idle 5h: no one lands it
-  run item_open_prs "$q" s1
-  [ "$output" = - ]
-  # green and touched 10 min ago, checks still running however old, or no time in the store: still carried
-  for s in s2:2 s3:3 s4:4; do
+{"slug":"s4","state":"running","pr":"o/r#4"}
+{"slug":"s5","state":"running","pr":"o/r#5"}
+{"slug":"s6","state":"running","pr":"o/r#6"}'
+  # green and idle 5h: no one lands it; fractional seconds in the time read the same
+  for s in s1 s6; do
+    run item_open_prs "$q" "$s"
+    [ "$output" = - ]
+  done
+  # touched 10 min ago, checks still running however old, no time in the store, or in the merge queue: still carried
+  for s in s2:2 s3:3 s4:4 s5:5; do
     run item_open_prs "$q" "${s%%:*}"
     assert_output "o/r#${s#*:}"
   done

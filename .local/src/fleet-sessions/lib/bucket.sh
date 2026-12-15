@@ -976,10 +976,11 @@ carried_by() {
 # agent-37's branch, in train #2919, read STALLED on agent-15). A red PR is nobody's landing, so the row stays STALLED.
 # The store is read with its checks, once per repo per pass (repo_prs): a PR merged since the last poll reads open for
 # at most one poll. A repo the store cannot answer for carries nothing. A green PR untouched for FLEET_GREEN_IDLE_MIN
-# carries nothing either: a lander or train that holds it pushes, edits or merges it well inside that, so no one is
+# and not in the merge queue carries nothing either: a lander or train that holds it pushes, edits or merges it well inside that, so no one is
 # landing it and its session reads STALLED, which the shepherd nudges (2026-12-15: 17 green PRs sat 2 days after
 # agent-land died on the private forge's 403, their sessions read WORKING and nothing re-ran a landing).
 : "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
+[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
 item_open_prs() {
   local refs repo out=""
   refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
@@ -988,7 +989,8 @@ item_open_prs() {
   while IFS= read -r repo; do
     out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" '.[]   # bounded: one integer
       | select(.state == "OPEN" and (.ci // "") != "FAIL")
-      | select(.ci != "PASS" or ((.updated_at // "") | fromdateiso8601? // now) > now - $idle)
+      | select(.ci != "PASS" or .merge_queue == true
+          or ((.updated_at // "") | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601? // now) > now - $idle)
       | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
