@@ -28,6 +28,7 @@
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
 #                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
 #                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
+#                [<landers: its own running items own_parked_pr stamped pr_owner: land (item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
 # <git> is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
 # Who must act decides before whether the session is active: an ask waits on the human, and
@@ -694,13 +695,15 @@ bucket_facts() {
       if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else echo "STALLED PR #$pr closed without merging"; fi ;;
     *)
-      local cs; cs="$(canary_open "$item")"
+      local cs rest; cs="$(canary_open "$item")"; rest="$(lander_rest "$item" "${26:--}")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
       elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
-      elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
-      else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$item" "$cron" "$carried"; fi ;;
+      elif [[ "$item" == own:* && "$rest" = - ]]; then
+        echo "DONE clean, nothing on the branch, its lander item ${item#own:} ended its turn: reap hands it back to own_parked_pr"
+      elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$rest" "$cron" "$carried"
+      else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$rest" "$cron" "$carried"; fi ;;
   esac
 }
 
@@ -880,7 +883,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
+        red="${13:--}" phases="${14:--}" next="${15:--}" item="${20:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -908,6 +911,7 @@ work_blockers() {
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
       cs="$(canary_open "${20:--}")"
+      [ "$dirty" -gt 0 ] || [ "$ahead" -gt 0 ] || item="$(lander_rest "$item" "${26:--}")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
       else
@@ -915,8 +919,9 @@ work_blockers() {
         [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
       fi ;;
   esac
-  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here.
-  [ "$left" = 1 ] ||
+  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here,
+  # nor once every own item is a lander that ended its turn (lander_rest): its plan is the landing its item carries.
+  [ "$left" = 1 ] || [[ "${20:--}" == own:* && "$item" = - ]] ||
   case "$phases" in
     # An item that moved on took the work with it: nothing here is left to finish.
     -) [ "$merged" = 1 ] || [[ "${20:--}" == moved:* ]] || b+=("no plan file and $mwhy") ;;
@@ -925,11 +930,11 @@ work_blockers() {
     *) if [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; then :
        else b+=("next phase: $next"); fi ;;
   esac
-  if [[ "${20:--}" == own:* ]]; then
+  if [[ "$item" == own:* ]]; then
     # Every phase ticked or held by another item leaves only the item to close (the requeued
     # case, ucp-agent-82 2026-11-11: apo-120 stayed open after its partial landing while its
     # phases ran as items elsewhere). Its close verdict is then after, not keep.
-    local own="${20#own:}" held=0
+    local own="${item#own:}" held=0
     case "$phases" in -|none|missing) ;; *) { [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; } && held=1 ;; esac
     for id in ${own//,/ }; do
       if [ "$held" = 1 ]; then b+=("its item $id is still open with every phase done or queued")
@@ -975,10 +980,11 @@ carried_by() {
 # and the item's idle session has nothing to do: carried like a filed item, never STALLED (ar-3580: ucp-671 PR #2506 on
 # agent-37's branch, in train #2919, read STALLED on agent-15). A red PR is nobody's landing, so the row stays STALLED.
 # The store is read with its checks, once per repo per pass (repo_prs): a PR merged since the last poll reads open for
-# at most one poll. A repo the store cannot answer for carries nothing.
+# at most one poll. A repo the store cannot answer for carries nothing. A lander's item (item_landers) records the PR its
+# own session lands, so it carries nothing: a live agent-land reads WORKING already (ar-9777).
 item_open_prs() {
   local refs repo out=""
-  refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
+  refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.pr_owner // "") != "land" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
       | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
   [ -n "$refs" ] || { printf -- -; return; }
   while IFS= read -r repo; do
@@ -986,6 +992,30 @@ item_open_prs() {
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
   printf '%s' "${out:--}"
+}
+
+# item_landers <queue lines: q_row> <comma list of a session's own item slugs> -> the comma list of those running items
+# own_parked_pr (fleet-dispatch adopt.sh) stamped `pr_owner: land`, else -. A lander's session is its item's one landing
+# attempt: once its turn ended with a clean tree and nothing on its branch, nothing here is left to lose, and
+# fleet-dispatch reap moves the running item of a closed session to review, where own_parked_pr starts the next try
+# (lander_rest). 2026-12-12..14 landers that agent-land refused on hold forgejo sat idle for days, each read carried
+# by its own PR and held a dispatch slot (ar-9777).
+item_landers() {
+  local out
+  out="$(jq -r --arg own ",$2," 'select(.state == "running" and .pr_owner == "land" and (.slug // "") != ""
+      and (.slug as $s | $own | contains("," + $s + ","))) | .slug' <<<"$1" 2>/dev/null | sort -u | paste -sd, -)"
+  printf '%s' "${out:--}"
+}
+
+# lander_rest <item_of's answer> <landers: item_landers' answer> -> an own:<slugs> answer without its lander slugs, -
+# when none is left, any other answer as given. bucket_facts and work_blockers read it only for a clean tree with nothing
+# on the branch and no PR: a lander there neither names the row nor holds it.
+lander_rest() {
+  [[ "$1" == own:* && "${2:--}" != - ]] || { printf '%s' "$1"; return; }
+  local s out=""
+  local IFS=,
+  for s in ${1#own:}; do [[ ",$2," == *",$s,"* ]] || out="${out:+$out,}$s"; done
+  printf '%s' "${out:+own:$out}"; [ -n "$out" ] || printf -- -
 }
 
 # session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries

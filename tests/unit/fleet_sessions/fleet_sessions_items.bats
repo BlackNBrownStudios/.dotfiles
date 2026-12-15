@@ -108,6 +108,43 @@ load 'common'
   assert_output 'STALLED clean, nothing on the branch, no plan file, its item ucp-671 is running here'
 }
 
+@test "an idle clean lander is not carried by its own PR: DONE, and its close verdict reads now (ar-9777)" {
+  # 2026-12-12..14: each lander agent-land refused on hold forgejo stopped, and its idle session read
+  # "clean, nothing on the branch ... carried by live items: <its own PR>" for days, holding a dispatch slot.
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf 'agent-9-x\t5801\tOPEN\tPASS\tabc\t-\t\n' > "$LEDGER_DIR/prs.tsv"
+  local q='{"slug":"ar-9624","state":"running","sessions":"sidA","pr":"o/r#5801","pr_owner":"land","land_tries":"1 abc"}
+{"slug":"ar-1","state":"running","sessions":"sidA","pr":"o/r#5801"}
+{"slug":"ar-2","state":"review","sessions":"sidA","pr":"o/r#5801","pr_owner":"land"}' bkt blk
+  # the lander's own PR is its own landing, not someone else's: it carries nothing
+  run session_carried "$q" sidA own:ar-9624 lab:me ar-9624
+  [ "$output" = - ]
+  run item_landers "$q" ar-9624,ar-1,ar-2
+  assert_output 'ar-9624'
+  bkt="$(b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
+  [ "$bkt" = 'DONE clean, nothing on the branch, its lander item ar-9624 ended its turn: reap hands it back to own_parked_pr' ]
+  blk="$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
+  [ -z "$blk" ]
+  [ "$(verdict "$(jq -nc --arg b "${bkt%% *}" --arg k "$blk" '{bucket: $b, blockers: ($k | split("; ") | map(select(. != "")))}')" | cut -d: -f1)" = now ]
+  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  # its one-shot plan's open phase is the landing the item carries: still DONE
+  run b idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output --partial 'DONE clean, nothing on the branch, its lander item ar-9624'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output ''
+  # negative controls: a dirty tree, a branch ahead, a non-lander item beside it, and idle under the threshold still hold
+  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output 'STALLED 2 dirty file(s), no PR'
+  run work_blockers '' idle 0 0 0 30 1 0 3 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output '3 file(s) not on the default branch, no PR; no plan file and nothing merged; its item ar-9624 is running here'
+  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
+  assert_output 'STALLED clean, nothing on the branch, no plan file, its item ar-1 is running here'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
+  assert_output 'no plan file and nothing merged; its item ar-1 is running here'
+  run b idle 0 0 0 5 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output 'WORKING idle 5m'
+}
+
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
   local q
   q='{"slug":"ar-4554","state":"running","sessions":"sidA"}
