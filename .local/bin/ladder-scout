@@ -20,7 +20,7 @@ MODEL_LANE="${LADDER_SCOUT_MODEL_LANE:-model-lane}"
 NOTES="${LADDER_SCOUT_NOTES:-notes}"
 CURL="${LADDER_SCOUT_CURL:-curl}"
 STATE="${LADDER_SCOUT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/ladder-scout}"
-REFILE_DAYS="${LADDER_SCOUT_REFILE_DAYS:-7}"   # a gap sent to intake (outbox, improvement) is not sent again before this; an open row is its cause's
+REFILE_DAYS="${LADDER_SCOUT_REFILE_DAYS:-7}"   # a gap filed, found open or sent to intake (outbox, improvement) is not sent again before this
 MAX_ROWS="${LADDER_SCOUT_MAX_ROWS:-5}"            # a first run against a long catalog files this many rows; the rest wait for the next day
 NOW="${LADDER_SCOUT_NOW:-$(date +%s)}"
 
@@ -109,8 +109,9 @@ while read -r source kind _; do
         [[ "$h" == "$harness" && -n "$m" && -z "${seen[$m]:-}" ]] && echo "  gone: canary-lanes names $h $m, which the gateway no longer lists for $source"
     done < <(grep -vE '^[[:space:]]*(#|$)' "$CANARY_LANES")
     unset seen
-    # The catalog read whole, so a row for this harness's model that has no gap now closes.
-    scout_retire "$harness:" "${gapkeys[@]}"
+    # The catalog read whole, so a row for this harness's model that has no gap now closes. An empty one (a
+    # gateway answering with no models) says nothing of what the key may call, so its rows stay.
+    if grep -q . <<<"$catalog"; then scout_retire "$harness:" "${gapkeys[@]}"; else echo "$source: the catalog lists no model, no row retired"; fi
 done < <(grep -vE '^[[:space:]]*(#|$)' "$SOURCES")
 
 tally=$(scout_tally gap)

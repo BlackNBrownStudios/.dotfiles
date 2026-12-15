@@ -58,8 +58,8 @@ if (( SCOUT_MAX_ROWS <= 0 )); then
 fi
 echo "trainee pool: $eligible rows a trainee takes, so up to $SCOUT_MAX_ROWS rows are filed"
 
-# The files the lint gate checks (tests/lint-files.sh), kept to the ones a trainee may change and not sent to
-# intake within the refile window, so shellcheck reads no file it would not file.
+# The files the lint gate checks (tests/lint-files.sh), kept to the ones a trainee may change and not sent
+# within the refile window, so shellcheck reads no file it would not file.
 mapfile -t listed < <(cd "$REPO" && tests/lint-files.sh) || :
 (( ${#listed[@]} )) || fail_pass "$REPO/tests/lint-files.sh listed no file"
 manifests=$(trainee_manifests "$REPO")
@@ -70,7 +70,7 @@ for f in "${listed[@]}"; do
     scout_sent_lately "$f" && continue
     files+=("$f")
 done
-(( ${#files[@]} )) || { echo "no file left to check: every one is sent to intake within $refile_days days or no trainee's"; scout_report NOOP "no file left to check"; exit 0; }
+(( ${#files[@]} )) || { echo "no file left to check: every one was sent within $refile_days days or is no trainee's"; scout_report NOOP "no file left to check"; exit 0; }
 
 # One shellcheck call over them all (the tree takes about 4 CPU-minutes): exit 1 is warnings found, any other non-zero is unread.
 warnings=$(cd "$REPO" && "$SHELLCHECK" -x -S warning -f gcc --include="$include" "${files[@]}" 2>"$STATE/shellcheck.err"); rc=$?

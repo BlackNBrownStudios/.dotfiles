@@ -76,9 +76,9 @@ retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --
   assert_output --partial "--detail Check: shellcheck -x -S warning --include=SC2155 f1.sh prints nothing."
   assert_output --partial "fix(lint): clear shellcheck SC2155 in f1.sh #size/s #pts/1 #of/ar-3691"
   refute_output --partial "Key:"   # a word naming an untracked path would turn every trainee away
-  # each row carries its file's cause, so notes twins a refile of an open one: nothing is stamped
+  # each row carries its file's cause, so notes twins a refile of an open one; a filed file waits the refile window
   assert_output --partial "--origin lint-scout --cause lint-scout:f1.sh"
-  [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
+  [ "$(wc -l < "$LINT_SCOUT_STATE/filed.tsv")" = 5 ]
 }
 
 @test "a pool already holding five rows a trainee takes files none, and one holding three files two" {

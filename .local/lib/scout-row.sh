@@ -4,10 +4,10 @@
 # the keys a complete run no longer found. Function definitions only.
 #
 # The caller sets SCOUT_NAME (its name: the rows' origin, their causes' prefix and an improvement's --why),
-# SCOUT_NOTES (the notes command), SCOUT_FILED (its filed.tsv: key TAB epoch, a line the board took as no row:
-# sent to the outbox or kept as an improvement), SCOUT_NOW (epoch), SCOUT_REFILE_DAYS, SCOUT_MAX_ROWS and
-# SCOUT_DRY (non-empty: say what would be filed, file nothing). scout_row counts into scout_rows (rows tried
-# this run), scout_sent (filed or already open), scout_inboxed (sent to the outbox, where inbox-triage files it
+# SCOUT_NOTES (the notes command), SCOUT_FILED (its filed.tsv: key TAB epoch, a key filed, found open, sent to
+# the outbox or kept as an improvement), SCOUT_NOW (epoch), SCOUT_REFILE_DAYS, SCOUT_MAX_ROWS and
+# SCOUT_DRY (non-empty: say what would be filed, file nothing). scout_row counts into scout_rows (rows filed
+# this run, an open one given back), scout_sent (filed or already open), scout_inboxed (sent to the outbox, where inbox-triage files it
 # or keeps it as an improvement), scout_kept (kept as an improvement) and scout_held (held by the board's
 # intake), and appends each refusal to scout_bad. scout_tally words them for the pass's report.
 scout_rows=0 scout_sent=0 scout_inboxed=0 scout_kept=0 scout_held=0 scout_bad=
@@ -25,8 +25,8 @@ scout_cause() {
     printf '%s\n' "$c"
 }
 
-# scout_sent_lately <key>: the key went to the outbox or to the improvements within SCOUT_REFILE_DAYS, so no row
-# of its is open for the cause twin to find, and the line is not sent again before then.
+# scout_sent_lately <key>: the key was filed, found open, sent to the outbox or kept as an improvement within
+# SCOUT_REFILE_DAYS, so it is not sent again before then: a row the human closed is not refiled the next night.
 scout_sent_lately() {
     local last
     last=$(awk -F'\t' -v k="$1" '$1 == k {t = $2} END {print t + 0}' "$SCOUT_FILED" 2>/dev/null)
@@ -38,7 +38,7 @@ scout_sent_lately() {
 scout_row() {
     local key=$1 title=$2 rc args=() d err; shift 2
     if scout_sent_lately "$key"; then
-        echo "  $key: sent to intake within $SCOUT_REFILE_DAYS days, not sent again"
+        echo "  $key: sent within $SCOUT_REFILE_DAYS days, not sent again"
         return 0
     fi
     if (( scout_rows >= SCOUT_MAX_ROWS )); then echo "  $key: held to the next run (at most $SCOUT_MAX_ROWS rows a run)"; return 0; fi
@@ -62,7 +62,9 @@ scout_row() {
         scout_held=$((scout_held + 1)); echo "  held by the board's intake, filed again next run: $title"; return 0
     fi
     case $rc in
-        0|3) scout_sent=$((scout_sent + 1)); echo "  row: $title (exit $rc)" ;;   # 3: its cause's row is open, or the item that owns that cause holds it
+        # 3: its cause's row is open, or the item that owns that cause holds it: no new row, so its slot is given back
+        0|3) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_sent=$((scout_sent + 1)); (( rc == 0 )) || scout_rows=$((scout_rows - 1))
+             echo "  row: $title (exit $rc)" ;;
         # 4: the outbox has it, no row yet. inbox-triage's evidence gate keeps a row with no urgent or high #why/
         # as an improvement, as it kept every lint-scout row from 2026-12-08 (ar-8948), so it is not counted filed.
         4) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_inboxed=$((scout_inboxed + 1)); echo "  sent to intake: $title" ;;
