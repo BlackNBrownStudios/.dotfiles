@@ -77,19 +77,6 @@ fn ended(evs: &[&Value]) -> Option<&'static str> {
     })
 }
 
-/// `group_by(key)`: the items in groups of one key, the keys in jq's order, each group in input order.
-fn group_by<T>(mut items: Vec<T>, key: impl Fn(&T) -> &Value) -> Vec<Vec<T>> {
-    items.sort_by(|a, b| json::cmp(key(a), key(b)));
-    let mut out: Vec<Vec<T>> = Vec::new();
-    for it in items {
-        match out.last_mut() {
-            Some(g) if key(&g[0]) == key(&it) => g.push(it),
-            _ => out.push(vec![it]),
-        }
-    }
-    out
-}
-
 fn num(n: usize) -> Value {
     Value::Num(n as f64)
 }
@@ -221,8 +208,8 @@ fn sources_of(
     dates: &[String],
     covered: f64,
 ) -> Result<Vec<Source>, String> {
-    let mut cens = group_by(open.iter().collect::<Vec<&Open>>(), |o| &o.source);
-    let mut arrivals = group_by(arrivals, |a| &a.source);
+    let mut cens = json::group_by(open.iter().collect::<Vec<&Open>>(), |o| o.source.clone());
+    let mut arrivals = json::group_by(arrivals, |a| a.source.clone());
     let mut names: Vec<Value> = (cens.iter().map(|g| g[0].source.clone()))
         .chain(arrivals.iter().map(|g| g[0].source.clone()))
         .collect();
@@ -417,7 +404,6 @@ pub fn table(c: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cmp::Ordering;
 
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()
@@ -538,17 +524,5 @@ mod tests {
             text.ends_with("| total | 0 |  |  | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |\n"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn groups_keep_input_order_inside_and_jq_order_between() {
-        let v: Vec<(Value, i32)> = [("b", 1), ("a", 2), ("b", 3)]
-            .iter()
-            .map(|(s, n)| (Value::Str(s.to_string()), *n))
-            .collect();
-        let g = group_by(v, |x| &x.0);
-        let n: Vec<Vec<i32>> = g.iter().map(|g| g.iter().map(|x| x.1).collect()).collect();
-        assert_eq!(n, vec![vec![2], vec![1, 3]]);
-        assert_eq!(Ordering::Less, json::cmp(&g[0][0].0, &g[1][0].0));
     }
 }

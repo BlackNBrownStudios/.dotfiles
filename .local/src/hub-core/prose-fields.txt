@@ -14,6 +14,7 @@ key account
 key accounts
 key actor
 key agent
+key alertname
 key alias
 key anchor
 key answered_by
@@ -22,6 +23,7 @@ key app_href
 key applies
 key area
 key argv
+key artifact
 key artifacts
 key as_of
 key assignee
@@ -53,6 +55,7 @@ key channel
 key channels
 key check_groups
 key check_kind
+key check_name
 key checked
 key ci
 key ci_url
@@ -99,6 +102,9 @@ key fields
 key file
 key filed
 key finished
+key firing
+key fixer
+key flag
 key focus_until
 key forecast
 key forge
@@ -108,6 +114,7 @@ key found
 key from
 key fullname
 key gate
+key gatus_group
 key generated_at
 key git_ref
 key github
@@ -147,6 +154,7 @@ key lease_holder
 key level
 key lift_bound_from
 key link
+key location
 key locked
 key marker
 key matcher
@@ -201,6 +209,7 @@ key prev_target
 key previews
 key prio
 key priority
+key probe_output
 key profile
 key project
 key project_href
@@ -212,6 +221,7 @@ key provider
 key prs
 key prs_from
 key queue
+key queue_item
 key r#ref
 key r#type
 key read
@@ -235,6 +245,7 @@ key route_model
 key route_transport
 key run
 key run_type
+key runbook_url
 key runner
 key runner_name
 key runners
@@ -250,6 +261,7 @@ key set
 key sets # the scale set names holding a pool's labels (ar-8796)
 key session
 key session_id
+key setting
 key sev
 key severity
 key sha
@@ -327,43 +339,8 @@ key window_id
 key worker
 key workflow
 key workflows
+key written
 
-open action_table/sessions.rs text 1
-open actions.rs reject 1
-open actions.rs text 2
-open actions.rs word 1
-open alertmanager.rs description 1
-open alertmanager.rs name 1
-open alertmanager.rs runbook 1
-open alerts.rs about 1
-open alerts.rs action 1
-open alerts.rs evidence 1
-open alerts.rs fixing_by 1
-open alerts.rs place 1
-open alerts.rs reason 1
-open app_flags.rs commit_text 1
-open app_flags.rs error 2
-open app_flags.rs label 1
-open app_flags.rs name 2
-open app_flags.rs text 1
-open app_flags.rs value 2
-open app_status.rs banner 1
-open app_status.rs check 1
-open app_status.rs group 1
-open app_status.rs latency_text 1
-open app_status.rs name 1
-open app_status.rs text 2
-open artifact_store.rs name 1
-open audit.rs action 1
-open audit.rs outcome 1
-open bar.rs activity 1
-open bar.rs alerts 1
-open bar.rs drain 1
-open bar.rs item 1
-open bar.rs name 3
-open bar.rs reason 1
-open bar.rs task 1
-open bar.rs why 1
 open boards.rs answer_note 1
 open boards.rs body 2
 open boards.rs context 1
