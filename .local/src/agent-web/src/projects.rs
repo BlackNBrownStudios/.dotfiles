@@ -205,7 +205,7 @@ async fn read_page(name: String) -> Read {
     // kept, and runs beside the page's own reads.
     let coverage = tokio::spawn(crate::cache::carried(crate::departments::current()));
     let rt = tokio::runtime::Handle::current();
-    let p = tokio::task::spawn_blocking(move || {
+    let p = off(move || {
         let (runner, now) = (&hub_core::session_actions::System, read_at);
         let mut p = page::named_with(runner, &name, now, || {
             let all = rt.block_on(chains).map_err(|e| e.to_string())??;
@@ -222,8 +222,7 @@ async fn read_page(name: String) -> Read {
         p.with_merges_today(day.as_ref(), &chrono::Local);
         Ok::<_, String>(p)
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await??;
     let mut json = page::to_json(&p);
     json["read_at"] = json!(read_at);
     Ok(Kept {

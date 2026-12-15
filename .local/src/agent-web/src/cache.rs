@@ -139,24 +139,30 @@ tokio::task_local! {
 /// An unsettled read (none kept, or a write since) is read as usual. Two callers ask every kept
 /// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
 /// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
-/// passes over every tab cost about 140 CPU-s a landing (ar-9704). A read moved into a task of its
-/// own stays in it only through `carried` (`within` does); a refresh is outside it.
+/// passes over every tab reran them too (ar-9704). A read moved into a task of its own stays in it
+/// only through `carried` (`within` does) or `off`; a refresh is outside it.
 pub async fn kept_only<F: Future>(read: F) -> F::Output {
     KEPT_ONLY.scope((), read).await
 }
 
 /// `read` in `kept_only` when `kept`, else as it is.
 pub async fn kept_only_if<F: Future>(kept: bool, read: F) -> F::Output {
-    match kept {
-        true => kept_only(read).await,
-        false => read.await,
+    if kept {
+        kept_only(read).await
+    } else {
+        read.await
     }
 }
 
+/// The caller runs in `kept_only`.
+fn in_kept_only() -> bool {
+    KEPT_ONLY.try_with(|_| ()).is_ok()
+}
+
 /// `read` in the caller's `kept_only`, when it is in one, for a read it moves into a task of its
-/// own: a task-local does not cross `tokio::spawn`.
+/// own: a task-local does not cross `tokio::spawn` (`off` carries it across `spawn_blocking`).
 pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
-    kept_only_if(KEPT_ONLY.try_with(|_| ()).is_ok(), read)
+    kept_only_if(in_kept_only(), read)
 }
 
 /// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
@@ -330,8 +336,8 @@ where
             } else {
                 Some(Duration::ZERO)
             };
-            let kept_only = settled && KEPT_ONLY.try_with(|_| ()).is_ok();
-            if let Some(wait) = wait.filter(|_| !kept_only) {
+            let no_refresh = settled && in_kept_only();
+            if let Some(wait) = wait.filter(|_| !no_refresh) {
                 if !inner.refreshing.swap(true, Ordering::SeqCst) {
                     drop(kept);
                     let (i, name) = (inner.clone(), self.name);
@@ -633,11 +639,16 @@ pub fn failed(lists: &[&str], e: String) -> String {
     serde_json::Value::Object(body).to_string()
 }
 
-/// `f` off the async workers; a panic in it comes back as its message.
+/// `f` off the async workers; a panic in it comes back as its message. `f` keeps the caller's
+/// `kept_only`, so a read it waits on with `block_on` does too.
 pub async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())
+    let kept = in_kept_only();
+    tokio::task::spawn_blocking(move || match kept {
+        true => KEPT_ONLY.sync_scope((), f),
+        false => f(),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// `read` in its own task, waited on at most `max`: a request is answered in about that even
@@ -1024,6 +1035,19 @@ pub(crate) mod tests {
             reads.load(Ordering::SeqCst),
             1,
             "a read in its own task (`within`) keeps the request's kept_only"
+        );
+        let (oc, or) = (c.clone(), count(&reads, 9));
+        oc.outdate();
+        let rt = tokio::runtime::Handle::current();
+        kept_only(off(move || rt.block_on(oc.get((), or))))
+            .await
+            .unwrap()
+            .unwrap();
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a read waited on from `off` keeps it too"
         );
         ask(8).await;
         settle().await;

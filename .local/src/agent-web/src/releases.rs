@@ -6,7 +6,7 @@
 //! every minute while it shows (Prometheus has no push); a project page's checks line keeps its
 //! own read, so opening a project does not evict the tab's.
 
-use crate::cache::{failed, ReadCache};
+use crate::cache::{failed, off, ReadCache};
 use crate::infra::ViewQuery;
 use axum::extract::Query as UrlQuery;
 use axum::http::{header, StatusCode};
@@ -210,9 +210,9 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
         }
         r
     };
-    match tokio::task::spawn_blocking(read).await {
+    match off(read).await {
         Ok(s) => render(&s, &q),
-        Err(e) => failed(&["rows"], e.to_string()),
+        Err(e) => failed(&["rows"], e),
     }
 }
 

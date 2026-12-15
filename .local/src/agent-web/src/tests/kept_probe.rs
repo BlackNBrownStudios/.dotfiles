@@ -3,8 +3,8 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One request to a route that outdates a kept read and asks it, with `ua`: how many refreshes
-/// it started once they have run.
+/// One request through `wrote` to a route that outdates a kept read and asks it, with `ua`: how
+/// many refreshes it started once they have run.
 async fn refreshes(ua: &str) -> usize {
     use tower::ServiceExt;
     let c: Arc<cache::ReadCache<u32, 60>> = Arc::new(cache::ReadCache::new("probe"));
@@ -26,12 +26,7 @@ async fn refreshes(ua: &str) -> usize {
                 }
             }),
         )
-        .layer(middleware::from_fn(
-            |req: Request, next: middleware::Next| async move {
-                let kept = cache::asks_kept_only(req.headers());
-                cache::kept_only_if(kept, next.run(req)).await
-            },
-        ));
+        .layer(middleware::from_fn_with_state(shared(), wrote));
     let req = Request::builder()
         .uri("/r")
         .header(header::USER_AGENT, ua)
@@ -44,6 +39,16 @@ async fn refreshes(ua: &str) -> usize {
         tokio::task::yield_now().await;
     }
     reads.load(Ordering::SeqCst)
+}
+
+/// A state for `wrote` alone: no session file is written.
+fn shared() -> Shared {
+    let dir = std::env::temp_dir().join(format!("agent-web-kept-probe-{}", std::process::id()));
+    Arc::new(state(
+        auth::Sessions::at(dir.join("sessions")),
+        Arc::new(sites::Sites::none()),
+        phone::Config::new(None, ""),
+    ))
 }
 
 #[tokio::test]
