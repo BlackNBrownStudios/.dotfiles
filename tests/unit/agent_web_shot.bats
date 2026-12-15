@@ -431,6 +431,24 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   assert_line "left: "
 }
 
+@test "the walk's claude start and undo scripts are each one exec bash -c of a body bash parses, quoting a name with a quote in it" {
+  python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" "$BATS_TEST_TMPDIR" <<'PY'
+import shlex, sys
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+for kind, make in (("start", w.claude_start_script), ("undo", w.claude_undo_script)):
+    argv = shlex.split(make("aw-walk-t'x"))
+    assert argv[:3] == ["exec", "bash", "-c"] and len(argv) == 4, (kind, argv[:3], len(argv))
+    open(f"{sys.argv[2]}/{kind}.sh", "w").write(argv[3])
+PY
+  run bash -n "$BATS_TEST_TMPDIR/start.sh"
+  assert_success
+  run bash -n "$BATS_TEST_TMPDIR/undo.sh"
+  assert_success
+  run grep -c "live_session_files" "$BATS_TEST_TMPDIR/start.sh"
+  assert_output 1
+}
+
 @test "agent-web-shot --walk says a refusal with its reason and exits 1 on a control that showed neither, or an ok with no audit line for its own item or row" {
   WALK_AUDIT='{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok"}
 {"at":1,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}

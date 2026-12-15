@@ -238,9 +238,10 @@ set -- $pw
 tmux -L {srv} send-keys -t "$1" -l {launch}
 tmux -L {srv} send-keys -t "$1" Enter
 claude-acct trust {srv} "$1" {shlex.quote(CLAUDE_SAID)} >&2 || {{ echo "its pane never showed the answer {CLAUDE_SAID}" >&2; exit 1; }}
-s=$(live_session_files | xargs -r -d '\\n' jq -r --arg n "$n" --arg p "$1" \\
-  'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' 2>/dev/null | head -n 1)
-[ -n "$s" ] || {{ echo "its claude in $1 wrote no session registry entry" >&2; exit 1; }}
+s=$(while IFS= read -r f; do
+  jq -r --arg n "$n" --arg p "$1" 'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' "$f" 2>/dev/null || true
+done < <(live_session_files) | head -n 1)
+[ -n "$s" ] || {{ echo "its claude in $1 has no live session registry entry (live-sessions.sh)" >&2; exit 1; }}
 printf '%s %s %s\\n' "$1" "$2" "$s"
 """)
 
@@ -299,7 +300,8 @@ class Claude:
             if isinstance(e.code, int):
                 raise
             print(f"agent-web-shot: --walk: could not remove its claude {CLAUDE_SERVER}/{self.name} ({e}): on agent-web's"
-                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, and remove its ledger from the parked store (store_dir parked)",
+                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, then bash -c '. ~/.local/lib/agent-store.sh;"
+                  f" p=$(store_dir parked); rm -f \"$p/{self.name}\" \"$p/.lock.{self.name}\"'",
                   file=sys.stderr)
             return False
         return True
