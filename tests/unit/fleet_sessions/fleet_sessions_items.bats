@@ -310,6 +310,54 @@ load 'common'
   [ "$output" = - ]
 }
 
+@test "an open PR its item's queued land step names is handed to that step: DONE naming it, close --self now (ar-9523)" {
+  # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo, with ar-9360 waiting
+  # here, and sat keep "land it": the step names the PR only in its title (pr: takes only a PR whose body names the item),
+  # and an own: or here: item was never read as handed
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q h='handed:land-a pr 9' t
+  step() { jq -nc --arg t "$1" --arg st "${2:-queued}" '{slug: "a", state: "waiting", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"},
+    {slug: "land-a", state: $st, after: "hc-2047", from: "item:a", title: $t}'; }
+  q="$(step 'land O/C#9 (a) once the forge answers')"
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item 'here:a' here OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  # `agent-queue add "<task>"` stores no title: the first task line is the headline
+  run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  assert_output 'DONE PR #9 handed to item land-a, which owns it'
+  session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item land-a, which owns it"}' | cut -d: -f1)" = now ]
+  # negative controls: no land step of this PR (another number, a bare #9, a title that is no land word, a done step),
+  # or something here outside the PR (dirt, HEAD past it, a live gate); with own: or here:, a pr: owner alone stays the item's
+  for t in 'land o/c#90 once the forge answers' 'land #9 once the forge answers' 'landing o/c#9' 'fix o/c#9'; do
+    run handed_item 'here:a' here OPEN "$(step "$t")" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+    assert_output 'here:a'
+  done
+  run handed_item 'here:a' here OPEN "$(step 'land o/c#9' done)" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 2 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 0 0 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
+  run handed_item 'here:land-a' here OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:land-a'
+  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:b,land-a'
+}
+
 @test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
   # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"

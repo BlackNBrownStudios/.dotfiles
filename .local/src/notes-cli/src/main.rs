@@ -250,6 +250,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
+        /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
+        /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["agent", "version", "done_days", "later", "ids"])]
+        epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
         /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
         /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
