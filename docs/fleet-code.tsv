@@ -870,6 +870,7 @@ fleet-dispatch	unplaced_lacking	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	own_record	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_orphan	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	parent_wait	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	row_done_items	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	promote_cut	.local/src/fleet-dispatch/lib/reconcile.sh

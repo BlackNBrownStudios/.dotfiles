@@ -303,11 +303,38 @@ wt_merged_pr_heads() {
       jq -r --arg b "$2" '.[] | select(.state == "MERGED" and .branch == $b) | .head_sha // empty' 2>/dev/null |
       grep -E '^[0-9a-f]{40,64}$')
   fi
-  [ -n "$heads" ] || heads=$(pr_store --partial all --state merged 2>/dev/null |
-    jq -r '.[] | select(.state == "MERGED") | .head_sha // empty' 2>/dev/null |
-    grep -E '^[0-9a-f]{40,64}$' | sort -u)
+  [ -n "$heads" ] || heads=$(wt_merged_heads_all | sort -u)
   [ -z "$heads" ] || printf '%s\n' "$heads"
   return 0
+}
+
+# wt_merged_heads_all -- the head oid of every MERGED PR in every repo's store rows (pr_store --partial),
+# one a line; nothing, and pr_store's non-zero status, when the store cannot answer. Inside a scan that
+# called wt_merged_heads_warm it prints that one read. Why: the store is 11 MB of JSON on a worker, and the
+# slot scan read it once per held tree, 13.6s of a 28s `wt new` on hp-victus, which under load ran past
+# fleet-dispatch's 90s ssh deadline and failed the start (ar-9172).
+wt_merged_heads_all() {
+  if [ -n "${WT_MERGED_HEADS_READ-}" ]; then
+    [ -z "${WT_MERGED_HEADS_ALL-}" ] || printf '%s\n' "$WT_MERGED_HEADS_ALL"
+    return 0
+  fi
+  pr_store --partial all --state merged 2>/dev/null |
+    jq -r '.[] | select(.state == "MERGED") | .head_sha // empty' 2>/dev/null |
+    grep -E '^[0-9a-f]{40,64}$'
+  return "${PIPESTATUS[0]}"
+}
+
+# wt_merged_heads_warm -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ, for a
+# caller that scans many trees. The caller declares both `local`, so the read lasts exactly its scan
+# (bash locals reach the functions and subshells it calls) and a later scan reads the store afresh. A
+# read that failed with no rows is not kept, so each tree then reads for itself and a store busy for a
+# moment pins no merged tree for the whole scan; a partial read (a stale repo, exit 1 with rows) is kept,
+# since every later read would answer the same. Always returns 0.
+wt_merged_heads_warm() {
+  local heads
+  heads=$(wt_merged_heads_all) || [ -n "$heads" ] || return 0
+  WT_MERGED_HEADS_ALL=$heads
+  WT_MERGED_HEADS_READ=1
 }
 
 # wt_in_merged_pr <dir> <branch> <rev> -- true when every commit <rev> reaches past the remote refs
