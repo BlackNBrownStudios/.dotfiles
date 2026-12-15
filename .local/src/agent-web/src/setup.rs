@@ -67,9 +67,7 @@ fn show(signed_in: bool, base: &str, key_file: &Path) -> Response {
         }
         None => r#"<p class="err">This server has no widget key. home-config sets it: docs/credentials.md, agent-web widget key.</p>"#.into(),
     };
-    let page = PAGE
-        .replacen("{{card_css}}", crate::assets::CARD_CSS, 1)
-        .replacen("{{body}}", &body, 1);
+    let page = crate::assets::card_page(PAGE).replacen("{{body}}", &body, 1);
     ([crate::widget::NO_STORE], Html(page)).into_response()
 }
 
