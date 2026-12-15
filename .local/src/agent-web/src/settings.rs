@@ -481,7 +481,6 @@ mod tests {
             title: Shown::name(title),
             inner: inner.into(),
             items: keys.iter().map(|k| item(k)).collect(),
-            runners: vec![],
         };
         let p = Page {
             groups: vec![

@@ -296,6 +296,10 @@ impl App {
             Tab::Releases => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
+            Tab::Settings if self.stt.typing(self.on.settings) => QUERY_HINT.into(),
+            Tab::Settings if crate::settingstab::Tables::has(self.on.settings) => format!(
+                "<-/-> part  / query  f state  s sort  S asc/desc  x clear  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
+            ),
             Tab::Settings => format!("<-/-> part  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
             Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
             Tab::Stack if self.stv.open => {
@@ -695,6 +699,7 @@ impl App {
                 crate::settingstab::lines(
                     self.polls.settings.data.as_ref(),
                     self.on.settings,
+                    &self.stt,
                     self.p,
                     w,
                 ),

@@ -685,6 +685,8 @@ pub struct App {
     pub polls: Polls,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
+    /// The Settings tab's Fleet and Bars table views (settingstab::Tables).
+    pub stt: crate::settingstab::Tables,
     pub fleet: Option<hub_core::fleet::Fleet>,
     /// The Flow tab's pipeline line's sources.
     pub line: LineRead,
@@ -922,6 +924,7 @@ impl App {
             costs: None,
             polls: Polls::default(),
             stv: StackView::default(),
+            stt: crate::settingstab::Tables::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
             line: LineRead::default(),
