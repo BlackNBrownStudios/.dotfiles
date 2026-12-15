@@ -145,8 +145,10 @@ jobs:
       # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
       # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
       # are read before the compare, so an entry ahead that merges between the two reads is on the base
-      # by the compare and none goes unplaced. A commit no queue ref heads (a rebuilt group's stale
-      # run, a queue that does not squash) fails closed: its PR is unknown.
+      # by the compare and none goes unplaced. A run whose own ref is gone tests a group the queue
+      # dropped or rebuilt (an entry ahead left the queue: #5728 in run 49064482738, ar-9445), and it
+      # fails saying so, in the shards' words. A commit no queue ref heads (an entry ahead that left
+      # between the queue's ref deletes, a queue that does not squash) fails closed: its PR is unknown.
       - name: No entry up to this one has a fork head
         id: guard
         env:
@@ -174,6 +176,10 @@ jobs:
           }
           [[ "$n" =~ ^[0-9]+$ ]] || fail "no PR number in the queue ref $HEAD_REF"
           refs=$(read_api --paginate "$api/git/matching-refs/heads/gh-readonly-queue/$b/") || fail "the queue refs API read failed 3 times, not a fork: re-run this job"
+          rc=0
+          jq -se --arg h "$HEAD_REF" 'any(.[][]; .ref == $h)' <<<"$refs" >/dev/null || rc=$?
+          [ "$rc" != 1 ] || fail "$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"
+          [ "$rc" = 0 ] || fail "the queue refs answer is not JSON, not a fork: re-run this job"
           cmp=$(read_api "$api/compare/$b...$HEAD_SHA") || fail "the compare API read failed 3 times, not a fork: re-run this job"
           read -r status total listed < <(jq -r '"\(.status) \(.total_commits) \(.commits | length)"' <<<"$cmp") ||
             fail "the compare answer is not JSON, not a fork: re-run this job"
@@ -186,7 +192,7 @@ jobs:
             | $c[0].commits[].sha | "\(.) \($m[.] // "-")"')
           own= forks=
           while read -r sha p; do
-            [ "$p" != - ] || fail "commit ${sha:0:8} in the group heads no queue ref, so its PR is unknown"
+            [ "$p" != - ] || fail "commit ${sha:0:8} in the group heads no queue ref (an entry ahead may have left the queue, or the queue does not squash), so its PR is unknown"
             [ "$p" != "$n" ] || own=yes
             pull=$(read_api "$api/pulls/$p") || fail "the pull request API read of #$p failed 3 times, not a fork: re-run this job"
             h=$(jq -r '.head.repo.full_name // "a deleted repo"' <<<"$pull")
