@@ -13,9 +13,9 @@ use axum::response::{IntoResponse, Response};
 
 const INDEX: &str = include_str!("index.html");
 pub const LOGIN: &str = include_str!("login.html");
-/// The look the sign-in and widget setup pages share, at `{{card_css}}` in each: they load no
-/// `/static` asset.
-pub const CARD_CSS: &str = include_str!("card.css");
+/// The card the sign-in and widget setup pages share, at `{{card_css}}` in each, on top of the
+/// kit's tokens.css that each links at `{{v}}` (`card_page`).
+const CARD_CSS: &str = include_str!("card.css");
 /// Where the page and every CSS file name the asset version: web-kit's tokens.css versions the
 /// fonts with it (`css_names_the_fonts_at_the_current_version`).
 const VERSION_MARK: &str = "{{v}}";
@@ -242,6 +242,14 @@ fn fnv(h: u64, bytes: &[u8]) -> u64 {
     bytes
         .iter()
         .fold(h, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A sign-in or widget setup page template with its card look filled in: card.css, and the
+/// current asset version in its tokens.css link. Run on the template, before any other fill.
+pub fn card_page(template: &str) -> String {
+    template
+        .replacen("{{card_css}}", CARD_CSS, 1)
+        .replace(VERSION_MARK, &built().version)
 }
 
 /// The app page, with the current asset version in its links.
@@ -1354,6 +1362,20 @@ mod tests {
         };
         assert!(at("settings.js") < at("flow-intake.js"));
         assert!(at("settings.js") < at("flow-dispatch.js"));
+    }
+
+    #[test]
+    fn card_pages_link_tokens_at_the_current_version() {
+        // The sign-in and widget setup pages take their palette from the kit, never their own.
+        let link = format!(r#"href="/static/tokens.css?v={}""#, built().version);
+        for t in [LOGIN, include_str!("setup.html")] {
+            let p = card_page(t);
+            assert!(
+                p.contains(&link),
+                "no tokens.css link at the current version"
+            );
+            assert!(!p.contains("{{card_css}}") && !p.contains(VERSION_MARK));
+        }
     }
 
     #[test]

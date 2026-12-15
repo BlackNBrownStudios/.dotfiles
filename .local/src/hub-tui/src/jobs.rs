@@ -92,15 +92,7 @@ impl JobsView {
         ));
         let mut out = vec![Line::from(spans)];
         out.extend(DataTable::legend::<Job>(p, 0));
-        if !jobs.errors.is_empty() {
-            out.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    hub_core::display::Shown::joined(&jobs.errors, "; ")
-                ),
-                p.warn(),
-            ));
-        }
+        out.extend(crate::fmt::unread(&jobs.errors, p));
         out
     }
 

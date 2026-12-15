@@ -118,13 +118,15 @@ landed_pr() {
 }
 
 # close_flags <slug> <to:status:end> <why> <ask> <as> -- --why, --as and --ask record a cancel (cancel_check); --why
-# alone also names the merged PR of a close ok as landed_by_other, which landed_pr asks the forge about outside the lock.
+# alone, one line, also says why a close failed (fail_stamp) and names the merged PR of a close ok as landed_by_other,
+# which landed_pr asks the forge about outside the lock.
 close_flags() {
   case "$2" in
     done:cancelled:*) cancel_check "$3" "$5" ;;
+    done:failed:*) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac; return 0; } ;&
     done:ok:landed_by_other) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac
       [ -z "$3" ] || [ -z "${AQ_LOCKED-}" ] || die "$1: a landed_by_other --why asks the forge, so run that move outside the queue lock"; return 0; } ;&
-    *) [ -z "$3$4$5" ] || die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also names the PR of a move <slug> done --status ok --end landed_by_other)" ;;
+    *) [ -z "$3$4$5" ] || die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also says why a done --status failed failed, and names the PR of a done --status ok --end landed_by_other)" ;;
   esac
 }
 
@@ -137,11 +139,13 @@ ok_close_check() {
     die "$2 closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
 }
 
-# close_stamp <file> <status> <why> <as> -- what a close records past its status: a cancel's why (cancel_stamp); for
-# a close ok, its kind (phase_kind) and a landed_by_other --why on its note, ahead of any note it had.
+# close_stamp <file> <status> <why> <as> <end> -- what a close records past its status: a cancel's why (cancel_stamp);
+# a failed close's reason (fail_stamp); for a close ok, its kind (phase_kind) and a landed_by_other --why on its note,
+# ahead of any note it had.
 close_stamp() {
   local old
   [ "$2" != cancelled ] || cancel_stamp "$1" "$3" "$4"
+  [ "$2" != failed ] || fail_stamp "$1" "$5" "$3"
   [ "$2" = ok ] || return 0
   phase_kind "$1"
   [ -n "$3" ] || return 0
@@ -202,6 +206,24 @@ phase_close_check() {
 close_end() {
   if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
 }
+
+# fail_stamp <file> <end> <why> -> the reason a failed close records, in note: (the field reap's note_add writes, which
+# agent-queue show prints): --why when the caller has one, else nothing when an --end, an end_reason: or a note the caller
+# set before the close already says why, else that the close gave none and who closed it, so no failed item ends with no
+# reason (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: ` as note_add keeps it.
+AQ_NO_REASON="closed failed with no reason given"
+fail_stamp() {
+  local was who note
+  was="$(fm_get "$1" note)"; [[ "$was" != *"; was: "* ]] || was="${was#*; was: }"
+  if [ -n "$3" ]; then note="$3"
+  elif [ -n "$2$was$(fm_get "$1" end_reason)" ]; then return 0
+  else who="$(cancel_who)"; note="$AQ_NO_REASON${who:+ ($who)}"; fi
+  fm_set "$1" note "$note${was:+; was: $was}"
+}
+
+# lane_note <item file> -> the note model-lane files with a run's outcome: the item's, but not the placeholder fail_stamp
+# writes for a close that gave no reason, which says nothing about the run.
+lane_note() { local n; n="$(fm_get "$1" note)"; case "$n" in "$AQ_NO_REASON"*) ;; *) printf '%s' "$n" ;; esac; }
 
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
@@ -288,7 +310,7 @@ cmd_move() {
     review) fm_set "$f" review "$(now_utc)" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
     done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      close_stamp "$f" "$status" "$why" "$as"
+      close_stamp "$f" "$status" "$why" "$as" "$end"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
@@ -303,7 +325,7 @@ cmd_move() {
   local mark='' cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
-  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(lane_note "$dest")" "$(fm_get "$dest" from)"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac

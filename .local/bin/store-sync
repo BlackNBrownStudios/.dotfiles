@@ -52,11 +52,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"   # store_root, notes_root
 # What differs between the two stores is only here.
 case "$STORE_NAME" in
   agent)
-    # shellcheck source=../lib/agent-store.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"; STORE="$(store_root)"
+    STORE="$(store_root)"
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
@@ -65,7 +66,7 @@ case "$STORE_NAME" in
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
-    STORE="${NOTES_DIR:-$HOME/.notes}"
+    STORE="$(notes_root)"
     # No conf: the remotes are the clone's own, set by notes-sync-bootstrap.sh.
     CONF=""
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_notes_sync}"
@@ -291,6 +292,9 @@ apply_merge_drivers() {
 # force, and its session-end keys (note:, end_reason:, handoffs:) go with it; an edit to the older run loses as a requeue's does.
 # Why: ar-9053 moved to review on two hosts 80 s apart and bnb-168 started twice, and 25 lost copies kept
 # store-sync-fresh red after #5163 (2026-12-11, ar-9190). One stamp on both sides (two edits inside one move) still conflicts.
+# Two requeues of one item (both sides changed `requeued:`, each now_utc's fixed-width UTC: one length, ending in `Z`, else it
+# conflicts) take every key set two ways from the later requeue the same way: it is the return to the queue in force, and its note: and lost: say why. Why: p59 was requeued on one
+# host at 15:17:54Z for a PR conflict and on hp-victus at 15:20:37Z for an OOM kill, a lost copy after #5742 (2026-12-13, ar-3439).
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
@@ -326,6 +330,10 @@ cmd_merge_item() {
                 rb = (1, "requeued") in v ? v[1, "requeued"] : SUBSEP
                 ro = (2, "requeued") in v && v[2, "requeued"] != rb
                 rt = (3, "requeued") in v && v[3, "requeued"] != rb
+                if (ro && rt && v[2, "requeued"] != v[3, "requeued"] && v[2, "requeued"] ~ /Z$/ && v[3, "requeued"] ~ /Z$/ &&
+                    length(v[2, "requeued"]) == length(v[3, "requeued"])) {
+                  e = v[2, "requeued"] > v[3, "requeued"] ? 2 : 3
+                  print "requeued on two hosts; kept the later requeued: stamp'"'"'s keys, the one " (e == 2 ? "here" : "there") > won }
                 sb = (1, "status") in v ? v[1, "status"] : SUBSEP
                 both = (2, "status") in v && (3, "status") in v && v[2, "status"] == v[3, "status"] && v[2, "status"] != sb
                 if (both && !ro && !rt && (2, "finished") in v && (3, "finished") in v) e = v[2, "finished"] < v[3, "finished"] ? 2 : v[2, "finished"] > v[3, "finished"] ? 3 : 0
@@ -333,7 +341,8 @@ cmd_merge_item() {
                   ro = (2, "status") in v && v[2, "status"] != sb
                   rt = (3, "status") in v && v[3, "status"] != sb }
                 if (!e && !ro && !rt && mk != "" && (2, mk) in v && (3, mk) in v && v[2, mk] != v[3, mk]) {
-                  e = v[2, mk] > v[3, mk] ? 2 : 3; print (e == 2 ? "here" : "there") > won }
+                  e = v[2, mk] > v[3, mk] ? 2 : 3
+                  print "moved to one state on two hosts; kept the later " mk ": stamp'"'"'s keys, the one " (e == 2 ? "here" : "there") > won }
                 for (j = 1; j <= n; j++) {
                   k = order[j]; b = (1, k) in v ? v[1, k] : SUBSEP
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
@@ -342,7 +351,7 @@ cmd_merge_item() {
                   else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
                   if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
-    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 moved to one state on two hosts; kept the later $mk: stamp's keys, the one $(cat "$tmp/won")"
+    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(cat "$tmp/won")"
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
   rm -rf "$tmp"

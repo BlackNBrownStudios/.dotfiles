@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Agents - phone widget</title>
+<link rel="stylesheet" href="/static/tokens.css?v={{v}}">
 <style>
 {{card_css}}
-.qr { display: block; width: 100%; max-width: 240px; margin: 18px auto 6px; background: #fff; border-radius: 6px; }
+.qr { display: block; width: 100%; max-width: 240px; margin: 16px auto 8px; border-radius: var(--radius); }
 .cap { text-align: center; margin: 0; }
-.back { display: block; margin-top: 14px; font-size: 13px; color: var(--muted); text-align: center; }
+.back { display: block; margin-top: 16px; font-size: var(--fs-sm); color: var(--muted); text-align: center; }
 </style>
 </head>
 <body>

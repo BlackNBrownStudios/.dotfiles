@@ -169,10 +169,12 @@ arm_bg() {
 # --show-toplevel, not <dir> itself: a pane in <worktree>/tests is still in the worktree, but
 # `git worktree remove <worktree>/tests` is simply an error.
 worktree_of() {
-  local top
+  local top root
   [ -n "${1:-}" ] && top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
+  # An empty root would make the pattern /*, which every checkout matches.
+  root=$(wt_root) && [ -n "$root" ] || return 0
   case "$top" in
-    "${WT_ROOT:-$HOME/.worktrees}"/*) echo "$top" ;;
+    "$root"/*) echo "$top" ;;
   esac
 }
 

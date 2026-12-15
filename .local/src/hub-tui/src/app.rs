@@ -538,6 +538,8 @@ pub enum Msg {
     Acted(Result<String, String>),
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
+    /// The held queue memo's kept list lapses now, so a write it has not seen shows (`queue_files`).
+    QueueDue,
     Queue(Box<Queue>),
     /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
@@ -562,6 +564,8 @@ pub enum Msg {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
+    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    armed: bool,
 }
 
 impl Read {
@@ -860,6 +864,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod queuedue;
 mod shepherd;
 mod trader;
 

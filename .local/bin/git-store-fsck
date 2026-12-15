@@ -34,7 +34,7 @@ here="$(dirname "$(readlink -f "$0")")"
 map_err=""
 stores() {
   local map list r; map="$(project_map_file)"
-  list="$(printf '%s\n' "$(store_root)" "${NOTES_DIR:-$HOME/.notes}")"
+  list="$(printf '%s\n' "$(store_root)" "$(notes_root)")"
   if [ -f "$map" ]; then
     r="$(jq -r '.paths // {} | keys[]' "$map" 2>&1)" && list+=$'\n'"$r" \
       || map_err="git-store-fsck: $map could not be read (${r##*$'\n'}), so no project checkout was checked"

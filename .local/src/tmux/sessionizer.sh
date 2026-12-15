@@ -23,6 +23,8 @@
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 . "${SELF%/*}/worlds.sh" || exit 1
+# shellcheck source=../../../.config/shared-hooks/project-name.sh
+. "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1   # wt_root
 
 # Colon-separated, not space-separated, because these are PATHS and a directory may contain a
 # space -- which the space-delimited form simply cannot express. That is not hypothetical: it
@@ -39,9 +41,6 @@ IFS=: read -r -a ROOTS <<< "${SESSIONIZER_ROOTS:-$HOME/dev:$HOME/bin:$HOME/src:$
 IFS=: read -r -a PRUNE <<< "${SESSIONIZER_PRUNE:-.git:.github:.claude:node_modules:vendor:.venv:venv:__pycache__:build:dist:target:out:.next:.cache:.npm:.cargo:.pytest_cache:.idea:.vscode:.vs:.DS_Store:.tmp:.temp}"
 # How deep to look FOR A REPO under a root, not how deep a row may be.
 SESSIONIZER_DEPTH="${SESSIONIZER_DEPTH:-4}"
-# Shared with worktree.sh, which owns worktrees and puts them here. Same env key, so pointing
-# one at a fixture points both.
-WT_ROOT="${WT_ROOT:-$HOME/.worktrees}"
 # session_name <dir> -- the session this directory lands in. panel-lib owns the rule
 # (leading dot stripped, interior dots folded); this is the `--name` verb's front door.
 session_name() { panel_session_name "$1"; }
@@ -157,7 +156,7 @@ repo_roots() {
 # is_linked_checkout (lib/origin-repo.sh) is the fuller version of the same rule.
 worktree_dirs() {
   local d
-  for d in "$WT_ROOT"/*/; do
+  for d in "$(wt_root)"/*/; do
     d="${d%/}"
     [ -f "$d/.git" ] && printf '%s\n' "$d"
   done

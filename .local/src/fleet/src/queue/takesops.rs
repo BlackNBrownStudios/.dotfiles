@@ -10,13 +10,13 @@
 
 use super::admitops::v;
 use super::cli::EX_NO;
-use super::story::{Notes, Real};
+use super::story::Notes;
 use super::storyops::{row_owner, Unread};
 use super::takes::{self, Refusal};
 use crate::call::Call;
 use std::path::Path;
 
-const OPS: [(&str, &[&str]); 8] = [
+pub(crate) const OPS: [(&str, &[&str]); 8] = [
     ("slugify", &["--max"]),
     ("takes-resolve", &["--takes"]),
     (
@@ -37,7 +37,7 @@ fn warn(lines: Vec<String>) -> i32 {
     0
 }
 
-fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let file = v(c, "--file");
     let verb = v(c, "--verb");
     Ok(match c.op.as_str() {
@@ -124,13 +124,4 @@ fn add_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         }
         Err(Refusal::Stop(e)) => Err(e),
     }
-}
-
-/// The op this module owns, run; None for any other op.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
-        return Some(Err(e));
-    }
-    Some(run(c, &Real))
 }

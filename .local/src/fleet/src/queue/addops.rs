@@ -255,8 +255,7 @@ fn op_owner_check(c: &Call) -> Result<i32, String> {
 }
 
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
+    if let Err(e) = c.owned(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {

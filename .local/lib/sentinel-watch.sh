@@ -62,9 +62,11 @@ watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; print
 # whose key (a leading timestamp dropped, each number N) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
+# Exit 2 when it could not compare (no quarantine dir, or the store call failed): its empty output is
+# then no proof every red is covered, and watch-companion-loop's quarantine does not hold (ar-9547).
 watch_uncovered() {
   local q
-  q="$(watch_quarantine_dir)" || return 0
+  q="$(watch_quarantine_dir)" || return 2
   _watch_store watch-uncovered "$1" "$2" --quarantine "$q"
 }
 

@@ -57,19 +57,6 @@ fn sort_desc<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
     v.sort_by(|a, b| key(b).partial_cmp(&key(a)).unwrap_or(Ordering::Equal));
 }
 
-/// jq's `group_by(key)`: sorted by key in jq's order, then split where it changes.
-fn group_by<T>(mut rows: Vec<&T>, key: impl Fn(&T) -> &Value) -> Vec<Vec<&T>> {
-    rows.sort_by(|a, b| json::cmp(key(a), key(b)));
-    let mut out: Vec<Vec<&T>> = Vec::new();
-    for r in rows {
-        match out.last_mut() {
-            Some(g) if json::cmp(key(g[0]), key(r)).is_eq() => g.push(r),
-            _ => out.push(vec![r]),
-        }
-    }
-    out
-}
-
 /// jq's `hm`: `-` for null, else the local weekday and time.
 fn hm(v: &Value) -> String {
     match v.as_f64() {
@@ -141,13 +128,14 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
 /// session_rows: one compact object per window session, most working time first, joined to its
 /// newest outcome, its spend in the window and its CI reds.
 fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
-    let red: HashMap<String, Value> = group_by(ci.iter().collect(), |r| r.at("session_id"))
-        .into_iter()
-        .map(|g| {
-            let reds = add(g.iter().map(|r| r.at("ci_red")));
-            (g[0].at("session_id").text(), reds)
-        })
-        .collect();
+    let red: HashMap<String, Value> =
+        json::group_by(ci.iter().collect(), |r| r.at("session_id").clone())
+            .into_iter()
+            .map(|g| {
+                let reds = add(g.iter().map(|r| r.at("ci_red")));
+                (g[0].at("session_id").text(), reds)
+            })
+            .collect();
     let mut rows: Vec<&Value> = w.iter().collect();
     sort_desc(&mut rows, |r| f(r.at("working_min")));
     rows.iter()
@@ -265,7 +253,7 @@ fn session_time(rows: &[Value], since: i64) -> String {
         Value::Obj(kv) => f(&add(kv.iter().map(|(_, v)| v))),
         _ => 0.0,
     };
-    let mut groups = group_by(keep, |r| r.at("project"));
+    let mut groups = json::group_by(keep, |r| r.at("project").clone());
     sort_desc(&mut groups, |g| g.iter().map(|r| split(r)).sum());
     if groups.is_empty() {
         return "_No session has a time split from the nightly in this window yet._\n".into();
@@ -631,7 +619,7 @@ impl Bottleneck<'_> {
                 what,
                 Value::Null,
                 "hours",
-                "prometheus unreadable",
+                "prometheus unreadable or no dispatch series",
             )),
             Value::Obj(kv) => {
                 let top = (kv.iter().map(|(_, v)| v))
@@ -653,9 +641,10 @@ impl Bottleneck<'_> {
         let bad: Vec<&Run> = self.runs.iter().filter(|r| !r.passed).collect();
         let all: Vec<&Run> = self.runs.iter().collect();
         let (editor, lost) = (run_hours(&all), run_hours(&bad));
-        let mut branches: Vec<(Value, usize, f64)> = (group_by(bad, |r| &r.branch).into_iter())
-            .map(|g| (g[0].branch.clone(), g.len(), run_hours(&g)))
-            .collect();
+        let mut branches: Vec<(Value, usize, f64)> = (json::group_by(bad, |r| r.branch.clone())
+            .into_iter())
+        .map(|g| (g[0].branch.clone(), g.len(), run_hours(&g)))
+        .collect();
         sort_desc(&mut branches, |b| b.2);
         let mut rows = self.prom_rows();
         if lost > 0.0 {
@@ -675,6 +664,7 @@ impl Bottleneck<'_> {
             match self.scope {
                 "all" => true,
                 "pools" => key.starts_with("pool"),
+                "low-water" => key == "low-water",
                 _ => false,
             }
         });
@@ -792,6 +782,42 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
     ))
 }
 
+/// bottleneck_check_low_water's line and exit: the most-under dispatch topic's hours under the low
+/// water over the window against `max`, said on every pass; 0 at or inside it, 1 past it, 2 when the
+/// row has no hours (Prometheus unreadable, or no dispatch series). A topic under 0.1 hours has no row, so it
+/// reads 0.
+fn bottleneck_low(d: &Value, max: &Value, win: &str) -> (String, i32) {
+    let rows = d.at("rows").items();
+    let h = match rows.iter().find(|r| r.at("key").text() == "low-water") {
+        Some(r) if *r.at("h") == Value::Null => {
+            let line = format!(
+                "queue under low water: Prometheus is unreadable or gave no dispatch series over the last {win}h\n"
+            );
+            return (line, 2);
+        }
+        Some(r) => f(r.at("h")),
+        None => 0.0,
+    };
+    let past = json::cmp(&Value::Num(h), max).is_gt();
+    let side = if past { "past" } else { "inside" };
+    let line = format!(
+        "queue under low water {}h of the last {win}h, {side} the {}h bound\n",
+        num1(h),
+        max.text()
+    );
+    (line, i32::from(past))
+}
+
+/// bottleneck-low: bottleneck_low's line, and its code as the exit (startup's shape: the check's
+/// verdict is the exit, so the line prints on a pass too).
+pub(super) fn low_op(c: &Call) -> Result<i32, Fail> {
+    flags_only(c, &["--data", "--max", "--win"])?;
+    let max = arg_json(c, "--max")?;
+    let (line, code) = bottleneck_low(&first_at(c, "--data")?, &max, need(c, "--win")?);
+    print(&line)?;
+    Ok(code)
+}
+
 /// time_section's inputs: the window, the spend per session and the hub's cost figure (null when
 /// unreadable), the merges on main, the window's session rows and the run ledger's lines.
 struct Time<'a> {
@@ -899,26 +925,26 @@ impl Time<'_> {
 
     /// The ten plans with the most working hours.
     fn plan_rows(&self) -> Vec<String> {
-        let mut plans: Vec<(f64, String)> = (group_by(self.w.clone(), |r| r.at("plan"))
-            .into_iter())
-        .map(|g| {
-            let work = round1(tot(&g, &["working_min"]) / 60.0);
-            let plan = match g[0].at("plan") {
-                v if *v == s("") => "(no plan)".to_string(),
-                v => v.text(),
-            };
-            let ticked = add(g.iter().map(|r| r.or("ticked", &Value::Num(0.0))));
-            let line = format!(
-                "| {plan} | {} | {} | {} | {} | {} |",
-                g[0].at("project").text(),
-                g.len(),
-                json::num(work),
-                ticked.text(),
-                self.cost(&g)
-            );
-            (work, line)
-        })
-        .collect();
+        let mut plans: Vec<(f64, String)> =
+            (json::group_by(self.w.clone(), |r| r.at("plan").clone()).into_iter())
+                .map(|g| {
+                    let work = round1(tot(&g, &["working_min"]) / 60.0);
+                    let plan = match g[0].at("plan") {
+                        v if *v == s("") => "(no plan)".to_string(),
+                        v => v.text(),
+                    };
+                    let ticked = add(g.iter().map(|r| r.or("ticked", &Value::Num(0.0))));
+                    let line = format!(
+                        "| {plan} | {} | {} | {} | {} | {} |",
+                        g[0].at("project").text(),
+                        g.len(),
+                        json::num(work),
+                        ticked.text(),
+                        self.cost(&g)
+                    );
+                    (work, line)
+                })
+                .collect();
         sort_desc(&mut plans, |p| p.0);
         plans.into_iter().take(10).map(|p| p.1).collect()
     }
@@ -1352,6 +1378,42 @@ mod tests {
         assert!(
             bottleneck_pools(&d, &v("1"), "24").is_err(),
             "no pool series"
+        );
+    }
+
+    #[test]
+    fn bottleneck_low_says_its_hours_and_trips_past_its_bound() {
+        let d = bottleneck("low-water", "null", r#"{"x":2,"y":13.25}"#, "");
+        let keys: Vec<String> = (d.at("rows").items().iter())
+            .map(|r| r.at("key").text())
+            .collect();
+        assert_eq!(keys, ["low-water"], "the scope reads only its own row");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24"),
+            (
+                "queue under low water 13.3h of the last 24h, past the 12h bound\n".into(),
+                1
+            )
+        );
+        assert_eq!(
+            bottleneck_low(&d, &v("13.25"), "24"),
+            (
+                "queue under low water 13.3h of the last 24h, inside the 13.25h bound\n".into(),
+                0
+            ),
+            "at the bound is inside it"
+        );
+        let d = bottleneck("low-water", "null", r#"{"x":0.05}"#, "");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24").1,
+            0,
+            "under 0.1h has no row and reads 0"
+        );
+        let d = bottleneck("low-water", "null", "null", "");
+        assert_eq!(
+            bottleneck_low(&d, &v("12"), "24").1,
+            2,
+            "no dispatch series"
         );
     }
 
