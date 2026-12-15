@@ -21,9 +21,11 @@
 //!
 //! The triage ops (reds.sh's helpers fleet-triage calls, triage.rs):
 //!
-//! - `triage-log-rows --recur N` and `triage-log-recent --recur N`: of log_lines' lines on stdin,
-//!   triage_log_rows' rows (each signature in N or more runs, one of them among its runner's newest
-//!   N) and log_recent's keys (`runner <name>` and each signature its newest N runs logged).
+//! - `triage-log-rows --recur N [--state-dir DIR]` and `triage-log-recent --recur N`: of
+//!   log_lines' lines on stdin, triage_log_rows' rows (each signature in N or more runs, one of them
+//!   among its runner's newest N; one naming its runner's failure why in DIR's activity.log carries
+//!   the runner's row as its fault) and log_recent's keys (`runner <name>` and each signature its
+//!   newest N runs logged).
 //! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
 //!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
 //!   unit with nothing left to fix but its failed state.
@@ -362,11 +364,15 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
 fn triage_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
         op @ ("triage-log-rows" | "triage-log-recent") => {
-            flags_only(c, &["--recur"])?;
+            flags_only(c, &["--recur", "--state-dir"])?;
             let recur = whole::<usize>(c, "--recur")?;
             let logs = triage::logs(&stdin_bytes()?, recur);
             return print(&if op == "triage-log-rows" {
-                logs.rows(recur)
+                let norm = watch::Sed::log_norm();
+                let sd = c.flag("--state-dir").map(Path::new);
+                logs.rows(recur, |r| {
+                    sd.map_or_else(Vec::new, |sd| triage::runner_why(sd, r, &norm))
+                })
             } else {
                 logs.recent(recur)
             });

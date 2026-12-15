@@ -77,8 +77,14 @@ log_lines() {
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
 # intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
-# signature are the binary's (triage-log-rows).
-triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
+# signature are the binary's (triage-log-rows). A signature whose line names its runner's recorded
+# failure why (the runner's activity.log) is that runner's fault: its row carries the runner row's
+# key as a 4th column, and triage_route gives it the runner's cause, so the two are one board row.
+triage_log_rows() {
+  local sd=
+  proof_lib && sd=$(proof_state_dir)
+  log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR" ${sd:+--state-dir "$sd"}
+}
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.

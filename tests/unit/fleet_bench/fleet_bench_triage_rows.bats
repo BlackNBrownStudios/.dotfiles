@@ -188,7 +188,7 @@ load 'common'
   # a unit whose file is gone is reset, not filed: nothing is left to fix
   assert_line 'fleet-bench: reset: app-picom@autostart.service failed: exit-code, the unit file is gone; dry run, not reset'
   refute_line --partial 'fix(unit): app-picom'
-  assert_line 'fix(unit): foo.service failed: exit-code #high'
+  assert_line 'fix(unit): foo.service failed: exit-code #high (agent)'
   assert_line --regexp '^check\(watch\): spend tripped since [0-9-]{10}, expected: spend is healthy\. #high$'
   assert_equal "$(grep -c . <<<"$output")" 5
   run grep -c app-picom "$SANDBOX/failed"
@@ -210,6 +210,41 @@ load 'common'
   assert_output 0
   run outcome
   assert_output NOOP
+}
+
+# ar-9809: a gc unit failure and the gc runner failure it was the unit of were two rows and two fixes
+# for one fault. The unit names its runner's row as its fault, so the pass files one row.
+@test "triage: a runner's failed unit is a symptom of its runner's row: one row, the unit a detail line on it (ar-9809)" {
+  triage_setup
+  # the live table's runner and unit lines: each capture is the cause, so the unit's fault names one
+  export TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  route '^fix\(runner\): ([a-z0-9-]+) is' agent fleet-runners 'fix the runner'
+  route '^fix\(unit\): ([^ ]+) failed' agent fleet-runners 'fix the unit'
+  printf "NAME=gc\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/gc.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/gc"
+  printf FAILED > "$AGENTCTL_STATE_DIR/gc/last-outcome"
+  printf '[2026-10-30T03:00:00-07:00] outcome=FAILED why: disk full\n' > "$AGENTCTL_STATE_DIR/gc/activity.log"
+  printf 'agentctl@gc.service exit-code loaded\nfoo.service exit-code loaded\n' > "$SANDBOX/failed"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): gc is FAILED: 2026-10-30 why: disk full #high (agent)'
+  assert_line '  symptom: fix(unit): agentctl@gc.service failed: exit-code'
+  # NEGATIVE CONTROL: a unit no runner owns is its own fault and its own row
+  assert_line 'fix(unit): foo.service failed: exit-code #high (agent)'
+  assert_equal "${#lines[@]}" 3
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'fix(runner): gc is' "$BOARD"
+  assert_output 1
+  run grep -c 'fix(unit): agentctl@gc' "$BOARD"
+  assert_output 0
+  run grep -c -- '--agent add fix(runner): gc is .*--detail fix(unit): agentctl@gc.service failed: exit-code' "$NLOG"
+  assert_output 1
+  # a second pass finds the group on the runner's row and adds no row
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'fix(runner): gc is\|fix(unit): agentctl@gc' "$BOARD"
+  assert_output 1
 }
 
 # lease_stub: a fleet-lease whose `tenure --lane <lane>` answers from the lane's conf, as the real one

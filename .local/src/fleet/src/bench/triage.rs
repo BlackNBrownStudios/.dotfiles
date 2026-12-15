@@ -124,11 +124,58 @@ fn sample(line: &[u8]) -> Vec<u8> {
     out
 }
 
+// A why part or log line shorter than this is a bare word or `exit N`, in too many lines to name
+// one fault, so it folds nothing.
+const FOLD_MIN: usize = 16; // mechanism: shorter text names no one fault
+
+/// A runner's recorded failure why, as a log line folds on it: the newest `outcome=FAILED` or
+/// `outcome=STALLED` line of `<sd>/<runner>/activity.log`, from its first `why: ` on (else from
+/// after the outcome word), split at ` | ` and `; ` into parts, each log_norm'd and lowercased.
+/// None read: no parts. The newest such line whatever the runner's verdict now, so a log line
+/// folds the same before and after the runner's next pass.
+pub fn runner_why(sd: &Path, runner: &[u8], norm: &Sed) -> Vec<Vec<u8>> {
+    let log = sd.join(String::from_utf8_lossy(runner).as_ref()).join("activity.log");
+    let Ok(b) = std::fs::read(log) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&b);
+    let Some(line) = text
+        .lines()
+        .rev()
+        .find(|l| l.contains("outcome=FAILED") || l.contains("outcome=STALLED"))
+    else {
+        return Vec::new();
+    };
+    let why = match line.find("why: ") {
+        Some(i) => &line[i + 5..],
+        None => line.split_once("outcome=").map_or("", |(_, r)| {
+            r.split_once(' ').map_or("", |(_, w)| w)
+        }),
+    };
+    why.split(" | ")
+        .flat_map(|p| p.split("; "))
+        .map(|p| norm.run(p).to_ascii_lowercase().into_bytes())
+        .filter(|p| p.len() >= FOLD_MIN)
+        .collect()
+}
+
+/// Whether a log signature's normalized line names the fault a why part names: one holds the
+/// other, the shorter of FOLD_MIN bytes or more.
+fn folds(norm: &[u8], parts: &[Vec<u8>]) -> bool {
+    let norm = norm.to_ascii_lowercase();
+    let holds = |a: &[u8], b: &[u8]| a.windows(b.len()).any(|w| w == b);
+    norm.len() >= FOLD_MIN
+        && parts.iter().any(|p| holds(&norm, p) || holds(p, &norm))
+}
+
 impl Logs {
     /// triage_log_rows: key, text and priority (tab-separated) for each signature seen in `recur`
-    /// or more runs, one of them among its runner's newest `recur`; #high at twice that. Sorted,
-    /// one a line.
-    pub fn rows(&self, recur: usize) -> Vec<u8> {
+    /// or more runs, one of them among its runner's newest `recur`; #high at twice that. A
+    /// signature whose line names its runner's recorded failure why (`why`, runner_why) is a symptom
+    /// of that runner's fault: a 4th column names the runner's row (triage_route's fault), so one
+    /// fault is one board row. Sorted, one a line.
+    pub fn rows(&self, recur: usize, why: impl Fn(&[u8]) -> Vec<Vec<u8>>) -> Vec<u8> {
+        let mut whys: BTreeMap<&[u8], Vec<Vec<u8>>> = BTreeMap::new();
         let mut rows: Vec<Vec<u8>> = self
             .sigs
             .iter()
@@ -140,7 +187,12 @@ impl Logs {
                 } else {
                     b"#low"
                 };
-                [&key[..], b"\t", &key, b" ", &sample(&s.sample), b"\t", pri].concat()
+                let parts = whys.entry(name).or_insert_with(|| why(name));
+                let fault = match folds(norm, parts) {
+                    true => [&b"\tfix(runner): "[..], name, b" is"].concat(),
+                    false => Vec::new(),
+                };
+                [&key[..], b"\t", &key, b" ", &sample(&s.sample), b"\t", pri, &fault].concat()
             })
             .collect();
         rows.sort();
@@ -194,14 +246,25 @@ fn units(text: &str) -> impl Iterator<Item = (&str, &str, &str, &str)> {
     })
 }
 
+/// The runner a unit runs, `agentctl@<r>.service` or `agentctl-missed@<r>.service`, when it is one.
+fn unit_runner(unit: &str) -> Option<&str> {
+    let rest = unit
+        .strip_prefix("agentctl@")
+        .or_else(|| unit.strip_prefix("agentctl-missed@"))?;
+    rest.strip_suffix(".service").filter(|r| !r.is_empty())
+}
+
 /// triage_rows' unit rows: a #high fix(unit) row for each failed unit, its reset why as a
 /// suffix, less the units in `gone` (the ones triage_reset_gone cleared, or on a dry run would).
+/// A runner's unit names its runner's row as its fault (triage_route's 4th column): one fault, one
+/// row (ar-9770 filed gc's unit beside ar-9771, gc's runner).
 pub fn unit_rows(failed: &str, gone: &BTreeSet<&str>) -> String {
     units(failed)
         .filter(|(u, ..)| !gone.contains(u))
         .map(|(u, res, load, trans)| {
             let why = unit_reset_why(u, load, trans).map_or(String::new(), |w| format!(", {w}"));
-            format!("fix(unit): {u} failed\tfix(unit): {u} failed: {res}{why}\t#high\n")
+            let fault = unit_runner(u).map_or(String::new(), |r| format!("\tfix(runner): {r} is"));
+            format!("fix(unit): {u} failed\tfix(unit): {u} failed: {res}{why}\t#high{fault}\n")
         })
         .collect()
 }
@@ -664,7 +727,7 @@ mod tests {
         let a = log_sig(b"alpha", b"error: a");
         // A is in two runs and in the newest two; B once; C once in beta's one run
         assert_eq!(
-            text(logs.rows(2)),
+            text(logs.rows(2, |_| Vec::new())),
             format!("fix(logs): alpha error {a}:\tfix(logs): alpha error {a}: error: A\t#low\n")
         );
         let b = log_sig(b"alpha", b"error: b");
@@ -688,7 +751,7 @@ mod tests {
             ("alpha", 30, &[]),
         ]);
         let logs = logs(&l, 2);
-        assert!(logs.rows(2).is_empty());
+        assert!(logs.rows(2, |_| Vec::new()).is_empty());
         assert_eq!(text(logs.recent(2)), "runner alpha\n");
     }
 
@@ -700,10 +763,42 @@ mod tests {
             ("a", 2, &["error: x"]),
             ("a", 3, &["error: x"]),
         ]);
-        let rows = text(logs(&l, 2).rows(2));
+        let rows = text(logs(&l, 2).rows(2, |_| Vec::new()));
         assert!(rows.ends_with(": error: x\t#high\n"), "{rows}");
         let once = lines(&[("a", 0, &["error: x"]), ("a", 1, &[])]);
-        assert!(logs(&once, 2).rows(2).is_empty());
+        assert!(logs(&once, 2).rows(2, |_| Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_log_line_naming_its_runners_failure_why_names_the_runner_row_as_its_fault() {
+        let sd = Scratch::new("fold");
+        let norm = Sed::log_norm();
+        // the newest FAILED or STALLED line, whatever the verdict now: gc has since WORKED
+        write(
+            &sd.0.join("gc/activity.log"),
+            "[2026-12-14T20:00:00-08:00] outcome=FAILED why: old\n\
+             [2026-12-14T20:24:01-08:00] outcome=FAILED log-rotate WORKED; worktree-gc FAILED: \
+             why: could not start queue item have-bee-gone-for-snoopy-dewdrop-p8 (exit 1): \
+             worktree: no free slot | ok\n\
+             [2026-12-14T21:00:00-08:00] outcome=WORKED\n",
+        );
+        let why = runner_why(&sd.0, b"gc", &norm);
+        // split at ` | `, normalized, and `ok` too short to name a fault
+        assert_eq!(
+            why,
+            [b"could not start queue item S (exit N): worktree: no free slot".to_vec()]
+        );
+        assert!(runner_why(&sd.0, b"none", &norm).is_empty());
+        // log_lines hands the line log_norm'd, as `lines` hands it lowercased
+        let line = norm.run("Error: could not start queue item ar-9015-the-next-one (exit 1): worktree: no free slot");
+        let (line, other) = (line.as_str(), "error: lock held by another pass");
+        let l = lines(&[("gc", 0, &[line, other]), ("gc", 10, &[line, other])]);
+        let rows = text(logs(&l, 2).rows(2, |r| runner_why(&sd.0, r, &norm)));
+        let mut rows = rows.lines();
+        let (a, b) = (rows.next().unwrap(), rows.next().unwrap());
+        let (fold, alone) = if a.contains("free slot") { (a, b) } else { (b, a) };
+        assert!(fold.ends_with("\t#low\tfix(runner): gc is"), "{fold}");
+        assert!(alone.ends_with("\t#low"), "{alone}");
     }
 
     #[test]
@@ -751,6 +846,16 @@ mod tests {
              run-u7.service\tunknown\ta hand systemd-run with no --collect\n"
         );
         assert_eq!(unit_reset_why("x.scope", "loaded", "yes"), None);
+        let runners = "agentctl@gc.service\texit-code\tloaded\tno\n\
+                       agentctl-missed@gc.service\texit-code\tloaded\tno\n\
+                       agentctl@.service\texit-code\tloaded\tno\n";
+        assert_eq!(
+            unit_rows(runners, &BTreeSet::new()),
+            "fix(unit): agentctl@gc.service failed\tfix(unit): agentctl@gc.service failed: exit-code\t#high\tfix(runner): gc is\n\
+             fix(unit): agentctl-missed@gc.service failed\tfix(unit): agentctl-missed@gc.service failed: exit-code\t#high\tfix(runner): gc is\n\
+             fix(unit): agentctl@.service failed\tfix(unit): agentctl@.service failed: exit-code\t#high\n",
+            "a runner's unit names its runner's row as its fault"
+        );
     }
 
     #[test]
