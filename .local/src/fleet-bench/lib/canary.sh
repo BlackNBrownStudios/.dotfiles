@@ -90,10 +90,12 @@ canary_lane() {
 # back (ar-5935: a detached session tree lost its branch); a second start keeps the first one's. A start that fails
 # after its checkout puts the tree back there.
 # A base that leaves untracked a path HEAD tracks is refused and the tree put back: git could not remove a directory
-# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933, or ignored files in a
-# tracked one), which score's clean would delete, and the run would start on a tree that is not base.
+# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933), which score's clean
+# would delete, and the run would start on a tree that is not base. Files HEAD ignored in such a directory (built
+# output whose .gitignore the base removes: .local/src/fleet/target/, ar-9660) are moved aside first (canary_clear_ignored),
+# and canary_restore moves them back.
 canary_start() {
-  local t top base orig from left mark
+  local t top base orig from left mark ign=()
   t=$(canary_task "${1:?usage: fleet-bench canary start <id>}") || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary start: not in a git worktree"; return 2; }
   base=$(jq -r .base <<<"$t")
@@ -107,19 +109,78 @@ canary_start() {
   # Written before the checkout, so a start killed between the two still knows where to go back to.
   printf '%s\t%s\n' "$orig" "$(git -C "$top" rev-parse "$base^{commit}")" >"$mark" || { say "canary start: could not record $orig in $mark"; return 1; }
   from=$(git -C "$top" rev-parse HEAD) || return 1
+  # Listed before the checkout, while the .gitignore that ignores them is still in the tree.
+  mapfile -d '' -t ign < <(git -C "$top" ls-files -z --others --ignored --exclude-standard --directory)
   git -C "$top" checkout -q --detach "$base" || { rm -f "$mark"; return 1; }
-  left=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
-           [ -z "$(git -C "$top" ls-tree --name-only "$from" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
-         done | paste -sd ' ')
+  left=$(canary_left "$top" "$from")
+  if [ -n "$left" ] && [ "${#ign[@]}" -gt 0 ] && canary_clear_ignored "$top" "$left" "${ign[@]}"; then
+    left=$(canary_left "$top" "$from")
+  fi
+  left=$(paste -sd ' ' <<<"$left")
   if [ -n "$left" ]; then
     canary_restore "$top" "$orig" || { say "canary start: $base leaves $left untracked in $top, and $top could not be put back at $orig"; return 1; }
-    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or ignored files in it), so $top stays at $orig"; return 2
+    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or a repo in its ignored files), so $top stays at $orig"; return 2
   fi
   # Here, outside the lane sandbox, so the run can run the tests its brief names (canary_vendor).
   canary_vendor "$top" "$base" || {
     canary_restore "$top" "$orig" || say "canary start: $top could not be put back at $orig"
     say "canary start: could not link $top/tests/vendor, so the run would have no bats"; return 1; }
   printf 'canary %s: %s is at %s\n%s\n' "$1" "$top" "${base:0:10}" "$(jq -r .task <<<"$t")"
+}
+
+# canary_left <tree> <from> -> each path untracked in the tree now that commit <from> tracked, one a line
+canary_left() {
+  git -C "$1" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
+    [ -z "$(git -C "$1" ls-tree --name-only "$2" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
+  done
+}
+
+# canary_kept <tree> -> the directory in the tree's own git dir that holds what canary_clear_ignored moved aside, at
+# its path in the tree; <dir>.list names each moved path, NUL-separated
+canary_kept() { git -C "$1" rev-parse --path-format=absolute --git-path fleet-bench-canary-kept; }
+# canary_kept_note <tree> -> "; the ignored files ... wait in <canary_kept>" when canary start moved some aside, else
+# nothing: canary start writes its mark before it moves any, so this rides on the marked tree's line
+canary_kept_note() {
+  local k; k=$(canary_kept "$1") && [ -s "$k.list" ] || return 0
+  printf '; the ignored files canary start moved aside wait in %s' "$k"
+}
+
+# canary_clear_ignored <tree> <left> <ignored>... -> each <ignored> path (HEAD's, listed before the checkout) inside a
+# <left> path moved to canary_kept, then the left paths' emptied directories removed, as the checkout would have
+# removed them. A .git anywhere under a left path (a submodule's copy, a repo) moves nothing, rc 1, so the refusal
+# leaves the tree as it found it. Start's clean check means nothing else untracked was in the tree at HEAD.
+canary_clear_ignored() {
+  local top=$1 left=$2 l p kept moved=()
+  shift 2
+  while IFS= read -r l; do
+    [ -z "$(find "$top/$l" -name .git -print -quit 2>/dev/null)" ] || return 1
+    for p in "$@"; do
+      p=${p%/}
+      case "$p" in "$l" | "$l"/*) moved+=("$p") ;; esac
+    done
+  done <<<"$left"
+  [ "${#moved[@]}" -gt 0 ] || return 1
+  kept=$(canary_kept "$top") || return 1
+  for p in "${moved[@]}"; do
+    mkdir -p "$kept/$(dirname -- "$p")" && mv -- "$top/$p" "$kept/$p" && printf '%s\0' "$p" >>"$kept.list" ||
+      { say "canary start: could not move $top/$p aside to $kept"; return 1; }
+  done
+  while IFS= read -r l; do
+    [ ! -d "$top/$l" ] || find "$top/$l" -depth -type d -empty -delete
+  done <<<"$left"
+}
+
+# canary_unkeep <tree> -> each path canary_clear_ignored moved aside moved back into the tree, and canary_kept
+# removed; a path the tree holds again is left in canary_kept, said
+canary_unkeep() {
+  local kept p left=0
+  kept=$(canary_kept "$1") && [ -s "$kept.list" ] || return 0
+  while IFS= read -r -d '' p; do
+    if [ -e "$1/$p" ] || ! { mkdir -p "$1/$(dirname -- "$p")" && mv -- "$kept/$p" "$1/$p"; }; then
+      say "canary: could not move $p back into $1, so it stays in $kept"; left=1
+    fi
+  done <"$kept.list"
+  [ "$left" = 1 ] || rm -rf -- "$kept" "$kept.list"
 }
 
 # canary_mark <tree> -> the file in the tree's own git dir (per worktree) that holds `<place>\t<base sha>`: where
@@ -135,10 +196,12 @@ canary_marked() {
 }
 
 # canary_restore <tree> <place> -> the tree checked out at <place> (a branch it attaches, else a commit,
-# detached), and its canary_mark removed; rc 1 when the checkout fails, the mark kept
+# detached), what canary start moved aside back in it (canary_unkeep), and its canary_mark removed; rc 1 when the
+# checkout fails, the mark kept
 canary_restore() {
   if git -C "$1" show-ref --verify -q "refs/heads/$2"; then git -C "$1" checkout -q "$2" --
   else git -C "$1" checkout -q --detach "$2" --; fi || return 1
+  canary_unkeep "$1"
   rm -f "$(canary_mark "$1")"
 }
 
@@ -220,7 +283,7 @@ canary_score() {
     say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
-    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it"
+    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it$(canary_kept_note "$top")"
     return 0
   fi
   { git -C "$top" reset -q --hard "$base" && git -C "$top" clean -fdq; } ||
@@ -423,7 +486,7 @@ canary_matrix() {
           | $t[$i] + if $p[$i][3] == "1" then {type: $p[$i][0], area: ($p[$i][1] | if . == "-" then null else . end)} else {} end end') ||
       { say "canary matrix: notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)"; return 1; }
   fi
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CANARY" --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
     { say "canary matrix: the done items could not be read"; return 1; }
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |

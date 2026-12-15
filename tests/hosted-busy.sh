@@ -44,10 +44,12 @@
 # could not finish (a timeout, a reset, no route), waits 2, 4, 8, 16 then 32 s and asks again, so
 # the five waits (62 s) outlast a 35 s API outage (2026-12-09 03:22Z, runs 48219836612,
 # 48220353156, 48220302840: curl's --retry 2 spans about 10 s, so each count failed, tests.yml sent
-# every shard to the pool, and 25 waited up to 523 s). Every retry shares one deadline,
-# DEADLINE_S seconds from the script's start (inside the weights job's 5 minutes, whose checkout,
-# table, rust/notes/ui pick and file pick steps run first); a retry that would pass it is not started, and an attempt past it
-# gets 5 s, so a slow API cannot stretch the count either. Any other status (401, 403,
+# every shard to the pool, and 25 waited up to 523 s). Every call shares one deadline,
+# DEADLINE_S seconds from the script's start: 90, or less when tests.yml passes less, which it
+# does when the weights job's timeout-minutes leaves less after the pick (ar-8947: 90 s after a slow
+# pick ran past the guard, runs 48730403368 and 48732841926, so the job was cut before its fallback
+# ran). No attempt or retry starts past it, and the last one gets at least 5 s, so a slow API
+# cannot stretch the count either. Any other status (401, 403,
 # 404, 422), or a curl exit that is not a network failure, fails at once, and a call that is still failing at the end fails the script.
 # Limits: it reads the 100 newest runs (a run still waiting behind 100 newer ones is unseen; about
 # 8 start an hour) and 100 jobs per run (a tests.yml run has about 45), and a run is
@@ -71,8 +73,13 @@ skip=${1-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Seconds from the script's start after which no retry begins; the weights job's budget is 300.
-DEADLINE_S=${HOSTED_BUSY_DEADLINE_S:-90}
+# Seconds from the script's start after which no call or retry begins: at most 90, so a down API
+# holds the weights job, and every shard behind it, no longer than that; less when the caller has
+# less left (tests.yml passes what the weights job's guard leaves).
+DEADLINE_S=90
+if [ -n "${HOSTED_BUSY_DEADLINE_S:-}" ] && ((HOSTED_BUSY_DEADLINE_S < DEADLINE_S)); then
+  DEADLINE_S=$HOSTED_BUSY_DEADLINE_S
+fi
 
 # gh_get <path> [curl option...]: one GET, its body on stdout. The URL goes last, where
 # tests/unit/hosted_busy.bats's stub reads it. A transient failure waits and retries (the header
@@ -82,8 +89,14 @@ gh_get() {
   shift
   for delay in 2 4 8 16 32 stop; do
     rc=0
+    # A call that starts past the deadline (a slow list before the per-run calls, or a deadline
+    # already spent when tests.yml started the count) is not made: the job has no time for it.
+    if ((SECONDS >= DEADLINE_S)); then
+      echo "hosted-busy.sh: GET $path not made, the ${DEADLINE_S}s deadline has passed" >&2
+      return 1
+    fi
     # An attempt gets 20 s, or what is left of the deadline (at least 5 s), so a slow API cannot
-    # stretch the count past the weights job's 5 minutes by a string of 20 s attempts.
+    # stretch the count past the weights job's guard by a string of 20 s attempts.
     budget=$((DEADLINE_S - SECONDS))
     ((budget < 5)) && budget=5
     ((budget > 20)) && budget=20

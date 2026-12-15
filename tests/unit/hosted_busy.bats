@@ -180,6 +180,32 @@ fixture_jobs() {
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
 }
 
+# tests.yml passes what the weights job's guard leaves, which a slow pick can spend (ar-8947).
+@test "a deadline already spent makes no call and fails the count" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  for d in 0 -20; do
+    rm -f "$BATS_TEST_TMPDIR/calls"
+    HOSTED_BUSY_DEADLINE_S=$d run --separate-stderr "$SUBJECT"
+    assert_failure
+    [ ! -e "$BATS_TEST_TMPDIR/calls" ]
+    [[ $stderr == *"deadline has passed"* ]]
+  done
+}
+
+# A down API holds the weights job, and every shard behind it, at most 90 s, however much the guard
+# leaves. Bash takes SECONDS from the environment, so the time already spent is set, not slept.
+@test "the count gives up by 90 s even when the caller leaves more" {
+  fixture_runs 1
+  fixture_jobs 1 in_progress:ubuntu-24.04
+  SECONDS=91 HOSTED_BUSY_DEADLINE_S=270 run --separate-stderr "$SUBJECT"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/calls" ]
+  [[ $stderr == *"the 90s deadline has passed"* ]]
+  SECONDS=80 HOSTED_BUSY_DEADLINE_S=270 run --separate-stderr "$SUBJECT"
+  assert_success
+}
+
 # fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, on the pool
 fixture_named() {
   local r=$1

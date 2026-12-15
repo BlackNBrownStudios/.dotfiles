@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and helpers shard.bats and its parts share, so CI shards can spread the parts (ar-8486).
+# The setup and helpers shard.bats and shard_part3.bats share (ar-8486).
 
 
 setup() {
@@ -28,35 +28,6 @@ fixture() {
 # the weights job's FAST_SHARDS
 fast_shards() {
   sed -nE 's/^ *FAST_SHARDS: *(.*)$/\1/p' "$1" | tr ' ' '\n' | grep . | tr '=' ' '
-}
-
-
-# every_file_in_one_shard <remainder>: every real file of each tier is in exactly one shard, for the shard
-# counts n from 1 to the CI's most with n % 3 == <remainder>. The three tests below split the counts by that
-# remainder: one test over every n ran 528 shard.sh picks of the unit tier, 484 s, a shard by itself (ar-8486).
-every_file_in_one_shard() {
-  unset SHARD_DIR SHARD_WEIGHTS
-  local tests="$BATS_TEST_DIRNAME/.." top want
-  for tier in unit integ editors; do
-    top=$(fast_shards "$tests/../.github/workflows/tests.yml" | awk -v t="$tier" '$1 == t { print $2 }')
-    [[ $top =~ ^[0-9]+$ ]] || fail "no $tier shard count read from tests.yml's FAST_SHARDS"
-    for ((n = 1; n <= top; n++)); do
-      ((n % 3 == $1)) || continue
-      local all=()
-      for ((i = 1; i <= n; i++)); do
-        run --separate-stderr "$SUBJECT" "$tier" "$i/$n"
-        assert_success
-        mapfile -t -O "${#all[@]}" all <<< "$output"
-      done
-      # unit and integ are their directory's files (a tool folder's too) but editors.txt's; editors is exactly those.
-      if [ "$tier" = editors ]; then
-        want=$(grep -vE '^#|^$' "$tests/editors.txt" | sort)
-      else
-        want=$(cd "$tests" && shopt -s nullglob && printf '%s\n' "$tier"/*.bats "$tier"/*/*.bats | sort | grep -vxFf <(grep -vE '^#|^$' editors.txt))
-      fi
-      [ "$(printf '%s\n' "${all[@]}" | sort)" = "$want" ]
-    done
-  done
 }
 
 
