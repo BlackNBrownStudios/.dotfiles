@@ -500,8 +500,8 @@ kick_serves() {
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
 # round (kick_start: the dispatch hold, PR waits, pace target, room) and the starts that fit, beside the launches
-# rather than after the slowest of them (ar-8458). Each launch still running (round_wait's left, the round's r_*)
-# is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
+# rather than after the slowest of them (ar-8458). Each pick of the round not finished yet (no rcs: a launch still
+# running, or a later wave's, start_round_run) is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
 # from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
 # The round's own items are left out of the queue it picks from, as a failed launch is still queued.
 # It names the wake on its first line but leaves it unread (no kick_wake, no dispatch_wake_note): its count is
@@ -517,7 +517,7 @@ kick_serve() {
   local live room gap items i words why   # live, gap: pass_room's, kept out of the round's own
   # A launch of the round that failed before the serve gives its units back only once round_wait returns
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
-  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=${#left[@]} p
+  local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -A going=()
   local -a launching=()   # the slugs of the launches still running
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
@@ -528,11 +528,12 @@ kick_serve() {
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"
+  for i in "${!r_it[@]}"; do [ -n "${rcs[i]+x}" ] || going[$i]=1; done
+  LAUNCHING_N=${#going[@]}
   words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   say "kick: a wake landed during the round's launches, $LAUNCHING_N still launching: reading it beside them${words:+ [wake $words]}"
   # The serve's own outcome lines name the wake it served (settle), so stats --kick times its starts from it.
   local KICK_WAKE=$words
-  for p in "${!left[@]}"; do going[${left[$p]}]=1; done
   for i in "${!r_it[@]}"; do
     [ -z "${going[$i]:-}" ] || { LAUNCHING_ACCT+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'; launching+=("${r_slug[i]}"); }
   done
@@ -542,7 +543,8 @@ kick_serve() {
   [ -n "$TOTAL_LIVE" ] || { say "kick: live sessions unreadable, the next round reads them"; return 0; }
   fresh_starts ${launching[@]+"${launching[@]}"}
   pass_room
-  for i in "${!r_it[@]}"; do [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
+  # A pick an earlier wave finished (ended) gave its units back or is live in the fresh read.
+  for i in "${!r_it[@]}"; do [ -z "${ended[$i]:-}" ] || continue; [ -z "${going[$i]:-}" ] && [ "${rcs[i]}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
   items=$(next_items --points | jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)')

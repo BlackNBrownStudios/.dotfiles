@@ -84,8 +84,8 @@ run_queue() {
 }
 
 # start_items <item json lines> <room> -- past the pass's gate: start up to <room> items in
-# queue order, each the first nothing holds. A round picks and prepares items one at a time (pick_item,
-# start_item_prep: quick reads), then launches every one it picked at once (start_item_launch) and
+# queue order, each the first nothing holds. A round picks and prepares items one at a time up to the room (pick_item,
+# start_item_prep: quick reads), then launches them in waves (start_item_launch, start_round_run) and
 # finishes them in pick order (start_item_done). A launch takes 15 to 60 s (wt new, ssh, account link):
 # launched one after another, the fleet started one session a minute and a kick was capped at one start a
 # round so it would not hold the lock (KICK_STARTS, ar-5068, deleted 2026-12-07). Each pick after the first
@@ -97,13 +97,13 @@ run_queue() {
 # A failed launch (any rc but 0, 3, 4, 5; cmd_start's rc 6, still live in a run of its own, and rc 7, a hold of its own pending, read as 4) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
 # makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
-# none started between end the pass after its round, rc 1, so a fault every start hits stops at one round, not
-# the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
+# none started between end the pass after their wave (start_round_run), rc 1, so a fault every start hits stops at
+# one wave, not the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
 # 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red item tmux would not take ("command too
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
 # ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0
+  local items="$1" room="$2" n=0 taken=0 late_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0
   local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
   # The core-only verdicts start_item_prep reads (core_gate), read once a pass, not once an item (ar-8752).
   local CORE_ROW=$CORE_ROW core_feed
@@ -111,13 +111,7 @@ start_items() {
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
-    gated='' usage=0 yielded='' cap=$room
-    # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
-    # DISPATCH_LAUNCH_FAIL_RUN has left: a launch fault every item would hit (tmux down, no disk) fails that
-    # many, as the serial loop did, not the whole room at once (ar-4554).
-    if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
-      (( n + fail_run - fails >= cap )) || cap=$(( n + fail_run - fails ))
-    fi
+    gated='' usage=0 yielded=''
     rd_t=$SECONDS
     start_round_pick || return 0
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
@@ -205,21 +199,24 @@ start_units() {
   fi
 }
 
-# start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until <cap>
+# start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until the room
 # with those it started, reading the gate before each pick after the first. Each pick takes its units and share
 # at once, and until the round launches it counts as a start where every later pick of the round looks: a
 # fresh start to the load gate (START_PENDING, pending_load) and live on its account or source in claude-acct's
 # room (CLAUDE_ACCT_PENDING), so a round starts no more on an account or a source's max_live than one start
 # after another did. Sets the caller's gated or usage when the gate or the account read ends the round, yielded when a kick stops for a waiting pass (kick_yields); rc 1 when a pick ended the pass
-# (pick_stop said or settled why).
+# (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its
+# gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
+# 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
 start_round_pick() {
-  local START_PENDING=0 rc i
+  local START_PENDING=0 rc i PICK_ACCT_ROWS=''
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
-  while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
+  while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
     ! kick_yields || { yielded=1; return 0; }
+    PICK_ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
       [ -z "$why" ] || { gated=$why; return 0; }
@@ -229,6 +226,7 @@ start_round_pick() {
       # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
       # round's launch still running beside a kick's serve (LAUNCHING_N).
       [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -eq 0 ] || return 0   # mechanism: no serve is none launching
+      PICK_ACCT_ROWS=''   # a park frees an account: its pick reads the room afresh
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
@@ -256,20 +254,26 @@ pick_stop() {
   else settle BLOCKED "$PICK_WHY"; fi
 }
 
-# start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
-# subshell), then replay each one's output and finish it in pick order (start_round_one). rc 1 when
-# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops. The store syncs of
-# its worker starts are the round's, one push each side of the launches (round_push): a full sync holds
-# store-sync's one lock, so one a start ran them one after another, about 7 s each (11 worker starts of one
-# round recorded 22:56:24 to 22:57:46 on 2026-12-08, ar-8363). Before: origin holds every picked item when its
-# pane opens (ar-8035). After: each worker a launch started on pulls its store once for all of them (worker_pull),
-# the workers at once, after the round's start lines: a session there that closes its item before then conflicts,
-# as before ar-3439, so the window is the round's slowest launch past its own (a launch is 15 to 60 s; a session
-# takes minutes to close).
+# start_round_run -- launch the items start_round_pick picked in waves, each launch in its own subshell
+# (start_item_launch), then replay each one's output and finish it in pick order (start_round_one). Until a launch
+# has worked this pass, or while launches fail, a wave is no more than the failures DISPATCH_LAUNCH_FAIL_RUN has
+# left: a launch fault every item would hit (tmux down, no disk) fails that many, as the serial loop did, not the
+# whole room at once (ar-4554); once one works the next wave is every pick left. Between waves the gate and
+# kick_yields are read again, as a pick after the first reads them, and a stop gives the picks not launched back
+# (their units and share) and drops them from the round. rc 1 when DISPATCH_LAUNCH_FAIL_RUN launches failed in a
+# row with none started between: the pass stops. The store syncs of its worker starts are the round's, one push
+# each side of the launches (round_push): a full sync holds store-sync's one lock, so one a start ran them one
+# after another, about 7 s each (11 worker starts of one round recorded 22:56:24 to 22:57:46 on 2026-12-08,
+# ar-8363). Before: origin holds every picked item when its pane opens (ar-8035). After: each worker a launch
+# started on pulls its store once for all of them (worker_pull), the workers at once, after the round's start
+# lines: a session there that closes its item before then conflicts, as before ar-3439, so the window is the
+# round's slowest launch past its own (a launch is 15 to 60 s; a session takes minutes to close). Why waves in one
+# round, not a round a wave: a 9-start pass ran two rounds, and the second's push and pull cost 62 s of its 398 s
+# (razer 2026-12-14, ar-9668).
 start_round_run() {
-  local d i rc stop=0 h post='' rs_t=$SECONDS
-  local -a pids rcs pre=()
-  local -A pull=() left=() rs=()
+  local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
+  local -a pids rcs pre=() todo
+  local -A pull=() left=() rs=() ended=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -278,19 +282,37 @@ start_round_run() {
   for i in "${!r_it[@]}"; do [ -z "${r_host[i]}" ] || pre+=("${r_slug[i]}"); done
   [ "$DRY" = 1 ] || [ "${#pre[@]}" -eq 0 ] || round_push "before their panes" "${pre[*]}" "each session reads its item once a sync carries it"
   round_mark push_before
-  for i in "${!r_it[@]}"; do
-    start_item_launch "$i" "$d" &
-    left[$!]=$i
+  todo=("${!r_it[@]}")
+  while [ "${#todo[@]}" -gt 0 ]; do
+    wave=${#todo[@]}
+    if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
+      [ "$wave" -le $(( fail_run - fails )) ] || wave=$(( fail_run - fails ))
+      [ "$wave" -ge 1 ] || wave=1
+    fi
+    for i in "${todo[@]:0:wave}"; do
+      start_item_launch "$i" "$d" &
+      left[$!]=$i
+    done
+    round_wait
+    round_mark launches
+    for i in "${todo[@]:0:wave}"; do
+      rc=${rcs[i]}
+      cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
+      start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+      ended[$i]=1   # kick_serve's: finished, its units given back or live
+      [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
+    done
+    round_mark finish
+    todo=("${todo[@]:wave}")
+    [ "$stop" = 0 ] && [ "${#todo[@]}" -gt 0 ] || break
+    ! kick_yields || { yielded=1; break; }
+    why=$(gate)   # its seconds count in the next wave's launches
+    [ -z "$why" ] || { gated=$why; break; }
   done
-  round_wait
-  round_mark launches
-  for i in "${!r_it[@]}"; do
-    rc=${rcs[i]}
-    cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
-    start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
-    [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
+  for i in "${todo[@]}"; do
+    start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1
+    for a in r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door; do unset "${a}[$i]"; done
   done
-  round_mark finish
   pids=()
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
   round_mark push_after
@@ -302,9 +324,10 @@ start_round_run() {
   [ "$stop" = 0 ]
 }
 
-# round_mark <phase> -- start_round_run's rs[<phase>]: the seconds since its last mark (rs_t). The marks follow one
-# another from the round's start, so the phases and start_items' pick add up to the round's seconds.
-round_mark() { rs[$1]=$(( SECONDS - rs_t )); rs_t=$SECONDS; }
+# round_mark <phase> -- add to start_round_run's rs[<phase>] the seconds since its last mark (rs_t): each wave adds
+# to its launches and finish. The marks follow one another from the round's start, so the phases and start_items'
+# pick add up to the round's seconds.
+round_mark() { rs[$1]=$(( ${rs[$1]:-0} + SECONDS - rs_t )); rs_t=$SECONDS; }
 
 # round_steps_say -- one `round steps:` line for the round start_round_run just ran, as `kick steps:` is a kick's, and
 # the same numbers as a record in ROUND_STEPS_LOG for `stats --kick`: the round's starts, each phase's seconds (pick is
@@ -369,16 +392,16 @@ round_steps_record() {
 # and then the next round's reads, p50 91 s, 86 of 441 closes on 2026-12-06 (ar-8458). A wake that lands while the
 # watch arms is caught when the next launch ends, else by cmd_kick's next round. A serve leaves the wake unread
 # (kick_serve), so cmd_kick's next round reads it again once the launches are done; round_wait serves each wake
-# once (served: the .wake mtime it served). A watch that cannot arm (no inotifywait, no inotify room) ends the
-# watching for the round, said once.
+# once (served: the .wake mtime it served, start_round_run's, so a later wave does not serve it again). A watch that
+# cannot arm (no inotifywait, no inotify room) ends the watching for the round (serve, start_round_run's too), said once.
 round_wait() {
-  local p w='' rc fin serve=1 started served now serve_started=''
+  local p w='' rc fin started now serve_started=''
   if ! kick_serves; then
     for p in "${!left[@]}"; do wait "$p"; rcs[${left[$p]}]=$?; done
     return 0
   fi
   # The wake file as the round's queue read found it (kick_start's queue_seen): a wake before that read is in it.
-  served=${queue_seen-$KICK_SEEN}   # a kick's (cmd_kick), as kick_serves says this is
+  [ -n "${served+x}" ] || served=${queue_seen-$KICK_SEEN}   # a kick's (cmd_kick), as kick_serves says this is
   while [ "${#left[@]}" -gt 0 ]; do
     [ "$serve" = 0 ] || [ -n "$w" ] || round_watch "$d/wake.fifo" || {
       serve=0; say "kick: cannot watch $DIR/.wake (inotifywait did not start): a wake during this round's launches waits for the round"
@@ -874,9 +897,9 @@ start_item_prep() {
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
   ! short_item "$it" || SHORT_PASS=1
-  # Asked again here, as launch does: the gate's answer may be minutes old. ACCT_WHY names the
-  # closest account and why its verdict refuses, as in gate. ACCT_ROWS is local, so a later gate
-  # asks afresh after this start.
+  # Read again here, as launch does: in a round it is the pick's own read (PICK_ACCT_ROWS, start_round_pick), seconds
+  # old, never an earlier pick's. ACCT_WHY names the closest account and why its verdict refuses, as in gate. ACCT_ROWS
+  # is local, so a later gate reads afresh after this start.
   acct_room || ACCT_RC=$?
   # A trainee floor start spends no account: an account it cannot read holds it only when claude-acct
   # gave no answer at all, as then no source's room can be read either.
