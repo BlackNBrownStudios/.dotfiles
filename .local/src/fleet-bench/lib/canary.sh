@@ -138,6 +138,12 @@ canary_left() {
 # canary_kept <tree> -> the directory in the tree's own git dir that holds what canary_clear_ignored moved aside, at
 # its path in the tree; <dir>.list names each moved path, NUL-separated
 canary_kept() { git -C "$1" rev-parse --path-format=absolute --git-path fleet-bench-canary-kept; }
+# canary_kept_note <tree> -> "; the ignored files ... wait in <canary_kept>" when canary start moved some aside, else
+# nothing: canary start writes its mark before it moves any, so this rides on the marked tree's line
+canary_kept_note() {
+  local k; k=$(canary_kept "$1") && [ -s "$k.list" ] || return 0
+  printf '; the ignored files canary start moved aside wait in %s' "$k"
+}
 
 # canary_clear_ignored <tree> <left> <ignored>... -> each <ignored> path (HEAD's, listed before the checkout) inside a
 # <left> path moved to canary_kept, then the left paths' emptied directories removed, as the checkout would have
@@ -277,8 +283,7 @@ canary_score() {
     say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
-    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it"
-    [ ! -s "$(canary_kept "$top").list" ] || say "canary score: the ignored files canary start moved aside stay in $(canary_kept "$top")"
+    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it$(canary_kept_note "$top")"
     return 0
   fi
   { git -C "$top" reset -q --hard "$base" && git -C "$top" clean -fdq; } ||
