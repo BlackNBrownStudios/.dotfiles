@@ -970,7 +970,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     if let Some(why) = &b.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.warn())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]),
                 w,
             ),
             Line::raw(""),
@@ -995,7 +995,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     if !b.partial.is_empty() {
         out.push(clip_line(
             Line::styled(
-                format!("partial, not counted: {}", b.partial.join(", ")),
+                format!(
+                    "partial, not counted: {}",
+                    hub_core::display::Shown::joined(&b.partial, ", ")
+                ),
                 p.warn(),
             ),
             w,
@@ -1017,10 +1020,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let mut rows = vec![];
     for g in &b.groups {
         rows.push(vec![
-            cell(g.name.to_uppercase(), p.head()),
+            cell(g.name.text().to_uppercase(), p.head()),
             Cell::from(""),
             Cell::from(""),
-            cell(g.spent.clone(), p.head()),
+            cell(g.spent.text().to_string(), p.head()),
             cell(g.month.clone(), p.head()),
             Cell::from(""),
         ]);
@@ -1031,10 +1034,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
                 p.warn()
             };
             rows.push(vec![
-                cell(format!("  {}", x.name), s),
+                cell(format!("  {}", x.account), s),
                 cell(x.kind.clone(), p.dim()),
-                x.cap.clone().into(),
-                cell(x.spent.clone(), s),
+                x.cap.text().to_string().into(),
+                cell(x.spent.text().to_string(), s),
                 x.month.clone().into(),
                 cell(x.note.text().to_string(), p.dim()),
             ]);
@@ -1055,11 +1058,14 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let project: Vec<String> = b
         .by_project
         .iter()
-        .map(|c| format!("{} {}", c.name, c.usd))
+        .map(|c| format!("{} {}", c.project, c.usd))
         .collect();
     for (head, items) in [
         ("BY PROJECT  ", project),
-        ("BY LANE     ", b.by_lane.clone()),
+        (
+            "BY LANE     ",
+            b.by_lane.iter().map(|l| l.full().to_string()).collect(),
+        ),
     ] {
         for (i, l) in wrap(&items, "  ", w.saturating_sub(head.len()))
             .into_iter()
@@ -1076,7 +1082,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             ));
         }
     }
-    let foot: Vec<&str> = b.foot.split(' ').collect();
+    let foot: Vec<&str> = b.foot.full().split(' ').collect();
     for l in wrap(&foot, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

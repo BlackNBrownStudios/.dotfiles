@@ -530,7 +530,7 @@ impl Releases {
 
 fn app_build(r: &Run, tag: &str) -> AppBuild {
     let took = crate::run_detail::took_text(r.took);
-    let state = match (r.state.as_str(), r.conclusion.as_deref()) {
+    let state = match (r.state.as_str(), r.result.as_deref()) {
         ("queued", _) => "queued".into(),
         ("running", _) => "in progress".into(),
         (_, Some("failure" | "startup_failure")) => "failed".into(),

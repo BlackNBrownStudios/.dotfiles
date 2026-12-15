@@ -119,8 +119,8 @@ function askOptions(a) {
   const notes = a.notes || [];
   const rows = a.options.map((o, i) => {
     const rec = o === a.recommend;
-    const note = notes[i] ? `<span class="aon">${esc(notes[i])}</span>` : "";
-    const why = rec ? `<span class="aow">recommended${a.why ? ": " + esc(a.why) : ""}</span>` : "";
+    const note = shownFull(notes[i]) ? `<span class="aon">${esc(shownFull(notes[i]))}</span>` : "";
+    const why = rec ? `<span class="aow">recommended${shownFull(a.why) ? ": " + esc(shownFull(a.why)) : ""}</span>` : "";
     return `<button class="aopt${rec ? " rec" : ""}" data-a="${esc(o)}"><span class="aok">${esc(o)}</span>${note}${why}</button>`;
   }).join("");
   // Park takes it off Needs you until its revisit date (agent-ask park, by its item's priority).
@@ -141,14 +141,14 @@ function askCard(n) {
   const prev = (a.previews || []).map((p, i) => `<a href="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" target="_blank" rel="noopener">` +
     `<img src="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" alt="${esc(p)}" loading="lazy"></a>`).join("");
   const tail = `${a.context ? `<div class="actx md">${md(a.context)}</div>` : ""}${prev ? `<div class="aprev">${prev}</div>` : ""}` +
-    `${a.judge_line ? `<div class="cline">${esc(a.judge_line)}</div>` : ""}${askOptions(a)}`;
+    `${shownFull(a.judge_line) ? `<div class="cline">${esc(shownFull(a.judge_line))}</div>` : ""}${askOptions(a)}`;
   const kind = a.kind && a.kind !== "question" ? esc(a.kind) : "";
   const band = needBand(n.label, [esc(a.project), from ? `from ${esc(from)}` : "headless", kind, a.created ? waited(a.created) : "", esc(n.holds_line)]);
   const body = shownFull(a.title) ? a.body : "";
   const log = cfold(`trace:${a.id}`, "Full log", askst.trace[a.id] || '<div class="muted">Reading...</div>', askst.open);
   const more = cfold(`ask:${a.id}`, "Details", facts([["id", a.id], ["kind", a.kind], ["filed by", a.session], ["claude session", a.claude_session],
-    ["judge", a.judge], ["rule", a.rule], ["reason", a.reason], ["answered by", a.answered_by], ["answer note", a.answer_note]]) + log, askst.open);
-  return `<div class="kb-card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
+    ["judge", a.judge], ["rule", a.rule], ["reason", shownFull(a.reason)], ["answered by", a.answered_by], ["answer note", shownFull(a.answer_note)]]) + log, askst.open);
+  return `<div class="kb-card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || shownFull(a.question))}</div>` +
     `${body ? `<div class="q md">${md(body)}</div>` : ""}${tail}${more}${statusLine(`ask:${a.id}`)}</div>`;
 }
 
@@ -287,7 +287,7 @@ const pkd = tblTab({
 
 // One parked ask: its project, when it comes back, the question and its id beside Unpark.
 const parkedRow = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
-  `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><span class="muted">${esc(a.id)}</span> <button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
+  `<td class="wrap">${esc(shownFull(a.title) || shownFull(a.question))}</td><td><span class="muted">${esc(a.id)}</span> <button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
 
 const parkedBody = (d) => (d.rows.length ? tblPanel(tblHead(d.table, PARKED_COLS), d.rows.map(parkedRow))
   : `<div class="panel kb-scroll"><div class="empty">No parked ask matches.</div></div>`);

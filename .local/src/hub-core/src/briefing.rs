@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Notes, Role, Shown};
+use crate::display::{Notes, Role, Shown, When};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -116,7 +116,7 @@ pub struct Briefing {
     /// The agent briefing's headline: needs, and yesterday's merges and spend.
     pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
-    pub overview: String,
+    pub overview: Shown,
     /// One `next` per line of Needs you.
     pub needs: Vec<Shown>,
     /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
@@ -170,7 +170,7 @@ pub struct Inputs {
     /// claude-acct's source rows (the Costs tab's Burn rows); None when unread or stale.
     pub sources: Option<Vec<Account>>,
     /// comms' one-line inbox summary.
-    pub mail_stats: Option<String>,
+    pub mail_stats: Option<Shown>,
     /// What the app stores and Steam made yesterday (`store-sales`); None when it could not run, or for
     /// a caller that renders no Money section.
     pub sales: Option<Vec<crate::money::Source>>,
@@ -895,7 +895,7 @@ fn as_of(i: &Inputs, n: usize, d: usize) -> String {
         0 => String::new(),
         d => format!(", plus {d} daily decisions"),
     };
-    format!("As of {}: {needs}{decided}.", day_clock(i.now))
+    format!("As of {}: {needs}{decided}.", When::day_clock(i.now).text())
 }
 
 fn headline(i: &Inputs, n: usize, d: usize) -> String {
@@ -947,10 +947,10 @@ pub fn build(i: &Inputs) -> Briefing {
         at: i.now,
         since: i.since,
         headline: crate::display::Shown::note(&headline(i, n, d)),
-        overview: match summary {
+        overview: Shown::note(&match summary {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
-        },
+        }),
         needs: shown(&needs, Shown::next),
         decisions: shown(&decisions, Shown::next),
         landed: shown(&landed, Shown::note),
@@ -1005,7 +1005,7 @@ impl Briefing {
     /// yesterday, Projects, Builds and releases, Overnight, Money, then one line to the agent briefing.
     /// notes-cli's Morning block reads the `As of ` line and the `- ` items under Needs you.
     pub fn markdown(&self) -> String {
-        let mut s = self.top("Briefing", &self.overview, "the agents briefing");
+        let mut s = self.top("Briefing", self.overview.full(), "the agents briefing");
         s += &self.needs_md();
         s += &self.decisions_md();
         for (title, lines) in [
@@ -1070,10 +1070,13 @@ pub struct NightRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fix {
     pub project: &'static str,
-    pub task: String,
+    /// The words the queue item is filed with, sent back as written when the fix is queued.
+    #[serde(rename = "task")]
+    pub item_text: String,
     /// The open queue item already carrying this area's fix for this window, so neither
     /// surface, nor a reload, queues it twice.
-    pub queued: Option<String>,
+    #[serde(rename = "queued")]
+    pub queue_item: Option<String>,
 }
 
 /// Home's "Since last night" section on both surfaces (dashboards rules 4 and 8): the areas
@@ -1084,10 +1087,10 @@ pub struct Night {
     pub at: i64,
     pub since: i64,
     /// "Thu 18:00": when the window starts.
-    pub since_label: String,
+    pub since_label: When,
     pub rows: Vec<NightRow>,
     /// "Infra, Delivery, Costs ok", "all 6 areas ok", or empty when none is.
-    pub ok_line: String,
+    pub ok_line: Shown,
     pub errors: Vec<Shown>,
 }
 
@@ -1109,15 +1112,8 @@ pub fn fix_task(a: &Area, since: i64) -> String {
 fn fix_head(name: &str, since: i64) -> String {
     format!(
         "Fix what the briefing's {name} area reads bad since {}:",
-        day_clock(since)
+        When::day_clock(since).text()
     )
-}
-
-fn day_clock(t: i64) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%a %H:%M").to_string())
 }
 
 /// The briefing over `i`, cut to Home's section.
@@ -1125,14 +1121,14 @@ pub fn night(i: &Inputs) -> Night {
     let b = build(i);
     let (ok, rows): (Vec<Area>, Vec<Area>) =
         b.areas.into_iter().partition(|a| a.level == Level::Ok);
-    let ok_line = match (ok.len(), rows.is_empty()) {
+    let ok_line = Shown::note(&match (ok.len(), rows.is_empty()) {
         (0, _) => String::new(),
         (n, true) => format!("all {n} areas ok"),
         _ => format!(
             "{} ok",
             ok.iter().map(|a| a.name).collect::<Vec<_>>().join(", ")
         ),
-    };
+    });
     let queued = |name: &str| {
         let head = fix_head(name, i.since);
         i.queue.as_ref().and_then(|q| {
@@ -1145,15 +1141,15 @@ pub fn night(i: &Inputs) -> Night {
     Night {
         at: i.now,
         since: i.since,
-        since_label: day_clock(i.since),
+        since_label: When::day_clock(i.since),
         rows: rows
             .into_iter()
             .map(|mut a| {
                 // The fix task names every detail; the row keeps `DETAILS_MAX` of them.
                 let fix = (a.level == Level::Bad).then(|| Fix {
                     project: FIX_PROJECT,
-                    task: fix_task(&a, i.since),
-                    queued: queued(a.name),
+                    item_text: fix_task(&a, i.since),
+                    queue_item: queued(a.name),
                 });
                 let more = a.details.len().saturating_sub(DETAILS_MAX);
                 if more > 0 {
@@ -1380,7 +1376,8 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         sources,
         mail_stats: std::fs::read_to_string(comms.join("stats-summary.txt"))
             .ok()
-            .filter(|s| !s.trim().is_empty()),
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| Shown::note(&s)),
         sales: None,
         trader: None,
         errors: Shown::notes(errors),

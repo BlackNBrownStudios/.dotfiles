@@ -11,7 +11,6 @@
 use crate::display::Shown;
 use crate::table::{Keys, Row, Summary, Val};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::path::Path;
 
 use agent_core::fmt::usd_est;
@@ -86,12 +85,17 @@ pub fn load(path: &Path) -> Result<File, String> {
 /// One bill. Money columns are "-" when the bill has no such figure (no cap, or unread).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bill {
-    pub name: String,
+    /// The account the bill reads (`alt`, `aws`), its conf name.
+    #[serde(rename = "name")]
+    pub account: String,
     /// Its group's heading (`Agents`, `CI`, `Infra`), a column of the web's one bills table.
-    pub group: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub group: Shown,
     pub kind: String,
-    pub cap: String,
-    pub spent: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub cap: Shown,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub spent: Shown,
     /// The month's estimate: the fee, the bill's pace, or AWS's own forecast.
     pub month: String,
     #[serde(deserialize_with = "crate::display::read::note")]
@@ -106,9 +110,11 @@ pub struct Bill {
 pub struct Group {
     pub id: String,
     /// The heading both surfaces print: `Agents`, `CI`, `Infra`.
-    pub name: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub name: Shown,
     /// Our cash in the group, so far and by month end.
-    pub spent: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub spent: Shown,
     pub month: String,
     /// Its bills, what needs a look first, then the metered bills by their month, then the fees.
     pub bills: Vec<Bill>,
@@ -124,21 +130,29 @@ fn group_of(l: &Line) -> String {
 /// One project or lane of the split.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Share {
-    pub name: String,
-    pub usd: String,
+    /// The project (or lane) the cash went to.
+    #[serde(rename = "name")]
+    pub project: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub usd: Shown,
 }
 
 /// The block both surfaces draw. `why` is set when there is nothing to show.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Budget {
-    pub why: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     /// "Nov, day 11 of 30".
     pub month: String,
-    pub spent: String,
-    pub projected: String,
-    pub caps: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub spent: Shown,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub projected: Shown,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub caps: Shown,
     /// Bills of ours not in the totals (unread, unpriced): the totals are partial.
-    pub partial: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub partial: Vec<Shown>,
     pub as_of: Option<i64>,
     pub stale: bool,
     /// What needs a look, one line each, worst first. Empty when all is well.
@@ -154,8 +168,10 @@ pub struct Budget {
     pub by_project: Vec<Share>,
     /// The split's lanes under their group, worded once: `Agents: queue $175`, `interactive $171`,
     /// `CI: ci $141`. A lane no group is named for is agent work.
-    pub by_lane: Vec<String>,
-    pub foot: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub by_lane: Vec<Shown>,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub foot: Shown,
 }
 
 impl Budget {
@@ -193,11 +209,11 @@ impl Row for Bill {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "bill" => Val::word(&self.name),
-            "group" => Val::word(&self.group),
+            "bill" => Val::word(&self.account),
+            "group" => Val::word(self.group.text()),
             "kind" => Val::word(&self.kind),
-            "cap" => Val::word(&self.cap),
-            "spent" => Val::word(&self.spent),
+            "cap" => Val::word(self.cap.text()),
+            "spent" => Val::word(self.spent.text()),
             "month" => Val::word(&self.month),
             "note" => Val::word(self.note.full()),
             _ => Val::None,
@@ -209,8 +225,8 @@ impl Row for Bill {
     /// The money columns sort by their dollars, not their words.
     fn rank(&self, col: &str) -> Val {
         match col {
-            "cap" => Val::figure(&self.cap),
-            "spent" => Val::figure(&self.spent),
+            "cap" => Val::figure(self.cap.text()),
+            "spent" => Val::figure(self.spent.text()),
             "month" => Val::figure(&self.month),
             _ => self.val(col),
         }
@@ -238,8 +254,8 @@ fn note(l: &Line) -> String {
 fn shares(cuts: &[Cut]) -> Vec<Share> {
     cuts.iter()
         .map(|c| Share {
-            name: c.name.clone(),
-            usd: usd_est(c.usd),
+            project: c.name.clone(),
+            usd: Shown::chip(&usd_est(c.usd)),
         })
         .collect()
 }
@@ -308,7 +324,7 @@ pub fn build(f: &File, now: i64) -> Budget {
             } else {
                 String::new()
             };
-            by_lane.push(format!("{lead}{} {}", c.name, usd_est(c.usd)));
+            by_lane.push(Shown::note(&format!("{lead}{} {}", c.name, usd_est(c.usd))));
         }
     }
     let groups: Vec<Group> = ids
@@ -331,9 +347,11 @@ pub fn build(f: &File, now: i64) -> Budget {
                         .total_cmp(&a.projected.unwrap_or(-1.0))
                 })
             });
-            let name = group_name(&id);
+            let name = Shown::name(&group_name(&id));
             Some(Group {
-                spent: sum(lines.iter().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
+                spent: Shown::chip(
+                    &sum(lines.iter().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
+                ),
                 month: sum(lines.iter().filter_map(|l| l.projected))
                     .map_or("-".into(), |m| format!("~{}", usd_est(m))),
                 bills: lines.into_iter().map(|l| bill(l, &name)).collect(),
@@ -351,17 +369,17 @@ pub fn build(f: &File, now: i64) -> Budget {
             f.day,
             f.days
         ),
-        spent: usd_est(t.spent),
-        projected: format!("~{}", usd_est(t.projected)),
-        caps: usd_est(t.caps),
-        partial: f.partial.clone(),
+        spent: Shown::chip(&usd_est(t.spent)),
+        projected: Shown::chip(&format!("~{}", usd_est(t.projected))),
+        caps: Shown::chip(&usd_est(t.caps)),
+        partial: Shown::notes(&f.partial),
         as_of: Some(f.as_of_epoch),
         stale,
         needs: needs.iter().map(|n| Shown::next(n)).collect(),
         groups,
         by_project: shares(&f.by_project),
         by_lane,
-        foot: Cow::Borrowed(FOOT),
+        foot: Shown::note(FOOT),
         ..Budget::default()
     }
 }
@@ -379,13 +397,13 @@ fn sum(figures: impl Iterator<Item = f64>) -> Option<f64> {
     figures.reduce(|a, b| a + b)
 }
 
-fn bill(l: &Line, group: &str) -> Bill {
+fn bill(l: &Line, group: &Shown) -> Bill {
     Bill {
-        name: l.name.clone(),
-        group: group.to_string(),
+        account: l.name.clone(),
+        group: group.clone(),
         kind: l.kind.clone(),
-        cap: l.cap.map_or("-".into(), usd_est),
-        spent: l.spent.map_or("-".into(), usd_est),
+        cap: Shown::chip(&l.cap.map_or("-".into(), usd_est)),
+        spent: Shown::chip(&l.spent.map_or("-".into(), usd_est)),
         month: l.projected.map_or("-".into(), usd_est),
         note: Shown::note(&note(l)),
         status: l.status.clone(),
@@ -424,18 +442,18 @@ mod tests {
         let b = build(&file(&[]), NOW);
         assert_eq!(b.month, "Nov, day 11 of 30");
         assert_eq!(
-            (b.spent.as_str(), b.projected.as_str(), b.caps.as_str()),
+            (b.spent.text(), b.projected.text(), b.caps.text()),
             ("$838", "~$1,304", "$1,445")
         );
         assert!(!b.stale);
         let bills: Vec<&Bill> = b.groups.iter().flat_map(|g| &g.bills).collect();
-        let names: Vec<&str> = bills.iter().map(|x| x.name.as_str()).collect();
+        let names: Vec<&str> = bills.iter().map(|x| x.account.as_str()).collect();
         // by group (agents, CI, infra); inside one, off ok first, then metered by month, then the fees;
         // lazer is paid by lazer, so it is no bill here (Limits shows it)
         assert_eq!(names, ["alt", "github", "aws", "do"]);
         assert_eq!(bills[1].spent, "-", "an unread bill is unknown, never $0");
         assert_eq!(bills[0].note, "$4,664 list work (23x)");
-        assert_eq!(b.by_project[1].name, "unattributed");
+        assert_eq!(b.by_project[1].project, "unattributed");
     }
 
     #[test]
@@ -444,7 +462,7 @@ mod tests {
         let g: Vec<(&str, &str, &str)> = b
             .groups
             .iter()
-            .map(|g| (g.name.as_str(), g.spent.as_str(), g.month.as_str()))
+            .map(|g| (g.name.text(), g.spent.text(), g.month.as_str()))
             .collect();
         // github is unread, so CI is aws
         assert_eq!(
@@ -459,7 +477,7 @@ mod tests {
             b.groups[i]
                 .bills
                 .iter()
-                .map(|x| x.name.as_str())
+                .map(|x| x.account.as_str())
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -475,7 +493,7 @@ mod tests {
         f.lines.retain(|l| l.name != "aws");
         let b = build(&f, NOW);
         assert_eq!(
-            (b.groups[1].spent.as_str(), b.groups[1].month.as_str()),
+            (b.groups[1].spent.text(), b.groups[1].month.as_str()),
             ("-", "-")
         );
         f.lines.retain(|l| l.name != "github");
@@ -521,7 +539,7 @@ mod tests {
             };
             b.view(k, 50);
             assert!(b.groups.iter().all(|g| g.bills.is_empty()), "sent once");
-            b.rows.iter().map(|x| x.name.clone()).collect::<Vec<_>>()
+            b.rows.iter().map(|x| x.account.clone()).collect::<Vec<_>>()
         };
         assert_eq!(names("", ""), ["alt", "github", "aws", "do"]);
         assert_eq!(names("group:ci", ""), ["github", "aws"]);
@@ -543,14 +561,14 @@ mod tests {
             .groups
             .iter()
             .flat_map(|g| &g.bills)
-            .all(|x| x.name != "lazer"));
+            .all(|x| x.account != "lazer"));
         assert!(b.needs.iter().all(|n| !n.text().contains("lazer")));
         // negative control: the same line with no payer is our bill, over its cap, and needs a look
         let mut f = file(&[]);
         f.lines.iter_mut().for_each(|l| l.paid_by = None);
         let b = build(&f, NOW);
         assert_eq!(b.needs[0], "lazer over its $50 cap ($228)");
-        assert!(b.groups[0].bills.iter().any(|x| x.name == "lazer"));
+        assert!(b.groups[0].bills.iter().any(|x| x.account == "lazer"));
     }
 
     #[test]
@@ -559,7 +577,7 @@ mod tests {
         f.lines.retain(|l| l.status == "ok");
         assert!(!build(&f, NOW).flagged());
         let m = Budget {
-            why: Some(crate::reading::nothing_read("no such file")),
+            why: Some(Shown::note(&crate::reading::nothing_read("no such file"))),
             ..Budget::default()
         };
         assert!(m.flagged() && m.groups.is_empty());
