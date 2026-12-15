@@ -1381,6 +1381,8 @@ reap_sweep() {
   [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
   # A re-post's record outlives any pass that could still find a row on its cancelled ask.
   [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
+  # A review item's archive try outlives any review it could still sit in (reap_archive).
+  [ ! -d "$DIR/archived" ] || find "$DIR/archived" -type f -mtime +30 -delete 2>/dev/null
   return 0
 }
 

@@ -923,23 +923,32 @@ epic_verify_task() {
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }
 
-# reap_archive <slug> <server> <tmux session> <host> <item json> -- <host> is the item's (empty: this machine); once settle_item has moved the item out of running, waiting and
-# review (requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
+# reap_archive <slug> <server> <tmux session> <host> <item json> -- <host> is the item's (empty: this machine); once settle_item has moved the item out of running and
+# waiting (into review, requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
 # which keeps a landed, occupied or submodule-holding tree and removes one only after its bundle verifies; the journal
 # names the bundle. The note is left as settle_item wrote it: epics and the requeue guards match its head.
 # A dispatched session is named after its wt slot (`<repo>-agent-<n>`); any other name has no tree, and a slot
-# another open item now names (recycled) is that item's. Waiting and review keep the tree: ask-resume reopens a
-# waiting run in it, and a review item's PR head is pushed.
+# another open item now names (recycled) is that item's. Running and waiting keep the tree: restore and ask-resume
+# reopen the run in it. A review item's PR head is pushed and its lander works in `gh pr checkout`, so its tree goes
+# too, tried once per session: reap settles a review item every pass, and each try is an ssh and a fetch
+# ($DIR/archived/<slug>@<session>, pruned by reap_sweep).
 # Why: a run that died mid-work was requeued, a later run in another slot closed it ok, and the dead run's tree sat
-# held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532).
+# held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532); review items held 13 of
+# hp-victus's 66 dotfiles trees with no session (2026-12-15, dispatch-stall-after-thursday P2).
 reap_archive() {
-  local slug=$1 sess=$3 host=$4 out rc
+  local slug=$1 sess=$3 host=$4 out rc mark=''
   [[ "$sess" =~ -agent-[0-9]+$ ]] || return 0
-  case $(item_state "$slug" "$5") in running | waiting | review) return 0 ;; esac
+  case $(item_state "$slug" "$5") in
+  running | waiting) return 0 ;;
+  review)
+    mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess"
+    [ ! -e "$mark" ] || return 0 ;;
+  esac
   out=$(agent-queue list --json --state active 2>/dev/null |
     jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
       'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
+  [ -z "$mark" ] || { mkdir -p "${mark%/*}" && : >"$mark"; }
   [ -z "$out" ] || { logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
   out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
   if [ "$rc" = 0 ] && [[ "$out" =~ archived\ [^[:space:]]+\ to\ ([^[:space:]]+) ]]; then

@@ -209,7 +209,7 @@ load 'common'
 
 
 # The exit that held about 20 of razer's 36 dotfiles trees (ar-9532): a run's session died mid-work, reap
-# settled its item and left the tree. Reap archives it once the item is out of running, waiting and review.
+# settled its item and left the tree. Reap archives it once the item is out of running and waiting.
 @test "reap archives a gone run's tree once its item leaves running, and keeps the note settle wrote" {
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-1
@@ -227,13 +227,22 @@ load 'common'
 }
 
 
-@test "reap leaves a gone run's tree in review or in a slot another item holds, and logs a refused archive" {
+# A review item's PR head is pushed and its lander works in gh pr checkout, so its gone run's tree goes too:
+# review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15). Reap settles a review
+# item every pass, so the archive is tried once a session, not an ssh and a fetch each pass.
+@test "reap archives a review item's gone tree once, leaves a slot another item holds, and logs a refused archive" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" != archive ] || echo "archived $2 to /x/archive/$2@T.bundle"'
   run cmd_reap
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "the open PR did not park the item in review"
-  if grep -q '^wt archive' "$NOTES_FIXTURE/calls.log"; then fail "reap archived the tree of an item in review"; fi
+  grep -qxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap did not archive the review item's gone tree"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem review fix-crash)" ] || fail "the item left review"
+  run grep -cxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
   # A tree wt keeps (landed, occupied) stays, with wt's reason in the journal.
   started_item other lab:game-agent-2
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "wt: game-agent-2 is landed; nothing to archive" >&2; exit 1'

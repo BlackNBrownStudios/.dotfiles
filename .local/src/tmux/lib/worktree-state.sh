@@ -261,19 +261,21 @@ wt_occupied_reason() {
 # in worktree.sh, because dirty-mains sources this part on its own.
 : "${WT_HOST:=${FLEET_HOST:-$(uname -n | cut -d. -f1)}}"
 
-# wt_queue_claim <path> -- print why the queue owns <path>: the first running, waiting or review
+# wt_queue_claim <path> -- print why the queue owns <path>: the first running or waiting
 # item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
 # is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
 # item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
 # razer-laptop items held 54 of 99 dotfiles slots here and `new` found no free slot (ar-9173).
 # An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
 # which may quote any session line. A queue it cannot read claims the tree too: a reaper that
-# fails open is the bug this check exists for.
+# fails open is the bug this check exists for. A review item claims nothing: its PR head is pushed,
+# its lander works in `gh pr checkout`, and restore brings back running and waiting items only;
+# review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
 wt_queue_claim() {
   local name f out rc
   local -a files=()
   name=$(panel_session_name "$1")
-  for f in "$WT_QUEUE_DIR"/{running,waiting,review}/*.md; do
+  for f in "$WT_QUEUE_DIR"/{running,waiting}/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 1
