@@ -110,6 +110,9 @@ own_session() {
   printf '%s:%s\n' "$(basename "${TMUX%%,*}")" "$name"
 }
 
+# names_sid <file> <id>: the item's sessions: lists Claude session <id> (claim, show --sid).
+names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
+
 # The Claude session id of the caller, which every reader of a session (outcomes, fleet-bench,
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
@@ -411,7 +414,7 @@ store_hook() {
 # fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
 # decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
 # Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
-# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point) and a show
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
 # that finds no item (cmd_show).
 fresh_item() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||

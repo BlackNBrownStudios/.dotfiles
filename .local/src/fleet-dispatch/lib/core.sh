@@ -227,7 +227,7 @@ item_skips_put() {
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
-  local k r l e on x c doc
+  local k r e on x c doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
@@ -236,11 +236,11 @@ load_kinds() {
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
-  while IFS=$'\t' read -r k r l e on x c; do
-    KIND_RANK[$k]=$r KIND_LABEL[$k]=${l#-} KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k r e on x c; do
+    KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
     KIND_CLEANUP[$k]=${c#-}
   done < <(jq -r 'def d: if . == "" then "-" else . end;
-    to_entries[] | [.key, (.value.rank // 1), (.value.label // "" | d), (.value.entry // "" | d), (.value.enabled // false),
+    to_entries[] | [.key, (.value.rank // 1), (.value.entry // "" | d), (.value.enabled // false),
       (.value.exit // "" | d),
       (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
@@ -314,6 +314,8 @@ np() {
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
 # answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
+# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
+declare -gA PR_SNAP=()
 session_live() {
   [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
@@ -348,8 +350,9 @@ no_inherit() {
       unset RUNTIME_DIRECTORY
     fi
     [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
-    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps it: its
-    # server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged worker hangs.
+    # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps the deadline
+    # its caller set: its server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged
+    # worker hangs. A start sets the measured DISPATCH_START_SSH_S there, never the pass's SSH_DEADLINE (start.sh).
     case " $* " in *" --host "*) ;; *) unset FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR ;; esac
     exec "$@"
   )
@@ -478,16 +481,38 @@ is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 # harness_sandbox <harness> -> the lane sandbox profile its runs are held to (its `sandbox` in the map), or nothing.
 harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNESSES" 2>/dev/null; }
 
-item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
+# item_state <slug> [item json] -> its queue state, from the json when the caller already read it (ar-9667).
+item_state() {
+  if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2" 2>/dev/null; else agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; fi
+}
 
+# reap_item <slug> -> the item's json as reap_once's active snapshot read it (REAP_ITEM, the read its state came
+# from), else as the queue has it now. reap_once fills its own; the empty global keeps a call from anywhere else on
+# the fallback, where an unset name would read a slug as an arithmetic index. The per-item reads of a pass took one
+# `agent-queue show` each, about 0.1 s, for every review item every pass (ar-9667).
+declare -gA REAP_ITEM=()
+reap_item() {
+  if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
+}
+
+# LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
+# first validate item queued after author $a, from a slurped queue list.
+LIVE_STATES='^(queued|running|waiting|review)$'
+VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
 # field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the
 # field's item may be closed while the other PR's is live: any validate item after the author counts (ar-8740).
+# Within a reap the candidate comes from its one read of the queue (REAP_SNAP) and a hit is confirmed live: a
+# validate item a split item files mid-reap is seen on the next pass, while the validate: field is always read live.
 live_validate() {
   local v; v=$(jq -r '.validate // ""' <<<"${2:-null}")
-  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ ^(queued|running|waiting|review)$ ]]; then printf '%s\n' "$v"; return 0; fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" \
-    'map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
+  if [ -n "$v" ] && [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
+  if [ -n "${REAP_SNAP+x}" ]; then
+    v=$(jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ" <<<"$REAP_SNAP" 2>/dev/null)
+    [ -n "$v" ] || return 0
+    if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
+  fi
+  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
@@ -554,16 +579,23 @@ reads_here() {
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
-# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one).
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
+# 2 and an `unreadable:` line when ssh to the holder fails (rc 255: a refused login, a holder down, a
+# deadline or wedged skip, each with fleet-hosts' or ssh's own line above it). A one-way worker always
+# does: hp-victus logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey
+# refusal and rc 255 (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
 holder_hop() {
-  local holder
+  local holder rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
   # worker there reads as that worker, never as the holder.
-  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@"   # mechanism: derived from the verb's own bound
+  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || rc=$?   # mechanism: derived from the verb's own bound
+  [ "$rc" = 255 ] || return "$rc"
+  echo "unreadable: $1 answers on the fleet lease holder $holder, and ssh to it failed (rc 255)"
+  return 2
 }
 
 # item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
@@ -613,15 +645,33 @@ item_pinned() {
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
 # a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
+# One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
+# while another item holds that area (area_holders), and of several such items of one free area only the first in
+# agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it.
+# Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
+# fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() {
   local q
+  local holders
   q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
-  jq -c --arg live " $(live_session_ids | paste -sd' ') " "$RUNNABLE_JQ"'
-    select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not))
-    | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  holders=$(area_holders) || return 1
+  # bounded: one line per active item that holds an area
+  jq -sc --arg live " $(live_session_ids | paste -sd' ') " \
+    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ"'
+    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
+    def area_bound: (any(.branch, .pr, .open_pr; words | length > 0) | not)
+      and (.area // "" | IN("", "-") | not) and (.tags | words | index("red")) == null;
+    def akey: "\(.project)/\(.area)" | ascii_downcase;
+    map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
+    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
+        if ($i | area_bound) then ($i | akey) as $a
+          | if (.taken[$a] // $i.slug) != $i.slug then . else .taken[$a] = $i.slug | .out += [$i] end
+        else .out += [$i] end)
+    | .out[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -634,7 +684,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$1 ${2:-}" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
   esac
   case "${1:-}" in
     run)
@@ -657,7 +707,7 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || { headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
+      [ "$DRY" = 1 ] || headroom_write
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi

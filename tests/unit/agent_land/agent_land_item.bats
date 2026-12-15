@@ -214,8 +214,8 @@ EOF
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 17 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 18 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 18 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 19 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -664,9 +664,9 @@ EOF
   assert_success
   assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
   assert_line 'landed #42'
-  run grep -c '^git fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
+  run grep -c '^git -C [^ ]* fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
   assert_output 2  # workflow_gate, then validate_gate after the catch-up
-  run grep -c '^git diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
+  run grep -c '^git -C [^ ]* diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
   assert_output 2
 }
 
@@ -796,13 +796,23 @@ EOS
   assert_output 0
 }
 
-@test "a --partial landing keeps the item's open_pr: its other PRs are still open (ar-3852)" {
+@test "a --partial landing hands open_pr: back to the item's other open PR (ar-3852, ar-9167)" {
   item tidy-loader
   agent-queue set tidy-loader open_pr=o/r#9
   run "$LAND" 42 --item tidy-loader --partial
   assert_success
   run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#42'
+  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#9'
+}
+
+@test "a --partial landing of the PR open_pr: names clears it, so the item never parks on a merged PR (ar-9167)" {
+  item tidy-loader
+  agent-queue set tidy-loader open_pr=o/r#42
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_success
+  assert_line --partial 'item: tidy-loader partial with pr:o/r#42'
+  run agent-queue show tidy-loader --json
+  assert_equal "$(jq -r '"\(.state) \(.partial) \(.pr) \(.open_pr // "" | if . == "" then "gone" else . end)"' <<<"$output")" 'running yes o/r#42 gone'
 }
 
 @test "a partial landing on an item another session owns records the PR without claiming the item (ar-3368)" {

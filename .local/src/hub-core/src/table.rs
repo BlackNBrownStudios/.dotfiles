@@ -475,7 +475,7 @@ fn fleet_tables() -> [PhoneTable; 9] {
 
 /// The phone layout of every `Row` table.
 fn row_tables() -> Vec<PhoneTable> {
-    vec![
+    let mut all = vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
@@ -527,6 +527,15 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
+    ];
+    all.extend(settings_tables());
+    all
+}
+
+/// The Settings tab's tables, and Flow's project switch tables served from the same read.
+fn settings_tables() -> Vec<PhoneTable> {
+    vec![
+        phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),

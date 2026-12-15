@@ -404,9 +404,9 @@ pub const TABS: [Tab; 18] = [
     },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
-    // the `settings` CLI is the one writer). Fleet draws the registry's sections
-    // (`settings_page::SECTIONS`, one per system) whose `settings_page::inner_of` is `fleet`,
-    // Capacity first; Bars draws the KPI bars; intake's and dispatch's are Flow's link
+    // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
+    // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
+    // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
     // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
     // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
     // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
