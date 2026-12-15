@@ -106,6 +106,7 @@ pr_merge() {
 # A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 # A removal by hand (reason manual) is no red when queue_by_hand reads it as one: it says who removed it and the run's state.
+# A removal for a conflict (reason merge_conflict) is no red either: it says to merge origin/<base> in, reading no run.
 pr_queue_wait() {
   local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc hand hrc jobs readerr gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
@@ -125,6 +126,8 @@ pr_queue_wait() {
         ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
+        # merge_conflict (GitHub's reason, #5743): the head no longer merges onto the base, so there is no red and no run to read.
+        [ "$why" != merge_conflict ] || { echo "#$pr left $base's merge queue unmerged (merge_conflict): its head conflicts with $base, no red to fix; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
         jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
         if ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
           ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }

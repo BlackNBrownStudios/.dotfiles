@@ -133,6 +133,23 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_output 0
 }
 
+@test "a merge_conflict removal (#5743) says merge origin/main in and re-run, never 'fix the red', reading no merge_group run" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  conflict='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"merge_conflict"}]}}'
+  printf '%s\n' "$IN_QUEUE" "$conflict" "$conflict" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main, no red to fix; merge origin/main in, resolve, push, then re-run agent-land"
+  refute_output --partial 'fix the red'
+  refute_output --partial 'fix-ci'
+  refute_line 'landed #42'
+  run grep -cE '^gh run (list.*merge_group|view)' "$LOG"
+  assert_output 0
+}
+
 @test "negative control: a removal event with no reason, or one dated before the enqueue beside a merge_group run, still names the run's failed jobs, never 'never entered'" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
