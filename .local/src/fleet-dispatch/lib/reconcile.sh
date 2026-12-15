@@ -524,7 +524,7 @@ moved_copy() {
 # project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
 # profiles: apo-181 waits on ucp-2631, ar-4768; personal ar-1298 on bnb ucp-1443, ar-3172). The gate
 # becomes #after/<that row's id>, so the row waits on the work, not on a closed copy. The dead row's
-# drop names its copy ("on the <sheet> sheet as <id>", file_row), and both are read by id (`notes board
+# drop names its copy ("on the <sheet> sheet as <id>", as the retired file_row wrote it), and both are read by id (`notes board
 # --json --id`), which finds a row in any version: the open board lists only the open release's rows,
 # so a copy aimed past it (its body kept a #vX tag) was never found and the gate stayed dead (ar-4825).
 # A drop that moved the work by hand names where it went in a list after "moved:" ("dropped: moved:

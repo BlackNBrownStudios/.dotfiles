@@ -122,14 +122,19 @@ load 'fleet_dispatch_reap_ended'
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  assert_output --partial 'agent row for queue item fix-crash (on the game board)'
-  assert_called 'notes --profile bnb ptask game --agent add chore(land): o/game#12 merged as a partial and two runs ended without the final landing'
+  # ar-9811: dispatch asks the human about its own item, keyed by its cause, files no row, and parks the
+  # item in waiting/ on that ask at once, where the answer requeues it (agent-ask requeue_waiting)
+  local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_not_called 'ptask game --agent add'
+  grep -q 'o/game#12 merged as a partial and two runs ended without the final landing' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   # ar-2897: parked, it is settled. NEGATIVE CONTROL: before reap_stuck every later pass logged it again
   # (526 lines in two days) and nothing ever filed a row.
   run cmd_reap
+  refute_output --partial 'fix-crash'
   run cmd_reap
   refute_output --partial 'fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
   assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_equal "$(grep -c 'ptask game --agent add chore(land)' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(cat "$HOME"/.agent/asks/*/*.md | grep -c '^blocker: fleet-dispatch/game:')" 1
 }

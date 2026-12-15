@@ -164,19 +164,21 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" FAIL
   run cmd_reap
   assert_output --partial 'try 2 of 2'
-  # spent: one #red #escalate row on the project's agent board, the item left parked on its PR.
-  # NEGATIVE CONTROL: before ar-4765 this was a human-sheet row and a page.
+  # spent: one ask the item waits on, keyed by its PR, and no board row (ar-9811).
+  # NEGATIVE CONTROL: before ar-4765 this was a human-sheet row and a page; before ar-9811, a #red #escalate row.
   fix_ended "$h2" FAIL
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "review|$h2 fix"
-  # the gated agent-runtime board takes a row only with an evidenced reason (ar-7558)
-  assert_called "notes --profile bnb ptask game --agent add fix(ci): PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch --why runtime-fault"
+  local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h2 fix"
+  grep -q '^blocker: fleet-dispatch/game:pr-game-12$' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id is not keyed by its PR"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(grep -c 'ptask game --agent add fix(ci)' "$NOTES_FIXTURE/calls.log")" 1
+  assert_not_called 'ptask game --agent add'
   assert_equal "$(grep -c 'ptask game add' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # a push moved the head and it is red: the count starts again
   fix_ended "$h1" FAIL
   run cmd_reap

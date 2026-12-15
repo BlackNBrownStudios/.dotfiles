@@ -6,46 +6,40 @@
 load 'fleet_dispatch_reap_pr'
 
 
-# ar-8163 (2026-12-04): dotfiles#4542's escalation met the agent-runtime board's full daily cap (notes exit 6) and was "not filed" every pass.
-@test "reap: a spent PR whose agent board's daily cap is full goes to the human sheet once, never 'not filed'" {
-  local h1=1111111111111111111111111111111111111111
+# ar-9811 (plan P5): dispatch files no row about its own items. An exhausted parked PR posts one ask keyed by the
+# item's cause and parks the item behind it; a second item on that cause (a later phase of its plan) joins the ask.
+@test "reap: an exhausted parked PR files no row and posts one ask; a second item on that cause joins it" {
+  local h1=1111111111111111111111111111111111111111 id ask
   pr_item OPEN
+  agent-queue set fix-crash 'tags=red cause:ab12cd34' >/dev/null
   run cmd_reap
-  printf '6\ngame has taken its 10 new agent rows for today\n' > "$NOTES_FIXTURE/refuse.game.agent"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  refute_output --partial 'not filed'
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game sheet (the game board refused it: notes exit 6))'
-  assert_output --partial 'fleet-dispatch: the game board did not take the escalation (notes exit 6: game has taken its 10 new agent rows for today), so it goes to the human sheet'
-  assert_called "notes --profile bnb ptask game add fix(ci): PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
-  # filed once: the stamp holds, so the next pass asks no board
-  fix_ended "$h1" FAIL; run cmd_reap
-  refute_output --partial 'fix-crash'
-  assert_equal "$(grep -c 'ptask game add fix(ci)' "$NOTES_FIXTURE/calls.log")" 1
-  # NEGATIVE CONTROL: a reap_stuck row is no escalation, so the same refusal leaves it for the next pass
-  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
-  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
-}
-
-
-# No intake hold (the human, 2026-12-07: "there should be no intake hold"): file_row reads none, so an `intake`
-# hold left set stops no row; notes alone decides, and its refusal is still said.
-@test "reap: with an intake hold set a spent PR's row is filed on its board once; a board notes refuses is still said (negative control)" {
-  local h1=1111111111111111111111111111111111111111 out=''
-  pr_item OPEN
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask "
+  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game add'
+  id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail "the item records no ask"
+  ask=$(agent-ask show "$id")
+  grep -qx 'status: pending' <<<"$ask" || fail "ask $id is not pending: $ask"
+  grep -qx 'blocker: fleet-dispatch/game:cause-ab12cd34' <<<"$ask" || fail "ask $id is not keyed by the cause: $ask"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  # asked once: the stamp holds, so the next pass posts nothing more
   run cmd_reap
-  stub agent-hold '[ "$2" != intake ] || { echo "held: intake since 2026-12-05T11:22 by human: board cleanup"; exit 1; }'
-  : > "$NOTES_FIXTURE/calls.log"
-  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; out+=$output$'\n'; done
-  assert_equal "$(grep -c 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)' <<<"$out")" 1
-  refute grep -q 'held: intake' <<<"$out"
-  assert_equal "$(grep -c 'ptask game --agent add ' "$NOTES_FIXTURE/calls.log")" 1   # the board was asked once, not parked
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" "$h1 fix"
-  run cmd_stopped
-  refute_output --partial 'Stalled since'
-  printf '6\ngame is paused for intake\n' > "$NOTES_FIXTURE/refuse.game"
-  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
-  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
+  # a second item on that cause, stuck past its hours, joins the standing ask rather than posting or filing another
+  started_item fix-crash-p2 lab:game-agent-2 run '' 'board:game:fix crash p2'
+  sed -i 's/^---$/tags: red cause:ab12cd34\n---/' "$AGENT_QUEUE_DIR"/running/*-fix-crash-p2.md
+  run reap_stuck fix-crash-p2 "$(agent-queue show fix-crash-p2 --json)" 0 "queue item fix-crash-p2: probe" "chore(review): probe"
+  assert_output "queue item fix-crash-p2 (ask $id)"
+  assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
+  assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
+  assert_not_called 'ptask game --agent add'
+  # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
+  started_item lone lab:game-agent-3 run '' 'board:game:lone'
+  run reap_stuck lone "$(agent-queue show lone --json)" 0 "queue item lone: probe" "chore(review): probe"
+  refute_output "queue item lone (ask $id)"
+  assert_output --regexp '^queue item lone \(ask [A-Za-z0-9_-]+\)$'
 }
 
 
@@ -83,28 +77,39 @@ load 'fleet_dispatch_reap_pr'
 
 
 # ar-2589: #2182's fix-ci tries were spent on a superseded red at 4bbda5c; that head read green and sat in review, ownerless.
-@test "reap: a head whose fix-ci tries were escalated and then reads green gets a lander, once its land tries are its own" {
-  local h1=1111111111111111111111111111111111111111
+# ar-9811: the escalation is an ask the item waits on, so the head is never ownerless; the answer sends it back.
+@test "reap: an escalated head waits on its ask even once green; the answer requeues it and that head gets a lander on its own count" {
+  local h1=1111111111111111111111111111111111111111 id
   pr_item OPEN
   run cmd_reap
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries'
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries"
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "queue item fix-crash waiting on ask $id"
+  refute_output --partial 'land queue item fix-crash'
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  # the answered run ended with the PR open and green: the lander's count is its own
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_human] | join("|")')" "queued|land|$h1 fix"
   run item_brief "$(agent-queue show fix-crash --json)"
   refute_output --partial '/fix-ci'
-  # its lands spent at that head too: one more row, then quiet on either color
+  # its lands spent at that head too: one more ask, then quiet on either color
   fix_ended "$h1" PASS; run cmd_reap
   fix_ended "$h1" PASS; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 green after 2 land tries'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix land"
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h1:0:12} after 2 land tries"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix land"
   for ci in PASS FAIL; do
-    fix_ended "$h1" "$ci"; run cmd_reap
+    printf 'OPEN - %s %s\n' "$h1" "$ci" > "$NOTES_FIXTURE/pr.state"; run cmd_reap
     refute_output --partial 'fix-crash'
   done
   # a stamp from before it named owners (the head alone, as #2182's was) still quiets only the spent owner
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   local h2=2222222222222222222222222222222222222222
   agent-queue set fix-crash "fix_human=$h2" "fix_tries=2 $h2" land_tries= >/dev/null
   fix_ended "$h2" FAIL; run cmd_reap
@@ -115,7 +120,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix"
   fix_ended "$h2" PASS; run cmd_reap
   fix_ended "$h2" PASS; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 green after 2 land tries'
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix land"
 }
 
@@ -139,7 +144,7 @@ load 'fleet_dispatch_reap_pr'
 
 
 # 2026-11-12: 26 items sat in review, 11 of them on green PRs nobody was asked to merge.
-@test "reap: a green PR parked in review gets a lander twice per head, then one agent row; red and green keep their own counts" {
+@test "reap: a green PR parked in review gets a lander twice per head, then one ask; red and green keep their own counts" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
   pr_item OPEN
   run cmd_reap
@@ -164,18 +169,19 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.pr_owner, .land_tries] | join("|")')" "fix|1 $h1"
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_line --index 0 '/fix-ci o/game#12'
-  # green again and the lander ended without landing, twice: one agent row, then quiet
+  # green again and the lander ended without landing, twice: one ask the item waits on, no row, then quiet
   fix_ended "$h2" PASS
   run cmd_reap
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 222222222222, try 2 of 2)'
   fix_ended "$h2" PASS
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 green after 2 land tries, on the game board)'
-  assert_called "notes --profile bnb ptask game --agent add chore(review): PR o/game#12 is green at ${h2:0:12} after 2 land tries; land it"
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries, ask "
+  assert_not_called 'ptask game --agent add'
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  # a pushed red head: both counts start again, so its green after fix-ci gets a lander, not a second row
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  # answered, a pushed red head: both counts start again, so its green after fix-ci gets a lander, not a second ask
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$(agent-queue show fix-crash --json | jq -r .ask)" retry && agent-ask deliver --all ) >/dev/null 2>&1
   fix_ended 3333333333333333333333333333333333333333 FAIL
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 333333333333, try 1 of 2)'
