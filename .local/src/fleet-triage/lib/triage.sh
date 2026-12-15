@@ -128,7 +128,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
@@ -703,7 +703,8 @@ triage_ask_held() {
 
 # triage_backfill <dry> < board -> the board: each open keyed row on the agent board or the human sheet
 # filed before rows carried a cause (ar-9808) gets the cause board_upsert gives its key, on its lane (notes `edit --cause`,
-# which only a fleet-bench process may write: dispatch runs triage under AGENTCTL_NAME=fleet-bench) and in
+# which only a fleet-bench process may write, so it names that writer as board_upsert's add does: a hand
+# run of `fleet-triage triage` files and stamps as the dispatch pass does) and in
 # the rows it prints, so this pass retires it by that cause. A dry run says "backfill: <id> cause:<cause>
 # (<key>)" per row and writes nothing; every message goes to stderr. A row whose stamp fails, or whose
 # key is too long for a cause, stays uncaused, so no pass retires it or files over it by title. Delete
@@ -721,7 +722,7 @@ triage_backfill() {
         say "backfill: $key is too long for a cause" >&2
       elif [ "$dry" = 1 ]; then
         echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
-      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" "${lane[@]}" edit "$id" --cause "$c" --origin "$TRIAGE_WRITER" >/dev/null </dev/null; then
+      elif AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" "${lane[@]}" edit "$id" --cause "$c" --origin "$TRIAGE_WRITER" >/dev/null </dev/null; then
         line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
       else
         say "backfill: could not stamp $id ($key)" >&2
@@ -854,7 +855,8 @@ triage_retire() {
   alerts_read=$(alerts_readable)
   proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] && verdicts=$(runner_verdicts "$sd")
   while IFS=$'\t' read -r scope _ _ _ raw cause origin; do
-    [ "$origin" = "$TRIAGE_WRITER" ] && key=$(cause_key "$cause") && [[ $raw =~ $marker_id ]] || continue
+    # a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
+    [ "$origin" = "$TRIAGE_WRITER" ] && key=$(cause_key "$cause") && [ "$(key_cause "$key")" = "$cause" ] && [[ $raw =~ $marker_id ]] || continue
     row=${BASH_REMATCH[1]}
     # only these kinds close on recovery; a lesson row is retro's (retro_retire)
     case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '* | 'fix(runner): '* | 'check(red): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
