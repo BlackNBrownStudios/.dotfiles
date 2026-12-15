@@ -45,8 +45,10 @@
 #       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
-#   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
+#   list [--json [--points | --brief | --keys K,K...]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
+#       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
+#       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
 #   next [--json] | show <slug> [--json [--points]] [--sid <id>] (the board join list --points does; --sid: see cmd_show, exit 3 when the run dispatch started for the item has not reached this clone) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       cancel --as done (other work did it), --as duplicate or --as moot (no longer needed) records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
@@ -449,10 +451,14 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
 # REC_JQ: rec_kv($f), an item_recs record's header keys and values as an object, the last of a repeated key.
-# HEADS_JQ: items_json --heads, an item's header keys (as ITEM_JQ) with its state and file.
+# HEADS_BODY: items_json --heads (its program is heads_build's, REC_JQ and DERIVE_JQ before it), an item's header keys (as ITEM_JQ) with its state and file.
 REC_JQ='def rec_kv($f): [range(5; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
-HEADS_JQ="$REC_JQ"'split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]})'
-ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
+# DERIVE_JQ: the two header-only derivations a reader takes from an item, `by` (from its origin) and `row`: ITEM_JQ and
+# items_json --heads (a --keys listing that names them) read the one definition.
+DERIVE_JQ='def derive_by: if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end;
+  def derive_row: if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:")) else del(.row) end;'
+HEADS_BODY='split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]} | heads_derive)'
+ITEM_JQ="$REC_JQ$DERIVE_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
     | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
   split("\u001d") as [$side, $recs]
@@ -469,7 +475,7 @@ ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - 
       | if $h != null and ($h | test("^## [Bb]locked")) then .hold = "blocked: \"\($h)\" in its body; a later \"## Unblocked\" heading releases it" else . end
     else . end)
   | .priority //= "high"
-  | (if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end)
+  | derive_by
   | (if (.hold // "") != "" then null
      else ([.queued, ($x.afin // "" | select(. != ""))] + at_ready(.tags // ""; .queued)) | max end) as $first_due
   | (if $first_due == null then null else [$first_due, (.requeued // empty), (.outside_cleared // empty)] | max end) as $due
@@ -477,8 +483,7 @@ ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - 
   | (if $ready == null then . elif (.outside_hold // "") == "" then .ready = $ready
      elif .state == "queued" then . else .ready = (.started // $ready) end)
   | (if $first_due != null and (.first_started // "") != "" then .first_ready = ([$first_due, .first_started] | min) else . end)
-  | if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:"))
-    else del(.row) end)'
+  | derive_row)'
 
 # Queue order: a `red` item first (something is broken), then an urgent one, then a `sprint` one (its row
 # is held by an open sprint, fleet-dispatch promote), then the human's own asks (human_ask), then priority; inside each of those buckets the
