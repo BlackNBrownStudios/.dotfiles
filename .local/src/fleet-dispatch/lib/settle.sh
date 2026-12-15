@@ -503,10 +503,8 @@ close_row() {
 parent_wait() {
   local r
   [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
-  reap_unstuck "$1"
-  logline "$r"
+  reap_unstuck "$1"; logline "$r"; echo "$r"
   settle_event "$8" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$2" --pr "$5" --sha "$6"
-  echo "$r"
 }
 
 # settle_row <slug> -- an item with a row that ended failed or cancelled hands it back: un-start it
