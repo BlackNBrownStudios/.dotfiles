@@ -45,10 +45,11 @@
 #   revive <file.bundle>
 #                     put an archived tree back at its old path from its bundle, its
 #                     uncommitted work back in the files. The bundle stays.
-#   archive <path>    save a HELD tree (nobody in it, work on no remote) to a verified bundle
+#   archive <path|name>  save a HELD tree (nobody in it, work on no remote) to a verified bundle
 #                     under ~/.agent/archive/worktrees/<repo>/ (on this machine only: the store
 #                     does not commit bundles), uncommitted work included,
-#                     then remove it. Refuses a landed or claimed tree. rc 1 kept, 2 failed.
+#                     then remove it. Refuses a landed or claimed tree. A bare name is a tree
+#                     under $WT_ROOT. rc 1 kept, 2 failed.
 #   bundle-state <file.bundle>
 #                     print whether the commits an archive bundle holds have landed: `landed`,
 #                     `unlanded<TAB><what><TAB><branch>` (what: n commits, uncommitted work, or both) or `unknown<TAB><why>`, rc 0, 1, 2. The
