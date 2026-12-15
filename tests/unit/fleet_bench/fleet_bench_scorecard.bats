@@ -185,7 +185,7 @@ esac"
   assert_output ''
 }
 
-@test "bottleneck --check pools: no bound, an unreadable Prometheus or no pool series exits 2, never a quiet pass (ar-5153)" {
+@test "bottleneck --check pools: no bound or an unreadable Prometheus exits 2, never a quiet pass (ar-5153)" {
   stub_pools "unity 30.5 61"
   : > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
@@ -196,9 +196,20 @@ esac"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 2
   assert_output --partial 'no pool series'
+}
+
+@test "bottleneck --check pools: an empty finished-job list is no wait, exit 0, while a real wait still trips (ar-9658)" {
+  printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  # the exporter restarted or the pool sat idle 24h: Prometheus answers, with no series
   stub_pools
   run "$SUBJECT" bottleneck --check pools
-  assert_failure 2
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same check on a real wait past the bound still trips
+  stub_pools "unity 30.5 61"
+  run "$SUBJECT" bottleneck --check pools
+  assert_failure 1
+  assert_output --partial 'unity 30.5h'
 }
 
 @test "bottleneck --check with no name runs the stall and the pool checks, one line each, the worse exit code (ar-5153)" {
