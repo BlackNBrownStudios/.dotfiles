@@ -532,36 +532,23 @@ mod tests {
             "needs the state dir"
         );
         assert_eq!(run_args(&["triage-watch-keys", "TRIP"]), EX_USAGE);
+    }
+
+    #[test]
+    fn triage_log_lines_needs_both_eres_and_takes_an_empty_info_ere() {
+        let s = Scratch::new("cli-log-lines");
+        let d = s.0.display().to_string();
+        let call = |more: &[&str]| {
+            let mut a = vec!["triage-log-lines", "--state-dir", &d, "--since", "0"];
+            a.extend_from_slice(more);
+            run_args(&a)
+        };
+        assert_eq!(call(&[]), EX_USAGE);
+        assert_eq!(call(&["--err-re", "x"]), EX_USAGE, "needs the info ERE");
         assert_eq!(
-            run_args(&["triage-log-lines", "--state-dir", &d, "--since", "0"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&[
-                "triage-log-lines",
-                "--state-dir",
-                &d,
-                "--since",
-                "0",
-                "--err-re",
-                "x"
-            ]),
-            EX_USAGE,
-            "needs the info ERE"
-        );
-        assert_eq!(
-            run_args(&[
-                "triage-log-lines",
-                "--state-dir",
-                &d,
-                "--since",
-                "0",
-                "--err-re",
-                "x",
-                "--info-re",
-                ""
-            ]),
-            1
+            call(&["--err-re", "x", "--info-re", ""]),
+            1,
+            "no runs.jsonl"
         );
     }
 }

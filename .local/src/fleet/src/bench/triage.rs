@@ -898,7 +898,7 @@ mod tests {
             ),
         );
         // fleet-bench's TRIAGE_INFO_RE default
-        let info = "^(fleet-dispatch: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in |HEAD is now at )";
+        let info = "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in |HEAD is now at )";
         let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", info).unwrap();
         let sig = log_sig(
             b"d",
