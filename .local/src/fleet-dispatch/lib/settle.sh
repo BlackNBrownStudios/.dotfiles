@@ -1074,14 +1074,17 @@ adopt_close_decision() {
 # so_branch_prs (gh on GitHub, the API on a Forgejo-canonical checkout). A PR at an older
 # head (the run pushed more after it) or one closed unmerged is no proof for that work: takeover_branch owns it.
 # Fails when there is none, the item has no branch, or the forge cannot be read. Only the project's primary
-# checkout is read, as takeover_branch does.
+# checkout is read, as takeover_branch does. The sha's committer date, when the checkout has the commit, bounds a
+# Forgejo read to the PRs touched since (so_branch_prs since): a review item with no PR read all of home-config's
+# pages every reap (ar-9665).
 branch_pr() {
-  local br project dir
+  local br project dir since
   IFS=$'\x1f' read -r br project < <(jq -r '[.branch // "", .project // ""] | join("\u001f")' <<<"$1")
   [[ "$br" == ?*@?* ]] || return 1
   dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
-  so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
+  since=$(git -C "$dir" show -s --format=%ct "${br##*@}^{commit}" 2>/dev/null) || since=''
+  so_branch_prs "$dir" "${br%@*}" "${br##*@}" "$since" |
     jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
 }
 
