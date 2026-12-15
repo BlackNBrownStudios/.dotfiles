@@ -384,6 +384,10 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   "$AQ" add --project app --running --slug fo "other project"
   "$AQ" set fo pr=o/game#7
   "$AQ" add --project game --running --slug fn "redo the work #of/fa"
+  # A phase sibling on a PR that lists partial: yes shares it by design.
+  "$AQ" add --project game --running --slug fp "phase of a shared PR"
+  "$AQ" set fp pr=o/game#7
+  sed -i '0,/^pr: /s//partial: yes\npr: /' "$(item running fp)"
   "$AQ" move fa running >/dev/null
   "$AQ" set fa pr=o/game#7
   run "$AQ" move fa done --status failed
@@ -392,6 +396,28 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # The old path ran: fb went back to its row.
   [ "$(field "$(done_item fb)" end_reason)" = returned ]
   [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+@test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fb)" after_by_hand)" = yes ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" after_by_hand)" ]
 }
 
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {

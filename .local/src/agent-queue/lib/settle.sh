@@ -500,13 +500,15 @@ cmd_settle_after() {
 
 # settle_taker <slug> -> the live item that took over the failed <slug>'s work, if any: another active item of
 # the same project, outside the caller's chain, that lists a PR the failed item listed (pr: or open_pr:), else
-# one that names #of/<slug> in its brief and lists a PR. The caller holds the lock and has SF and chain from
-# settle_chain. An item that already closed ok is not searched (done/ is large and the tick is frequent); a
-# miss falls to the return or the ask.
+# one that names #of/<slug> in its brief and lists a PR. A PR either side marks partial: yes is shared by design
+# (a multi-phase PR), so it is no takeover. The caller holds the lock and has SF and chain from settle_chain. An
+# item that already closed ok is not searched (done/ is large and the tick is frequent); a miss falls to the
+# return or the ask.
 settle_taker() {
   local slug=$1 proj prs t s st g tp text via=""
   proj="$(fm_get "$SF" project)"
   prs=" $(fm_get "$SF" pr) $(fm_get "$SF" open_pr) "
+  [ -z "$(fm_get "$SF" partial)" ] || prs=" "
   for st in queued running waiting review; do
     while IFS= read -r g; do
       [ -n "$g" ] || continue
@@ -514,7 +516,7 @@ settle_taker() {
       [ "$s" != "$slug" ] && [ "$(fm_get "$g" project)" = "$proj" ] || continue
       case " ${chain[*]} " in *" $s "*) continue ;; esac
       tp="$(fm_get "$g" pr) $(fm_get "$g" open_pr)"
-      [[ "$tp" == *[![:space:]]* ]] || continue
+      [[ "$tp" == *[![:space:]]* ]] && [ -z "$(fm_get "$g" partial)" ] || continue
       for t in $tp; do
         [[ "${prs,,}" != *" ${t,,} "* ]] || { printf '%s' "$s"; return 0; }
       done
@@ -526,11 +528,14 @@ settle_taker() {
 }
 
 # settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
-# (settle_taker): the <slug> in its after: becomes the taker, its dead_ask: goes, and the record an item-set
-# line. Returns 0 when a taker was found, 1 when there is none. The caller holds the lock and has settled the
-# chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing waiting.
+# (settle_taker): the <slug> in its after: becomes the taker, and the record gets an item-set line. Every item
+# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as cmd_set does), so
+# the next phases-resolve does not write the failed phase back. Returns 0 when a taker was found and every write
+# took, 1 otherwise (the caller then goes on to the return or the ask). The caller holds the lock and has settled
+# the chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing
+# waiting.
 settle_regate() {
-  local slug=$1 taker i w new
+  local slug=$1 taker i w new rc=0
   taker="$(settle_taker "$slug")" || return 1
   for i in "${!files[@]}"; do
     waits_on "${files[i]}" "$slug" || continue
@@ -540,11 +545,13 @@ settle_regate() {
       new+="${new:+ }$w"
     done
     new="$(word_list "$new")"
-    fm_set "${files[i]}" after "$new"
-    header_del "${files[i]}" dead_ask
-    item_event item-set "${files[i]}" --why "after=$new: $slug failed, $taker took over its PR"
+    fm_set "${files[i]}" after "$new" || { rc=1; continue; }
+    [ -z "$(fm_get "${files[i]}" phase_keys)" ] || fm_set "${files[i]}" after_by_hand yes || rc=1
+    item_event item-set "${files[i]}" --why "after=$new: $slug failed, $taker took over its PR" || true
     echo "re-gated ${chain[i]} onto $taker, which took over the PR of failed $slug"
   done
+  for i in "${!files[@]}"; do [ -z "$(fm_get "${files[i]}" dead_ask)" ] || header_del "${files[i]}" dead_ask || rc=1; done
+  return "$rc"
 }
 
 # ask_created <id> -> when the ask was filed, as epoch seconds; 0 when that cannot be read.
