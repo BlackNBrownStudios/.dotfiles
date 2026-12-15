@@ -108,8 +108,10 @@ function setRow(it, o) {
   const section = o.section ? `<td class="muted">${esc(it.section || "-")}</td>` : "";
   const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : (() => {
     const f = o.draft(it);
+    // A draft off the value in force (typed, not yet Set, or refused) says what is in force under it.
+    const held = f.value !== (it.value_text === "-" ? "" : it.value_text) ? `<div class="c1 muted">in force: ${esc(it.value_text)}</div>` : "";
     return `<td><div class="set-row">${setrowInput(it, f, k)}${setrowFor(f, k)}` +
-      `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div></td>`;
+      `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div>${held}</td>`;
   })();
   const muted = (v) => `<td class="muted">${esc(v || "-")}</td>`;
   const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${section}${value}<td>${setrowSource(it)}</td>${muted(it.by)}${muted(it.since)}</tr>`;
