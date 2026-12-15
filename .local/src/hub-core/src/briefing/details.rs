@@ -88,7 +88,7 @@ pub(super) fn build(i: &Inputs, areas: &[Area]) -> (Vec<Shown>, Document) {
         }
     }
     if let Some(m) = &i.mail_stats {
-        also.push(format!("Email: {}.", m.trim().trim_end_matches('.')));
+        also.push(format!("Email: {}.", m.full().trim_end_matches('.')));
     }
     if !also.is_empty() {
         out.section("Also");

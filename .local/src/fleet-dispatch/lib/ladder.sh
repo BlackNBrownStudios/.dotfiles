@@ -273,7 +273,8 @@ cmd_run_log() {
     rid() in keep' "$log" "$log"
 }
 
-# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
+# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, or the `stopped`
+# agent-queue records for a failed close that named none (close_default, ar-9764), each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
@@ -290,11 +291,11 @@ cmd_backfill_end() {
     mode=$(run_type_item_mode "$it") || return
     [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
-    [ -n "$why" ] || continue
+    [ -n "$why" ] && [ "$why" != "$(jq -r '.end_reason // ""' <<<"$it")" ] || continue
     file=$(jq -r '.file // ""' <<<"$it")
     agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || { refused=$((refused + 1)); continue; }
     echo "$slug end_reason=$why"; n=$((n + 1))
-  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
+  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") | . == "" or . == "stopped"))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
   [ "$refused" -eq 0 ] || echo "backfill-end: $refused item(s) left as they are: agent-queue set --file refused them (its error is above)"
 }
@@ -334,7 +335,7 @@ rollup_causes() {
 
 # rollup_ends <since> <stamps json> -> the non-landings of any harness and account, Claude included: a done
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
-# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). An unrated or cancelled
+# with none reads "fail with no reason recorded", a no-pr one "close with no PR"; a no-pr row's why carries the close_why: of its close, ar-9097). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. Returns agent-queue's status when it cannot list.
 rollup_ends() {
   local items
@@ -343,7 +344,7 @@ rollup_ends() {
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
-         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
+         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end) + (if (.close_why // "") != "" then ": " + .close_why else "" end)),
          cause: (if (.end_reason // "") != "" then "end on " + .end_reason
                  elif .outcome == "failed" then "fail with no reason recorded" else "close with no PR" end | fit)}]
     | group_by(.cause)[]
