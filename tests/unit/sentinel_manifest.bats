@@ -777,15 +777,15 @@ kube_watch() {
   assert_success
 }
 
-@test "evidence_lines must be a positive integer, so the loop never cuts the evidence to a word" {
+@test "evidence_lines must be an integer from 1 to 1000, so the loop never cuts the evidence to a word" {
   base; echo 'evidence_lines: 200' >> "$M"
   run "$SM" validate "$M"
   assert_success
-  for bad in 0 -3 '"200"' 1.5 true lots; do
+  for bad in 0 -3 1001 '"200"' 1.5 true lots; do
     base; echo "evidence_lines: $bad" >> "$M"
     run "$SM" validate "$M"
     assert_failure
-    assert_output --partial 'evidence_lines must be a positive integer'
+    assert_output --partial 'evidence_lines must be an integer from 1 to 1000'
   done
 }
 
