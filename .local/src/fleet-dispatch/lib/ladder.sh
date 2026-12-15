@@ -383,17 +383,19 @@ rollup_events() {
 # stops paying for the same failure night after night (why-are-more-trainees-twinkling P4, widened by
 # are-teher-nay-acount-effervescent-thompson P11): the rollup_* inputs over the last DISPATCH_ROLLUP_DAYS, and
 # a cause seen DISPATCH_ROLLUP_MIN times or more (a model-lane demote or retire, which already cleared its own
-# bar, once) files one row on the DISPATCH_ROLLUP_BOARD agent board, or joins the open row there with its
-# title, whichever pair it names. A trainee or runs row's title ends in its cause, so a cause that spreads to
-# a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
-# (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
+# bar, once) files one row on the DISPATCH_ROLLUP_BOARD agent board with its cause (rollup_cause), or joins the
+# open row there with that cause, whichever pair it names, so a cause that spreads to a second pair joins the
+# row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv (cause TAB UTC time; a
+# stamp older than the window is dropped), so the next night counts only newer events: the stamp says which
+# events are new, never which row is a cause's. Once every input reads, a cause with no event left in the
+# window (a lane pair no longer demoted) has its row retired (rollup_retire).
 # fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
 # it, or notes files it at once while inbox-triage is off; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
 cmd_rollup() {
-  local dry=0 stamps since board lines cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv" part
+  local dry=0 stamps since board lines c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv" part
   [ "${1:-}" != --dry ] || dry=1
   stamps=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}' "$f" 2>/dev/null) || stamps='{}'
   now=$(date -u +%FT%T)
@@ -404,6 +406,7 @@ cmd_rollup() {
     if lines+=$("$part" "$since" "$stamps"); then lines+=$'\n'; else say "rollup: $part could not read its input"; out=1; fi
   done
   lines=$(grep . <<<"$lines" || true)
+  [ "$out" != 0 ] || rollup_retire "$since" "$dry" || out=1
   if [ -z "$lines" ]; then
     echo "rollup: no new cause since ${since%T*}"
     if [ "$out" != 0 ]; then rollup_done "$dry" FAILED "an input could not be read"; else rollup_done "$dry" NOOP "no new cause"; fi
@@ -413,9 +416,9 @@ cmd_rollup() {
   while IFS=$'\t' read -r kind cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi
-    # the whole cause, up to the row's tags or marker: a longer title that starts the same is another cause
-    if [ "$kind" = lane ]; then hit=$(cut -f4 <<<"$board" | grep -F -m1 -e "- [ ] $title #" -e "- [ ] $title <!--" -e "- [/] $title #" -e "- [/] $title <!--")
-    else hit=$(cut -f4 <<<"$board" | grep -iE -m1 -- "^- \[[ /]\] fix\($kind\): [^ ]+ runs $cause( #| <!--|$)"); fi
+    c=$(rollup_cause "$kind" "$cause")
+    hit=$(awk -F'\t' -v c="$c" 'match($4, /<!--.*-->/) { m = " " substr($4, RSTART + 4, RLENGTH - 7) " "
+      if (index(m, " cause:" c " ") && index(m, " origin:fleet-dispatch ")) { print $4; exit } }' <<<"$board")
     if [ -n "$hit" ]; then
       echo "joined $(sed -n 's/.*<!-- id:\([^ ]*\).*/\1/p' <<<"$hit" | grep . || echo 'its open row'): $title ($n since ${since%T*}: $pairs)"
     elif [ "$dry" = 1 ]; then
@@ -442,14 +445,14 @@ cmd_rollup() {
       case " $DISPATCH_ROLLUP_TAGS " in
         *' #low '*) rwhy=(--why minor-fault) ;; *' #normal '*) rwhy=(--why fault) ;; *' #high '*) rwhy=(--why runtime-fault) ;; *) rwhy=() ;;
       esac
-      notes ptask "$DISPATCH_ROLLUP_BOARD" --agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch \
+      notes ptask "$DISPATCH_ROLLUP_BOARD" --agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch --cause "$c" \
         --detail "$n $what since ${since%T*}: $pairs. Fix it in $where." \
         --detail "e.g. $why" \
         --detail "evidence: $evidence; filed by fleet-dispatch rollup" \
         >/dev/null 2>&1 || rc=$?
       case "$rc" in
         0|4) echo "filed: $title ($n since ${since%T*}: $pairs)"; logline "rollup: filed $title ($n: $pairs)" ;;
-        3) echo "joined its twin, which notes refused it as: $title" ;;
+        3) echo "joined its twin, which notes refused it as (or the item that owns its cause holds it): $title" ;;
         6) echo "held by the $DISPATCH_ROLLUP_BOARD board's daily cap, filed again next night: $title"; logline "rollup: held by the daily cap $title ($n: $pairs)"; held=$((held + 1)); continue ;;
         *) say "rollup: the $DISPATCH_ROLLUP_BOARD board refused $title (notes exit $rc)"; out=1; continue ;;
       esac
@@ -464,6 +467,26 @@ cmd_rollup() {
   elif [ "$acted" -gt 0 ]; then rollup_done 0 WORKED "$acted cause(s) filed or joined$([ "$held" = 0 ] || echo ", $held held by the board's daily cap")"
   elif [ "$held" -gt 0 ]; then rollup_done 0 NOOP "$held cause(s) held by the board's daily cap, filed again next night"
   else rollup_done 0 NOOP "no cause reached $DISPATCH_ROLLUP_MIN events"; fi
+}
+
+# rollup_cause <kind> <cause> -> the row's cause: rollup:<kind>:<12 hex of the cause's sha1>, one word notes
+# takes whatever the cause's words are, the same for every pair that names that cause.
+rollup_cause() { printf 'rollup:%s:%s\n' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
+
+# rollup_retire <since> <dry> -- closes each open rollup row (cause rollup:...) whose cause has no event in
+# the window: every input read again with no stamps, so a cause filed earlier still counts its old events, and
+# the lane events read over all time, so a pair stays live while its demote stands. Fails, closing nothing,
+# when an input cannot be read; a close notes refuses is said.
+rollup_retire() {
+  local lines keep=() kind cause dry=()
+  [ "$2" != 1 ] || dry=(--dry-run)
+  lines=$(rollup_causes "$1" '{}') && lines+=$'\n'$(rollup_ends "$1" '{}') && lines+=$'\n'$(rollup_events 0000-01-01T00:00:00 '{}') ||
+    { say "rollup: an input could not be read, so no row retires"; return 1; }
+  while IFS=$'\t' read -r kind cause _; do
+    [ -n "$kind" ] && keep+=("$(rollup_cause "$kind" "$cause")")
+  done <<<"$lines"
+  notes ptask "$DISPATCH_ROLLUP_BOARD" --agent retire --origin fleet-dispatch --within rollup: --keep "${keep[@]}" "${dry[@]}" ||
+    say "rollup: the $DISPATCH_ROLLUP_BOARD board did not retire every cleared row"
 }
 
 # rollup_done <dry> <verdict> <words> -- a rollup pass's outcome under agentctl, which reads a step

@@ -467,8 +467,9 @@ EOF
   triage_setup
   watch drift OK -90000 normal
   watch spend TRIP -25200 high
-  printf 'board.md\t9\tcheck(watch): drift tripped since 2026-11-01, expected: drift is healthy.\t- [ ] check(watch): drift tripped since 2026-11-01\n' > "$BOARD.agent-runtime"
-  printf 'board.md\t10\tcheck(watch): spend tripped since 2026-11-01, expected: spend is healthy.\t- [ ] check(watch): spend tripped since 2026-11-01\n' >> "$BOARD.agent-runtime"
+  # drift's row carries its cause, spend's predates causes and is stamped by backfill (ar-9808)
+  printf 'board.md\t9\tcheck(watch): drift tripped since 2026-11-01, expected: drift is healthy.\t- [ ] check(watch): drift tripped since 2026-11-01 <!-- %s -->\n' "$(caused 'check(watch): drift tripped since' ar-91)" > "$BOARD.agent-runtime"
+  printf 'board.md\t10\tcheck(watch): spend tripped since 2026-11-01, expected: spend is healthy.\t- [ ] check(watch): spend tripped since 2026-11-01 <!-- id:ar-92 -->\n' >> "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
@@ -476,6 +477,12 @@ EOF
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'drift tripped since' "$BOARD.agent-runtime"
+  assert_output 0
+  # the sheet row is its key's by its cause, whatever its title says now: a retitled row still closes
+  printf 'board.md\t9\tdrift row, retitled\t- [ ] drift row, retitled <!-- %s -->\n' "$(caused 'check(watch): drift tripped since' ar-93)" > "$BOARD.agent-runtime"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'retitled' "$BOARD.agent-runtime"
   assert_output 0
 }
 
@@ -718,19 +725,36 @@ key_of() {
   assert_equal "$n" 4
 }
 
-@test "triage: a red, runner or lesson guard row is never retired, only refreshed by board_upsert" {
+@test "triage: a red row retires on a read red list, a runner row on a verdict that is no fault; a lesson row is retro's (P6)" {
   triage_setup
   watch drift OK -90000 normal
+  printf "NAME=beta\nSCHEDULE='*-*-* 04:00'\n" > "$LEDGER_CONF_DIR/beta.conf"
+  printf "NAME=delta\nSCHEDULE='*-*-* 05:00'\n" > "$LEDGER_CONF_DIR/delta.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/beta" "$AGENTCTL_STATE_DIR/delta"
+  printf WORKED > "$AGENTCTL_STATE_DIR/beta/last-outcome"
+  printf STALLED > "$AGENTCTL_STATE_DIR/delta/last-outcome"
+  printf '[2026-10-30T05:00:00-07:00] outcome=STALLED lock held 40m\n' > "$AGENTCTL_STATE_DIR/delta/activity.log"
   board_row ' ' 'check(red): watch voice-puck is red'
+  board_row ' ' 'fix(runner): beta is FAILED: 2026-10-30 why: gone'
+  board_row ' ' 'fix(runner): delta is STALLED: 2026-10-30 lock held 40m'
   board_row ' ' 'fix(runner): gamma is FAILED: 2026-10-30 why: gone'
   board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'retire: check(watch): drift tripped since'
-  refute_line --partial 'retire: fix(runner)'
+  assert_line 'retire: check(red): watch voice-puck is red'
+  # beta now reads WORKED: cleared; delta still STALLED; gamma has no conf here, so no verdict says it cleared
+  assert_line --partial 'retire: fix(runner): beta is'
+  refute_line --partial 'retire: fix(runner): delta'
+  refute_line --partial 'retire: fix(runner): gamma'
   refute_line --partial 'retire: check(lesson)'
+  # NEGATIVE CONTROL: a red list that could not be read closes no red row
+  export TRIAGE_RED_CMD=false
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
   refute_line --partial 'retire: check(red)'
+  assert_line --partial 'retire: fix(runner): beta is'
 }
 
 @test "triage: a queue that cannot be read closes no row: unknown is not recovered" {

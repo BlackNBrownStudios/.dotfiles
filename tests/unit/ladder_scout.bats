@@ -36,6 +36,7 @@ E
   printf '#!/usr/bin/env bash\ncat "$BATS_TEST_TMPDIR/listed"\n' > "$LADDER_SCOUT_MODEL_LANE"
   cat > "$LADDER_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
+[[ "$*" != *" --agent retire "* ]] || { printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/retire.log"; exit "${FAKE_RETIRE_RC:-0}"; }
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
 [[ "$1" == improve ]] && exit "${FAKE_IMPROVE_RC:-0}"
 [[ -z "${FAKE_NOTES_ERR:-}" ]] || echo "$FAKE_NOTES_ERR" >&2
@@ -79,12 +80,12 @@ E
   assert_output --partial "free-qwen (qwen3.8-27b): missing a line in canary-lanes"
 }
 
-@test "a second run inside the refile window files nothing, and one after it asks again" {
+@test "a line sent to intake is not sent again inside the refile window, and is after it" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
   "$SCOUT" > /dev/null
   run "$SCOUT"
   assert_success
-  assert_output --partial "kept"
+  assert_output --partial "sent to intake within 7 days, not sent again"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/notes.log")" = 1 ]
   LADDER_SCOUT_NOW=$((2000000000 + 8 * 86400)) run "$SCOUT"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/notes.log")" = 2 ]
@@ -300,4 +301,31 @@ PAUSE_ERR="agent-runtime is paused for intake (#intake/paused on its project pag
   assert_failure 1
   assert_output --partial "notes exit 6: something new"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
+}
+
+@test "a cleared scout cause closes its row: each read catalog retires its harness's rows but its gaps; an unread one retires none (P6)" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  run "$SCOUT"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/retire.log"
+  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep ladder-scout:nim:free-gpt-oss=20=28gpt-oss-120b=29"
+  # the gap is gone: the same read keeps no cause, so its row closes
+  sed -i '/gpt-oss/d' "$BATS_TEST_TMPDIR/catalog.nim"
+  : > "$BATS_TEST_TMPDIR/retire.log"
+  run "$SCOUT"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/retire.log"
+  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep"
+  # negative control: an unread catalog retires nothing, and a refused retire fails the pass
+  : > "$BATS_TEST_TMPDIR/retire.log"
+  mv "$BATS_TEST_TMPDIR/catalog.nim" "$BATS_TEST_TMPDIR/catalog.off"
+  run "$SCOUT"
+  assert_failure 1
+  [ ! -s "$BATS_TEST_TMPDIR/retire.log" ]
+  mv "$BATS_TEST_TMPDIR/catalog.off" "$BATS_TEST_TMPDIR/catalog.nim"
+  export AGENTCTL_NAME=ladder-scout
+  FAKE_RETIRE_RC=2 run "$SCOUT"
+  assert_failure 1
+  run tail -n 1 "$AGENTCTL_STATE_DIR/ladder-scout/activity.log"
+  assert_output --partial "why: the cleared rows were not all retired"
 }

@@ -68,14 +68,14 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): spend tripped since' "$BOARD"
   assert_output 1
   run grep -c . "$BOARD.agent-runtime"
   assert_output 0
-  run grep -c 'ptask agent-runtime drop check(watch): spend tripped since --why moved to the agent board' "$NLOG"
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
   assert_output 1
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
@@ -93,13 +93,13 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [ ] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s (agent row ar-77) <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   # the pass files other causes (the alpha log errors), so only this key's writes are counted
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
   assert_output 1
-  run grep -c 'ptask agent-runtime drop check(watch): spend tripped since --why moved to the agent board' "$NLOG"
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
@@ -111,13 +111,13 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [/] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [/] %s (agent row ar-77) <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'started on the human sheet, left there'
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
   assert_output 0
-  run grep -c ' drop check(watch): spend' "$NLOG"
+  run grep -c ' drop hm-5' "$NLOG"
   assert_output 0
   run grep -c 'spend tripped since' "$BOARD.agent-runtime"
   assert_output 1
@@ -147,14 +147,14 @@ load 'common'
   log_triage_setup
   watch puck TRIP -25200 high
   route 'watch.: puck' human:home-config - 'check the puck'
-  board_row ' ' 'check(watch): puck tripped since 2026-11-01, expected: x'
+  board_row ' ' 'check(watch): puck tripped since 2026-11-01, expected: x <!-- id:ar-77 -->'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): puck' "$BOARD"
   assert_output 0
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run grep -c -- '--agent drop check(watch): puck tripped since --why moved to the home-config sheet' "$NLOG"
+  run grep -c -- '--agent drop ar-77 --why moved to the home-config sheet' "$NLOG"
   assert_output 1
 }
 
@@ -164,7 +164,7 @@ load 'common'
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c . "$BOARD.agent-runtime"

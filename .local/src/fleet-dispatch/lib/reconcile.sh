@@ -741,7 +741,7 @@ reconcile_plans() {
   [ -n "$unheld" ] || return 0
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-  orphans=$(plans_orphaned <(printf '%s\n' "$unheld")) || orphans=""
+  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
@@ -824,9 +824,40 @@ plan_file_loose() {
   fi
 }
 
+# plan_cause <plan> -> its fix(plan) row's cause: plan:<file name, .md off, each byte notes takes no cause
+# of as ->, a run of - as one>
+plan_cause() {
+  local b=${1##*/}
+  printf 'plan:%s\n' "$(printf '%s' "${b%.md}" | tr -c 'A-Za-z0-9._' '-' | tr -s '-' | cut -c1-120)"
+}
+
+# plan_fix_retire <plans_unheld lines> <plans_orphaned lines> -- on each board of a project with an unheld plan,
+# closes the fix(plan) rows whose plan this pass judged and found no orphan: fixed and filed (an item names it) or
+# finished. A row whose plan the pass did not judge (a live session holds it, or it left the ledger window) stays:
+# a dry run lists the open causes, and only an unheld plan's leaves the keep list. Called only on a complete
+# orphan read: a blind one would close every row.
+plan_fix_retire() {
+  local project board keep open cleared c
+  while IFS= read -r project; do
+    board=$(project_board "$project")
+    [ -n "$board" ] || continue
+    mapfile -t keep < <(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$2" | while IFS= read -r plan; do plan_cause "$plan"; done)
+    open=$(notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" --dry-run 2>/dev/null </dev/null) ||
+      { say "could not read the fix(plan) rows on $board"; continue; }
+    open=$(sed -n 's/^would retire .* (cause \(.*\))$/\1/p' <<<"$open")
+    cleared=$(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$1" | while IFS= read -r plan; do plan_cause "$plan"; done)
+    c=$(grep -vxF -f <(printf '%s\n' "$cleared") <<<"$open") || true
+    [ "$c" != "$open" ] || continue
+    [ -z "$c" ] || mapfile -t -O "${#keep[@]}" keep <<<"$c"
+    notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" >/dev/null 2>&1 </dev/null ||
+      say "could not retire the cleared fix(plan) rows on $board"
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u)
+}
+
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases
-# checklist, file one fix(plan) row on the project's board, so the plan is fixed once rather than
-# retried every pass; fails when the refusal is anything else or the row could not be filed.
+# checklist, file one fix(plan) row on the project's board with the plan's cause (plan_fix_retire closes it once
+# the plan is no orphan), so the plan is fixed once rather than retried every pass; fails when the refusal is
+# anything else or the row could not be filed.
 plan_fix_row() {
   local why board rc=0
   why="${3##*$'\n'}"; why="${why#agent-queue: }"; why="${why#--plan *: }"
@@ -835,8 +866,8 @@ plan_fix_row() {
   board=$(project_board "$2")
   [ -n "$board" ] || return 1
   notes ptask "$board" --agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
-    >/dev/null 2>&1 || rc=$?
-  # 3: an open twin; 4: the outbox took it, where inbox-triage joins a later twin.
+    --origin fleet-dispatch --cause "$(plan_cause "$1")" >/dev/null 2>&1 || rc=$?
+  # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 

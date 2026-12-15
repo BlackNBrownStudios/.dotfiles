@@ -359,6 +359,18 @@ case "${args[0]}" in
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+      retire)   # retire --origin <o> [--within <prefix>] --keep <cause>... [--dry-run]: each open [ ] row of that origin whose
+        # cause is under the prefix and not kept is ticked (dry run: `would retire <id> (cause <c>)`), as notes does
+        o= w= keep=" " dry=0
+        for ((k = 3; k < ${#args[@]}; k++)); do case ${args[k]} in --origin) o=${args[++k]} ;; --within) w=${args[++k]} ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="${args[k]} " ;; esac; done
+        awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
+            c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
+            if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
+              match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
+              if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
+            }
+            if (!dry) print }' "$f" > "$f.out"
+        if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
