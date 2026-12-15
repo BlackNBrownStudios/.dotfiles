@@ -61,7 +61,9 @@ const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", p
     fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
-const alert = (what, o = {}) => ({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
+// about and action are display::Shown on the wire (hub-core alerts.rs); the fixtures write their words.
+const shownAlert = (a) => ({ ...a, about: { role: "note", text: a.about }, action: { role: "next", text: a.action } });
+const alert = (what, o = {}) => shownAlert({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "trip", n: 1 }, { name: "error", n: 1 }, { name: "no owner", n: 1 }],
   columns: ["sev", "what", "project", "system", "source", "since", "owner", "state"].map(col), facets: [] };
@@ -85,7 +87,7 @@ const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, 
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
   at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
-  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
+  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: { role: "note", text: "Sentinel: playground-nightly" }, source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
   fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,

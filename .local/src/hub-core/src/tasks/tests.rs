@@ -1132,7 +1132,7 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     }
     assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
     let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
-    assert_eq!(audit.action, "board.reopened");
+    assert_eq!(audit.verb, "board.reopened");
 }
 
 #[test]

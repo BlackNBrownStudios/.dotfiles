@@ -675,7 +675,7 @@ fn naming(alerts: &[Alert], names: &[String]) -> Vec<Alert> {
     alerts
         .iter()
         .filter(|a| {
-            [a.what.full(), &a.place, &a.about, &a.evidence]
+            [a.what.full(), &a.location, a.about.full(), &a.probe_output]
                 .iter()
                 .any(|t| names.iter().any(|n| names_word(t, n)))
         })
