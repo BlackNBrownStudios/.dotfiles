@@ -31,6 +31,52 @@ load 'fleet_dispatch_run_gates'
 }
 
 
+@test "stats --room off the fleet lease holder reads the copy the holder pushed and makes no hop; a stale or missing copy is {} with rc 0 (ar-8965)" {
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exit 255'
+  local pushed="$XDG_STATE_HOME/agentctl/dispatch/headroom.json"
+  mkdir -p "$FLEET_DISPATCH_DIR" "${pushed%/*}"
+  # This machine's own snapshot is its last tenure's: a worker never reads it.
+  echo '{"max_live":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"max_live":4}' > "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{"room_max_live":4}'
+  touch -d '-46 minutes' "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{}'
+  rm -f "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{}'
+  assert_not_called 'ssh'
+  # Negative control: on the holder --room reads its own snapshot.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{"room_max_live":9}'
+}
+
+
+@test "a real pass hands its headroom to fleet_put for each peer; a dry pass hands none (ar-8965)" {
+  game_ready
+  worker '0.5 16 1 50'
+  # The real roster and ssh, with fleet_put alone stubbed: it records the peer, the path and the document it was given.
+  cat > "$SANDBOX/fleet-hosts.sh" <<EOF
+. '$REPO_ROOT/.local/lib/fleet-hosts.sh'
+fleet_put() { { echo "fleet_put \$*"; cat; } > "\$NOTES_FIXTURE/put.\$1"; }
+EOF
+  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  [ -z "$(compgen -G "$NOTES_FIXTURE/put.*")" ] || fail "a dry pass pushed: $(ls "$NOTES_FIXTURE"/put.*)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(compgen -G "$NOTES_FIXTURE/put.*")" "$NOTES_FIXTURE/put.razer-laptop"
+  assert_equal "$(head -n 1 "$NOTES_FIXTURE/put.razer-laptop")" 'fleet_put razer-laptop agentctl/dispatch/headroom.json'
+  assert_equal "$(tail -n +2 "$NOTES_FIXTURE/put.razer-laptop")" "$(cat "$FLEET_DISPATCH_DIR/headroom.json")"
+}
+
+
 @test "stats --kick joins each kick start to its wake: p95 of wake-to-start, starts that started nothing left out (ar-6878)" {
   local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now i
   mkdir -p "$d"
@@ -59,6 +105,62 @@ load 'fleet_dispatch_run_gates'
   rm "$d/activity.log"
   run dispatch_stats --kick
   assert_failure 1
+}
+
+
+@test "stats --kick splits a start's lag at its kick's begin: before_kick and in_kick, lines without the field in the totals only (ar-9151)" {
+  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now w k
+  mkdir -p "$d"
+  now=$(date +%s) w=$(( now - 3600 )) k=$(( now - 3600 + 300 ))
+  # a wake 300 s before the kick began and a start 40 s into the kick; a start logged before the field (totals only)
+  printf '[%s] outcome=WORKED kick: started queue item q1 [kick %s] [wake %s item-added q1]\n' \
+    "$(date -d "@$(( k + 40 ))" --iso-8601=seconds)" "$k" "$w" > "$d/activity.log"
+  printf '[%s] outcome=WORKED kick: started queue item q0 [wake %s item-added q0]\n' \
+    "$(date -d "@$(( w + 100 ))" --iso-8601=seconds)" "$w" >> "$d/activity.log"
+  # a kick line that started nothing carries both fields too, and counts in neither the starts nor the split
+  printf '[%s] outcome=NOOP kick: at the pace target (5 of 5 live) [kick %s] [wake %s item-added q3]\n' \
+    "$(date -d "@$(( k + 5 ))" --iso-8601=seconds)" "$k" "$w" >> "$d/activity.log"
+  run dispatch_stats --kick 7
+  assert_success
+  assert_equal "$(jq -c '[.starts, .split_starts, .before_kick.p50_s, .before_kick.p90_s, .in_kick.p50_s, .in_kick.p90_s, .max_s]' <<<"$output")" '[2,1,300,300,40,40,340]'
+  # A wake that landed inside the kick (a later round served it) waited for no kick to begin: its lag is all in_kick.
+  printf '[%s] outcome=WORKED kick: started queue item q2 [kick %s] [wake %s item-moved q2]\n' \
+    "$(date -d "@$(( k + 90 ))" --iso-8601=seconds)" "$k" "$(( k + 60 ))" > "$d/activity.log"
+  run dispatch_stats --kick 7
+  assert_equal "$(jq -c '[.split_starts, .before_kick.p50_s, .in_kick.p50_s]' <<<"$output")" '[1,0,30]'
+}
+
+
+# 2026-12-11: the lease moved to razer at 07:03 and stats --kick 1 counted razer's 119 starts of the day's 460 (ar-9103).
+@test "stats --kick counts every host's kick log, rotated generations included; a peer that does not answer leaves the window short (ar-9103)" {
+  local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" wh="$SANDBOX/worker-home" now
+  now=$(date +%s)
+  export FLEET_HOST=state   # the inventory's workstation, whatever this machine is called
+  kline() { printf '[%s] outcome=WORKED kick: started queue item %s [wake %s item-added %s]\n' \
+    "$(date -d "@$(( now - $1 ))" --iso-8601=seconds)" "$2" "$(( now - $1 - 10 ))" "$2"; }
+  mkdir -p "$d" "$wh/.local/lib" "$wh/.local/state/agentctl/fleet-dispatch-kick"
+  # this machine holds the lease now: one start in its live log, one older than the day in its rotated one
+  kline 100 here > "$d/activity.log"
+  kline 200000 here-old | gzip > "$d/activity.log.1.gz"
+  # razer held it earlier in the day: a start in its live log and one in each of two rotated generations
+  worker '1.0 16 1 50'
+  ln -s "$REPO_ROOT/.local/lib/agent-proof.sh" "$wh/.local/lib/agent-proof.sh"
+  kline 3000 peer > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log"
+  kline 6000 peer-rot1 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.1.gz"
+  kline 9000 peer-rot2 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.2.gz"
+  # The worker resolves its own state dir from its own HOME, as a real one does.
+  stub ssh "[ ! -e '$SANDBOX/ssh.rc' ] || exit \"\$(cat '$SANDBOX/ssh.rc')\"; eval \"set -- \${*: -1}\"; HOME='$wh' AGENTCTL_STATE_DIR= AGENTCTL_STATE= \"\$@\""
+  run dispatch_stats --kick 1
+  assert_success
+  assert_equal "$(jq -c '[.starts, .hosts["razer-laptop"], .unread, .full_window]' <<<"$output")" '[4,3,[],true]'
+  assert_equal "$(jq -r '.hosts.state' <<<"$output")" 1
+  # Negative control: razer does not answer, so its starts are missing and the window is not called full. With no
+  # rotated generation here the read must not fall back to stdin (a bare cat over an empty glob reads it).
+  echo 255 > "$SANDBOX/ssh.rc"
+  rm "$d/activity.log.1.gz"
+  run dispatch_stats --kick 1 < <(kline 500 stdin-a; kline 600 stdin-b)
+  assert_success
+  assert_equal "$(jq -c '[.starts, .unread, .full_window]' <<<"$output")" '[1,["razer-laptop"],false]'
 }
 
 

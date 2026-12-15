@@ -191,6 +191,16 @@ load 'common'
   assert_output 'escalate NEEDS: e r-e; then: fleet-sessions escalate e "f-e"'
 }
 
+@test "due gives a STALLED headless opencode run no nudge line, since no channel reaches it: takeover_sample takes it over (ar-9347)" {
+  # `opencode run --auto` reads stdin from /dev/null and has no inbox, so its nudge line reached nothing and the pass skipped it.
+  doc "[$(row ses_eval1 STALLED false false | jq -c '. + {harness:"opencode"}'), $(row b STALLED false false | jq -c '. + {harness:"opencode"}')]"
+  run "$SH" due
+  assert_success
+  refute_output --partial 'ses_eval1'
+  # Negative control: an interactive opencode session (an id gateway_launch never mints) is nudged as before.
+  assert_output 'nudge STALLED: b f-b'
+}
+
 # The 2026-10-29 walk, as `fleet-assess --blocked` prints it (tab-separated).
 WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-playground-agent-28\twait_for_response\t/mnt/nas/private/immich/upload/thumbs\tbfs -S dfs / -name CutscenePlayer.cs\n'
 

@@ -293,3 +293,22 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash'
 }
+
+
+@test "reap: a Forgejo PR list longer than a page is read across its pages, and an unreadable page fails the read, never reads as no PR (ar-9642)" {
+  fj_branch_item
+  SO_FORGEJO_PAGE=2
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; [ "$p" -gt 3 ] || exit 22; echo "[]"'
+  printf '[%s,%s]' "$(fj_pr_json 9 false open a "$WORK")" "$(fj_pr_json 8 false open b "$WORK")" > "$NOTES_FIXTURE/fj.page1"
+  printf '[%s,%s]' "$(fj_pr_json 7 true closed work "$WORK")" "$(fj_pr_json 6 false open c "$WORK")" > "$NOTES_FIXTURE/fj.page2"
+  printf '[]' > "$NOTES_FIXTURE/fj.page3"   # past it, Forgejo answers [] (the stub, from page 4)
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_success
+  assert_output "o/game#7"
+  # NEGATIVE CONTROL: a page that cannot be read fails the read, so the reap never takes a PR it missed as none.
+  rm "$NOTES_FIXTURE/fj.page3"
+  run branch_pr "$(agent-queue show tk --json)"
+  assert_failure
+  assert_output ""
+}
