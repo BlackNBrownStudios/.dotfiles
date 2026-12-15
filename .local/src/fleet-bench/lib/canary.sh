@@ -423,7 +423,7 @@ canary_matrix() {
           | $t[$i] + if $p[$i][3] == "1" then {type: $p[$i][0], area: ($p[$i][1] | if . == "-" then null else . end)} else {} end end') ||
       { say "canary matrix: notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)"; return 1; }
   fi
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CANARY" --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
     { say "canary matrix: the done items could not be read"; return 1; }
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
