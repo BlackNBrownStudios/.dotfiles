@@ -37,10 +37,12 @@ bundle_rooted() {
 # store's .gitignore keeps bundles out of its git (ar-9646). `wt revive <bundle>` puts it back.
 # The tree goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
 # claimed, a submodule holds work, a nested repo is no submodule, the bundle holds a foreign history), 2 when its state cannot be read or the bundle could not be
-# written or verified.
+# written or verified. A bare name (no `/`, not . or ..) that names a tree under $WT_ROOT is that tree wherever wt
+# runs, so a caller on another host passes the slot name and that host resolves its own root (fleet-dispatch reap_archive).
 cmd_archive() {
   local path name work rc occ main repo out sub lock
-  [ ! -L "${1:?usage: wt archive <path>}" ] || panel_die "not a worktree: $1 is a symlink"
+  [[ "${1:?usage: wt archive <path|name>}" == */* || "$1" == . || "$1" == .. || ! -e "$WT_ROOT/$1" ]] || set -- "$WT_ROOT/$1"
+  [ ! -L "$1" ] || panel_die "not a worktree: $1 is a symlink"
   path="$(realpath "$1" 2>/dev/null)" || panel_die "no such path: $1"
   name=${path##*/}
   work=$(wt_work_reason_fetched "$path")
@@ -143,7 +145,7 @@ wt_archive_tree() {
 # cmd_bundle_state <file.bundle> -- whether the commits an archive bundle holds have landed, read
 # from the repo the bundle was cut from, so the runner that prunes old bundles never deletes the
 # only copy of unlanded work (ar-4470). Landed: the tree's HEAD at archive time is on the trunk,
-# on a remote branch, or is the head of a merged PR, branch or detached (a squash merge leaves the
+# on a remote branch, or is in the head of a merged PR, branch or detached (a squash merge leaves the
 # commits on no remote).
 # Prints `landed`, `unlanded<TAB><commits><TAB><branch|detached>` or `unknown<TAB><why>`; rc 0, 1, 2.
 # Uncommitted work in the bundle is not counted: only unlanded commits are the trap's subject.
@@ -174,7 +176,7 @@ cmd_bundle_state() {
       # remote whatever HEAD's state, so it alone keeps the bundle.
       what=''
       if [ "$n" -gt 0 ] && ! { [ -n "$base" ] && git -C "$main" merge-base --is-ancestor "$head" "$base"; } &&
-        ! wt_pr_merged_at "$main" "$branch" "$head"; then
+        ! wt_in_merged_pr "$main" "$branch" "$head"; then
         what="$n commits"
       fi
       git -C "$main" diff --quiet "$head" "$ref" 2>/dev/null || what="${what:+$what and }uncommitted work"
