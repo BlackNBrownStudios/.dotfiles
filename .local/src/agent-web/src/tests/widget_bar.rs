@@ -1,4 +1,7 @@
+//! The Bar phone widget over HTTP: one section of status pills, behind the widget key.
+
 use super::*;
+use axum::http::header;
 
 #[test]
 fn bar_widget_http_runs_with_an_isolated_widget_key() {
@@ -9,7 +12,7 @@ fn bar_widget_http_runs_with_an_isolated_widget_key() {
         .args([
             "--ignored",
             "--exact",
-            "widget::bar_tests::bar_widget_http_child",
+            "tests::widget_bar::bar_widget_http_child",
         ])
         .env("XDG_CONFIG_HOME", &dir)
         .status()
@@ -34,7 +37,7 @@ async fn bar_widget_http_child() {
         crate::phone::Config::new(None, "unused"),
     ));
     let app = Router::new()
-        .route("/widget.json", get(doc))
+        .route("/widget.json", get(crate::widget::doc))
         .with_state(state);
     let request = |key| {
         axum::http::Request::builder()
