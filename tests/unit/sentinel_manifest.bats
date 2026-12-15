@@ -260,7 +260,10 @@ listprobe() {
   local c
   for c in "v=\$(schedules-sync work kblack0610-lab/.dotfiles | jq -r .) || exit 1" \
     "bash -c 'r=kblack0610-lab/.dotfiles; runs=\$(schedules-sync runs \"\$r\" --since x) || exit 1'" \
-    "schedules-sync jobs \"\${r}\" --run 5; r=O/r" "schedules-sync sync-prs --wait forgejo:o/r"; do
+    "schedules-sync jobs \"\${r}\" --run 5; r=O/r" "schedules-sync sync-prs --wait forgejo:o/r" \
+    "schedules-sync runs git.example.test/o/r" \
+    "r=\$(jq -er .x f) || exit 1; r=o/r; schedules-sync work \"\$r\"" \
+    "schedules-sync work \"\${r:-o/r}\"" "for r in o/a o/b; do schedules-sync work \"\$r\"; done"; do
     listprobe "$c"
     run "$SM" validate "$M"
     assert_success

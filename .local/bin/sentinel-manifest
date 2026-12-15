@@ -250,7 +250,8 @@ LEDGER_CALL = re.compile(
     r"\bschedules-sync\s+(?:prs|sync-prs|job-log|jobs|pending|runs|work|run-tags)\s+(?:--wait\s+)?(\S+)"
 )
 LEDGER_VAR = re.compile(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)")
-REPO_SLUG = re.compile(r"^(?:[a-z]+:)?[\w.-]+/[\w.-]+$")
+# owner/repo, forgejo:owner/repo, or the Forgejo host/owner/repo form `schedules-sync prs` takes.
+REPO_SLUG = re.compile(r"^(?:[a-z]+:)?(?:[\w.-]+/)?[\w.-]+/[\w.-]+$")
 
 PROBES = ("http", "metric", "kubectl", "command", "agent")
 METRIC_OPS = ("<", "<=", ">", ">=", "==", "!=")
@@ -796,24 +797,32 @@ def route_errors(path):
     ]
 
 
+def ledger_repo_values(arg, cmd):
+    """Every value a ledger read's repo argument can take: the literal itself, or for `$NAME` each
+    `NAME=` assignment, a `${NAME:-default}` default and the words of a `for NAME in` list."""
+    var = LEDGER_VAR.match(arg)
+    if not var:
+        return [arg]
+    name = re.escape(var.group(1))
+    values = re.findall(rf"(?:^|[\s;('\"]){name}=[\"']?([^\s\"';)]+)", cmd)
+    values += re.findall(rf"\$\{{{name}:?[-=]([^}}]+)\}}", cmd)
+    for words in re.findall(rf"\bfor\s+{name}\s+in\s+([^;\n]*)", cmd):
+        values += [w.strip("\"'") for w in words.split()]
+    return values
+
+
 def ledger_slug_errors(doc):
     """--strict only: a ledger read takes its repo from the project map, never a literal slug."""
     cmd = scalar(doc.get("expect_cmd"))
     errors = []
     for call in LEDGER_CALL.finditer(cmd):
-        arg = call.group(1).strip("\"'\\);")
-        var = LEDGER_VAR.match(arg)
-        if var:
-            assigned = re.search(
-                rf"(?:^|[\s;('\"]){re.escape(var.group(1))}=[\"']?([^\s\"';)]+)", cmd
-            )
-            arg = assigned.group(1) if assigned else ""
-        if REPO_SLUG.match(arg):
-            errors.append(
-                f"expect_cmd passes the repo {arg!r} to schedules-sync as a literal; a repo move "
-                "drops it from the run ledger and blinds the probe. Read it from the project map: "
-                'r=$(jq -er .trackers.<project>.github "$HOME/.config/shared-hooks/project-map.json")'
-            )
+        for value in ledger_repo_values(call.group(1).strip("\"'\\);"), cmd):
+            if REPO_SLUG.match(value):
+                errors.append(
+                    f"expect_cmd passes the repo {value!r} to schedules-sync as a literal; a repo move "
+                    "drops it from the run ledger and blinds the probe. Read it from the project map: "
+                    'r=$(jq -er .trackers.<project>.github "$HOME/.config/shared-hooks/project-map.json")'
+                )
     return errors
 
 
