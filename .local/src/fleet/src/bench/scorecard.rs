@@ -57,19 +57,6 @@ fn sort_desc<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
     v.sort_by(|a, b| key(b).partial_cmp(&key(a)).unwrap_or(Ordering::Equal));
 }
 
-/// jq's `group_by(key)`: sorted by key in jq's order, then split where it changes.
-fn group_by<T>(mut rows: Vec<&T>, key: impl Fn(&T) -> &Value) -> Vec<Vec<&T>> {
-    rows.sort_by(|a, b| json::cmp(key(a), key(b)));
-    let mut out: Vec<Vec<&T>> = Vec::new();
-    for r in rows {
-        match out.last_mut() {
-            Some(g) if json::cmp(key(g[0]), key(r)).is_eq() => g.push(r),
-            _ => out.push(vec![r]),
-        }
-    }
-    out
-}
-
 /// jq's `hm`: `-` for null, else the local weekday and time.
 fn hm(v: &Value) -> String {
     match v.as_f64() {
@@ -141,13 +128,14 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
 /// session_rows: one compact object per window session, most working time first, joined to its
 /// newest outcome, its spend in the window and its CI reds.
 fn session_rows(w: &[Value], outcomes: &Value, spend: &Value, ci: &[Value]) -> String {
-    let red: HashMap<String, Value> = group_by(ci.iter().collect(), |r| r.at("session_id"))
-        .into_iter()
-        .map(|g| {
-            let reds = add(g.iter().map(|r| r.at("ci_red")));
-            (g[0].at("session_id").text(), reds)
-        })
-        .collect();
+    let red: HashMap<String, Value> =
+        json::group_by(ci.iter().collect(), |r| r.at("session_id").clone())
+            .into_iter()
+            .map(|g| {
+                let reds = add(g.iter().map(|r| r.at("ci_red")));
+                (g[0].at("session_id").text(), reds)
+            })
+            .collect();
     let mut rows: Vec<&Value> = w.iter().collect();
     sort_desc(&mut rows, |r| f(r.at("working_min")));
     rows.iter()
@@ -265,7 +253,7 @@ fn session_time(rows: &[Value], since: i64) -> String {
         Value::Obj(kv) => f(&add(kv.iter().map(|(_, v)| v))),
         _ => 0.0,
     };
-    let mut groups = group_by(keep, |r| r.at("project"));
+    let mut groups = json::group_by(keep, |r| r.at("project").clone());
     sort_desc(&mut groups, |g| g.iter().map(|r| split(r)).sum());
     if groups.is_empty() {
         return "_No session has a time split from the nightly in this window yet._\n".into();
@@ -653,9 +641,10 @@ impl Bottleneck<'_> {
         let bad: Vec<&Run> = self.runs.iter().filter(|r| !r.passed).collect();
         let all: Vec<&Run> = self.runs.iter().collect();
         let (editor, lost) = (run_hours(&all), run_hours(&bad));
-        let mut branches: Vec<(Value, usize, f64)> = (group_by(bad, |r| &r.branch).into_iter())
-            .map(|g| (g[0].branch.clone(), g.len(), run_hours(&g)))
-            .collect();
+        let mut branches: Vec<(Value, usize, f64)> = (json::group_by(bad, |r| r.branch.clone())
+            .into_iter())
+        .map(|g| (g[0].branch.clone(), g.len(), run_hours(&g)))
+        .collect();
         sort_desc(&mut branches, |b| b.2);
         let mut rows = self.prom_rows();
         if lost > 0.0 {
@@ -936,26 +925,26 @@ impl Time<'_> {
 
     /// The ten plans with the most working hours.
     fn plan_rows(&self) -> Vec<String> {
-        let mut plans: Vec<(f64, String)> = (group_by(self.w.clone(), |r| r.at("plan"))
-            .into_iter())
-        .map(|g| {
-            let work = round1(tot(&g, &["working_min"]) / 60.0);
-            let plan = match g[0].at("plan") {
-                v if *v == s("") => "(no plan)".to_string(),
-                v => v.text(),
-            };
-            let ticked = add(g.iter().map(|r| r.or("ticked", &Value::Num(0.0))));
-            let line = format!(
-                "| {plan} | {} | {} | {} | {} | {} |",
-                g[0].at("project").text(),
-                g.len(),
-                json::num(work),
-                ticked.text(),
-                self.cost(&g)
-            );
-            (work, line)
-        })
-        .collect();
+        let mut plans: Vec<(f64, String)> =
+            (json::group_by(self.w.clone(), |r| r.at("plan").clone()).into_iter())
+                .map(|g| {
+                    let work = round1(tot(&g, &["working_min"]) / 60.0);
+                    let plan = match g[0].at("plan") {
+                        v if *v == s("") => "(no plan)".to_string(),
+                        v => v.text(),
+                    };
+                    let ticked = add(g.iter().map(|r| r.or("ticked", &Value::Num(0.0))));
+                    let line = format!(
+                        "| {plan} | {} | {} | {} | {} | {} |",
+                        g[0].at("project").text(),
+                        g.len(),
+                        json::num(work),
+                        ticked.text(),
+                        self.cost(&g)
+                    );
+                    (work, line)
+                })
+                .collect();
         sort_desc(&mut plans, |p| p.0);
         plans.into_iter().take(10).map(|p| p.1).collect()
     }

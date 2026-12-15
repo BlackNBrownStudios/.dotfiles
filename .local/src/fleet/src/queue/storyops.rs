@@ -9,7 +9,7 @@
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
 use super::owners;
-use super::story::{self, Notes, Real, Said};
+use super::story::{self, Notes, Said};
 use super::storyfile::{self, Filing};
 use super::storyprio::{self, Names};
 use crate::call::Call;
@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("project-board", &["--project", "--map"]),
     ("row-brief", &["--words", "--body"]),
     (
@@ -112,7 +112,7 @@ pub(super) fn row_owner(
     }
 }
 
-fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "project-board" => Ok(project_board(c)),
         "row-brief" => {
@@ -285,14 +285,6 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         _ => unreachable!("OPS lists every op"),
     }
     Ok(0)
-}
-
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
-        return Some(Err(e));
-    }
-    Some(run(c, &Real))
 }
 
 #[cfg(test)]

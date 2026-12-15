@@ -63,15 +63,7 @@ impl SchedulesView {
             Line::styled(s.summary.full().to_string(), p.head()),
             Line::from(spans),
         ];
-        if !s.errors.is_empty() {
-            out.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    hub_core::display::Shown::joined(&s.errors, "; ")
-                ),
-                p.warn(),
-            ));
-        }
+        out.extend(crate::fmt::unread(&s.errors, p));
         out
     }
 

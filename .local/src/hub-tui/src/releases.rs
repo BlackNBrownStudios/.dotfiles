@@ -354,15 +354,7 @@ impl ReleasesView {
         if !s.coverage.is_empty() {
             out.push(Line::styled(format!("coverage: {}", s.coverage), p.dim()));
         }
-        if !s.errors.is_empty() {
-            out.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    hub_core::display::Shown::joined(&s.errors, "; ")
-                ),
-                p.warn(),
-            ));
-        }
+        out.extend(crate::fmt::unread(&s.errors, p));
         out
     }
 
