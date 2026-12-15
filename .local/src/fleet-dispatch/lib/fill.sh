@@ -428,7 +428,9 @@ promote_refused() {
 # row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
 # (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
-# with the cluster login and rbw. A `check(alert): ` row is a `red alert` item whichever path promotes it, as
+# with the cluster login and rbw; #needs/workflow-scope and #needs/lease give their needs: tags the same way.
+# An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
+# outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
 # triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
 # words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
@@ -436,7 +438,7 @@ promote_refused() {
 # hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too (stamp_workflow_scope).
 row_item_tags() {
   local tags=$1 words=${2%%<!--*} pair t key
-  for pair in requested:requested needs/cluster:needs:cluster; do
+  for pair in requested:requested needs/cluster:needs:cluster needs/workflow-scope:needs:workflow-scope needs/lease:needs:lease; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
   # The row's key: its words after its checkbox and any leading #tags (BOARD_TAGS_ERE: `#from/fleet-bench check(alert): ...`).

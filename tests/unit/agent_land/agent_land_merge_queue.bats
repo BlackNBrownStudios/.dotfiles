@@ -8,7 +8,8 @@ load 'common'
 
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
-# one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
+# one JSON pullRequest answer per read (pr_dequeue's read too), popped as read, then {"state":"MERGED"}; a dequeue
+# mutation answers ok, or fails with queue.dequeue.err as gh's error; queue.runs, the
 # merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
@@ -17,6 +18,9 @@ queue_base() {
   gh_script <<'EOF'
 case "$1 $2" in
 'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  case "$*" in *dequeuePullRequest*)
+    if [ -s "$NOTES_FIXTURE/queue.dequeue.err" ]; then cat "$NOTES_FIXTURE/queue.dequeue.err" >&2; exit 1; fi
+    echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'; exit 0 ;; esac
   q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
   if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
   printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r"; exit 0 ;;
@@ -360,4 +364,79 @@ EOF
   refute_output --partial 'could not be read'
   run grep -c '^gh run list.*merge_group' "$LOG"
   assert_output 1
+}
+
+QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
+
+@test "a queued PR whose head conflicts with its moved base leaves the merge queue before exit 3, so the lander's push of the resolution is not refused (GH006, ar-9376)" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/merge.conflicts"
+  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "fetch: took #42 out of main's merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  run grep -c '^gh api graphql -f id=PR_kw42 .*dequeuePullRequest' "$LOG"
+  assert_output 1
+  run grep -c '^git push\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a queued PR merged up cleanly leaves the merge queue before the push, then lands through the queue again" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  # the merged-up head's green watch lists the gate too
+  echo "$GATE_LISTED" >>"$NOTES_FIXTURE/checks.cancelled"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'landed #42'
+  [ "$(grep -n 'dequeuePullRequest' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" ]
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+}
+
+@test "a queued PR whose dequeue fails fails at push before any merge, naming the hand dequeue with the PR's node id" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "dequeuePullRequest(input: {id: \"PR_kw42\"})"
+  assert_output --partial "agent-land: push failed: #42 is in main's merge queue and the dequeue failed"
+  run grep -c '^git merge -q\|^git push\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "negative control: a PR not in the merge queue is never dequeued; its conflict exits 3 as before" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/merge.conflicts"
+  printf '%s\n' '{"id":"PR_kw42","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  refute_output --partial 'took #42 out'
+  run grep -c 'dequeuePullRequest' "$LOG"
+  assert_output 0
+}
+
+@test "negative control: a dequeue that fails because the queue let the PR go since the read is no failure; the conflict exits 3 as before" {
+  queue_base
+  own_lines_move
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/merge.conflicts"
+  printf '%s\n' "$QUEUED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "fetch: #42 left main's merge queue on its own before the dequeue"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  refute_output --partial 'dequeue failed'
 }
