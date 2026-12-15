@@ -256,14 +256,8 @@ plan_row_last_done() {
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
 # shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
 # #size/, and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
-shape_row_sig() {
-  local out
-  out="$(notes board --json --id "$2" 2>/dev/null | jq -er --arg p "$1" --arg k "$2" '
-    first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing")))
-    | [(.text // "" | gsub("(^|\\s)#(?!size/)\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")),
-       ((.details // [])[] | select(startswith("item: ") | not))] | join("\n")' 2>/dev/null)" || return 1
-  printf '%s' "$out" | sha1sum | cut -c1-12
-}
+# Rust: fleet src/queue/takes.rs.
+shape_row_sig() { aq_story shape-sig --project "$1" --key "$2" || store_rc $?; }
 
 # clear_shaping_row <row> <profile> <lane> -- a row shaped in place goes back without what shaping left on it: the
 # `shaping` tag and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on, the
