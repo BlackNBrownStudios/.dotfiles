@@ -741,11 +741,13 @@ file = "checks.yml"'
   assert_output '[[30,"unclassed"]]'
 }
 
-@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once" {
+@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once with every job intact" {
   rules "$RULES"
   class_pass
   run "$SUBJECT"
   assert_success
+  jobs_before=$(jq -c '.jobs' "$JOBS")
+  [ "$(jq -c '.jobs | length' "$JOBS")" = 1 ]
   rules "${RULES//maintenance/full}"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
@@ -753,6 +755,11 @@ file = "checks.yml"'
   assert_output '[[30,"full"],[31,"gate"]]'
   run jq -sc 'map([.run_id, .class])' "$JOBS"
   assert_output '[[30,"full"]]'
+  # The archive is held packed in the pass (ar-9664): the whole-file rewrite still writes each job as read.
+  run jq -c '.jobs' "$JOBS"
+  assert_output "$jobs_before"
+  run jq -c 'select(.id == 30) | [.cost_min, .setup_only]' "$LEDGER"
+  assert_output '[28,false]'
   run jq -sc 'length' "$LEDGER"
   assert_output 2
 }
