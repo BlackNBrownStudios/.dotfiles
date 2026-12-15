@@ -46,12 +46,14 @@ Which scale to read for a question:
 
 ## What is critical, per system
 
+Only urgent is red on any surface: the urgent watches are the critical systems, prod apps, the home cluster and the fleet dead or deaf (pages undelivered); every other firing watch is amber (`dashboards.md` rule 5; the human, 2026-12-15).
+
 DRAFT. The rows are proposed from the watches and routes that exist today, keyed by the ids in `systems.md`. They are not the rule until the human approves them in the ask filed with this doc; a changed row is edited here in the same PR that changes the watch or route it describes.
 
 | System | Urgent: broken now | High: blocks a release or another agent | Low: may wait |
 | --- | --- | --- | --- |
 | ci | main red; the merge gate down for every PR | a required check red on a release branch; a quarantine entry about to expire | a flake in a non-required job |
-| tests | the nightly `Tests (all)` red with no owner | a failing test in a release-blocking suite | a quarantined test with a live owner and expiry |
+| tests | none: a red nightly is CI work, amber (the human, 2026-12-15) | the nightly `Tests (all)` red with no owner; a failing test in a release-blocking suite | a quarantined test with a live owner and expiry |
 | deploy | a prod deploy failed or rolled back | a release run red before its promised date | deploy drift |
 | telemetry | a prod health signal down (an API or a payout path returns errors) | an error or crash rate past its budget | a missing dashboard |
 | docs | never | a doc that sends a release step wrong | stale wording |
@@ -75,7 +77,7 @@ Fleet planes, by the same four words:
 | --- | --- | --- | --- |
 | queue | the human asked for it today, or a red on main | blocks a focus-project epic or another agent | upkeep; a plan phase an agent wrote is high at most |
 | sessions and shepherd | a session holding a prod fix is stuck | a session another is waiting on is stuck | a session closing its own housekeeping |
-| pages | prod down, overnight tests red, the workstation at 3x its cores over 5 minutes (`fleet-thermal`) | only the human can unblock it and waiting costs within the hour | recoveries and all-clears |
+| pages | prod down, the workstation at 3x its cores over 5 minutes (`fleet-thermal`) | only the human can unblock it and waiting costs within the hour | recoveries and all-clears |
 | asks | a human-stop ask on prod, money, data or secrets | a fleet-level rule change | a self-level choice the judge answers |
 
 The dispatch, sessions, views and notes rows are agent-runtime's own systems (its `systems` in `project-map.json`). Their high cell, and a fault in the runtime's own telemetry or CI gates that recurs or gives a wrong state, a false page or lost work, hold until the human ends their ask of 2026-11-24, runtime stability first (its switch was agent-runtime's `#prio/high`, retired in ar-5207); then such a fault is normal. Its telemetry, ci and tests otherwise take the base rows above.

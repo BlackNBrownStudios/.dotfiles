@@ -746,19 +746,21 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
     )
 }
 
-/// The hue a severity gives a firing row (rule 5): urgent and high are broken, normal needs a
-/// look, low and none are neither (a firing watch still floors at amber, `Alert::hue`).
-fn sev_hue(sev: &str) -> Level {
+/// The hue a severity gives a firing row (rule 5), the one colour rule for every watch and
+/// alert: only urgent (critical: prod, the home cluster, the fleet dead) is red; high and normal
+/// need a look; low and none are neither (a firing watch still floors at amber, `Alert::hue`).
+/// The human, 2026-12-15: red means critical only.
+pub(crate) fn sev_hue(sev: &str) -> Level {
     match sev {
-        "urgent" | "high" => Level::Red,
-        "normal" => Level::Warn,
+        "urgent" => Level::Red,
+        "high" | "normal" => Level::Warn,
         _ => Level::Ok,
     }
 }
 
 /// An Alertmanager rule's `severity` in the watches' words: `critical` pages (ntfy-critical)
-/// as a high watch does. Any other or no severity is a warning, so a rule nobody labelled still
-/// raises the tab.
+/// as a high watch does, amber here: the critical systems are the urgent watches. Any other or
+/// no severity is a warning, so a rule nobody labelled still raises the tab.
 fn am_sev(sev: &str) -> &'static str {
     match sev {
         "critical" => "high",
@@ -859,7 +861,7 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .into_iter()
         .map(|item| {
             let mut a = Alert {
-                sev: "high".into(),
+                sev: "urgent".into(),
                 what: Shown::note(&item),
                 source: "infra".into(),
                 ..Default::default()
@@ -870,8 +872,8 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .collect()
 }
 
-/// One red row per standing hold, oldest first: only the human releases one, so it is red until
-/// they do (ar-4645). Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
+/// One amber row per standing hold, oldest first: only the human releases one, so it stands until
+/// they do (ar-4645); a hold is not a critical system, so it is never red. Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
 /// to the hold's reason and to `agent-hold show`.
 fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
     holds::standing(list, now)
@@ -1016,7 +1018,7 @@ pub fn join(
                 continue;
             }
             let mut a = Alert {
-                sev: "high".into(),
+                sev: "urgent".into(),
                 what: Shown::note(item),
                 source: "red_now".into(),
                 ..Default::default()
@@ -1159,7 +1161,7 @@ pub fn count_says(total: usize, firing: usize) -> String {
 }
 
 /// A project card's count line over `watches`: how many carry `project:` and how many of them
-/// are tripped or failing, red only when a tripped one pages high or urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
+/// are tripped or failing, red only when a tripped one is urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
 /// shows no line rather than "0 watches".
 pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases::Badge> {
     let (mine, firing) = project_watches(watches, project);

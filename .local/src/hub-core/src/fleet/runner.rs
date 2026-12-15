@@ -142,11 +142,13 @@ pub struct Watch {
 pub const REASON_CHARS: usize = 140;
 
 impl Watch {
-    /// The hue of a state word: `TRIP` and `ERROR` red, `OK` green, anything else (`new`) grey.
-    pub fn level_of(state: &str) -> crate::vocab::Level {
+    /// The hue of a watch: `TRIP` red only at a red severity (`alerts::sev_hue`, urgent), else
+    /// amber; `ERROR` (it could not check) amber; `OK` green; anything else (`new`) grey.
+    pub fn level_of(state: &str, severity: &str) -> crate::vocab::Level {
         use crate::vocab::Level;
         match state {
-            "TRIP" | "ERROR" => Level::Bad,
+            "TRIP" if crate::alerts::sev_hue(severity) == crate::home::Level::Red => Level::Bad,
+            "TRIP" | "ERROR" => Level::Warn,
             "OK" => Level::Ok,
             _ => Level::Neutral,
         }
@@ -710,7 +712,7 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
             let out = read(&name, "out");
             let state = if st.is_empty() { "new".into() } else { st };
             Some(Watch {
-                level: Watch::level_of(&state),
+                level: Watch::level_of(&state, &severity),
                 state,
                 severity,
                 project: field(&yaml, "project"),
