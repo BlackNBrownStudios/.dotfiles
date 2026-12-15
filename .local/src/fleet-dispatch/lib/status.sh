@@ -165,7 +165,7 @@ cmd_starved() {
   # fleet is under its target, a waiting item trips it at once.
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
-    echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
+    echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so no queued item is starved"
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
   # Held by load only when every closed gate is a load gate; an account with no room still starves,
