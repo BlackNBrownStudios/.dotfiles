@@ -916,3 +916,38 @@ load 'main'
   run starts_failing "$cut"
   assert_output ''
 }
+
+# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch at its target started
+# nothing, with no red (plan plsea-look-at-all-composed-chipmunk P5).
+@test "starved: a fleet at its pace target with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a fleet under its target do not" {
+  acct main:pace
+  export ACCT_FLEET_CAP=39
+  # stalled_at <live> <stalled> [<by>]: fleet_state's live sessions all started by <by>, the first <stalled> of them STALLED.
+  stalled_at() {
+    fleet_state "$1"
+    # bounded: a test fixture value
+    jq -c --argjson n "$2" --arg by "${3:-dispatch}" '.sessions |= [.[] | if (.target | startswith("hub/s:"))
+        then . + {by: $by} + (if (.target | ltrimstr("hub/s:") | tonumber) < $n then {bucket: "STALLED"} else {} end) else . end]' \
+      "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  }
+  stalled_at 39 20
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial 'dispatch at its pace target with most of its live sessions STALLED'
+  assert_output --partial 'dispatch is at its pace target (39 live sessions, the target is 39) with 20 of its 39 live dispatch sessions STALLED'
+  assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 1
+  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 38 under the target do not trip.
+  stalled_at 39 2
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
+  assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 0
+  stalled_at 39 20 hand
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
+  stalled_at 38 20
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
+}

@@ -74,9 +74,11 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
 /// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed. Failing
 /// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
-/// the cause an item or hold trip would otherwise only show the effect of.
+/// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
+/// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
+/// beside the slots pause it explains: only closing those sessions frees the slots.
 const TRIPS: &[&str] = &[
-    "failing", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+    "failing", "stalled", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -110,9 +112,11 @@ fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (S
     }
 }
 
-/// A promote starve's words, from its branch and the rows it counts.
+/// The words of a starve off dispatch's sentence (promote's, a twin, stalled sessions), from its
+/// branch and the rows it counts.
 fn promote_says(trip: &str, rows: i64) -> String {
     match trip {
+        "stalled" => "Dispatch is at its pace target with most of its live sessions STALLED, holding the slots".into(),
         "rows" => format!(
             "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
         ),
@@ -140,6 +144,7 @@ fn act(key: &str) -> &'static str {
         "flapping" | "failed" | "failing" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
+        "stalled" => "Run fleet-sessions close",
         "nofeed" => "Run systemctl --user status agent-mqtt-publish.timer",
         _ => "",
     }
@@ -168,7 +173,7 @@ fn to(key: &str) -> &'static str {
         | "unnamed" | "twin" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
-        "shepherd" => "#sessions/shepherd",
+        "shepherd" | "stalled" => "#sessions/shepherd",
         _ => "",
     }
 }
@@ -178,7 +183,7 @@ fn to(key: &str) -> &'static str {
 /// sessions'. Content, like `act`.
 fn node(key: &str) -> &'static str {
     match key {
-        "shepherd" => "running",
+        "shepherd" | "stalled" => "running",
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => "promote",
         _ => "dispatch",
     }
@@ -956,6 +961,34 @@ pub(crate) mod tests {
                 "Run agentctl logs fleet-dispatch",
                 "dispatch"
             )
+        );
+    }
+
+    #[test]
+    fn a_stalled_trip_is_its_own_line_beside_the_slots_pause() {
+        // 2026-12-15: idle landers held about 30 of 39 slots and dispatch at its target started nothing.
+        let s = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_stalled=1",
+            "summary_dispatch.room_held_slots=1",
+        ]);
+        let l = s.lines(Ready::default);
+        let t = l
+            .iter()
+            .find(|l| l.text.contains("STALLED"))
+            .unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!(
+            (t.level, t.act.as_str(), t.node, t.to.as_str()),
+            (
+                Level::Red,
+                "Run fleet-sessions close",
+                "running",
+                "#sessions/shepherd"
+            )
+        );
+        assert!(
+            !l.iter().any(|l| l.text.contains("does not say on what")),
+            "{l:?}"
         );
     }
 
