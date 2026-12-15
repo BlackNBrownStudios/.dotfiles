@@ -695,15 +695,12 @@ bucket_facts() {
       if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
       else echo "STALLED PR #$pr closed without merging"; fi ;;
     *)
-      local cs rest; cs="$(canary_open "$item")"; rest="$(lander_rest "$item" "${26:--}")"
+      local cs; cs="$(canary_open "$item")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
       elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
-      elif [[ "$item" == own:* && "$rest" = - ]]; then
-        echo "DONE clean, nothing on the branch, its lander item ${item#own:} ended its turn: reap hands it back to own_parked_pr"
-      elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$rest" "$cron" "$carried"
-      else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$rest" "$cron" "$carried"; fi ;;
+      else clean_bucket "$landed" "$phases" "$next" "$item" "$cron" "$carried" "${26:--}"; fi ;;
   esac
 }
 
@@ -910,8 +907,7 @@ work_blockers() {
           elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      cs="$(canary_open "${20:--}")"
-      [ "$dirty" -gt 0 ] || [ "$ahead" -gt 0 ] || item="$(lander_rest "$item" "${26:--}")"
+      cs="$(canary_open "${20:--}")"; [ $((dirty + ahead)) -gt 0 ] || item="$(lander_rest "$item" "${26:--}")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
       else
@@ -919,8 +915,7 @@ work_blockers() {
         [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
       fi ;;
   esac
-  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here,
-  # nor once every own item is a lander that ended its turn (lander_rest): its plan is the landing its item carries.
+  # A failed validation (validate_failed_bucket), an item that moved on with the PR (pr_left) or a lander that ended its turn (lander_rest) took its phases along.
   [ "$left" = 1 ] || [[ "${20:--}" == own:* && "$item" = - ]] ||
   case "$phases" in
     # An item that moved on took the work with it: nothing here is left to finish.
@@ -1005,6 +1000,16 @@ item_landers() {
   out="$(jq -r --arg own ",$2," 'select(.state == "running" and .pr_owner == "land" and (.slug // "") != ""
       and (.slug as $s | $own | contains("," + $s + ","))) | .slug' <<<"$1" 2>/dev/null | sort -u | paste -sd, -)"
   printf '%s' "${out:--}"
+}
+
+# clean_bucket <landed> <phases> <next> <item> <cron> <carried> <landers> -> bucket_facts' answer for a clean tree with
+# nothing on the branch and no PR: DONE once every own item is a lander that ended its turn (lander_rest), else the plan's.
+clean_bucket() {
+  local rest; rest="$(lander_rest "$4" "$7")"
+  if [[ "$4" == own:* && "$rest" = - ]]; then
+    echo "DONE clean, nothing on the branch, its lander item ${4#own:} ended its turn: reap hands it back to own_parked_pr"
+  elif [ "$1" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $1 merged" "$2" "$3" 1 "$rest" "$5" "$6"
+  else plan_bucket "clean, nothing on the branch" "$2" "$3" 0 "$rest" "$5" "$6"; fi
 }
 
 # lander_rest <item_of's answer> <landers: item_landers' answer> -> an own:<slugs> answer without its lander slugs, -
