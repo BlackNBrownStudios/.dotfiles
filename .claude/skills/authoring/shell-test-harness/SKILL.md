@@ -234,6 +234,12 @@ The `rust` job runs `make test-rust CRATES=...` on what `tests/pick.sh rust` pic
 
 The `notes` job (the bats cases that need a real notes binary) runs only when `tests/pick.sh notes` picks one of the files its steps name in `FILES=`. The `weights` job picks, and with none picked the job skips and takes no pod; the gate reads the skip as passed because `weights` names it idle (ar-7074). When it runs, it runs every step. A change to notes-cli or a crate it builds from, the rust gate, the bats harness or the test image picks all of them. The built binary has its own cache, keyed on notes-cli, its path dependencies, `tests/rust-toolchain` and `tests/Dockerfile`, so a run whose sources match main's skips the shared cargo restore and the build. The time budget is in the comment above `notes:` in tests.yml, and `unit/ci_gate.bats` checks the gating and the key (ar-5836).
 
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Nearly every merged PR counts red in fleet-bench (first pass near 0) while its `shell tests` run is green | A PR-only workflow ends `startup_failure` with 0 jobs on every PR. fleet-bench counts `startup_failure` red (`failed` in `.local/src/fleet/src/bench/review.rs`), the workflow is not a required check so agent-land lands past it, and no main run carries it, so `main-state.sh` never sees it. Count each workflow's non-green PR runs per day (`gh run list -R BlackNBrownStudios/.dotfiles --created <day> -L 1000 --json workflowName,conclusion`); the run page's annotation names the cause. 2026-12-03..07: GitHub began blocking `pull_request_target` on public repos on 2026-12-02 with no commit of ours (last green gate guard run 46956745798 at 12-02 19:51 UTC, first `startup_failure` 47007236619 at 12-03 00:55 UTC), so `gate-guard.yml` started 0 jobs on every PR run and first pass by merge day fell from 42/70 (12-02) to 0/46, 0/12, 0/101, 1/85 and 14/194. #5016 (34a538dd1f, 12-08 05:30 UTC) moved it to `pull_request` (last `startup_failure` 47994540761 at 05:28 UTC, first green 47958388936), and 12-08 onward read about 0.80 (ar-9630); the `tests/unit/ci_gate.bats` case "gate guard runs on pull_request in this public repo" fails a return to `pull_request_target`. The `shell tests` reds of those days (47196197804, 47583633217, 47947959837) were the usual 6 to 36 a day, and main's red daily runs 12-03..08 were the tmux drift sweep; neither was the cause. |
+
 ## 6. Land it
 
 One concern per PR. Hand off rather than improvising:
