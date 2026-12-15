@@ -10,7 +10,7 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store,
+    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store, story,
     storyops, tags, takesops,
 };
 use crate::call::Call;
@@ -626,6 +626,16 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     })
 }
 
+/// An op module that runs on the board notes: None when `ops` does not list the call's op, else its
+/// flags checked and `run` on the real notes.
+fn noted(
+    c: &Call,
+    ops: &[(&str, &[&str])],
+    run: fn(&Call, &dyn story::Notes) -> Result<i32, String>,
+) -> Option<Result<i32, String>> {
+    Some(c.owned(ops)?.and_then(|()| run(c, &story::Real)))
+}
+
 /// Run one store op; its exit code.
 pub fn run(args: &[String]) -> i32 {
     // lock-miss is a user's verb: any bad call of it exits 1, as the bash verb's die did.
@@ -639,8 +649,8 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
-            .or_else(|| storyops::op(&c))
-            .or_else(|| takesops::op(&c))
+            .or_else(|| noted(&c, &storyops::OPS, storyops::run))
+            .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
         {
             return r;
