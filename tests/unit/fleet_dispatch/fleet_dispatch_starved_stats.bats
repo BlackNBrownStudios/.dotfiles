@@ -890,17 +890,21 @@ load 'main'
 
 # 2026-12-12 and 13: a guessed 90 s start deadline failed 264 starts while some still went, so no branch tripped
 # (plan plsea-look-at-all-composed-chipmunk P5).
-@test "starved: run passes that failed more starts than they made in the window trip it, run starts or not; as many made, or old failures, do not" {
+@test "starved: run passes that failed more starts than they made in the window trip it, run starts or not; one failure, as many made, old failures or a torn line do not" {
   local p now old
   . "$HOME/.local/lib/agent-proof.sh"
   p="$(proof_state_dir)/fleet-dispatch/passes.jsonl"; mkdir -p "${p%/*}"
   now=$(date -Is) old=$(date -Is -d "@$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))")
   f() { printf '{"ts":"%s","outcome":"FAILED","gate":"a start failed","started":0,"floor":false}\n' "$1"; }
   w() { printf '{"ts":"%s","outcome":"WORKED","gate":"","started":1,"floor":false}\n' "$1"; }
-  { f "$old"; f "$old"; f "$old"; w "$now"; f "$now"; } > "$p"
+  f "$now" > "$p"
   run starts_failing "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))"
   assert_output ''
-  { f "$now"; f "$now"; } >> "$p"
+  # an old failure written under another offset reads as later text than the cut, but is still old
+  { f "$old"; f "$old"; f "$(TZ=Pacific/Kiritimati date -Is -d "$old")"; w "$now"; f "$now"; } > "$p"
+  run starts_failing "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))"
+  assert_output ''
+  { f "$now"; f "$now"; printf '{"ts":"%s","outcome":"FAI\n' "$now"; } >> "$p"
   run starts_failing "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))"
   assert_output "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
   run starved_run

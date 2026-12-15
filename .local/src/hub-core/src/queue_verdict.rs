@@ -72,15 +72,17 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
 /// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
 /// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
-/// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed.
+/// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed. Failing
+/// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
+/// the cause an item or hold trip would otherwise only show the effect of.
 const TRIPS: &[&str] = &[
-    "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+    "failing", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
 /// is a trip the feed names no branch for.
 fn on_dispatch(trip: &str) -> bool {
-    matches!(trip, "hold" | "item" | "unnamed")
+    matches!(trip, "failing" | "hold" | "item" | "unnamed")
 }
 
 /// How a dispatch starve is said: the gate that paused the pass when one did (its Do is the fix,
@@ -89,6 +91,10 @@ fn on_dispatch(trip: &str) -> bool {
 fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (String, &'a str) {
     match paused {
         Some(p) => (gate_pause(p), gate),
+        None if trips.contains(&"failing") => (
+            "Dispatch starts are failing: more failed than started in the window".into(),
+            "failing",
+        ),
         None if trips.contains(&"item") => (
             "An urgent or high item sat ready too long, and nothing started it".into(),
             "starved",
@@ -131,7 +137,7 @@ fn act(key: &str) -> &'static str {
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" => "Run agentctl logs fleet-dispatch",
+        "flapping" | "failed" | "failing" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "nofeed" => "Run systemctl --user status agent-mqtt-publish.timer",
@@ -161,7 +167,7 @@ fn to(key: &str) -> &'static str {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
         | "unnamed" | "twin" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
-        "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
+        "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
         _ => "",
     }
@@ -930,6 +936,25 @@ pub(crate) mod tests {
                 "The fill held pass after pass on a board behind origin, with rows to pick",
                 "Run store-sync, which says why the store cannot reach origin",
                 "promote"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failing_starts_trip_leads_dispatchs_line_never_unnamed() {
+        // 2026-12-12: a guessed 90 s deadline failed 264 starts while some still went.
+        let f = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_failing=1",
+            "summary_dispatch.starve_item=1",
+        ]);
+        let l = f.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (
+                "Dispatch starts are failing: more failed than started in the window",
+                "Run agentctl logs fleet-dispatch",
+                "dispatch"
             )
         );
     }

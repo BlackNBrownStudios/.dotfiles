@@ -389,15 +389,12 @@ low_starved() {
   echo "runnable $depth under the low water $lw with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
 }
 
-# fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
-# origin (FILL_HELD_REC, fill_held_record: the run's first held pass before <cut>, its last at or after it), and the
-# board has rows a pass would pick (picks, as low_starved reads them); else nothing. A run start does not clear it:
-# the queue's own items still start while no row reaches it, so low_starved never saw the 2026-12-08 drain.
-# starts_failing <cut epoch> -> one line when the run passes since <cut> failed more starts than they made, else
-# nothing. In passes.jsonl (pass_record) a FAILED line whose gate is "a start failed" is one failed start, and
-# `started` counts the rest; a kick writes no line there, so its starts are not counted. Its ts is this machine's
-# `date -Is`, so the cut compares as text in the same form. Why: on 2026-12-12 and 13 a guessed 90 s deadline
-# failed 264 starts while some still went, so no other branch tripped and nothing paged
+# starts_failing <cut epoch> -> one line when the run passes since <cut> failed at least two starts and more than
+# they made, else nothing. In passes.jsonl (pass_record) a FAILED line whose gate is "a start failed" is one failed
+# start, and `started` counts the rest; a kick writes no line there, failed or not, so it counts on neither side.
+# One failure is a blip the next pass retries; two that outnumber the starts are a pattern. Each ts (`date -Is`)
+# is read to an epoch with its own offset, so a DST change does not move the window, and a torn line is skipped.
+# Why: on 2026-12-12 and 13 a guessed 90 s deadline failed 264 starts while some still went, so no other branch tripped and nothing paged
 # (plan plsea-look-at-all-composed-chipmunk P5).
 starts_failing() {
   local f
@@ -406,14 +403,21 @@ starts_failing() {
   f="$(proof_state_dir)/fleet-dispatch/passes.jsonl"
   [ -r "$f" ] || return 0
   # bounded: a timestamp
-  jq -rn --arg cut "$(date -Is -d "@$1")" --argjson min "$DISPATCH_STARVED_MIN" '
-    [inputs | select((.ts // "") >= $cut)]
+  jq -Rrn --argjson cut "$1" --argjson min "$DISPATCH_STARVED_MIN" '
+    def epoch: (.[0:19] + "Z" | fromdateiso8601)
+      - (.[19:] | if . == "" or . == "Z" then 0
+          else ((.[1:3] | tonumber) * 3600 + (.[4:6] | tonumber) * 60) * (if .[0:1] == "-" then -1 else 1 end) end);
+    [inputs | fromjson? | select(((.ts // "") | try epoch catch 0) >= $cut)]
     | ([.[] | select(.outcome == "FAILED" and .gate == "a start failed")] | length) as $failed
     | ([.[] | .started // 0] | add // 0) as $made
-    | select($failed > $made)
+    | select($failed >= 2 and $failed > $made)
     | "run passes failed \($failed) start(s) and made \($made) in the last \($min) min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"' "$f" 2>/dev/null
 }
 
+# fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
+# origin (FILL_HELD_REC, fill_held_record: the run's first held pass before <cut>, its last at or after it), and the
+# board has rows a pass would pick (picks, as low_starved reads them); else nothing. A run start does not clear it:
+# the queue's own items still start while no row reaches it, so low_starved never saw the 2026-12-08 drain.
 fill_held_streak() {
   local n first last rows
   read -r n first last 2>/dev/null <"$FILL_HELD_REC" || return 0
@@ -1280,7 +1284,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low and starve_fill as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill and starve_failing as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
