@@ -695,6 +695,47 @@ EOF
   assert_failure
 }
 
+@test "a dotfiles landing that cannot read its pair under the forgejo hold requeues its item behind it and exits 6, else refuses (ar-9614)" {
+  # NEGATIVE CONTROL: before ar-9614 a failed pair read under the forgejo hold died "re-run", so a dispatched session kept
+  # its green PR open for hours and tripped fleet-bottleneck (#5759, #5760, #5770 on 2026-12-13).
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # no hold in force: the refusal says re-run, as before
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: listing the branches of '"$BATS_TEST_TMPDIR"'/pub named for ship failed, nothing touched'
+  "$REPO_ROOT/.local/bin/agent-hold" set forgejo --kind resource --by ar-9017 "the private forge answers 403"
+  # a hand session is told the requeue command, and the item stays as it was
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'failed while forgejo since'
+  assert_output --partial 'put ship behind it (agent-queue requeue ship --hold forgejo)'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  # the split search of both owners takes the same way while the hold is in force
+  rm "$NOTES_FIXTURE/remote.fail"
+  touch "$NOTES_FIXTURE/search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'the search for open PRs naming ship failed while forgejo since'
+  rm "$NOTES_FIXTURE/search.fail"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # the item's own session requeues it behind the hold, the PR in open_pr:, and exits 6
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:forgejo'
+  assert_line 'open_pr: me/.dotfiles-private#42'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
 @test "the pair search lists a PR found under both owners once, and skips a checkout whose origin is the other forge's mirror (ar-8414)" {
   forgejo
   echo git@github.com:mirror/.dotfiles-private.git >"$NOTES_FIXTURE/origin.of.priv"
@@ -885,6 +926,33 @@ EOF
     'done||o/r#42 o/p#43|abcdef0123456789abcdef0123456789abcdef01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|o/p#43'
   run board_calls
   assert_output --partial 'done ship it --proof pr:o/p#43'
+}
+
+@test "a partial landed, then handed off --await on the final PR, lands that PR with both merges in step (ar-9229)" {
+  # NEGATIVE CONTROL: before ar-9229 the handoff added o/p#43 to pr: beside #42's merged: sha, so the lists
+  # read two refs and one merge and the final landing died "out of step" in settle_prior (ar-9096's #5683).
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.partial, .pr, .merged] | join("|")' <<<"$output")" 'yes|o/r#42|fedcba9876543210fedcba9876543210fedcba98'
+  echo 'final landing waits on its checks' >"$HOME/handoff-note.md"
+  MERGE_PROOF_BRANCH=main run agent-queue handoff ship --note "$HOME/handoff-note.md" --dir "$SANDBOX" --await o/p#43
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .partial, .awaiting, .pr, (.merged // "")] | join("|")' <<<"$output")" 'review|yes|o/p#43|o/r#42 o/p#43|'
+  # The lander dispatch starts for the green PR: the final landing reads #42's merge from gh and records both.
+  echo '{"state":"MERGED","mergeCommit":{"oid":"fedcba9876543210fedcba9876543210fedcba98"}}' >"$NOTES_FIXTURE/prior.json"
+  echo OPEN >"$NOTES_FIXTURE/state"
+  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
+  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
+  run "$LAND" 43 --item ship
+  assert_success
+  refute_output --partial 'out of step'
+  assert_line 'landed #43'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.partial // ""), .pr, .merged, .closing_pr] | join("|")' <<<"$output")" \
+    'done||o/r#42 o/p#43|fedcba9876543210fedcba9876543210fedcba98 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|o/p#43'
 }
 
 @test "an earlier PR closed unmerged, or lists out of step, refuse before the merge with the way out" {

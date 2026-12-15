@@ -210,6 +210,71 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+@test "a validate tree cut from a PR head that took more commits before the squash merge is reapable, and its own commit pins it" {
+  # 2026-12-13 razer (ar-9558): validate trees on their own agent-N branch at an early head of
+  # another branch's PR read "no upstream" after the squash, since the merged head was a later commit.
+  make_squash_candidate
+  local later
+  later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  # NEGATIVE CONTROL: the same PR still open keeps it
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"OPEN","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"MERGED","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # a commit made in the validate tree is in no PR
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
+  # 2026-12-12: the store is 11 MB on a worker and the slot scan read it once per held tree, so a
+  # remote `wt new` ran past fleet-dispatch's 90s ssh deadline. Three trees with unpushed work: the
+  # first two are not merged, the third is a merged PR's head.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # a partial read (a stale repo: exit 1 with rows) is kept for the scan
+  ss_answer prs.all.rc 1
+  : > "$SS_FIXTURE/calls.log"
+  run wt_next_slot repo "$MAIN"
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: a read that failed with no rows is not kept, so each tree reads again
+  ss_answer prs.all.out ''
+  ss_answer prs.all.rc 3
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_line --regexp $'^held\tkept\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 4
+}
+
 @test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
   make_squash_candidate
   git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach

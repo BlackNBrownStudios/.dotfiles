@@ -846,7 +846,6 @@ open settings_live.rs part 1
 open settings_live.rs reason 1
 open settings_live.rs resource 3
 open settings_live.rs why 1
-open settings_page.rs budget 1
 open settings_page.rs default_text 1
 open settings_page.rs description 1
 open settings_page.rs dispatch 1
@@ -857,7 +856,6 @@ open settings_page.rs intake 1
 open settings_page.rs label 1
 open settings_page.rs name 1
 open settings_page.rs next_end_text 1
-open settings_page.rs on 1
 open settings_page.rs op 1
 open settings_page.rs range 1
 open settings_page.rs reader 1
@@ -870,7 +868,6 @@ open settings_page.rs values 1
 open settings_page.rs who 1
 open settings_page.rs why 1
 open sheet_view.rs sheet 1
-open sheet_view.rs text 2
 open shepherd.rs attach 1
 open shepherd.rs flags 1
 open shepherd.rs last 1
