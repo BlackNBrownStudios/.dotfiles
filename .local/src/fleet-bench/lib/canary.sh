@@ -86,15 +86,16 @@ canary_lane() {
                     // ($it[0].sessions // "" | split(" ") | map(select(length > 0)) | last))}'
 }
 
-# canary_opened <harness> <session id> -> a JSON array of the instruction text a claude run opened, from its transcript
+# canary_opened <lane json> -> a JSON array of the instruction text a claude run opened, from its transcript
 # so far (score runs inside the session): each .md path a Read named or a Bash command line named (no glob or regex), and `skill:<name>`
 # for each Skill call, sorted and unique; null for another harness or a transcript not found. The leak audit of the
 # context conditions (plan pasted-content-id-454e-post-lauren-memoized-sky P3): a domain or minimal run that opened a
 # skill or the global CLAUDE.md read text its condition left out, and across full runs it names the text never opened.
 # The main thread only: a subagent's reads are in its own file.
 canary_opened() {
-  local tr
-  [ "$1" = claude ] && [ -n "${2:-}" ] && tr=$(session_transcript "$2") && [ -n "$tr" ] || { echo null; return 0; }
+  local h sid tr
+  IFS=$'\t' read -r h sid < <(jq -r '[.harness, .session_id // ""] | @tsv' <<<"$1")
+  [ "$h" = claude ] && [ -n "$sid" ] && tr=$(session_transcript "$sid") && [ -n "$tr" ] || { echo null; return 0; }
   jq -cn '[inputs | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
       | if .name == "Read" then (.input.file_path // "" | select(endswith(".md")))
         elif .name == "Skill" then "skill:\(.input.skill // "?")"
@@ -247,7 +248,7 @@ canary_keep() {
 # positive control run (canary_control) is marked control, and when it fails it says that its whole week now
 # reads instrument (canary_graded).
 canary_score() {
-  local t top run log rc=0 cfg r repos lane base reset=1 id="${1:-}" end='' pass verdict control orig opened
+  local t top run log rc=0 cfg r repos lane base reset=1 id="${1:-}" end='' pass verdict control orig
   t=$(canary_task "${id:?usage: fleet-bench canary score <id>}") || return 2
   [ $# -eq 1 ] || { say "usage: fleet-bench canary score <id>"; return 2; }
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary score: not in a git worktree"; return 2; }
@@ -287,14 +288,12 @@ canary_score() {
   [ "$rc" != 98 ] || { pass=null verdict=instrument; say "canary score: the oracle could not be laid over $top, or its script or runner was not found, so the run reads instrument (log $log)"; }
   # bounded: a number, flag or timestamp; the finding limits, one number per key
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
-  opened=$(canary_opened "$(jq -r .harness <<<"$lane")" "$(jq -r '.session_id // empty' <<<"$lane")")
   # bounded: a number, flag or timestamp; the finding limits, one number per key; one config object, a few KB
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
-    --argjson pass "$pass" --arg end "$end" --slurpfile control <(printf '%s\n' "$control") --slurpfile opened <(printf '%s\n' "$opened") \
+    --argjson pass "$pass" --arg end "$end" --slurpfile control <(printf '%s\n' "$control") --slurpfile opened <(canary_opened "$lane") \
     --argjson cfg "$cfg" '{epoch: $e, run: $run, id: $t.id, project: $t.project, pr: ($t.pr // null),
       session_id: $l.session_id, harness: $l.harness, model: $l.model, effort: $l.effort, pass: $pass, rc: $rc,
-      end_reason: (if $end == "" then null else $end end), config: $cfg, opened: $opened[0]}
-      + (if $l.context then {context: $l.context} else {} end) + (if $control[0] then {control: true} else {} end)' >>"$CANARY" ||
+      end_reason: (if $end == "" then null else $end end), config: $cfg, opened: $opened[0]} + ($l | if .context then {context} else {} end) + (if $control[0] then {control: true} else {} end)' >>"$CANARY" ||
     { say "canary score: could not record $run in $CANARY"; return 1; }
   printf 'canary %s: %s (exit %s), log %s\n' "$id" "$verdict" "$rc" "$log"
   [ "$control" != true ] || [ "$pass" != false ] ||

@@ -127,24 +127,23 @@ claude_effort() {
   esac
 }
 
-# claude_context <item json> -- the flags that load an item's `context:` condition (a canary lane's,
-# fleet-triage canary queue --context; plan pasted-content-id-454e-post-lauren-memoized-sky P3), or
-# nothing for full (everything as today). domain keeps the repo's CLAUDE.md and AGENTS.md and drops the
-# user settings, every hook and every skill; minimal drops every CLAUDE.md as well. Both run on the
-# subscription: --setting-sources is what drops the CLAUDE.md files (fixture sessions read back with
-# `agent-usage session`), so --bare, which takes only an API key, is not needed. Every hook goes, the
-# project's too, since in this repo the project's .claude/settings.json is the fleet's own hook set. A
-# lane sandbox profile is refused: its --settings and this one would replace each other. An unknown
-# condition refuses the start (rc 2), so a typo never scores as full.
+# claude_context <item json> -- the launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
+# full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md. --setting-sources drops the files on the
+# subscription, so no --bare (API key only). Every hook goes, the project's too: here the project settings hold the fleet's
+# hooks. A lane sandbox is refused, as its --settings and this one would replace each other, and so is an unknown
+# condition (rc 2), so a typo never scores as full.
 claude_context() {
-  local c; c=$(jq -r '.context // empty' <<<"${1:-null}")
+  local c src
+  [[ ${1:-} == *'"context"'* ]] || return 0   # most items: no jq on the start path
+  c=$(jq -r '.context // empty' <<<"$1")
   case "$c" in
     '' | full) return 0 ;;
-    domain) printf ' --setting-sources project,local' ;;
-    minimal) printf ' --setting-sources local' ;;
+    domain) src=project,local ;;
+    minimal) src=local ;;
     *) say "start: context '$c' is not one a claude start takes (full, domain, minimal)"; return 2 ;;
   esac
   [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: context '$c' turns every hook off, which lane sandbox '$DISPATCH_SANDBOX_PROFILE' would not survive; nothing started"; return 2; }
+  printf ' --setting-sources %s' "$src"
   printf ' --disable-slash-commands --settings %q' '{"disableAllHooks":true}'
 }
 

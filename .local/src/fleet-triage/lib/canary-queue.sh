@@ -263,7 +263,7 @@ canary_queue_top_up() {
   for entry in ${active[@]+"${active[@]}"}; do
     [ -n "${queued[$entry]:-}" ] || continue
     IFS='|' read -r h m e <<<"$entry"
-    say "canary: ${queued[$entry]} queued for $(canary_week)${h:+ ($h${m:+/$m}${e:+@$e})}"
+    say "canary: ${queued[$entry]} queued for $(canary_week)${h:+ ($(canary_lane_label "$h" "$m" "$e"))}"
   done
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   return "$rc"
