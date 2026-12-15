@@ -151,7 +151,7 @@ echo \"game-agent-\$k\""
   run cat "$SANDBOX/kick.out"
   assert_output --regexp "a wake landed during the round's launches, [0-9]+ still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
   # The serve's start names the wake it served, so stats --kick times it from that wake (kick_lag).
-  assert_output --regexp "kick: started queue item [^[]*\[wake [0-9]+ item-moved closed-mid-launch\]"
+  assert_output --regexp "kick: started queue item [^[]*\[kick [0-9]+\] \[wake [0-9]+ item-moved closed-mid-launch\]"
   # The room holds: the held launch and the finished ones are counted, so the serve starts one, not two.
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 4
   assert_equal "$(running_n)" 4
@@ -339,6 +339,8 @@ echo \"game-agent-\$k\""
   assert_equal "$(grep -c 'outcome=' "$log")" 1
   grep -q 'outcome=WORKED kick: started queue item mine' "$log" || fail "no start line: $(cat "$log")"
   grep -qF "[wake $wake]" "$log" || fail "the outcome line names no wake: $(cat "$log")"
+  # and the epoch its kick began, which stats --kick splits the lag at (ar-9151)
+  grep -qE "\[kick [0-9]{10}\] \[wake $wake\]" "$log" || fail "the outcome line names no kick begin: $(cat "$log")"
   [ "$(cat "$FLEET_DISPATCH_DIR/.wake")" = "$wake" ] || fail "the kick's start wrote a wake"
   # Negative control: with no wake file (a kick run by hand) the line names no wake.
   rm -f "$FLEET_DISPATCH_DIR/.wake"
