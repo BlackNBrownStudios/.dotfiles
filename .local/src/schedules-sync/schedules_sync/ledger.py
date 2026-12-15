@@ -141,6 +141,23 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None, prep=N
     return last, n, bool(line) and not line.endswith("\n")
 
 
+def read_archive(classes, last):
+    """The job archive for the sync pass, each row reclassified against the run ledger `last` and
+    packed as it is read, so the archive is never held parsed whole (ar-9664) -> (rows by job key or
+    None, rows read, whether the file ends mid-line, whether any row of either ledger changed under
+    the rules `classes`: both files are then rewritten whole once)."""
+    redo, by = classes.reclass_runs(last, job_key)
+    dirty = {}  # job key -> whether its row changed; a later line of a key replaces an earlier one, as in the archive
+
+    def prep(j):
+        dirty[job_key(j)] = classes.reclass_job(j, by, job_key)
+        return pack(j)
+
+    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key, prep=prep)
+    redo = classes.restamp_runs(last, jlast or {}, job_key) | redo | any(dirty.values())
+    return jlast, jn, jtorn, redo
+
+
 def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewrite=False):
     """Append the rows that changed since their key's last row. Rewrite instead, through a tmp
     file, when a run has aged past `keep` (None keeps every key), superseded rows outnumber live ones,

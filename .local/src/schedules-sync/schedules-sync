@@ -264,7 +264,7 @@ from schedules_sync.ledger import (
     job_log,
     jobs,
     new_jobs,
-    pack,
+    read_archive,
     read_ledger,
     refile_written,
     repo_run_costs,
@@ -434,18 +434,9 @@ def main(argv):
     last, n, torn = read_ledger()
     sync = read_sync() if last is not None else {}  # no ledger: an ETag would hide its rows
     last = last or {}
-    # Rows older than the rules, or than an edit of them: both files rewritten whole once.
-    redo, by = classes.reclass_runs(last, job_key)
-    jdirty = {}  # job key -> whether its row changed; a later line of a key replaces an earlier one, as in the archive
-
-    def prep(j):  # each archive row reclassified while parsed, then packed: the archive is never held parsed (ar-9664)
-        jdirty[job_key(j)] = classes.reclass_job(j, by, job_key)
-        return pack(j)
-
-    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key, prep=prep)
+    jlast, jn, jtorn, redo = read_archive(classes, last)  # redo: rows older than the rules, or an edit of them
     exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
     jlast = jlast or {}
-    redo = classes.restamp_runs(last, jlast, job_key) | redo | any(jdirty.values())
     fed_jobs, fed_runs = import_feed(exporter, t)
     fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
     jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
