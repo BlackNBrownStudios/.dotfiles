@@ -243,6 +243,14 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
+/// [`as_text`] for an optional one: its whole text, or `null` (the bar's `drain`).
+pub fn as_text_opt<S: serde::Serializer>(s: &Option<Shown>, ser: S) -> Result<S::Ok, S::Error> {
+    match s {
+        Some(s) => ser.serialize_some(s.full()),
+        None => ser.serialize_none(),
+    }
+}
+
 /// A page's `errors`: `note` pushes one line as a [`Shown::note`].
 pub trait Notes {
     fn note(&mut self, raw: impl AsRef<str>);

@@ -72,6 +72,8 @@
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//! - `bottleneck-low --data FILE --max N --win H`: the low-water check's hours line, on a pass too;
+//!   its verdict is the exit, 0 inside the bound, 1 past it, 2 with no hours on the row.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
@@ -343,11 +345,11 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? || eta::op(c)? => {}
-        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || super::reds_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "bottleneck-low" => return super::scorecard::low_op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),

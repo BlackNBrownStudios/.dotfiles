@@ -273,6 +273,26 @@ lrow() {
   assert_failure 2
 }
 
+@test "pending finds a night title with a quote or non-ASCII, escaped or raw in the ledger" {
+  export TZ=America/Los_Angeles
+  pstate 2026-11-06T16:55:00Z '{"night": {"test.yml": "Tests \"all\" \u00e9"}, "wide": {}, "held": {}}'
+  # jq writes the title raw (UTF-8), where the ledger writer escapes it: both must be found.
+  lrun 1 test.yml "Tests \"all\" "$'\u00e9' main 2026-11-06T06:00:00Z in_progress
+  SCHEDULES_NOW="$(pnow '2026-11-06 09:00')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'test.yml running'
+  : > "$LEDGER"
+  printf '%s\n' '{"forge":"github","repo":"o/game","id":1,"attempt":1,"workflow":"Tests \"all\" \u00e9","path":".github/workflows/test.yml","title":"x","branch":"main","event":"schedule","status":"in_progress","created_at":"2026-11-06T06:00:00Z","ended_at":null}' >> "$LEDGER"
+  SCHEDULES_NOW="$(pnow '2026-11-06 09:00')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output 'test.yml running'
+  # NEGATIVE CONTROL: the same title on another repo's row is not this night.
+  sed -i 's#"repo":"o/game"#"repo":"o/other"#' "$LEDGER"
+  SCHEDULES_NOW="$(pnow '2026-11-06 09:00')" run "$SUBJECT" pending game
+  assert_failure 1
+  assert_output --partial 'has no full run'
+}
+
 @test "pending: a wide member waits for the core step, then its own run, and a skipped one releases after WIDE_START" {
   export TZ=America/Los_Angeles
   set_='{"night": {"test.yml": "Tests (all)"}, "wide": {"multi.yml": "Multi (all)"}, "held": {}}'

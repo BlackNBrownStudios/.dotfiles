@@ -38,6 +38,10 @@ fail() {
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
+# iso_epoch TIME: the epoch seconds of an ISO TIME (GitHub's Z, Forgejo's +hh:mm, fractional seconds or not), or a
+# failure on anything else. fmt.sh's JQ_EPOCH (the entry point sources it), not date -d, which BSD date (the mac-mini) lacks (ar-9207).
+iso_epoch() { jq -ner --arg t "$1" "$JQ_EPOCH"' $t | epoch // empty' 2>/dev/null; }
+
 # checkout_origin_owner DIR [gh|fj]: the owner in DIR's origin URL, or nothing (never a failure under pipefail). With gh
 # or fj, only an origin on that forge counts (github.com is GitHub, any other host Forgejo): a checkout cloned from the
 # other forge's mirror names an owner the forge asked has no PRs under.
