@@ -792,10 +792,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
         rule.text().contains("image=nginx"),
         "a search finds a place"
     );
-    assert!(
-        rule.action.full().contains("routed to ntfy"),
-        "shared: on the row"
-    );
+    assert!(rule.action.full().contains("routed to ntfy"), "on the row");
     // The counts are rows, the alerts under them their own count.
     let c = &a.counts;
     assert_eq!((c.firing, c.alertmanager, c.alertmanager_alerts), (2, 2, 4));
