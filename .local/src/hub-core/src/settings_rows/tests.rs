@@ -263,7 +263,7 @@ fn recent_changes_sort_by_the_second_not_the_weekday_they_show() {
 fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static str) -> SettingRow {
     let (label, desc) = key
         .rsplit_once('.')
-        .map_or((key, ""), |(_, n)| (n, "caps the slots"));
+        .map_or((key, ""), |(_, n)| (n, "caps the fleet"));
     SettingRow {
         item: crate::settings_page::Item {
             key: key.into(),
