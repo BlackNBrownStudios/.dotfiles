@@ -485,13 +485,14 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 
 # ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
 # item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
-@test "a queue wait that times out stamps the item queue_stall with its head, base and base tip; no tip read stamps nothing" {
+@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
   QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
   printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
   queue_stall_stamp 0123456789abcdef
-  assert_equal "$(agent-queue show ship --json | jq -r .queue_stall)" '0123456789abcdef main abcabcabcabcabca'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
   # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
   agent-queue set ship queue_stall= >/dev/null
   touch "$NOTES_FIXTURE/remote.fail"

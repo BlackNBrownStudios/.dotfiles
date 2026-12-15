@@ -202,15 +202,16 @@ pr_queue_wait() {
 
 # queue_stall_stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not the PR's
 # fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own board row). The
-# item gets `queue_stall: <head> <base> <base tip>`, which fleet-dispatch own_parked_pr reads: no land try
-# is counted and the item stays parked until the base tip moves (the queue merged something). No item, or
+# item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch own_parked_pr reads
+# (queue_stall_held): the item stays parked while the base tip has not moved, and its try is given back once
+# per head when it does. No item, or
 # a tip read that fails, stamps nothing, and the try counts as before.
 queue_stall_stamp() {
   local tip
   [ -n "${item:-}" ] || return 0
-  tip=$(git ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
+  tip=$(timeout 30 git ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
   [ -n "$tip" ] || return 0
-  aq_retry set "$item" "queue_stall=$1 $base $tip" >/dev/null 2>&1 || return 0
+  aq_retry set "$item" "queue_stall=$1 $base $tip $(date +%s)" >/dev/null 2>&1 || return 0
 }
 
 # queue_removed WHY WHO RUN HAND READERR JOBS: what the lander does about a PR the queue removed unmerged, one line

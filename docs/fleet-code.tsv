@@ -722,6 +722,7 @@ fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	infra_rerun	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	unstarted_cut	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	regate_wait	.local/src/fleet-dispatch/lib/adopt.sh
+fleet-dispatch	queue_stall_held	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	pr_twin_owner	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	fix_human_escalated	.local/src/fleet-dispatch/lib/adopt.sh
 fleet-dispatch	own_parked_pr	.local/src/fleet-dispatch/lib/adopt.sh
