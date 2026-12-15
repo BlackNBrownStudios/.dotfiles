@@ -18,6 +18,7 @@ use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
 use hub_core::tasks::Feed;
+use hub_core::vocab::ALL;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
@@ -580,7 +581,6 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 }
 
 const LIST: &str = "list";
-const ALL: &str = "all";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
 const DELIVERABLES: &str = "deliverables";

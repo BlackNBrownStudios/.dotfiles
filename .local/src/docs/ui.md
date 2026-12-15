@@ -29,4 +29,4 @@ Each rule has its why. A rule a test checks names the test.
 
 ## Not met yet
 
-The sign-in and widget setup pages (`agent-web/src/card.css`) carry their own palette instead of loading `tokens.css` (rule 1). Some tabs still draw state words as coloured text (`levelClass` cells) instead of pills (rule 4), and a KPI tile's unit sits on its own line under the number (rule 8). Costs' allowance Set is a setting and stays on its own card (`PRIMARY_IN_PLACE` in `heads.test.mjs`). Delete this section when all are met.
+Some tabs still draw state words as coloured text (`levelClass` cells) instead of pills (rule 4), and a KPI tile's unit sits on its own line under the number (rule 8). Costs' allowance Set is a setting and stays on its own card (`PRIMARY_IN_PLACE` in `heads.test.mjs`). Delete this section when all are met.
