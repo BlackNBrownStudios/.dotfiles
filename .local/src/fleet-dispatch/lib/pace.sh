@@ -489,12 +489,13 @@ human_floor_start() {
   return "$rc"
 }
 
-# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
-acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the round's
+# pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
 
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
-# start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
+# pick of a round reads afresh, since a start moves the burn: acct_rows). Its pick, the best account with room; while a
 # floor is open and there is none, the best refused for its pace alone (room.reasons == ["pace"]):
 # the reserve, its 5h window and committed burn still refuse. Sets ACCT_DIR (empty for the main
 # account), ACCT_WHY (claude-acct's own refusal sentence, plus why an open floor lifted none) when none may, and ACCT_PAST_PACE=1 when
@@ -775,8 +776,9 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
-# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
+# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
+# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
@@ -889,10 +891,11 @@ lease_why() {
   printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
-# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
+# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its work may change .github/workflows, so
 # its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
 # `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
-# own_parked_pr and adopt-prs stamp it on a requeue whose PR changes a workflow (stamp_workflow_scope).
+# promote stamps it on a row whose words or brief name .github/workflows; own_parked_pr and adopt-prs on a requeue
+# whose PR changes a workflow (stamp_workflow_scope).
 workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
@@ -906,7 +909,7 @@ workflow_scope_why() {
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
   fi
-  echo "its PR changes .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
+  echo "its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
 }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,

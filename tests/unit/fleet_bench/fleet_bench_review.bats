@@ -283,6 +283,7 @@ forgejo_outcome() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  assert_output --partial 'is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
 }
 
@@ -294,6 +295,7 @@ forgejo_outcome() {
   assert_success
   assert_output --partial '1 PRs counted'
   refute_output --partial 'left out'
+  refute_output --partial 'o/r is not in the run ledger'
   grep -q -- "^schedules-sync runs n/r --branch b7 " "$GHD/calls.log"
   run jq -c '[.repo, .number, .ci_runs]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
   assert_output '["o/r",7,1]'
@@ -306,6 +308,7 @@ forgejo_outcome() {
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_failure
   assert_output --partial 'cannot count'
+  assert_output --partial 'o/r is not in the run ledger'
   refute_output --partial 'left out'
   rm "$GHD/api-fails"
   BENCH_NOW=$T0 run "$SUBJECT" review
@@ -341,6 +344,8 @@ gate_runs_of() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  # a repo that did not move still says why it is left out
+  assert_output --partial 'o/r is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
   [ ! -s "$FLEET_BENCH_DIR/pr-ci.jsonl" ]
   # the ledger is asked up to the merge, so a run that ends just before it is in the count

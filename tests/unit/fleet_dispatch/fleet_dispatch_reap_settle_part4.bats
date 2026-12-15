@@ -206,3 +206,18 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-a.md)" status)" ok
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b.md)" status)" failed
 }
+
+# Each read of an item is an `agent-queue show`, about 0.1 s: a gone item took 5 (restart check, state, fields, row,
+# closed check), and 76 gone items a pass on razer spent most of 'reap sessions' (ar-9667). NEGATIVE CONTROL: before
+# reap_settle shared its reads this counted 5.
+@test "reap reads a gone item twice, before its settle and after it, and still fails it and un-starts its row (ar-9667)" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' '- [/] fix crash'
+  started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
+  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || echo show >> "$BATS_TEST_TMPDIR/shows"; command agent-queue "$@"; }
+  run cmd_reap
+  assert_success
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
+  grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/shows")" 2
+}

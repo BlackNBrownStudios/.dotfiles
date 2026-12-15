@@ -99,9 +99,10 @@ gate_board_tag() {
 # gate is clear, else 3.
 cmd_gate() { gate_store gate "$@"; }
 
-# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] [blocker=yes] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
 # open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
-# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# #after/<id> in its place (beside it while another blocker line from <slug> still waits), so it starts once the prerequisite's row closes.
+# The blocker is the line marked #why/blocks-work (blocker=yes); with none marked, every line is (board.rs outbox_regate). A row never waits on its own id. Prints
 # `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
 cmd_outbox_filed() { gate_store outbox-filed "$@"; }
 

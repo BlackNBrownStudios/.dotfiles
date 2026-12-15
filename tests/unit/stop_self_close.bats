@@ -12,13 +12,14 @@ setup() {
   export CLAUDE_CODE_SESSION_ATTENDED=1 AGENT_QUEUE_ITEM=item-1 AGENT_SPIN_DOWN_DIR="$SANDBOX/spin" XDG_STATE_HOME="$SANDBOX/state" CALLS="$SANDBOX/calls"
   mkdir -p "$AGENT_SPIN_DOWN_DIR" "$SANDBOX/bin"
   : > "$CALLS"
-  # agent-queue show <slug> --json: the item's state, sessions and session, from $ITEM_STATE,
-  # $ITEM_SESSIONS and $ITEM_SESSION; claim only logs.
+  # agent-queue show <slug> --json --sid <id>: the item's state, sessions and session, from $ITEM_STATE,
+  # $ITEM_SESSIONS and $ITEM_SESSION, or exit 3 (SHOW_UNSEEN) when $ITEM_UNSEEN is set; claim only logs.
   cat > "$SANDBOX/bin/agent-queue" <<'EOF'
 #!/bin/bash
 echo "agent-queue $*" >> "$CALLS"
 [ "$1" = claim ] && exit 0
 [ "$1 $2" = "show item-1" ] || exit 1
+[ -z "${ITEM_UNSEEN:-}" ] || exit 3
 jq -n --arg st "$ITEM_STATE" --arg s "$ITEM_SESSIONS" --arg w "${ITEM_SESSION:-}" --arg x "${ITEM_WINDOW:-}" '{slug: "item-1", state: $st, sessions: $s, session: $w, window: $x}'
 EOF
   # tmux display-message -p -t <pane> '#{session_name} #{window_id}': this pane's tmux session and
@@ -55,6 +56,7 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   [ "$(jq -r .decision <<<"$output")" = block ]
   [[ "$(jq -r .reason <<<"$output")" == "self-close: "*"item-1"*"now: DONE PR #12 merged, tree clean"*"/wind-down auto"* ]]
   grep -qxF "fleet-sessions close --self sid-1" "$CALLS"
+  grep -qxF "agent-queue show item-1 --json --sid sid-1" "$CALLS"
 }
 
 @test "hook.self-close.MODE report: the block is still printed, but the item is not claimed and no marker is written" {
@@ -123,6 +125,18 @@ stop_payload() { printf '{"session_id":"%s","stop_hook_active":%s}' "${1:-sid-1}
   grep -qxF "tmux display-message -p -t %5 #{session_name} #{window_id}" "$CALLS"
   grep -qxF "agent-queue claim item-1 --sid sid-1" "$CALLS"
   grep -qxF "fleet-sessions close --self sid-1" "$CALLS"
+}
+
+# ar-9019 (2026-12-11): dispatch sent a reopened red's new run into the session of its first, landed run before
+# the new start reached this clone or origin; the hook claimed the new id onto the first run's done copy.
+@test "this run's start not yet on this clone or origin (show exits 3) passes: nothing is claimed onto an earlier run's done copy" {
+  in_window dotfiles-agent-5
+  ITEM_UNSEEN=1 ITEM_SESSIONS="old-sid" ITEM_SESSION="lab:dotfiles-agent-5" run bash "$CHECK" <<<"$(stop_payload)"
+  assert_success
+  assert_output ''
+  run grep -E "agent-queue claim|fleet-sessions" "$CALLS"
+  assert_failure
+  [ ! -e "$XDG_STATE_HOME/self-close/sid-1" ]
 }
 
 @test "a hand start in a shared tmux session matches only its own window" {

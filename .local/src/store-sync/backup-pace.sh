@@ -23,6 +23,38 @@ backup_due() {
   return "$BACKUP_DUE"
 }
 
+# backup_file_limit: the largest file the backup host takes, empty when it names none. GitHub refuses
+# a push holding a blob over 100 MB; the env form sets it for any host, and lets a test lower it.
+GITHUB_MAX_FILE_BYTES=104857600 # mechanism: GitHub's per-file push limit, a fact of the host
+backup_file_limit() {
+  if [ -n "${STORE_BACKUP_MAX_FILE_BYTES:-}" ]; then echo "$STORE_BACKUP_MAX_FILE_BYTES"; return; fi
+  case "$(g remote get-url backup 2>/dev/null)" in *github.com[:/]*) echo "$GITHUB_MAX_FILE_BYTES" ;; esac
+}
+
+# backup_cannot_take: whether history backup lacks holds a file over backup_file_limit, with FETCH_ERR
+# naming the first one. sync_one asks it after fetching backup, so the range is the one a push would
+# send; a backup with no branch yet lacks all of HEAD. Such a push can never land, and building its
+# pack is what ran the user slice out of memory: on 2026-12-14 the 31,597 commits GitHub lacked
+# packed to 4-6 GB every half hour, and the kernel killed that git at 4.4 GB along with mkt-drafts
+# (ar-9633). The scan reads object sizes only: 4 s and 310 MB on that range. A scan that fails
+# says so and leaves the push to try, as before.
+backup_cannot_take() {
+  local max base out n bytes path
+  max=$(backup_file_limit)
+  [ -n "$max" ] || return 1
+  base="refs/remotes/backup/$BRANCH"
+  g rev-parse -q --verify "$base" >/dev/null || base=""
+  if ! out=$(g rev-list --objects HEAD ${base:+"^$base"} \
+    | g cat-file --batch-check='%(objecttype) %(objectsize) %(rest)' \
+    | awk -v max="$max" '$1 == "blob" && $2 > max { n++; if (n == 1) { sub(/^blob /, ""); first = $0 } } END { if (n) print n, first }'); then
+    log "WARN: the scan of what backup lacks for files over $max bytes failed; pushing anyway"
+    return 1
+  fi
+  read -r n bytes path <<< "$out"
+  [ -n "$n" ] || return 1
+  FETCH_ERR="$n file(s) in history it lacks are over its $((max / 1048576)) MB file limit, first $path ($((bytes / 1048576)) MB); not pushed"
+}
+
 # sync_paced <remote>: sync_one, except a failing backup not yet due while origin takes writes,
 # which returns 1 (down) with FETCH_ERR saying why. Offline, backup is the only copy and is tried.
 sync_paced() {
