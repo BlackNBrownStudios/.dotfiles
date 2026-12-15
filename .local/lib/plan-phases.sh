@@ -325,7 +325,7 @@ plan_epic_board() {
 # read (ar-7871). One awk pass finds the plans with that line (plan_epic_new's test), not a fork per plan.
 # --board <file>: plan_epic_board's.
 plan_epic_verdicts() {
-  local f have=() files=() tags=() rest=() restags=() board=() trace log rc v i t id
+  local f have=() files=() tags=() rest=() restags=() board=() trace log i t id
   local -A filed=()
   if [ "${1:-}" = --board ]; then board=(--board "$2"); shift 2; fi
   for f; do [ ! -f "$f" ] || have+=("$f"); done
