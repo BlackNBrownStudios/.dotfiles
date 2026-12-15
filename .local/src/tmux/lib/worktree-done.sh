@@ -195,11 +195,10 @@ cmd_gc() {
   # One pruned fetch per repo before any tree is judged, so wt_landed's remote-branch rule
   # reads the servers' branches as they are now. Never through a symlink: gc skips those, so it
   # does not fetch in the repo one points into.
-  local main WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS='' fetched=()
+  local main WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
   for path in "${candidates[@]}"; do
     [ ! -L "$path" ] && [ -f "$path/.git" ] && main=$(wt_main_repo "$path" 2>/dev/null) || continue
     wt_fetch_pruned "$main"
-    [[ " ${fetched[*]-} " == *" $main "* ]] || fetched+=("$main")
   done
 
   # Each tree gets one state (wt_state) and one action. HELD is the tree nobody will come back
@@ -208,7 +207,7 @@ cmd_gc() {
   # A symlink, a main checkout or a dir git cannot resolve is NOT-A-WORKTREE and is skipped, so
   # it no longer inflates that count (2026-11-06: 12 of 44 "stranded" were such entries).
   local reaped=0 skipped=0 line state action hue reason ends out states='' w by=''
-  wt_merged_heads_warm ${fetched[@]+"${fetched[@]}"} # one store read and one walk a repo for every tree's head pass
+  wt_merged_heads_warm "${WT_FETCHED_REPOS-}" # one store read and one walk a fetched repo for every tree's head pass
   for path in "${candidates[@]}"; do
     line=$(wt_state "$path")
     state=${line%%$'\t'*} reason=${line#*$'\t'}

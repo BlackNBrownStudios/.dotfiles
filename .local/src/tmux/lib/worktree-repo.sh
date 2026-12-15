@@ -403,8 +403,8 @@ wt_merged_heads_all() {
   return "${PIPESTATUS[0]}"
 }
 
-# wt_merged_heads_warm [<main>...] -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ,
-# for a caller that scans many trees. For each <main> it also walks those heads once, into WT_MERGED_ONLY
+# wt_merged_heads_warm [<mains>] -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ,
+# for a caller that scans many trees. For each <main> (<mains> is one per line) it also walks those heads once, into WT_MERGED_ONLY
 # (`<main> <oid>` lines: the commits a merged PR head holds and no remote ref does) and WT_MERGED_ONLY_MAINS,
 # which wt_head_pass_fails reads. The caller declares all four `local`, so the read lasts exactly its scan
 # (bash locals reach the functions and subshells it calls) and a later scan reads the store afresh. A
@@ -418,11 +418,12 @@ wt_merged_heads_warm() {
   WT_MERGED_HEADS_ALL=$heads
   WT_MERGED_HEADS_READ=1
   [ -n "$heads" ] || return 0
-  for main in "$@"; do
+  while IFS= read -r main; do
+    [ -n "$main" ] || continue
     only=$(printf '%s\n' "$heads" | git -C "$main" rev-list --ignore-missing --stdin --not --remotes 2>/dev/null) || continue
     WT_MERGED_ONLY_MAINS+="$main"$'\n'
     [ -z "$only" ] || WT_MERGED_ONLY+=$(printf '%s\n' "$only" | awk -v m="$main" '{ print m " " $0 }')$'\n'
-  done
+  done <<<"${1-}"
   return 0
 }
 
