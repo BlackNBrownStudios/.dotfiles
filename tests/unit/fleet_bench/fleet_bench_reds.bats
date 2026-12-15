@@ -275,9 +275,13 @@ load 'common'
   assert_equal "$(jq -r 'select(.slug == "b") | .outcome' <<<"$output")" owned
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
-  # covers taken before the merge, or an emptied (ended) taken file, read as the start again
-  for taken in $((T0 - 6000)) ''; do
-    printf '%s\n' "$taken" > "$SENTINEL_QUARANTINE/waits.quarantine.taken"
+  # covers taken before the merge, an emptied (ended) taken file or none at all read as the start again
+  for taken in before empty none; do
+    case $taken in
+      before) printf '%s\n' $((T0 - 6000)) > "$SENTINEL_QUARANTINE/waits.quarantine.taken" ;;
+      empty) : > "$SENTINEL_QUARANTINE/waits.quarantine.taken" ;;
+      none) rm -f "$SENTINEL_QUARANTINE/waits.quarantine.taken" ;;
+    esac
     run "$SUBJECT" chain --json
     assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
   done
