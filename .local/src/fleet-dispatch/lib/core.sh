@@ -314,7 +314,7 @@ np() {
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
 # answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
-# PR_SNAP: the PR state lines a reap read at its start (reap_prs, pr_snap_line); empty outside a reap, which reads live.
+# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
   [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }

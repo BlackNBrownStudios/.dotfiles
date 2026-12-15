@@ -243,12 +243,12 @@ parked_twin() {
 }
 
 # REAP_PR_JOBS: the PR reads reap_prs runs at once. One at a time, about 0.7 s each, the reads of 53 parked
-# PRs took 41 s of a 159 s reap sessions step on razer-laptop (2026-12-15, ar-9642).
+# PRs took 41 s of a 159 s reap sessions step on razer-laptop (2026-12-14, ar-9642).
 : "${REAP_PR_JOBS:=8}"   # mechanism: enough reads at once to take a reap's PRs in seconds, few enough for one gh token
 
 # reap_prs <queue list> -> "<ref>\t<PR_STATE line>" for the PR of each review item that names one (owner/repo#N, no
-# merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for item_pr_state
-# (pr_snap_line). A read that fails prints nothing, so its item reads live.
+# merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for settle_item's read
+# alone (pr_snap_line); every other reader of a PR reads it live (item_pr_state). A read that fails prints nothing, so its item reads live.
 reap_prs() {
   local d i n=0 refs=()
   mapfile -t refs < <(jq -r 'select(.state == "review" and (.merged // "") == "" and ((.pr // "") | test("^[^/ ]+/[^/# ]+#[0-9]+$")))

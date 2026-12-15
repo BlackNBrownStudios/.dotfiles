@@ -608,7 +608,7 @@ item_pr_state() {
     [ "$state" != MERGED ] || { read -r _ _ line <<<"$pick"; pick="MERGED $oids $line"; }
     echo "$pick"; return
   fi
-  if [[ "$pr" == */*#* ]]; then pr_snap_line "$pr" || pr_live_line "$pr" "$project"; return; fi
+  if [[ "$pr" == */*#* ]]; then pr_live_line "$pr" "$project"; return; fi
   so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
     "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\")) | $PR_STATE_JQ"
 }
@@ -863,7 +863,7 @@ settle_item() {
   [ "$(jq -r '.partial // ""' <<<"$it")" != yes ] || { settle_partial "$1" "$2"; return 0; }
   IFS=$'\x1f' read -r pr report oid < <(jq -r '[.pr // "", .report // "", .merged // ""] | join("\u001f")' <<<"$it")
   if [ -n "$pr" ] && [ -n "$oid" ]; then state=MERGED
-  elif [ -n "$pr" ]; then info=$(item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
+  elif [ -n "$pr" ]; then info=$(pr_snap_line "$pr" || item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
   fi
   # A run that filed a question for its item and stopped (4 of 24 Codex runs that asked, 2026-11-10, failed
   # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished
