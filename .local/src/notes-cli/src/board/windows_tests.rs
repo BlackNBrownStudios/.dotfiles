@@ -75,20 +75,21 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
 /// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
 #[test]
 fn the_open_window_is_listed_for_the_cut_focus_or_not() {
-    // (sprints, windows) as the feed lists them: versions, and whether the window holds rows.
+    // (sprints, windows) as the feed lists them: versions, whether the window holds rows, and
+    // how many of the version's closed rows it does not hold (dm-3 closed before the lock).
     let lists = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
         let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
             .into_iter()
             .map(|s| s.wire.version)
             .collect();
-        let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), at)
+        let w: Vec<(String, bool, usize)> = open_window(&proj, (&rows, &[]), at)
             .into_iter()
-            .map(|s| (s.wire.version, !s.tasks.is_empty()))
+            .map(|s| (s.wire.version, !s.tasks.is_empty(), s.closed_uncommitted))
             .collect();
         (s, w)
     };
-    let open = vec![("v0.2.0".to_string(), true)];
+    let open = vec![("v0.2.0".to_string(), true, 1)];
     let now = chrono::Local::now().naive_local();
     let dir = locked_sheet("feed-windows", FOCUS, now);
     assert_eq!(
