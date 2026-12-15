@@ -72,7 +72,7 @@ The beta row of `.local/src/docs/stages.md` that no check can prove (kind `human
 
 - External-channel pipeline: none to run. agent-runtime is infra, so it skips the store rows (`stages.md`, "Infra projects").
 - One rollback done: `docs/evidence/2026-12-08-rollback.md` (ar-6544). #5092 reverted #4943 (agent-web's Flow moves grid) on `main`, razer-laptop pulled and served the old rule, and #5182 re-landed it.
-- Load test at the brief's number: `docs/evidence/2026-12-08-load-test.md` (ar-6544). The copy reached 25 projects, 600 rows and 9385 plans on razer-laptop with no error in 40 reads and 438 queue writes, but the cold page read took 3.9 s at p50 against the brief's 2 s. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); count them with `journalctl --user -u agent-web --since -7days | rg 'projects/agent-runtime/page .*slow'` on the lease holder. Fast opens are not logged.
+- Load test at the brief's number: `docs/evidence/2026-12-08-load-test.md` (ar-6544). The copy reached 25 projects, 600 rows and 9385 plans on razer-laptop with no error in 40 reads and 438 queue writes, but the cold page read took 3.9 s at p50 against the brief's 2 s. The latest live-store rerun (after #5798, 2026-12-14) read 3.1 s at p50 on razer-laptop and 4.2 s on hp-victus, so the page still misses the bar. agent-web logs each request slower than 2 s (`reqlog.rs`, `SLOW`); count them with `journalctl --user -u agent-web --since -7days | rg 'projects/agent-runtime/page .*slow'` on the lease holder. Fast opens are not logged.
 
 ## Not yet in place
 
