@@ -139,7 +139,15 @@ holds() { "$SESSIONS_BIN/fleet-shepherd" holds; }
 # lease_held: this machine holds the fleet lease, as it last read it (no network).
 lease_held() { "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1; }
 
+# usage: the header comment of the entry script, down to the Buckets paragraph.
+usage() { sed -n '2,/^# Buckets:/{/^# Buckets:/!p}' "$0"; }
+
 main() {
+  # A verb's --help is the usage, before the verb reads its arguments: `escalate --help` died on
+  # an unbound $2 in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
+  if [ "${1:-}" != stages ]; then
+    case "${2:-}" in -h|--help) usage; return ;; esac
+  fi
   case "${1:-}" in
     # A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
     mark) holds || return; shift; mark "$@"; return ;;
@@ -163,7 +171,7 @@ main() {
         close_self_ticked && return 0
       else shift; close_view "$@"; return; fi ;;
     "") list_view; return ;;
-    -h|--help) sed -n '2,/^# Buckets:/{/^# Buckets:/!p}' "$0"; return ;;
+    -h|--help) usage; return ;;
   esac
   local rows t0
   [ "${1:-}" != --fresh ] || shift
