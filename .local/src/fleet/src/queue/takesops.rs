@@ -128,9 +128,5 @@ fn add_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 
 /// The op this module owns, run; None for any other op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
-        return Some(Err(e));
-    }
-    Some(run(c, &Real))
+    Some(c.owned(&OPS)?.and_then(|()| run(c, &Real)))
 }

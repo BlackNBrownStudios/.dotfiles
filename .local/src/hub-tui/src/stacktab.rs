@@ -245,15 +245,7 @@ impl StackView {
             ),
         };
         status.push(Line::from(spans));
-        if !s.errors.is_empty() {
-            status.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    hub_core::display::Shown::joined(&s.errors, "; ")
-                ),
-                p.warn(),
-            ));
-        }
+        status.extend(crate::fmt::unread(&s.errors, p));
         (status, table)
     }
 

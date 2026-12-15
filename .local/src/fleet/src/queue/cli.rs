@@ -65,6 +65,12 @@ impl Call {
         self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
     }
 
+    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
+    pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
+        let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
+        Some(self.only(own))
+    }
+
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
