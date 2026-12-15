@@ -201,7 +201,7 @@ claude_end_item() {
   assert_output ''
 }
 
-@test "backfill-end: a failed close with no end_reason takes the one its harness's record says, and one with no record, or an end already, is left (negative controls)" {
+@test "backfill-end: a failed close that named no end takes the one its harness's record says over the default stopped, and one with no record keeps stopped (negative control)" {
   claude_end_item cl-bf '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
   started_item nr lab:game-agent-2 run
   agent-queue claim nr --sid cl-none >/dev/null
@@ -212,7 +212,7 @@ claude_end_item() {
   assert_line 'cl end_reason=provider'
   assert_line 'backfill-end: 1 item(s) of the last 30d given an end_reason'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" provider
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nr.md)" end_reason)" ''
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nr.md)" end_reason)" stopped
   run cmd_backfill_end 30
   assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
   run cmd_backfill_end soon

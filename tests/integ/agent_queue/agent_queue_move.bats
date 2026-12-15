@@ -185,7 +185,7 @@ load 'common'
 }
 
 # 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
-@test "a failed close of a merge train's item records end_reason stopped; another filer's, an ok close and an explicit --end are left as given" {
+@test "a failed close of a merge train's item records end_reason stopped; an ok close and an explicit --end are left as given" {
   "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
   run "$AQ" move land-train-9 done --status failed
   assert_success
@@ -199,10 +199,38 @@ load 'common'
   run "$AQ" move land-train-11 done --status failed --end provider
   assert_success
   assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
-  "$AQ" add --running --project game --from session --slug other "other" >/dev/null
-  run "$AQ" move other done --status failed
+}
+
+# 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
+@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+  "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item other)" end_reason)" ""
+  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"* ]] || fail "note: $(field "$(done_item s1)" note)"
+  "$AQ" add --running --project game --slug s2 "s2" >/dev/null
+  run "$AQ" move s2 done --status failed --why "the gate stayed red"
+  assert_success
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
+  "$AQ" add --running --project game --slug s3 "s3" >/dev/null
+  run "$AQ" move s3 done --status failed --end timeout
+  assert_success
+  assert_equal "$(field "$(done_item s3)" end_reason)" timeout
+  "$AQ" add --running --project game --slug s4 "s4" >/dev/null
+  "$AQ" set s4 end_reason=limit >/dev/null
+  run "$AQ" move s4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s4)" end_reason)" limit
+  "$AQ" add --running --project game --slug s5 "s5" >/dev/null
+  run "$AQ" cancel s5
+  assert_success
+  assert_equal "$(field "$(done_item s5)" end_reason)" ""
+  "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
+  run "$AQ" move s6 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s6)" end_reason)" ""
 }
 
 # 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
