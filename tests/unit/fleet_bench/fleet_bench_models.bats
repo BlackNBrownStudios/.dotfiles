@@ -696,7 +696,7 @@ esac'
 @test "models: landed rate, redo rate and cost per PR by the model an item started on" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   {

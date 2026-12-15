@@ -16,6 +16,7 @@ pub mod caller;
 pub mod cli;
 pub mod conf;
 pub mod dialog;
+pub mod files;
 pub mod fmt;
 pub mod heap;
 pub mod lines;
