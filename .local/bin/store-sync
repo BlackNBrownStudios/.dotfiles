@@ -1259,6 +1259,13 @@ sync_one() {
   fi
   rm -f "$cf"
   [ "$(ref_of "$r")" = "$(g rev-parse HEAD)" ] && return 0
+  push_head "$r"
+}
+
+# push_head <remote>: sync_one's push of HEAD, with its return codes; a backup that cannot take HEAD
+# (backup_cannot_take) is not pushed.
+push_head() {
+  local r="$1"
   if [ "$r" = backup ] && backup_cannot_take; then return 1; fi
   if PUSH_ERR=$(net "$r" -C "$STORE" push -q "$r" "HEAD:refs/heads/$BRANCH" 2>&1); then
     g update-ref "refs/remotes/$r/$BRANCH" HEAD
