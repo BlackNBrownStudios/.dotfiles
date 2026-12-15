@@ -270,7 +270,7 @@ host=ws stdin=unset argv=sh -c"
 
 # --walk (../../.local/lib/agent_web_walk.py) with a fake queue and notes (every command it runs is
 # printed as `run: <argv>`) and a fake page: WALK_PAGE is a JSON map of control to the page's answer,
-# WALK_CALLER the caller kind, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines,
+# WALK_CALLER the caller kind, WALK_TMUX_NAME the tmux session name a session caller reads, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines,
 # WALK_ADD_SIGNAL=1 a SIGTERM landing as the add returns, WALK_LIST_FAIL=1 every list after the first failing.
 walk() {
   python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
@@ -280,11 +280,16 @@ import agent_web_walk as w
 active, lists = {}, []
 def run(argv):
     print("run: " + " ".join(argv))
+    if argv[:3] == ["env", "-u", "CLAUDE_CODE_SESSION_ID"]:
+        argv = argv[3:]
     if argv[:2] == ["agent-panel", "caller"]:
         return 0, json.dumps({"kind": os.environ.get("WALK_CALLER", "human")}), ""
+    if argv[:2] == ["tmux", "display-message"]:
+        return 0, os.environ.get("WALK_TMUX_NAME", "") + "\n", ""
     if argv[:2] == ["agent-queue", "add"]:
         slug = argv[argv.index("--slug") + 1]
-        active[slug] = {"slug": slug, "state": "queued", "row": os.environ.get("WALK_ROW", "agent-runtime:ar-1")}
+        active[slug] = {"slug": slug, "state": "running" if "--running" in argv else "queued",
+                        "row": os.environ.get("WALK_ROW", "agent-runtime:ar-1")}
         if os.environ.get("WALK_ADD_SIGNAL") == "1":
             w._exit_on_signal(15, None)
         return 0, "", ""
@@ -293,6 +298,11 @@ def run(argv):
         if os.environ.get("WALK_LIST_FAIL") == "1" and len(lists) > 1:
             return 1, "", "store-sync lock held"
         return 0, "".join(json.dumps(i) + "\n" for i in active.values()), ""
+    if argv[:2] == ["agent-queue", "move"]:
+        if os.environ.get("WALK_MOVE_FAIL") == "1":
+            return 1, "", "the queue lock is held"
+        active[argv[2]]["state"] = argv[3]
+        return 0, "", ""
     if argv[:2] == ["agent-queue", "cancel"]:
         active.pop(argv[2], None)
         return 0, "", ""
@@ -335,7 +345,7 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   WALK_AUDIT=$ALL_AUDITED run walk
   assert_success
   assert_line --index 0 --partial "run: agent-panel caller --json"
-  assert_line --partial "run: agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
   assert_line "$(printf 'ok return-no-why\t/out/walk-return-no-why.png')"
   assert_line "$(printf 'ok action-load\t/out/walk-action-load.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
@@ -371,10 +381,37 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk from a caller that is not the human writes nothing: its add would file a board row" {
-  WALK_CALLER=session run walk
-  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: the caller is session"
-  refute_line --partial "run: agent-queue add"
+@test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, skips tag with no row, and removes it" {
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_AUDIT=$ALL_AUDITED run walk
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  # with no Claude session id, so session outcomes never join the caller to the throwaway item
+  # agent-web draws Return to board on a queued item only, and the move drops the session
+  assert_line "run: agent-queue move aw-walk-t queued --if running"
+  # its row is in intake, so tag is skipped and the other four run on the item alone
+  assert_line "$(printf "skip tag: the item has no story row: a session's add files it through intake (ar-7422)\t")"
+  assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
+  assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
+  refute_line --partial "run: notes"
+  assert_line "code: 0"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk from a session whose move to queued fails cancels the item and drives nothing" {
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_MOVE_FAIL=1 run walk
+  assert_line "code: exit: agent-web-shot: --walk: refused setup: agent-queue move aw-walk-t queued exited 1: the queue lock is held"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  refute_line --partial "ok bump"
+  assert_line "left: "
+}
+
+@test "agent-web-shot --walk from a session outside tmux, or a caller the queue does not pull, writes nothing" {
+  TMUX= WALK_CALLER=session run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: this session is not in tmux"
+  refute_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add"
+  refute_line --partial "run: notes"
+  WALK_CALLER=dispatch run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: the caller is dispatch"
+  refute_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add"
   refute_line --partial "run: notes"
 }
 
