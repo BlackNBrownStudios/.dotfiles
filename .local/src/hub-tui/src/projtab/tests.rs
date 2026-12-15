@@ -720,10 +720,10 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         done: 8,
         total: 19,
         percent: Some(60),
-        done_says: "60% 8/19".into(),
-        step: "rows".into(),
-        brief_says: "yes".into(),
-        plan_says: "2 of 7".into(),
+        done_says: Shown::chip("60% 8/19"),
+        chain_step: "rows".into(),
+        brief_says: Shown::chip("yes"),
+        plan_says: Shown::chip("2/7"),
         plan_share: Some(2.0 / 7.0),
         prs: 3,
         eta: Some(1),
@@ -739,7 +739,7 @@ fn delivs() -> Result<Deliverables, String> {
             deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
         ],
         says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
-        coverage_says: "Coverage: 4 linked / 9 open rows (44%)".into(),
+        coverage_says: Shown::note("Coverage: 4 linked / 9 open rows (44%)"),
         legend: hub_core::deliverables::LEGEND,
         ..Default::default()
     })

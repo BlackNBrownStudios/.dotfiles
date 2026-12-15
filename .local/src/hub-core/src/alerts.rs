@@ -718,7 +718,7 @@ fn owner(a: &mut Alert, key: Option<&str>, fixes: Option<&[Red]>, now: i64) {
     };
     let o = fix_owner(fixes, |r| key == Some(r.red.as_str()), now);
     a.owner = o.owner;
-    a.fixer = o.fixing_by;
+    a.fixer = o.fixer;
     if let Some(r) = o.fix {
         if a.project.is_empty() {
             a.project = r.project.clone();

@@ -191,12 +191,12 @@ mod tests {
         let d = Dept {
             checks: vec![
                 Check {
-                    item: "icon".into(),
+                    item: hub_core::display::Shown::name("icon"),
                     state: "ok".into(),
                     ..Default::default()
                 },
                 Check {
-                    item: "privacy".into(),
+                    item: hub_core::display::Shown::name("privacy"),
                     state: "gap".into(),
                     ..Default::default()
                 },
