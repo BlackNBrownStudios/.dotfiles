@@ -246,6 +246,69 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
 }
 
 #[test]
+fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() {
+    let tasks = "- [ ] check(alert): disk full firing <!-- id:sc-1 -->\n\
+- [ ] check(red): gc is red <!-- id:sc-2 cause:runner:gc origin:fleet-bench -->\n";
+    let v = vault("cause-stamp", "", tasks);
+    let me = || Writer::of(None, None, s("fleet-bench"), None, &[], false);
+    let stamp = |row: &str, id: &str, w: Writer| {
+        let pick = Pick::new(row, false).unwrap();
+        stamp_cause(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Lane::Human,
+            id,
+            "fleet-bench",
+            w,
+        )
+    };
+    // NEGATIVE CONTROL: another writer may not stamp fleet-bench's cause.
+    let scout = Writer::of(None, None, s("scout"), None, &[], false);
+    let before = v.read();
+    assert!(stamp("sc-1", "a1b2c3d4", scout).is_err());
+    assert_eq!(v.read(), before);
+    assert_eq!(stamp("sc-1", "a1b2c3d4", me()).unwrap(), 0);
+    // A row that names a cause keeps it.
+    assert_eq!(stamp("sc-2", "e5f6a7b8", me()).unwrap(), 0);
+    let after = v.read();
+    let row = |w: &str| after.lines().find(|l| l.contains(w)).unwrap().to_string();
+    assert_eq!(
+        md::marker_token(&row("sc-1"), "cause:"),
+        Some("a1b2c3d4"),
+        "{after}"
+    );
+    assert_eq!(
+        md::marker_token(&row("sc-1"), "origin:"),
+        Some("fleet-bench"),
+        "{after}"
+    );
+    assert_eq!(
+        md::marker_token(&row("sc-2"), "cause:"),
+        Some("runner:gc"),
+        "{after}"
+    );
+    // The stamped row is fleet-bench's now: its retire closes it once the cause leaves the set.
+    let r = RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["runner:gc".into()],
+        proof: None,
+        dry_run: false,
+    };
+    assert_eq!(
+        retire(&v.p, &v.log, "scratch", Lane::Human, &r, &me()).unwrap(),
+        0
+    );
+    let done = v.read();
+    assert!(
+        done.lines()
+            .any(|l| l.starts_with("- [x]") && l.contains("disk full")),
+        "{done}"
+    );
+}
+
+#[test]
 fn only_a_named_writer_keys_a_row_by_a_cause_and_only_by_one_word() {
     let session = Writer::of(s("q1"), s("c1"), None, None, &[], false);
     assert!(session.caused(Some("runner:gc")).is_err());

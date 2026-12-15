@@ -49,7 +49,7 @@ load 'common'
   assert_success
   assert_output --partial '1 queued as red fixes'
   run cat "$PLOG"
-  assert_output --regexp "^--agent --restart --project agent-runtime --tags red cause:$(cause_of) retry:$id --raw - \[/\] fix\(logs\): alpha error .*id:$id -->$"
+  assert_output --regexp "^--agent --restart --project agent-runtime --tags red cause:$(cause_of) retry:$id --raw - \[/\] fix\(logs\): alpha error .*id:$id cause:[^ ]+ origin:fleet-bench -->$"
   # negative control: a live item of the row holds it, so nothing is queued
   : > "$PLOG"
   jq -cn --arg id "$id" '{slug: "ar-78", tags: "", state: "running", queued: "2020-01-01T00:00:00Z", row: ("agent-runtime:" + $id)}' >> "$ITEMS"
@@ -589,7 +589,7 @@ final_item() {
   export ASKSTATUS=answered ASKANSWERED; ASKANSWERED=$(date -d "@$((T0 - 2 * 86400))" +%FT%T%z)
   # its row closed earlier: the standing ask keeps it closed, so no one starts it by hand (ar-6100)
   jq -nc '{rows: [], done: [{profile: "personal", project: "agent-runtime", id: "ar-77", closed: "2026-11-14", lane: "agent",
-    text: "check(watch): spend tripped since 2026-11-13, expected: old"}]}' > "$SANDBOX/board.json"
+    text: "check(watch): spend tripped since 2026-11-13, expected: old", marker: "id:ar-77 cause:check.watch:spend+tripped+since origin:fleet-bench"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"; chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
   run "$SUBJECT_TRIAGE" triage
@@ -685,7 +685,7 @@ final_item() {
   jq -cn --arg t "red watch cause:$want" --arg q "$after" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
   jq -nc '{rows: [], done: [{profile: "personal", project: "agent-runtime", id: "ar-77", closed: "2026-11-14", lane: "agent",
-    text: "check(watch): costs tripped since 2026-11-13, expected: old"}]}' > "$SANDBOX/board.json"
+    text: "check(watch): costs tripped since 2026-11-13, expected: old", marker: "id:ar-77 cause:check.watch:costs+tripped+since origin:fleet-bench"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"; chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
   run "$SUBJECT_TRIAGE" triage
@@ -778,7 +778,7 @@ final_item() {
   watch tests-x TRIP -25200 high
   parses 'fix(tests): x' fix tests x
   echo 'row: fix(tests)  # the fix row a flip files' >> "$TRIAGE_WATCHES/tests-x.yaml"
-  local day old
+  local day old oid
   day=$(date -d "@$((T0 - 25200))" +%F)
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -794,7 +794,8 @@ final_item() {
   run grep -c -- '--agent add' "$NLOG"
   assert_output 1
   # a re-trip on another day files a new row; the earlier trip's row, no longer red, closes with a run proof
-  old=$day; printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/tests-x.since"
+  old=$day; oid=$(grep -o "flipped red $old.*<!-- id:ar-[0-9]*" "$BOARD" | grep -o 'ar-[0-9]*$')
+  printf '%s' $((T0 - 200000)) > "$TRIAGE_WATCH_STATE/tests-x.since"
   day=$(date -d "@$((T0 - 200000))" +%F)
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -804,7 +805,7 @@ final_item() {
   assert_output 1
   run grep -c "flipped red $old" "$BOARD"
   assert_output 0
-  run grep -c -- "--agent done fix(tests): tests-x flipped red $old --proof run:fleet-bench-triage-" "$NLOG"
+  run grep -c -- "--agent done $oid --proof run:fleet-bench-triage-" "$NLOG"
   assert_output 1
 }
 
@@ -1083,7 +1084,7 @@ final_item() {
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
-  printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 -->\tv9.9.9\n' > "$BOARD.later"
+  printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 cause:check.watch:links+tripped+since origin:fleet-bench -->\tv9.9.9\n' > "$BOARD.later"
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   refute_output --partial 'board write failed'
   run grep -c -- '--agent edit ar-777 --text check(watch): links tripped since' "$NLOG"

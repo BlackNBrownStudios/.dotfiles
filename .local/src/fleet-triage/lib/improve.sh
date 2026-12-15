@@ -277,6 +277,7 @@ cmd_retro() {
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
-  board_upsert "$grows" || return 1
+  # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
+  AGENTCTL_NAME=fleet-bench board_upsert "$grows" || return 1
   upsert_report "$grows" "$IMPROVE_LINE"
 }

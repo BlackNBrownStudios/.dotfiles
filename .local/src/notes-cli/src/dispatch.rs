@@ -411,11 +411,20 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         brief,
         was,
         link,
+        cause,
+        origin,
         query,
     } = sub
     else {
         unreachable!("routed by cmd_ptask")
     };
+    if let (Some(id), Some(origin)) = (cause, origin) {
+        let by = project_tasks::Writer::from_env(Some(&origin));
+        let pick = (ctx.pick)(&query)?;
+        return project_tasks::stamp_cause(
+            ctx.prof, ctx.log, ctx.name, &pick, ctx.lane, &id, &origin, by,
+        );
+    }
     match brief {
         Some(b) => project_tasks::rebrief(
             ctx.prof,

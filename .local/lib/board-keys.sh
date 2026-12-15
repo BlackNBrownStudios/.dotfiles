@@ -36,12 +36,21 @@
 #                   from. fleet-dispatch's fill leaves a red row there to triage (ROW_JQ triage_queued),
 #                   so it reads the name from here; exported for jq's $ENV.
 #
-#   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw; the
-#                   version column cut, and the text's leading #tags, as a writer's `#from/<writer>`,
-#                   cut so the key is the text's prefix), so a keyed row aimed at a later release is
-#                   still its key's row. Read without --all it was missing, board_upsert's add of the key was refused
-#                   as its twin, and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the
-#                   read does; ${BENCH_NOTES_CMD:-notes} is the notes command.
+#   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw,
+#                   cause, origin; the version column cut, the text's leading #tags, as a writer's
+#                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, empty on a
+#                   row with none), so a keyed row aimed at a later release is still its key's row. Read
+#                   without --all it was missing, board_upsert's add of the key was refused as its twin,
+#                   and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the read does;
+#                   ${BENCH_NOTES_CMD:-notes} is the notes command.
+#   key_cause <key> / cause_key <cause>   a key's row identity: the cause fleet-bench files its row
+#                   with (`notes ptask add --cause`), and back. The row is found by that marker, never by
+#                   its title, so a row a person or the inbox triager retitled is still its key's row
+#                   (ar-9808). The cause is the lowercased key, readable and invertible, since
+#                   triage_retire needs the key of a retitled row: `type(area): rest` is `type.area:rest`,
+#                   a space in rest is `+`, and any byte notes' cause alphabet lacks (and `=`, `+`, a
+#                   second `-` in a row) is `=XX`. key_cause fails on a cause longer than notes takes
+#                   (CAUSE_MAX); cause_key fails on a cause of no key.
 
 : "${KPI_BOARD:=agent-runtime}"
 export KPI_BOARD
@@ -74,6 +83,39 @@ board_key_rows() {
   local rows
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
   # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
-  # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
-  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '{ sub(tags, "", $3); print }'
+  # the leading #tags are cut from the text column, so a reader of its title sees its words (ar-8618: 11 twins).
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '
+    function token(m, k) { return match(m, "(<!--| )" k ":[^ ]+") ? substr(m, RSTART + length(k) + 2, RLENGTH - length(k) - 2) : "" }
+    { sub(tags, "", $3); m = match($4, /<!--.*-->/) ? substr($4, RSTART, RLENGTH) : ""; print $1, $2, $3, $4, token(m, "cause"), token(m, "origin") }'
+}
+
+# The longest cause notes takes (notes-cli project_tasks/cause.rs MAX_LEN).
+CAUSE_MAX=128
+
+# cause_esc <text> <bytes kept>: each byte outside the kept class, a `-` after a `-`, and a space when
+# the class keeps none, as =XX; a space as + when it does.
+cause_esc() {
+  local LC_ALL=C s=$1 ok=$2 out='' c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    if [ "$c" = ' ' ] && [[ $ok == *' '* ]]; then out+=+
+    elif [[ $c != [[:space:]] && $ok == *"$c"* ]] && ! [[ $c == - && $out == *- ]]; then out+=$c
+    else printf -v c '=%02X' "'$c"; out+=$c; fi
+  done
+  printf '%s' "$out"
+}
+
+key_cause() {
+  local k=${1,,} ok='abcdefghijklmnopqrstuvwxyz0123456789-' c
+  [[ $k =~ ^([^\(]+)\(([^\)]+)\):\ (.*)$ ]] || return 1
+  c="$(cause_esc "${BASH_REMATCH[1]}" "$ok").$(cause_esc "${BASH_REMATCH[2]}" "$ok"):$(cause_esc "${BASH_REMATCH[3]}" "$ok._:/@ ")"
+  [ ${#c} -le "$CAUSE_MAX" ] || return 1
+  printf '%s\n' "$c"
+}
+
+cause_key() {
+  local t a r
+  [[ $1 =~ ^([a-z0-9A-F=-]+)\.([a-z0-9A-F=-]+):(.*)$ ]] || return 1
+  t=${BASH_REMATCH[1]//=/\\x} a=${BASH_REMATCH[2]//=/\\x} r=${BASH_REMATCH[3]//+/ }
+  printf '%b(%b): %b\n' "$t" "$a" "${r//=/\\x}"
 }

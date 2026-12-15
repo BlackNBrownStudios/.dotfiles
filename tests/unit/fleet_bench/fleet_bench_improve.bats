@@ -307,7 +307,8 @@ check_fixture() {
 
 @test "upsert: two open rows on one key edit the first by its id and drop the twin as its dup, so the write never fails (ar-5690)" {
   kpi_setup
-  printf 'board.md\t2\tcheck(watch): spend tripped since 2026-11-24, x\t- [/] check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->\nboard.md\t3\tcheck(watch): spend tripped since 2026-11-25, y\t- [ ] check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->\n' >> "$BOARD"
+  board_row / 'check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->'
+  board_row ' ' 'check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
@@ -320,7 +321,7 @@ check_fixture() {
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
-  run grep -c '2026-11-25 #size/s <!-- id:ar-31 -->' "$BOARD"
+  run grep -c '2026-11-25 #size/s <!-- id:ar-31 cause:check.watch:spend+tripped+since origin:fleet-bench -->' "$BOARD"
   assert_output 1
   # Negative control: one row on the key drops nothing, and its edit (its title moved a day) still names it by id.
   : > "$NLOG"
@@ -331,11 +332,13 @@ check_fixture() {
   assert_output 0
   run grep -c -- '--agent edit ar-31 --text ' "$NLOG"
   assert_output 1
-  # A hand row with no id ahead of a row being done: the key's row is the first with an id (the one
+  # A hand row with no id or cause ahead of a row being done: the key's row is the first with its cause (the one
   # being done), the open twin after it is dropped as its dup, and the hand row is left.
   : > "$NLOG"
-  printf 'board.md\t1\tcheck(watch): spend tripped since hand\t- [ ] check(watch): spend tripped since hand\nboard.md\t4\tcheck(watch): spend tripped since d\t  - [/] check(watch): spend tripped since d <!-- id:ar-33 -->\n' > "$BOARD.top"
-  cat "$BOARD" >> "$BOARD.top" && mv "$BOARD.top" "$BOARD"
+  mv "$BOARD" "$BOARD.rest"
+  hand_row ' ' 'check(watch): spend tripped since hand'
+  board_row / 'check(watch): spend tripped since d <!-- id:ar-33 -->'
+  cat "$BOARD.rest" >> "$BOARD" && rm "$BOARD.rest"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, v' '#high')
   run up
   assert_success
@@ -352,7 +355,7 @@ check_fixture() {
 
 @test "upsert: a row filed as written with its leading #from/fleet-bench is found by its key, so a pass edits it and files no twin (ar-8618)" {
   kpi_setup
-  printf 'board.md\t2\t#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s\t- [ ] #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->\n' >> "$BOARD"
+  board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up

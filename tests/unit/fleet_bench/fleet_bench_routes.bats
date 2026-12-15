@@ -199,7 +199,8 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 2 ]
-  [ "$(grep -o 'cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
+  # the item's own cause tag, not the row's marker cause its --raw carries
+  [ "$(grep -o -- '--tags red watch cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
   refute_output --partial 'cause:-'
   ! grep -q 'fix(logs)' "$PLOG"
 }

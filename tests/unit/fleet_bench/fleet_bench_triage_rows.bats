@@ -324,7 +324,7 @@ EOF
   echo 'gone.service exit-code not-found' > "$SANDBOX/failed"
   board_row ' ' 'fix(unit): gone.service failed: exit-code, the unit file is gone'
   board_row ' ' 'fix(unit): fixed.service failed: exit-code'
-  board_row '/' 'fix(unit): started.service failed: exit-code'
+  hand_row '/' 'fix(unit): started.service failed: exit-code'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'fix(unit): gone\|fix(unit): fixed' "$BOARD"
@@ -410,10 +410,10 @@ EOF
   # ar-9001's item closed with no PR; ar-9002's is still running
   printf '%s\n' '{"slug":"red-drift","state":"done","status":"ok","row":"agent-runtime:ar-9001"}' \
     '{"slug":"red-load","state":"running","row":"agent-runtime:ar-9002"}' > "$ITEMS"
-  # a started row with no id, and a started row on the human sheet, are worked by hand: both stay
+  # a started row by hand (no id, no cause), and a started row on the human sheet, are worked by hand: both stay
   watch idle OK -90000 normal
   watch sheet OK -90000 normal
-  board_row '/' 'check(watch): idle tripped since 2026-11-01, expected: idle is healthy.'
+  hand_row '/' 'check(watch): idle tripped since 2026-11-01, expected: idle is healthy.'
   BOARD="$BOARD.agent-runtime" board_row '/' 'check(watch): sheet tripped since 2026-11-01, expected: sheet is healthy. <!-- id:ar-9003 -->'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
@@ -449,7 +449,7 @@ EOF
   watch spend TRIP -600 normal      # inside the flap window: no new row, but still red
   watch drift OK -90000 normal
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  board_row '/' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  hand_row '/' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   board_row ' ' 'check(watch): re-run the runner-score probe now the judge is typed'
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -476,9 +476,9 @@ EOF
   assert_output 1
   run grep -c -- '--agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
   assert_output 1
-  # the trip is a detail line on the reopened row (ar-6078)
-  run grep -Ec -- '--agent edit ar-77 --text .* --detail [0-9]{4}-[0-9]{2}-[0-9]{2} red again after it closed$' "$NLOG"
-  assert_output 1
+  # the reopen's own stamp is the trip's history: no detail line of its own (ar-9808)
+  run grep -c -- 'red again after it closed' "$NLOG"
+  assert_output 0
   run grep -c -- '--agent add check(watch): spend' "$NLOG"
   assert_output 0
   # negative control: a row closed on another board or in another profile is not this cause's row
@@ -513,6 +513,53 @@ EOF
   assert_output 1
 }
 
+# ar-9808: a row is its cause, not its title. A row someone retitled is still its cause's row.
+@test "triage: a row retitled by hand is still its cause's row: a red again files and retitles nothing, a recovery retires it by id" {
+  triage_setup
+  watch spend TRIP -25200 urgent
+  printf 'board.md\t5\t%s\t- [ ] %s <!-- id:ar-61 cause:check.watch:spend+tripped+since origin:fleet-bench -->\n' \
+    'check(telemetry): spend budget burned early' 'check(telemetry): spend budget burned early' > "$BOARD"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -Ec -- '--agent (add|edit)' "$NLOG"
+  assert_output 0
+  watch spend OK -90000 urgent
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent done ar-61 --proof run:fleet-bench-triage-' "$NLOG"
+  assert_output 1
+  # NEGATIVE CONTROL: the same title with no cause (a hand row) is no key's row: the red files its own
+  : > "$NLOG"; watch spend TRIP -25200 urgent
+  hand_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent add check(watch): spend tripped since .* --origin fleet-bench --cause check.watch:spend+tripped+since ' "$NLOG"
+  assert_output 1
+}
+
+@test "triage: a keyed agent row filed before causes is stamped with its key's cause, then retired by it; a dry run only prints the mapping" {
+  triage_setup
+  watch drift OK -90000 normal
+  printf 'board.md\t5\t%s\t- [ ] %s <!-- id:ar-62 -->\n' \
+    'check(watch): drift tripped since 2026-11-01, expected: -' 'check(watch): drift tripped since 2026-11-01, expected: -' > "$BOARD"
+  hand_row ' ' 'check(watch): load tripped since 2026-11-01, expected: -'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'backfill: ar-62 cause:check.watch:drift+tripped+since (check(watch): drift tripped since)'
+  assert_line 'retire: check(watch): drift tripped since'
+  run grep -Ec -- ' (add|edit|done) ' "$NLOG"
+  assert_output 0
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent edit ar-62 --cause check.watch:drift+tripped+since --origin fleet-bench$' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent done ar-62 --proof run:fleet-bench-triage-' "$NLOG"
+  assert_output 1
+  # NEGATIVE CONTROL: a row with no id cannot be stamped, so it is neither stamped nor retired
+  run grep -Ec -- '--agent (edit|done) .*load' "$NLOG"
+  assert_output 0
+}
+
 # key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and triage_retire find the row by
 key_of() {
   # shellcheck source=../../../.local/lib/board-keys.sh
@@ -542,6 +589,22 @@ key_of() {
   assert_equal "$(key_watch 'check(watch): spend tripped since 2026-11-01, expected: -')" spend
   assert_equal "$(key_watch 'fix(tests): playground-false-red flipped red 2026-11-30, expected: -')" playground-false-red
   run key_watch 'fix(hold): liveness-179 went red after cleanup merges nc-76'
+  assert_failure
+}
+
+@test "board keys: key_cause writes a key as a readable cause that cause_key reads back, and refuses one past CAUSE_MAX" {
+  . "$REPO_ROOT/.local/lib/board-keys.sh"
+  assert_equal "$(key_cause 'check(watch): spend tripped since')" 'check.watch:spend+tripped+since'
+  assert_equal "$(key_cause 'fix(unit): agentctl@gc.service failed')" 'fix.unit:agentctl@gc.service+failed'
+  local k
+  for k in 'check(watch): spend tripped since' 'fix(logs): fleet-dispatch error 5311afbe:' 'check(alert): a+b=c x--y h\xc3\xa9llo firing'; do
+    k=$(printf '%b' "$k")
+    assert_equal "$(cause_key "$(key_cause "$k")")" "$k"
+  done
+  # no cause carries "--", the notes marker's end
+  run key_cause 'check(alert): x--y firing'
+  refute_output --partial -- '--'
+  run key_cause "check(watch): $(printf 'x%.0s' {1..130}) tripped since"
   assert_failure
 }
 

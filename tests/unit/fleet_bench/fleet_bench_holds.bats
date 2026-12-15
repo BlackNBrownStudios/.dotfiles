@@ -493,9 +493,10 @@ liveness_runner() {
   assert_output 0
   # a twin a pass filed before the fix landed is closed, not kept
   board_row ' ' "$key after cleanup merge a (PR 5 at b943549e): x"
+  id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -cF -- "--agent done $key" "$NLOG"
+  run grep -cF -- "--agent done $id " "$NLOG"
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 0
