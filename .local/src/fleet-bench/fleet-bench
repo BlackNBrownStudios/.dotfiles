@@ -98,9 +98,12 @@
 #                                startup_rolling_n starts; --check exits 1 past startup_ready_ms_p50_max,
 #                                2 with no SessionStart row in startup_stale_h or a start with no ready
 #                                time (the claude-startup watch)
-#   fleet-bench bottleneck [--json | --check [stalled|pools]]
+#   fleet-bench bottleneck [--json | --check [stalled|pools|low-water]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
-#                                --check with no name runs both, one line each, the worse exit code;
+#                                --check with no name runs all three, each its line, the worst exit code;
+#                                --check low-water (the queue-low-water watch) says the queue's hours under
+#                                DISPATCH_LOW_WATER over the last 24h on every pass and exits 1 past
+#                                low_water_hours_max, 2 on no bound or no dispatch series;
 #                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
 #                                waited past pool_wait_hours_max job-hours over the last 24h, naming each pool
 #                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
@@ -526,7 +529,8 @@ CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs merged_open_rows wants_unst
 # window start and this, so a watch's fixed red stops counting the
 # events before its fix; a row with no readable time still counts, so a watermark never hides it. The step
 # ages and the other chain KPIs read the state now, which a watermark would only hide. bottleneck --check
-# pools keeps its whole window: it shares a watch with the stall check, and a sessions fix must not clear it.
+# pools and low-water keep their whole window: each is hours summed over it, read by Prometheus, and its
+# alert route's owner is the human's ask, which a watermark would not move.
 FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINEL_SINCE; fi; RECHECK_AT=0; if [[ "${SENTINEL_RECHECK_AT:-}" =~ ^[0-9]+$ ]]; then RECHECK_AT=$SENTINEL_RECHECK_AT; fi
 : "${BENCH_LEAD_DAYS:=28}"            # request_to_live_h: days of done items read back, so a merge released this week counts
 : "${BENCH_FLEET_COST_CMD:=agent-usage fleet-cost --json}"
