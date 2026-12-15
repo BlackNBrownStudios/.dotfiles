@@ -84,3 +84,11 @@ fn bar_keeps_every_pill_when_sources_are_still_reading() {
         assert_eq!((p.value.as_str(), p.level), ("?", Level::Warn));
     }
 }
+
+#[test]
+fn bar_is_the_last_order_entry_and_no_grid_card() {
+    let g = grid(&Reads::default());
+    let tabs: Vec<_> = g.iter().map(|c| c.tab).collect();
+    assert_eq!(tabs, ORDER[2..ORDER.len() - 1]);
+    assert_eq!(ORDER.last(), Some(&"bar"));
+}
