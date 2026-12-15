@@ -1,11 +1,20 @@
 """agent_web_walk: agent-web-shot --walk, a signed-in walk that drives agent-web's write controls on a
 record it makes itself and says, per control, whether it ran or why not.
 
-The record: one queue item, added held behind a far `at:` (WALK_HOLD) so dispatch can never start it,
-and the story row agent-queue files for it. Only the human's add goes into the queue (agent-queue
-pull_ok, lib/caller.sh caller_hand): any other caller's add is filed on the board instead, so the walk
-refuses up front, writing nothing, unless `agent-panel caller` says kind human. On every exit path
-(an error, Ctrl-C, SIGTERM or SIGHUP) the item is cancelled if still active and its row dropped.
+The record: one queue item and the story row agent-queue files for it. Only an add the queue pulls goes
+in (agent-queue pull_ok, lib/caller.sh); any other is filed on the board, leaving no item to drive. So
+the walk adds by who calls it (`agent-panel caller`): the human's add is held behind a far `at:`
+(WALK_HOLD), so dispatch never starts it; a session's is `--running --session <its own tmux session>`
+with the same hold, pulled as a session's own record, then moved back to queued, where agent-web
+draws Return to board (flow.json's actions) and the hold keeps it. With the session named, agent-queue
+records no window (add.sh add_resolve), and the move to queued drops the session, so neither the walk's cancel nor
+agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any other caller is
+refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
+cancelled if still active and its row dropped.
+
+A session's add files its story row through notes' one intake path (ar-7422, notes-cli intake.rs):
+the line waits in the outbox for inbox-triage, so the item has no row while the walk runs. The tag
+control then prints `skip`, and the other four run on the item alone.
 
 The controls, in the order they run (return with a why closes the item, so it runs last):
   return-no-why  arm Return to board with no why: ok when Yes stays disabled and the input reads (required)
@@ -15,15 +24,16 @@ The controls, in the order they run (return with a why closes the item, so it ru
                  says "Actions not read" with a Retry, and the Retry after the restore draws its buttons
   return-why     Return to board with a why: ok on the bar's "done."
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
-`ok`, `refused` (the page refused and said why) or `fail` (it showed neither, or showed the wrong
-thing); any fail exits 1. An ok whose write has no line naming the item or row in actions.jsonl of
-agent-web's audit store (store_dir audit, read on its host) is a fail too.
+`ok`, `refused` (the page refused and said why), `skip` (not driven: no row to drive it on, no
+screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
+write has no line naming the item or row in actions.jsonl of agent-web's audit store (store_dir audit, read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
 path at the network layer of its own Firefox, from Marionette's chrome context, before the load.
 """
 import json
+import os
 import re
 import signal
 import subprocess
@@ -89,6 +99,17 @@ def item_of(slug, run=run_here):
     return None
 
 
+def own_session(run=run_here):
+    """`<server>:<session>` of the caller's tmux session, as agent-queue's own_session spells it, or None
+    outside tmux."""
+    sock = os.environ.get("TMUX", "").split(",")[0]
+    if not sock:
+        return None
+    rc, out, _ = run(["tmux", "display-message", "-p", "#{session_name}"])
+    name = out.strip() if rc == 0 else ""
+    return f"{os.path.basename(sock)}:{name}" if name else None
+
+
 class Record:
     """The walk's own item and row: made by `make`, undone by `undo`, which every exit path runs."""
 
@@ -96,33 +117,48 @@ class Record:
         self.slug, self.run, self.row, self.added = slug, run, None, False
 
     def make(self):
-        """Add the held item and read its row (`<board>:<id>`). Exits, having written nothing, when the
-        caller is not the human; exits after undoing the add when the item has no row."""
+        """Add the item and read its row (`<board>:<id>`). Exits, having written nothing, when the caller
+        is neither the human nor a session in tmux; exits after undoing the add when the human's item has no
+        row (a session's has none yet: its row goes through intake, and the tag control skips). A session's
+        running record is moved back to queued, held, as the human's is added."""
         rc, out, _ = self.run(["agent-panel", "caller", "--json"])
         try:
             kind = json.loads(out).get("kind") if rc == 0 else None
         except ValueError:
             kind = None
-        if kind != "human":
-            sys.exit(f"agent-web-shot: --walk: refused setup: the caller is {kind or 'unknown'}, and only the human's add goes"
-                     " into the queue (agent-queue pull_ok), so the walk would file a board row: run it from your own terminal")
-        title = f"agent-web walk {self.slug}: a held item agent-web-shot --walk drives and removes"
+        if kind == "human":
+            how = ["--tags", WALK_HOLD]
+        elif kind == "session":
+            sess = own_session(self.run)
+            if not sess:
+                sys.exit("agent-web-shot: --walk: refused setup: this session is not in tmux, and a session's walk item"
+                         " is recorded on its own tmux session (agent-queue add --running --session)")
+            how = ["--running", "--session", sess, "--tags", WALK_HOLD]
+        else:
+            sys.exit(f"agent-web-shot: --walk: refused setup: the caller is {kind or 'unknown'}, and only the human's"
+                     " or a session's add goes into the queue (agent-queue pull_ok), so the walk would file a board row")
+        title = f"agent-web walk {self.slug}: an item agent-web-shot --walk drives and removes"
         # Set before the add, so a signal during it still runs undo, which looks for the item.
         self.added = True
-        rc, out, err = self.run(["agent-queue", "add", "--project", WALK_PROJECT, "--priority", WALK_FROM, "--tags", WALK_HOLD,
+        rc, out, err = self.run(["agent-queue", "add", "--project", WALK_PROJECT, "--priority", WALK_FROM, *how,
                                  "--slug", self.slug, "--title", title,
                                  "Never run: agent-web-shot --walk made this item to drive agent-web's controls on, and removes it."])
         if rc != 0:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add exited {rc}: {(err or out).strip()}")
+        if kind == "session":
+            rc, out, err = self.run(["agent-queue", "move", self.slug, "queued", "--if", "running"])
+            if rc != 0:
+                sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue move {self.slug} queued exited {rc}:"
+                         f" {(err or out).strip()}")
         try:
             i = item_of(self.slug, self.run)
         except QueueUnread as e:
             sys.exit(f"agent-web-shot: --walk: refused setup: {e}")
         if not i:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add wrote no active item {self.slug}")
-        if not i.get("row"):
+        if not i.get("row") and kind == "human":
             sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox)")
-        self.row = i["row"]
+        self.row = i.get("row") or None
 
     def undo(self):
         """Cancel the item if still active and drop its row; each step that fails is said on stderr
@@ -161,7 +197,7 @@ def audited(lines, since, prefix, slug, rid):
     """True when an ok audit line at or after `since` has an action starting with `prefix` and a
     target that is the item `slug` or a row line carrying `id:<rid>` (board writes target the raw
     line), never a longer id that starts with it."""
-    row = re.compile(rf"\bid:{re.escape(rid)}(?![\w-])")
+    row = re.compile(rf"\bid:{re.escape(rid)}(?![\w-])") if rid else None
     for line in lines:
         try:
             e = json.loads(line)
@@ -170,7 +206,7 @@ def audited(lines, since, prefix, slug, rid):
         if not isinstance(e, dict) or e.get("at", 0) < since or e.get("outcome", "ok") != "ok":
             continue
         target = str(e.get("target", ""))
-        if str(e.get("action", "")).startswith(prefix) and (target == slug or row.search(target)):
+        if str(e.get("action", "")).startswith(prefix) and (target == slug or (row and row.search(target))):
             return True
     return False
 
@@ -419,15 +455,18 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
         if not shown:
             print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
-        rid = rec.row.partition(":")[2]
+        rid = (rec.row or "").partition(":")[2]
         for control, audit in CONTROLS:
             png = ""
             try:
-                r, png = getattr(walk, control.replace("-", "_"))()
+                if control == "tag" and not rec.row:
+                    r = {"skip": "the item has no story row: a session's add files it through intake (ar-7422)"}
+                else:
+                    r, png = getattr(walk, control.replace("-", "_"))()
             except (RuntimeError, OSError) as e:  # Marionette's refusal, or the browser gone
                 r = {"fail": f"the browser failed it: {e}"}
             r = r if isinstance(r, dict) else {"fail": f"the page answered {r!r}"}
-            word = "ok" if "ok" in r else "refused" if "refused" in r else "fail"
+            word = next((w for w in ("ok", "refused", "skip") if w in r), "fail")
             reason = r.get(word) or ""
             # An ok write is an ok only once agent-web's audit has a line for it.
             if word == "ok" and audit:
