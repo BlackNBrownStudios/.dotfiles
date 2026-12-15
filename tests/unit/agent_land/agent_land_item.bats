@@ -430,6 +430,26 @@ EOF
   assert_equal "$(jq -r '"\(.state) \(.pr // "-")"' <<<"$output")" 'running -'
 }
 
+@test "--supersedes reads when the PRs opened and merged under BSD date, which has no -d, offset or not (ar-9207)" {
+  # The mac-mini's BSD date has no -d, so supersedes_mine died there: cannot read when #41 opened or #42 merged.
+  local real; real=$(command -v date)
+  printf '#!/usr/bin/env bash\nfor a; do case $a in -d* | --date*) echo "date: illegal option -- d" >&2; exit 1 ;; esac; done\nexec %q "$@"\n' "$real" >"$SANDBOX/bin/date"
+  chmod +x "$SANDBOX/bin/date"
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  touch "$NOTES_FIXTURE/head.foreign"
+  printf 'Item: other\n' >"$NOTES_FIXTURE/body"
+  # NEGATIVE CONTROL: Forgejo's -01:00 puts 08:00 at 09:00Z, after the 08:39Z merge; a parse that drops the offset passes it
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T08:00:00-01:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_failure
+  assert_output --partial '#42 merged before #41 was opened'
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T05:00:00.5+02:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_success
+  assert_line 'supersedes: #41 closed, replaced by #42'
+  assert_line 'landed #42'
+}
+
 @test "a MERGED PR whose head is not in HEAD is the item's when its body names the item, CRLF or not" {
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
