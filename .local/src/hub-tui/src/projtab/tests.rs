@@ -786,8 +786,8 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "school", "days", "gameplay", "rows", "yes", "2", "of", "7", "60%", "8/19",
-            "3", "11-13", "behind"
+            "garden", "school", "days", "gameplay", "rows", "yes", "2/7", "60%", "8/19", "3",
+            "11-13", "behind"
         ]
     );
     assert!(
