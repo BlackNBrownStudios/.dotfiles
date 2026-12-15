@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # rbw-put <folder> <name>: create one rbw entry from stdin, with no tty needed.
-# stdin: the secret on line 1, then optionally a blank line and the notes.
+# stdin: the secret on line 1, then optionally a blank line and the notes. rbw keeps line 1 as the
+# password, so a multi-line key file does not fit: store it as notes some other way.
 # rbw add opens $EDITOR and keeps what it leaves; piped into rbw add from an agent shell it hung
 # (2026-12-15), so this tool runs rbw add under script(1) and acts as its own editor.
 # Refuses an entry that already exists, and reads the password back after the sync.
