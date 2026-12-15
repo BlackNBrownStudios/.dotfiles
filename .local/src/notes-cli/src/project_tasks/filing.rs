@@ -1055,24 +1055,6 @@ fn resolve_dest(
     })
 }
 
-/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
-/// `base` with the line's cause ([`cause_twin`], whatever either title says), else the open row
-/// a model-written filing (not as written, not a standing link's rows) twins.
-pub(super) fn dup_target(
-    how: &How,
-    as_is: bool,
-    linked: bool,
-    base: &str,
-    line: &sheet::InboxLine,
-) -> Option<String> {
-    match how {
-        How::Rows { .. } if !linked && caused_row(base, line).is_some() => caused_row(base, line),
-        How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
-        _ => None,
-    }
-}
-
 /// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
 /// (the filing's own, then `--as`'s), and whether the line is filed as written.
 pub(super) struct RowSpec<'a> {
@@ -1283,42 +1265,6 @@ fn report_filing(
     for l in &filed.written {
         println!("  {l}");
     }
-}
-
-/// The open row every text of a model-written filing twins ([`twin_id`]), when it is one and the
-/// same row: a mixed line files as the model wrote it, so no row's words are dropped with no row
-/// to hold them. A sibling of the inbox `line`'s own `#from/` item is no twin.
-pub(super) fn joined_twin(base: &str, texts: &[String], line: &sheet::InboxLine) -> Option<String> {
-    let twins: Vec<Option<String>> = texts
-        .iter()
-        .map(|t| twin_id(base, &md::without_agent_tag(t), Some(&line.text)))
-        .collect();
-    twins
-        .first()
-        .cloned()
-        .flatten()
-        .filter(|first| twins.iter().all(|t| t.as_deref() == Some(first.as_str())))
-}
-
-/// `base` with `details` added under the open row `id` (the `--dup` write), and those detail
-/// lines as written. Refuses a bad id or a row that is not open on `dest`, before any write.
-pub(super) fn join_row(
-    base: &str,
-    dest: &Path,
-    id: &str,
-    details: &[String],
-) -> Result<(String, Vec<String>)> {
-    if !md::is_row_id(id) {
-        bail!("--dup takes the id of an open row (like ar-142), not '{id}'");
-    }
-    let hit = Pick::Id(id.to_string());
-    let Some(new) = md::append_details(base, sheet::TASKS, |l| hit.hits(l), details) else {
-        bail!(
-            "no open row {id} on {}, so nothing was filed",
-            dest.display()
-        );
-    };
-    Ok((new, details.iter().map(|d| format!("  {d}")).collect()))
 }
 
 /// What the filing's event names: the row it joined (`dup_id`), else the first id and the words of
