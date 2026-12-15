@@ -28,7 +28,7 @@ overlay_gate() {
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
   [ -d "$OVERLAY_PRIVATE" ] && [ "$(git -C "$OVERLAY_PRIVATE" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -q "$OVERLAY_PRIVATE")" ] ||
     die "overlay: no private checkout at $OVERLAY_PRIVATE, so #$pr cannot be checked against private main; land it from a machine that has one"
-  ov_main=$(overlay_fetch main) || die "overlay: fetching private main failed, nothing touched: $(lastline "$ov_main"); re-run"
+  ov_main=$(overlay_fetch main) || { pair_held_requeue "fetching private main"; die "overlay: fetching private main failed, nothing touched: $(lastline "$ov_main"); re-run"; }
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"
   overlay_setup
   overlay_new "$mb" "$ov_main" "$head" "$ov_main"
@@ -38,10 +38,10 @@ overlay_gate() {
     overlay_done
     return 0
   fi
-  ppr=$(overlay_private_pr) || { overlay_done; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
+  ppr=$(overlay_private_pr) || { overlay_done; pair_held_requeue "the search for private PRs naming $item"; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
   # gate: al-overlay-gate
   [ -n "$ppr" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8}, where a private row is missing or one it drops is still listed: $(overlay_list "$new"); no open Forgejo .dotfiles-private PR names ${item:-its item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item ${item:-<item>} --partial), then re-run this landing"; }
-  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
+  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; pair_held_requeue "fetching $ppr's head"; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
   overlay_new "$mb" "$ov_main" "$head" "$ov_ppr"
   # gate: al-overlay-gate
   [ -z "$ov_new" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8} and still red with $ppr applied: $(overlay_list "$ov_new"); fix $ppr or this head so the two pass together, then re-run"; }

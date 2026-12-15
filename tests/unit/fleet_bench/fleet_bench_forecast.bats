@@ -623,6 +623,29 @@ epics_fixture() {
   assert_line --partial 'epics: the agent queue could not be read'
 }
 
+@test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
+  chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
+  unset BENCH_QUEUE_SLOTS
+  : > "$SANDBOX/calls"
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  failed=$output
+  run cat "$SANDBOX/calls"
+  assert_output 's'
+  # the next call is a new read scope, so it asks again: one more call, not two
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  run cat "$SANDBOX/calls"
+  assert_output $'s\ns'
+  # the failure reads as an unknown slot count, even the 5 it printed before it died, the same JSON a stats read with no published target gives
+  BENCH_DISPATCH_STATS_CMD=stats-none BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  assert_equal "$failed" "$output"
+}
+
 @test "progress_pace keeps each session's first row and each move of its phases, and a row it cannot split whole (ar-1737)" {
   mkdir -p "$FLEET_BENCH_DIR"
   r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" --argjson t "$4" --arg p "$5" \
@@ -672,10 +695,10 @@ epics_fixture() {
   chmod +x "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
-  # one board read and one trace of the shared prefix for the batch, then each plan alone reads the board and
-  # traces its own tag (e has no proposal)
+  # one read of the board's epics and one trace of the shared prefix for the batch (the epics alone: the whole feed
+  # was 1.7 s on hp-victus, ar-9144), then each plan alone reads the board and traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
-  assert_output $'board --json\nlog --trace #plan/ --json\nboard --json\nlog --trace #plan/a --json\nboard --json\nlog --trace #plan/b --json\nboard --json\nlog --trace #plan/c --json\nboard --json\nlog --trace #plan/d --json'
+  assert_output $'board --json --epics\nlog --trace #plan/ --json\nboard --json --epics\nlog --trace #plan/a --json\nboard --json --epics\nlog --trace #plan/b --json\nboard --json --epics\nlog --trace #plan/c --json\nboard --json --epics\nlog --trace #plan/d --json'
   # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
   # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
   jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
@@ -685,7 +708,7 @@ epics_fixture() {
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'c.md\tepic gm-8\nd.md\tnone\nc.md\tepic gm-8'
   run cat "$SANDBOX/calls"
-  assert_output $'board --json\nlog --trace #plan/d --json\nboard --json'
+  assert_output $'board --json --epics\nlog --trace #plan/d --json\nboard --json --epics'
   rm "$SANDBOX/board"
   # a record that cannot be read is unknown for every plan, one with no match none
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"

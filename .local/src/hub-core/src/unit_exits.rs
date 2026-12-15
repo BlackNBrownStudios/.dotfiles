@@ -1,0 +1,200 @@
+//! The reader of a unit's stop record (the `unit-exits` store) and the oom_kill count of a cgroup,
+//! which agent-web serves on `/healthz/restarts` (ar-9579).
+//!
+//! The record is the start and stop lines `agent-web-exit` appends to `<unit>.jsonl`, synced to
+//! every machine, so it holds every host's lines. A stop is planned when a planner left a reason,
+//! or when its result is `success` (a stop someone asked for); any other result (`signal`,
+//! `oom-kill`, `exit-code`) is unplanned. A start whose host's line before it was a start is a stop
+//! the record missed: the host or the user manager went down and `ExecStopPost` never ran.
+//!
+//! The kernel's oom_kill count comes from `memory.events` of the cgroup a `/proc/<pid>/cgroup`
+//! names. Under `OOMPolicy=continue` a child killed at `MemoryMax` leaves the unit up, so that kill
+//! is never a stop in the record; this count is its only trace. The document holds no path: its
+//! `last_stop` carries the host and the planner's reason as the record holds them.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// The days the counts cover.
+const WINDOW_DAYS: i64 = 7; // mechanism: the document's field names (`stops_7d`) promise this window
+
+/// `<unit>.jsonl` in the `unit-exits` store, the file `agent-web-exit` writes for `unit`.
+pub fn record_path(unit: &str) -> PathBuf {
+    agent_core::store::path("unit-exits").join(format!("{unit}.jsonl"))
+}
+
+/// One line of the record, as `agent-web-exit` writes it.
+#[derive(Deserialize)]
+struct Line {
+    at: String,
+    #[serde(default)]
+    host: Option<String>,
+    event: String,
+    #[serde(default)]
+    result: Option<String>,
+    #[serde(default)]
+    code: Option<Value>,
+    #[serde(default)]
+    status: Option<Value>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+impl Line {
+    fn planned(&self) -> bool {
+        self.reason.is_some() || self.result.as_deref() == Some("success")
+    }
+
+    /// The document's `last_stop`.
+    fn json(&self) -> Value {
+        json!({
+            "at": self.at,
+            "host": self.host,
+            "result": self.result,
+            "code": self.code,
+            "status": self.status,
+            "reason": self.reason,
+            "planned": self.planned(),
+        })
+    }
+
+    /// A record line with its time, None for anything else.
+    fn parse(text: &str) -> Option<(DateTime<Utc>, Line)> {
+        let line = serde_json::from_str::<Line>(text).ok()?;
+        let at = DateTime::parse_from_rfc3339(&line.at)
+            .ok()?
+            .with_timezone(&Utc);
+        matches!(line.event.as_str(), "start" | "stop").then_some((at, line))
+    }
+}
+
+/// The counts over a record's lines at `now` (None: a line that is not UTF-8). A line that is not
+/// a record line is counted in `skipped_lines`, never dropped unseen.
+fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> Value {
+    let mut skipped = 0u64;
+    let lines: Vec<(DateTime<Utc>, Line)> = text
+        .filter(|l| l.as_deref().is_none_or(|l| !l.trim().is_empty()))
+        .filter_map(|l| {
+            let parsed = l.as_deref().and_then(Line::parse);
+            skipped += u64::from(parsed.is_none());
+            parsed
+        })
+        .collect();
+    // store-sync merges each host's lines as a union, which keeps one host's lines in the order it
+    // wrote them but may interleave hosts, so each host is read in file order, never re-sorted
+    // by `at`: a restart's stop and start often share one second.
+    let since = now - chrono::TimeDelta::days(WINDOW_DAYS);
+    let (mut stops, mut unplanned, mut unrecorded) = (0u64, 0u64, 0u64);
+    let mut before: HashMap<&str, &str> = HashMap::new();
+    for (at, l) in &lines {
+        let host = l.host.as_deref().unwrap_or("");
+        let prev = before.insert(host, l.event.as_str());
+        if *at < since {
+            continue;
+        }
+        match l.event.as_str() {
+            "stop" => {
+                stops += 1;
+                unplanned += u64::from(!l.planned());
+            }
+            _ => unrecorded += u64::from(prev == Some("start")),
+        }
+    }
+    // The latest by `at`; on a tie, the later in the file.
+    let last_stop = lines
+        .iter()
+        .filter(|(_, l)| l.event == "stop")
+        .max_by_key(|(at, _)| *at);
+    json!({
+        "stops_7d": stops,
+        "unplanned_7d": unplanned,
+        "unrecorded_7d": unrecorded,
+        "last_stop": last_stop.map(|(_, l)| l.json()),
+        "skipped_lines": skipped,
+    })
+}
+
+/// `oom_kill` from `memory.events` of the cgroup v2 path `cgroup` (a `/proc/<pid>/cgroup`'s
+/// text) names under `root`; None when any of it cannot be read.
+fn oom_kills(cgroup: &Path, root: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(cgroup).ok()?;
+    let rel = text.lines().find_map(|l| l.strip_prefix("0::"))?;
+    let events = root
+        .join(rel.trim().trim_start_matches('/'))
+        .join("memory.events");
+    let text = std::fs::read_to_string(events).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("oom_kill "))
+        .and_then(|n| n.trim().parse().ok())
+}
+
+/// The document over the record at `exits` and the cgroup `cgroup` names under `cgroup_root`,
+/// read now: `recorded` (false: no record, all counts 0), `record_error` (the read error's kind,
+/// never its path, when the record is there but unreadable), the counts, `last_stop`, `oom_kill`.
+pub fn report(exits: &Path, cgroup: &Path, cgroup_root: &Path) -> Value {
+    let now = Utc::now();
+    let mut error = None;
+    let opened = File::open(exits);
+    let mut body = match &opened {
+        Ok(f) => summarize(
+            crate::jsonl::lines(BufReader::new(f))
+                .map_while(|l| l.map_err(|e| error = Some(e.kind())).ok()),
+            now,
+        ),
+        Err(e) => {
+            error = Some(e.kind()).filter(|k| *k != std::io::ErrorKind::NotFound);
+            summarize(std::iter::empty(), now)
+        }
+    };
+    body["recorded"] = (opened.is_ok() && error.is_none()).into();
+    body["record_error"] = error.map(|k| k.to_string()).into();
+    body["oom_kill"] = oom_kills(cgroup, cgroup_root).into();
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(h: i64) -> String {
+        (Utc::now() - chrono::TimeDelta::hours(h))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string()
+    }
+
+    #[test]
+    fn a_same_second_restart_is_no_missed_stop_and_a_bad_line_is_counted() {
+        let t = at(1);
+        let lines = [
+            Some(format!(
+                r#"{{"at":"{}","host":"a","event":"start"}}"#,
+                at(5)
+            )),
+            Some(format!(
+                r#"{{"at":"{t}","host":"a","event":"stop","result":"success","reason":"autopull: new agent-web"}}"#
+            )),
+            Some(format!(r#"{{"at":"{t}","host":"a","event":"start"}}"#)),
+            None,
+            Some("{}".into()),
+            Some(String::new()),
+        ];
+        let h = summarize(lines.into_iter(), Utc::now());
+        assert_eq!(
+            (
+                &h["stops_7d"],
+                &h["unplanned_7d"],
+                &h["unrecorded_7d"],
+                &h["skipped_lines"]
+            ),
+            (&1.into(), &0.into(), &0.into(), &2.into()),
+            "{h}"
+        );
+        assert_eq!(h["last_stop"]["planned"], true, "{h}");
+    }
+}

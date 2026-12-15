@@ -274,7 +274,7 @@ loose_from_item_fixture() {
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
 }
 
-@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+@test "chain: plans_unqueued leaves out a finished plan with loose rows; plan_rows_loose counts those (ar-6523)" {
   loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"

@@ -8,6 +8,8 @@ import os
 import re
 import subprocess
 import sys
+import zlib
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from .base import GhError, iso, job_record, older, parse_iso, read_sync, when
@@ -44,6 +46,48 @@ def run_id_pick(ids):
     return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
 
 
+class Packed(Sequence):
+    """A job record's `jobs` list held zlib-packed: the sync pass keeps the whole 90-day archive in
+    memory, and parsed it held 2.2 GB at 74k records (Python objects, not the 690 MB file) and was the
+    process the kernel killed when the user slice ran out (ar-9664); packed it is under 200 MB. A read
+    unpacks a fresh copy, so a caller that edits jobs stores them back; it compares equal to the list
+    it holds, and write_ledger writes that list."""
+
+    __slots__ = ("_z", "_n")
+
+    def __init__(self, items):
+        self._z, self._n = zlib.compress(json.dumps(items, separators=(",", ":")).encode(), 1), len(items)
+
+    def __len__(self):
+        return self._n
+
+    def __iter__(self):
+        return iter(json.loads(zlib.decompress(self._z)))
+
+    def __getitem__(self, i):
+        return list(self)[i]
+
+    def __eq__(self, other):
+        if not isinstance(other, (list, Packed)):
+            return NotImplemented
+        return len(other) == self._n and list(self) == list(other)
+
+    __hash__ = None
+
+
+def pack(rec):
+    """-> the job record `rec` with its jobs Packed, in place."""
+    if rec.get("jobs"):
+        rec["jobs"] = Packed(rec["jobs"])
+    return rec
+
+
+def _unpacked(o):
+    if isinstance(o, Packed):
+        return list(o)
+    raise TypeError(f"{type(o).__name__} is not JSON serializable")
+
+
 def run_key(r):
     return (r["forge"], r["repo"], r["id"], r["attempt"])
 
@@ -61,7 +105,7 @@ def repo_run_costs(classes, last, rows, forge, repo, jlast):
     return classes.price_runs(mine.values(), jlast, job_key)
 
 
-def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
+def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None, prep=None):
     """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
     <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest. With
     <pick> (raw line -> bool, a superset of the rows wanted) a line it refuses is not parsed either:
@@ -70,7 +114,9 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
     The run ledger by default; the job archive with path=JOBS_LEDGER, key=job_key. With a list in
     <stale> (the PR store), a key keeps its newest row by updated_at (`older`) and the key of each
     older row that follows it is added to the list: store-sync merges *.jsonl as a union, which puts a
-    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949)."""
+    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949).
+    With <prep> (row -> row) each row kept goes through it as it is read: the sync pass reclassifies
+    and packs the job archive one row at a time, never holding it parsed whole (ar-9664)."""
     try:
         f = open(path or LEDGER)
     except OSError:
@@ -89,10 +135,27 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
                 if stale is not None and k in last and older(r, last[k]):
                     stale.append(k)
                     continue
-                last[k] = r
             except (ValueError, KeyError, TypeError):
                 continue  # a torn last line, or not a row
+            last[k] = prep(r) if prep else r  # outside the try: a fault in prep stops the pass, it never drops a row
     return last, n, bool(line) and not line.endswith("\n")
+
+
+def read_archive(classes, last):
+    """The job archive for the sync pass, each row reclassified against the run ledger `last` and
+    packed as it is read, so the archive is never held parsed whole (ar-9664) -> (rows by job key or
+    None, rows read, whether the file ends mid-line, whether any row of either ledger changed under
+    the rules `classes`: both files are then rewritten whole once)."""
+    redo, by = classes.reclass_runs(last, job_key)
+    dirty = {}  # job key -> whether its row changed; a later line of a key replaces an earlier one, as in the archive
+
+    def prep(j):
+        dirty[job_key(j)] = classes.reclass_job(j, by, job_key)
+        return pack(j)
+
+    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key, prep=prep)
+    redo = classes.restamp_runs(last, jlast or {}, job_key) | redo | any(dirty.values())
+    return jlast, jn, jtorn, redo
 
 
 def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewrite=False):
@@ -108,7 +171,7 @@ def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewr
             changed.append(r)
     live = dict(last) if keep is None else {k: r for k, r in last.items() if (when(r.get("created_at")) or t) >= t - keep}
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    line = lambda r: json.dumps(r, separators=(",", ":")) + "\n"
+    line = lambda r: json.dumps(r, separators=(",", ":"), default=_unpacked) + "\n"
     if rewrite or len(live) < len(last) or n + len(changed) - len(live) > len(live):
         tmp = f"{path}.{os.getpid()}"
         with open(tmp, "w") as f:

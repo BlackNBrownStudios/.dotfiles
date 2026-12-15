@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), and reap settles
-# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876).
+# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), reap settles
+# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876), and promoting its row once the PR merged closes it (ar-9574).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in
 # fleet_dispatch/common.bash.
 
@@ -67,6 +67,41 @@ prs_stub() {
   assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
+}
+
+@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/empty"
+  stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
+    "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
+    "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
+  run so_gh_pr_files o/game 30
+  assert_failure 1
+  assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
+  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'gh pr view gave no base and head'
+  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'git fetch in'
+  run so_gh_pr_files o/game 33
+  assert_failure 1
+  assert_output '{"message":"Not Found"}'
+  run so_gh_pr_files o/game 34
+  assert_failure 1
+  assert_output --partial 'no error body on stdout'
+}
+
+@test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#24 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
 @test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
@@ -346,4 +381,38 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   run cmd_reap
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608 see x'
   ! grep -q 'see <!--\|#3608 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "the comment reached the row raw: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+}
+
+# ar-9574: ar-9348, adopt-prs's row for BlackNBrownStudios/.dotfiles#5644, was promoted 10:10Z on a PR merged 06:40Z,
+# so a session started only to record the merge.
+@test "promote: a stranded-PR row whose PR is already merged closes as merged and starts no session; an open one promotes" {
+  pr_item MERGED
+  stranded_rows() {
+    printf 'gm-%s\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-%s -->\n' 7 7 8 8 9 9 > "$NOTES_FIXTURE/rows.game.agent"
+    printf "gm-6\t- [ ] fix(dispatch): the row 'land or close stranded PR o/game#12' reads wrong <!-- id:gm-6 -->\n" >> "$NOTES_FIXTURE/rows.game.agent"
+  }
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_failure
+  assert_output --partial 'closed game: gm-7 (PR o/game#12 already merged, nothing to promote)'
+  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- "--proof pr:o/game#12 commit:${OID:0:12}" "$NOTES_FIXTURE/calls.log" || fail "row closed without the merge as proof"
+  ! grep -q 'ptask.* start' "$NOTES_FIXTURE/calls.log" || fail "the row was started"
+  [ -z "$(qitem queued gm-7)" ] && [ -z "$(qitem running gm-7)" ] || fail "an item was filed for a merged PR"
+  # NEGATIVE CONTROLS, each promoting as before: a row that only quotes the phrase, a merge commit not on main, a
+  # PR that cannot be read, a PR still open.
+  run cmd_promote --project game --agent --row gm-6
+  assert_output --partial 'queued game: gm-6'
+  printf 'MERGED 0123456789abcdef0123456789abcdef01234567\n' > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-8
+  assert_output --partial 'queued game: gm-8'
+  : > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-9
+  assert_output --partial 'queued game: gm-9'
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_success
+  assert_output --partial 'queued game: gm-7'
+  for k in 6 7 8 9; do [ -n "$(qitem queued gm-$k)" ] || fail "gm-$k was not promoted"; done
 }

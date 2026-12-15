@@ -628,6 +628,34 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'its commits are not pushed' "$HOME/pages"
 }
 
+# hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway_launch), never nudged, on pane %<n>
+hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
+  '{target:"lab/\($n):1", pane:"%\($n)", harness:"opencode", nudged:false} + $x')"; }
+
+@test "takeover closes a quiet STALLED headless opencode run with no nudge and no prompt, and pages the human for one with work to save (ar-9347)" {
+  # No nudge reaches `opencode run --auto` (stdin /dev/null, no inbox, no prompt), so no nudge mark is waited on
+  # and no idle prompt is asked for: quiet TAKEOVER_MIN, its window closes for a fresh agent.
+  takeover_checkout "$HOME/wt"
+  doc "[$(hrow 1)]"
+  STUB_PANE="> running bats -r tests/unit" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %1 --sid ses_eval1'
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m as a headless run no nudge reaches; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+  # Its tree is dirty (lab/dotfiles-agent-65, 8 files): the human is paged, the channel that reaches someone.
+  : > "$HOME/wind-down.calls"
+  doc "[$(hrow 2 '{"dirty":8}')]"
+  STUB_PANE="> running bats -r tests/unit" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  grep -q 'lab/2:1 has sat STALLED 400m as a headless run no nudge reaches and no fresh agent can take it over: its tree has uncommitted changes' "$HOME/pages"
+  # Negative controls: one quiet under TAKEOVER_MIN waits, and an unnudged STALLED Claude row is the pass's to nudge first.
+  rm -f "$HOME/pages"
+  doc "[$(hrow 3 '{"idle_min":20}'), $(trow 4 '{"nudged":false}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+}
+
 @test "a session stalling twice on the same fact is paged both times: its page line goes once it works again (ar-8341)" {
   # check's refresh stamps the document generated now, so idle_min alone says when the session was last active.
   takeover_checkout "$HOME/wt"; nudge_ago 120 1
