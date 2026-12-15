@@ -337,7 +337,7 @@ lrow() {
   run jq -sc 'map([.forge, .repo, .id, .attempt, .event, .status, .conclusion, .ended_at])' "$LEDGER"
   assert_output '[["github","o/game",31,1,"pull_request","in_progress",null,null],["github","o/game",30,1,"schedule","completed","failure","2025-11-06T10:01:00Z"]]'
   run jq -sc '.[1] | keys_unsorted' "$LEDGER"
-  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class","cost_min","cost_usd","setup_only"]'
+  assert_output '["forge","repo","id","attempt","workflow","path","title","branch","event","sha","status","conclusion","created_at","started_at","ended_at","queue_wait_s","url","class","cost_min","cost_usd","setup_only","pending_only"]'
   run jq -sc '.[1] | [.workflow, .path, .title, .branch, .sha, .created_at, .started_at, .queue_wait_s, .url]' "$LEDGER"
   assert_output '["T",".github/workflows/test.yml","t30","main","abc","2025-11-06T10:01:00Z","2025-11-06T10:01:00Z",0,"https://gh/r/30"]'
   run jq -c '.repos | map_values(.error)' "$XDG_STATE_HOME/ci/sync.json"
@@ -857,4 +857,35 @@ lrow() {
   assert_failure 4
   run "$SUBJECT" runs o/game
   assert_failure 1
+}
+
+@test "a pass holds the job archive packed: its peak memory grows by less than half the archive's size, not the 3x a parsed archive takes (ar-9664)" {
+  game_files
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success)" | page1
+  # 2,000 records of 6 jobs with 20 steps each, about 20 MB: the shape of the live archive, where steps are most of the bytes.
+  seed() {
+    mkdir -p "$(dirname "$JOBS")"
+    python3 -I - "$1" > "$JOBS" <<'PY'
+import json, sys
+step = lambda i: {"number": i, "name": f"Run step {i}", "conclusion": "success", "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:01:00Z"}
+job = lambda i: {"id": i, "name": f"job {i}", "conclusion": "success", "runner_name": "r1", "labels": ["self-hosted"], "created_at": "2025-11-06T09:00:00Z",
+                 "started_at": "2025-11-06T09:00:00Z", "completed_at": "2025-11-06T09:20:00Z", "url": f"https://gh/j/{i}", "steps": [step(s) for s in range(20)]}
+for r in range(int(sys.argv[1])):
+    print(json.dumps({"forge": "github", "repo": "o/game", "run_id": 1000 + r, "attempt": 1, "created_at": "2025-11-06T09:00:00Z", "source": "github",
+                      "complete": True, "fetched_at": "2025-11-06T09:30:00Z", "jobs": [job(j) for j in range(6)]}, separators=(",", ":")))
+PY
+  }
+  peak_kb() {
+    python3 -I -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL, check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)' "$SUBJECT"
+  }
+  seed 1
+  base=$(peak_kb)
+  seed 2000
+  size_kb=$(( $(stat -c %s "$JOBS") / 1024 ))
+  [ "$size_kb" -gt 15000 ]
+  full=$(peak_kb)
+  echo "archive ${size_kb} KB, peak ${base} -> ${full} KB" >&3
+  [ $(( full - base )) -lt $(( size_kb / 2 )) ]
+  run jq -s 'map(select(.run_id >= 1000 and (.jobs | length) == 6)) | length' "$JOBS"
+  assert_output 2000
 }

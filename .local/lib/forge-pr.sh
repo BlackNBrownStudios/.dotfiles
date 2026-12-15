@@ -10,6 +10,8 @@
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
 declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || return 1
+# shellcheck source=fmt.sh
+[ -n "${JQ_EPOCH:-}" ] || . "$_FORGE_PR_LIB/fmt.sh" || return 1   # JQ_EPOCH, for so_branch_prs
 
 # SO_FORGEJO_ERR says why a Forgejo read failed: rc 1 = no token or the read failed (worth a retry),
 # rc 2 = the host is not listed (never called). Seams: SO_CURL SO_RBW.
@@ -141,27 +143,63 @@ so_map_forgejo() {
   printf '%s\n' "$out"
 }
 
-# so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
+# so_forgejo_pages <repo> <path?query> <pages> -> the pages of a list, up to <pages>, each a JSON array on its own
+# line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
+# home-config's ten pages of pulls took 27 s of each reap that looked for a review item's PR (ar-9642). After so_forgejo_auth.
+so_forgejo_pages() {
+  local d p got rc=0 u="$2&limit=$SO_FORGEJO_PAGE&page="
+  local -a pids=()
+  got=$(so_forgejo_get "$1" "${u}1" 2>/dev/null) || return 1
+  printf '%s\n' "$got"
+  [ "$3" -gt 1 ] && [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || return 0
+  d=$(mktemp -d "${TMPDIR:-/tmp}/forge-pages.XXXXXX") || return 1
+  for ((p = 2; p <= $3; p++)); do
+    so_forgejo_get "$1" "$u$p" >"$d/$p" 2>/dev/null &
+    pids[p]=$!
+  done
+  for p in "${!pids[@]}"; do wait "${pids[p]}" || rc=1; done
+  [ "$rc" -ne 0 ] || for p in "${!pids[@]}"; do cat "$d/$p"; echo; done
+  rm -rf "$d"
+  return "$rc"
+}
+
+# so_branch_prs <checkout> <branch> [sha] [since] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
 # state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo
 # (so_forgejo_repo) from its forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
-# a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
-# pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
+# a recorded pr: names it. Forgejo has no head filter, so its list is read newest first (SO_BRANCH_PR_PAGES
+# pages, so_forgejo_pages) to the end, or bounded by since (below); its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
 # It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
+# [since], an epoch (the committer date of <sha>), bounds a Forgejo read: the list comes most recently updated first
+# and paging stops after the first page that reaches a PR last updated before since less SO_BRANCH_PR_SKEW. A PR
+# whose head is <sha> was opened or pushed after that commit existed, so it is on a page read, and one opened
+# seconds ago is on page 1. The run's start is no bound: a restarted run that pushes nothing new leaves its PR older.
+# Read to the end, home-config's ten pages were read on every reap that looked for a review item's PR (ar-9665).
 # fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
+SO_BRANCH_PR_SKEW=3600   # covers clock skew between the committing host and the forge
 so_branch_prs() {
-  local repo prs page=1 got all='' rc=0
+  local repo prs page=1 got all='' rc=0 since more
   repo=$(so_forgejo_repo "$1") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     so_forgejo_auth "$repo" || return 1
-    while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
-      got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
-      all+="$got"$'\n'
-      [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || break
-      page=$((page + 1))
-    done
+    if [[ "${4:-}" =~ ^[0-9]+$ ]]; then
+      since=$(($4 - SO_BRANCH_PR_SKEW))
+      # One page at a time: the bound mostly ends the read on page 1, where so_forgejo_pages reads every page at once.
+      while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
+        got=$(so_forgejo_get "$repo" "pulls?state=all&sort=recentupdate&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
+        all+="$got"$'\n'
+        # A full page reads on unless it reaches since (a PR with no readable updated_at never does).
+        # bounded: two numbers
+        more=$(jq -r --argjson n "$SO_FORGEJO_PAGE" --argjson s "$since" "$JQ_EPOCH"'
+          length >= $n and (([.[].updated_at | epoch? // empty] | min) // $s) >= $s' <<<"$got" 2>/dev/null) || return 1
+        [ "$more" = true ] || break
+        page=$((page + 1))
+      done
+    else
+      all=$(so_forgejo_pages "$repo" "pulls?state=all" "$SO_BRANCH_PR_PAGES") || return 1
+    fi
     jq -cse --arg b "$2" --arg sha "${3:-}" 'add // [] | [.[]
       | select(.head.ref == $b or ($sha != "" and (.head.ref | startswith("refs/pull/")) and .head.sha == $sha))
       | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
@@ -202,20 +240,29 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
 # one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
 # diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
-# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, the API's error body on
-# stdout; a too-big diff with no checkout fails too. Why: a train carrying two rebuilt 1M-line scenes never
-# landed (unity-core-playground #3231, 2026-11-24), and a large workflows PR went unstamped (ar-8572).
+# GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
+# on stdout; a too-big diff with no checkout, a failed `gh pr view` and a failed git read fail the same way, each
+# with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
+# carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
+# went unstamped (ar-8572), and its log line read "()" (ar-9057).
 # Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
 so_gh_pr_files() {
-  local out oids base head
+  local out oids base head diff err why
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
   out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
-  case $out in *not_available*) ;; *) printf '%s\n' "$out"; return 1 ;; esac
-  [ -n "${3:-}" ] || return 1
-  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid') || return 1
-  read -r base head <<<"$oids"
-  (cd "$3" && git fetch -q "${4:-origin}" "$base" "$head" && git diff --name-status -M "$base...$head") | awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }'
-  return "${PIPESTATUS[0]}"
+  case $out in *not_available*) ;; '') echo "gh api failed for $1#$2 with no error body on stdout"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
+  why="the diff of $1#$2 is too big for GitHub to list"
+  [ -n "${3:-}" ] || { echo "$why and no checkout was given to read it from"; return 1; }
+  err=$(mktemp) || { echo "$why and mktemp failed"; return 1; }
+  oids=$(gh pr view "$2" -R "$1" --json baseRefOid,headRefOid -q '.baseRefOid + " " + .headRefOid' 2>"$err") && read -r base head <<<"$oids" && [ -n "$base" ] && [ -n "$head" ] ||
+    { echo "$why, and gh pr view gave no base and head to read it from $3: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  git -C "$3" fetch -q "${4:-origin}" "$base" "$head" 2>"$err" ||
+    { echo "$why, and git fetch in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  # A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
+  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>"$err") ||
+    { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
+  rm -f "$err"
+  [ -z "$diff" ] || awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
 }
 
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo
@@ -226,15 +273,24 @@ so_gh_pr_files() {
 # same-numbered PR from that checkout's forge (ar-6805). The name alone, since a GitHub mirror's owner
 # may differ from Forgejo's (so_pr_view). Needs project-name.sh, which each caller sources.
 so_pr_dir() {
-  local dir repo r
+  local dir repo
   [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || { [ -z "$2" ] || project_repo_path "$2"; return; }
   repo=${BASH_REMATCH[1],,}
   dir=$(project_repo_path "$(project_of_repos_json "${BASH_REMATCH[1]}" | jq -r '.[]')")
   [ -n "$dir" ] || return 0
-  for r in $(git -C "$dir" remote 2>/dev/null); do
-    r=$(url_repo "$(git -C "$dir" remote get-url "$r" 2>/dev/null)") r=${r,,}
-    [ "${r##*/}" != "$repo" ] || { printf '%s\n' "$dir"; return 0; }
+  ! so_dir_repo "$dir" "$repo" || printf '%s\n' "$dir"
+}
+
+# so_dir_repo <dir> <repo name> -- one of <dir>'s remotes is the repo <repo name> (lowercase, no owner: so_pr_dir); rc 1
+# when <dir> has a remote URL to read and none is, rc 2 when it has none (no checkout there, no remote, no URL read).
+so_dir_repo() {
+  local r u rc=2
+  for r in $(git -C "$1" remote 2>/dev/null); do
+    u=$(git -C "$1" remote get-url "$r" 2>/dev/null); [ -n "$u" ] || continue
+    rc=1 r=$(url_repo "$u") r=${r,,}
+    [ "${r##*/}" != "$2" ] || return 0
   done
+  return "$rc"
 }
 
 # so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO

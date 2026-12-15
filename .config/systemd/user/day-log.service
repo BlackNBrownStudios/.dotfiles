@@ -3,6 +3,8 @@ Description=Snapshot today's day log (day-log snapshot)
 
 [Service]
 Type=oneshot
+# Every machine runs it, and `day-log snapshot` itself lets only the fleet-lease holder write today's
+# synced record; any other machine writes nothing and reads the holder's copy (ar-9016).
 ExecStart=%h/.local/bin/day-log snapshot
 StandardOutput=null
 StandardError=journal
