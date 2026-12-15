@@ -757,14 +757,15 @@ load 'main'
 @test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
-  for verb in 'stats --room' starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
+  # stats --room makes no hop: it reads the copy the holder pushed (part5, ar-8965).
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
     assert_output 'did its own'
   done
   run cat "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
+  assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats'"
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
   assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
   assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
@@ -788,7 +789,7 @@ load 'main'
 @test "a hop whose ssh fails (rc 255) is rc 2 and an unreadable: line naming the holder, for every hopping verb; any other rc of the hop passes through" {
   sandbox_fleet razer-laptop 255
   local verb
-  for verb in 'stats --room' starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 2
@@ -886,4 +887,32 @@ load 'main'
   [ ! -e "$rec" ] || fail "a written record left the failure count"
   run starved_run
   refute_output --partial 'failed to write'
+}
+
+# 2026-12-12 and 13: a guessed 90 s start deadline failed 264 starts while some still went, so no branch tripped
+# (plan plsea-look-at-all-composed-chipmunk P5).
+@test "starved: run passes that failed more starts than they made in the window trip it, run starts or not; one failure, as many made, old failures or a torn line do not" {
+  local p now old cut
+  . "$HOME/.local/lib/agent-proof.sh"
+  p="$(proof_state_dir)/fleet-dispatch/passes.jsonl"; mkdir -p "${p%/*}"
+  now=$(date -Is) old=$(date -Is -d "@$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))")
+  cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
+  f() { printf '{"ts":"%s","outcome":"FAILED","gate":"a start failed","started":0,"floor":false}\n' "$1"; }
+  w() { printf '{"ts":"%s","outcome":"WORKED","gate":"","started":1,"floor":false}\n' "$1"; }
+  # The 2026-12-12 shape: three starts failed and one went in the window, and a torn line is skipped.
+  { w "$now"; f "$now"; f "$now"; f "$now"; printf '{"ts":"%s","outcome":"FAI\n' "$now"; } > "$p"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial "run passes failed more starts than they made over $DISPATCH_STARVED_MIN min"
+  assert_equal "$(jq -c .starve_failing "$STARVED_REC")" 1
+  run starts_failing "$cut"
+  assert_output "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
+  # NEGATIVE CONTROLS: one failure alone, and old failures (one written under another offset, which reads as
+  # later text than the cut but is still old) beside as many made, do not trip.
+  f "$now" > "$p"
+  run starts_failing "$cut"
+  assert_output ''
+  { f "$old"; f "$old"; f "$(TZ=Pacific/Kiritimati date -Is -d "$old")"; w "$now"; f "$now"; } > "$p"
+  run starts_failing "$cut"
+  assert_output ''
 }

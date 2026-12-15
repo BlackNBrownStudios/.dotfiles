@@ -1472,3 +1472,4 @@ mod health;
 mod kept_probe;
 mod refusals;
 mod warm_list;
+mod widget_bar;

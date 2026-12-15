@@ -197,12 +197,8 @@ pub(super) fn settle_children(
             let mut ids: HashSet<String> = ix.descendants(&id).into_iter().collect();
             ids.insert(id.clone());
             for row in live_rows(p, name)?.iter().filter(|l| child_of(l, &ids)) {
-                if is_running(row) {
-                    bail!(
-                        "{} under {id} is running as a queue item, so its session closes it; \
-                         pass --children <id> to move the open children instead",
-                        md::row_id(row).unwrap_or_else(|| md::task_text(row))
-                    );
+                if let Some(why) = started_refusal(row, &id) {
+                    bail!("{why}");
                 }
                 check(row)?;
                 refuse_row_edit(row, &written(row, close(row)))?;
@@ -211,6 +207,22 @@ pub(super) fn settle_children(
         }
     }
     Ok(())
+}
+
+/// Why `--children drop` under `parent` leaves `row` open: a started row (`[/]`) is closed by
+/// whoever started it, its queue item (queued, or running with `run:`) or a person's `start`.
+fn started_refusal(row: &str, parent: &str) -> Option<String> {
+    let who = if is_running(row) {
+        "is running as a queue item, so its session closes it"
+    } else {
+        "is started (its queue item is queued, or a person started it), so its starter closes it"
+    };
+    md::is_in_progress(row).then(|| {
+        format!(
+            "{} under {parent} {who}; pass --children <id> to move the open children instead",
+            md::row_id(row).unwrap_or_else(|| md::task_text(row))
+        )
+    })
 }
 
 /// Close each open parent, from `parent` up, whose last open child just closed: a parent whose
