@@ -696,6 +696,18 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   assert_failure
 }
 
+@test "archive takes a bare slot name as the tree of that name under WT_ROOT, as fleet-dispatch reap passes it" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  printf 'edited\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  cd "$SANDBOX"
+  run cmd_archive repo-agent-1
+  assert_success
+  assert_output --regexp "archived repo-agent-1 to $SANDBOX/archive/repo/repo-agent-1@[0-9T]+Z\.bundle$"
+  [ ! -e "$WT_ROOT/repo-agent-1" ]
+}
+
 @test "archive of a tree whose only work is uncommitted on a pushed HEAD revives it, past a stale ref" {
   # Its HEAD is on origin, so --not --remotes would drop a ref at HEAD; the archive commit is on no remote.
   make_repo
