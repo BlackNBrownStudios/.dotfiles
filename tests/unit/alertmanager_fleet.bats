@@ -60,6 +60,16 @@ EOF
   assert_line "fleet=fix firing: NodeDiskCritical mac-mini; NodeDiskLow razer-laptop"
 }
 
+@test "a lone critical, with or without a category, pages high: only an urgent watch is red" {
+  watchdog
+  for cat in '' ',"category":"cost"'; do
+    printf '[{"labels":{"alertname":"BackupVerifyFailed","severity":"critical","fleet":"fix"%s,"job_name":"nas"}}]' "$cat" > "$STUB_DIR/fleet.json"
+    run "$BIN" --url https://am.example
+    assert_failure 1
+    assert_line "page: high"
+  done
+}
+
 @test "an Alertmanager that does not answer is unreachable, on either query, named without userinfo or path" {
   STUB_CURL_FAIL=dog run "$BIN" --url https://user:secret@am.example/prefix//
   assert_failure 2
