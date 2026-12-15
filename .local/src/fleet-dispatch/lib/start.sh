@@ -68,7 +68,8 @@ worker_plan_ready() {
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
 # the item stays queued, when the head cannot be read or it is stacked on several PRs (one worktree has one
-# base). agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# base), and rc 2 when no checkout here holds that PR's repo (stack_dir), which a run pass holds before a start (here_clone_why).
+# agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -79,7 +80,8 @@ stack_base() {
   set -- $on "$2" "$3"
   [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
   ref=${1#*=}
-  dir=$(so_pr_dir "$ref" "$2")
+  dir=$(stack_dir "$ref" "$2" "$cwd") ||
+    { say "start: $3 is stacked on ${1%%=*}'s open PR $ref, and this machine has no checkout of ${ref%#*} to cut its worktree in; it stays queued"; return 2; }
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
@@ -89,6 +91,21 @@ stack_base() {
     say "start: $3 is stacked on ${1%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12}"
   fi
   base=$sha
+}
+
+# stack_dir <pr ref> <project> <project dir> -> so_pr_dir's checkout of the PR's repo, or nothing when <project dir>
+# is to hold it. rc 1 when the ref names its repo (<owner>/<repo>#<N>) and neither holds it: so_pr_dir found none
+# and no remote of <project dir> has that repo's name. By name alone, as so_pr_dir trusts a checkout (ar-6805): a
+# remote under another name (a renamed repo) holds the item until the map names its checkout. A <project dir> with
+# no remote URL to read counts as holding it, so it moves nothing it cannot tell apart.
+# Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass (2026-12-11, ar-9037).
+stack_dir() {
+  local dir
+  dir=$(so_pr_dir "$1" "$2")
+  [ -z "$dir" ] || { echo "$dir"; return 0; }
+  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || return 0
+  so_dir_repo "$3" "${BASH_REMATCH[1],,}"; [ $? -ne 1 ]
 }
 
 # repo_key <dir> -> one name for the repo <dir> is in: its git common dir, which its worktrees share; rc 1 when
@@ -303,7 +320,7 @@ start_load_item() {
   return 0
 }
 
-# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, model and target, and START_PANE. Returns 1 or 2 with the reason
+# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, ctx, model and target, and START_PANE. Returns 1 or 2 with the reason
 start_resumed() {
   [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
   [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
@@ -328,10 +345,11 @@ start_resumed() {
   else
     launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
     eff=$(claude_effort "$it") || return 2
+    ctx=$(claude_context "$it") || return 2
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     lane_sandbox "$cwd" || return 1
     # A resume keeps the compaction arm its start recorded (compact_arm), whatever the knob reads now.
-    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$(printf '%q' "$resume") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff$ctx${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
@@ -353,18 +371,21 @@ start_resumed() {
   return 0
 }
 
-# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
+# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run.
   [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
   eff=$(claude_effort "$it") || return 2
+  ctx=$(claude_context "$it") || return 2
   acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
   sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
   lane_sandbox "$cwd" "$host" || return 1
   compact_arm "$item"
-  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
+  # AGENT_QUEUE_SID names this run's own id, which start_record claims only once the pane is open and the round
+  # pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is an older run's (ar-9389).
+  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$sid $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$ctx$(dropped_tools "$it") --session-id $sid$sbx_flags"
   [ "$mode" = plan ] || mode=bypassPermissions
   launch_mode claude "$mode"
   cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
@@ -418,7 +439,16 @@ start_hand_host_check() {
   [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
 }
 
-# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
+# start_wt_failed <item> <cwd> <host> <wt exit> -- say why wt new opened no session for <item>. wt's EX_TEMPFAIL, here or
+# carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
+# (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
+start_wt_failed() {
+  local repo=${2##*/}
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued${3:+ (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)}"; return 1; }
+  say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
+}
+
+# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
   # A placed start's checkout is the worker's (start_host_checks), so the lease holder needs none: razer-laptop
@@ -431,7 +461,7 @@ start_fresh() {
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
-  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is (lease_why).
+  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -441,7 +471,9 @@ start_fresh() {
   # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
-  [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"; start_mark link; }
+  # claude-acct link exits 0 even on a first-run screen, so a failure here is ssh's: 255 is a worker that did
+  # not answer, which fleet-hosts or ssh already said, so only another exit is said here.
+  [ -z "$host" ] || [ "$harness" != claude ] || { fleet_host_run "$host" claude-acct link >/dev/null || { local lrc=$?; [ "$lrc" -eq 255 ] || say "start: claude-acct link failed on $host (exit $lrc)"; }; start_mark link; }
   # A pane on another host reads that host's store clone, and an item missing there is read from origin
   # (agent-queue show): push it to origin before the pane opens, or the session's first show finds it nowhere
   # it can read and adds a second copy. pmp-427 sat unpushed on razer-laptop for 20 minutes and reached
@@ -449,8 +481,11 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
+  # A worker's wt new runs under the measured start deadline (DISPATCH_START_SSH_S), set by env past no_inherit's
+  # unset: a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE.
+  local wrc=0
+  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit ${host:+env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S"} wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
+  [ -n "$session" ] || { exec 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -510,7 +545,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -541,7 +576,7 @@ cmd_start() {
   fi
   [ -z "$ready" ] || { start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"; start_mark ready; }
   # Each step's seconds, as a kick says its own: a slow start names its slow step (ar-8066).
-  [ -z "$st_times" ] || say "start steps for ${item:-$resume}: $st_times; $(( SECONDS - st_t0 ))s in all"
+  [ -z "$st_times" ] || say "start steps for ${item:-$resume}${host:+ on $host}: $st_times; $(( SECONDS - st_t0 ))s in all"
 
   label="$project: $(cut -c1-60 <<<"${item:-resumed}")"
   [ -z "$agent_work" ] || dispatch_tag "$host" "$server" "$session" "$window" "$target" "$label"
@@ -787,14 +822,14 @@ salvage_line() {
   echo "An earlier run of this item left its unfinished work on branch ${sv%@*} at ${sv##*@} on origin: start from it, not from the trunk (git fetch origin ${sv%@*} && git reset --keep ${sv##*@}, on this worktree's branch). If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
 }
 
-# lost_line <item json> -- an earlier run of the item was lost with its host (settle_item, `lost:`):
+# lost_line <item json> -- an earlier run of the item was lost with its host or to its memory (settle_item, `lost:`):
 # the new session hears where it ran and the status note that run left, the only account of how far it
 # got past its last push. Its work is on salvage_line's branch or pr_line's PR, or nowhere.
 lost_line() {
   local lost note; lost=$(jq -r '.lost // empty' <<<"$1")
   [ -n "$lost" ] || return 0
   note=$(jq -r '.note // ""' <<<"$1"); [[ "$note" == *"; was: "* ]] && note=${note#*; was: } || note=''
-  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
+  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
 }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
@@ -802,10 +837,11 @@ lost_line() {
 # that PR, or after a partial landing makes the rest, never a second PR for the same work.
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  local pr co fj; pr=$(jq -r '.pr // "" | split(" ")[0] // ""' <<<"$1")
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  local pr co fj; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
-    echo "An earlier run of this item merged $(jq -r .pr <<<"$1") as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
+    echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
   else
     fj=$(pr_fj "$1" "$pr")
     if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"

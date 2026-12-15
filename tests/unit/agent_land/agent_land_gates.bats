@@ -241,14 +241,46 @@ EOF
   # It records the PR it reviews, which dispatch cuts its worktree from, and owns none (ar-7583).
   assert_equal "$(jq -r '"\(.review_pr)|\(.pr // "")"' <<<"$output")" 'o/r#42|'
   assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit')" 1
+  # The author's item waits on the verdict in review, not running (ar-9051), and a re-run reads it there.
   run agent-queue show crit --json
-  assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'running validate-crit-01234567'
+  assert_equal "$(jq -r '"\(.state) \(.validate) \(.open_pr)"' <<<"$output")" 'review validate-crit-01234567 o/r#42'
 
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'so it waits on validate-crit-01234567'
   assert_equal "$(merges)" 0
   assert_equal "$(ls "$AGENT_QUEUE_DIR"/*/*-validate-crit-* | wc -l)" 1
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" review
+}
+
+# ar-9051: exit 5 parks the author's item in review, and the pass's landing takes it from there to done.
+@test "validate: exit 5 parks the author's item in review, and the landing after the validate item's pass lands it from review" {
+  item crit
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit
+  assert_failure 5
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.validate) \(.sessions)"' <<<"$output")" 'review validate-crit-01234567 s-author'
+
+  fm validate-crit-01234567 'sessions: s-validator'
+  review_json success 'validate-crit-01234567: read the diff, tests green'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit
+  assert_success
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567'
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.status) \(.pr)"' <<<"$output")" 'done ok o/r#42'
+}
+
+@test "validate: a lander's exit 5 on another session's item leaves that item running" {
+  item crit
+  fm crit 'sessions: s-author'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-lander AGENT_QUEUE_ITEM=land-crit run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(agent-queue show crit --json | jq -r '"\(.state) \(.validate)"')" 'running validate-crit-01234567'
 }
 
 @test "validate: a Forgejo PR's validate item gets the Forgejo brief, carried from agent-land through fleet-dispatch validate --forgejo" {

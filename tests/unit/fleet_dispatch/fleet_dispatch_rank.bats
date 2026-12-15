@@ -6,6 +6,10 @@
 
 load 'main'
 
+# faulted: as ranked, for a row the feed ranks as a fault (its `fault` bit, notes-cli Rank::fault). It lives in
+# this file, not common.bash, so the fail-before run on the base fails on the label, not on a missing helper.
+faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.rows"; }
+
 @test "candidates: a live dispatched session does not hold its project" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
@@ -126,6 +130,32 @@ load 'main'
   assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
   run picks "$(c_area k 1)" 1
   assert_output ''
+}
+
+@test "runnable: an item with no work in flight waits while another holds its area, one an area of the rest; a red, one with a PR and one with no area ("-") never wait (plan plsea-look-at-all-composed-chipmunk P4)" {
+  started_item live '' '' dispatch '' running agent-runtime
+  started_item fresh '' '' dispatch '' queued agent-runtime
+  started_item views1 '' '' views '' queued agent-runtime
+  started_item views2 '' '' views '' queued agent-runtime
+  sed -i 's/^priority: high$/priority: normal/' "$AGENT_QUEUE_DIR"/queued/*-views1.md
+  started_item fix '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  started_item withpr '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  started_item noarea '' '' '' '' queued agent-runtime
+  # "-" is what agent-queue stores for no area: a running one holds nothing, and two queued ones both start.
+  started_item dashlive '' '' - '' running agent-runtime
+  started_item dash1 '' '' - '' queued agent-runtime
+  started_item dash2 '' '' - '' queued agent-runtime
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,noarea,withpr'
+  # The first of the free area in agent-queue's order is listed: views2, high, ahead of views1, normal.
+  assert_equal "$(jq -r .slug <<<"$output" | grep '^views')" views2
+  # The live one done and the one with a PR gone, the area is free and the waiting one is listed.
+  rm "$AGENT_QUEUE_DIR"/running/*-live.md "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,fresh,noarea'
 }
 
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
@@ -282,11 +312,12 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   row app agent 'app split' "- [ ] refactor(app): split the loader #urgent"
   row app agent 'app delete' "- [ ] refactor(app): delete the old loader #low"
   for k in 'game fix' 'app feat' 'app docs' 'app split'; do ranked "${k%% *}" agent "$k" "$(fk 3 0 1)"; done
-  for k in 'app fix' 'app stale' 'app delete'; do ranked app agent "$k" "$(fk 3 2 1)"; done
+  for k in 'app stale' 'app delete'; do ranked app agent "$k" "$(fk 3 2 1)"; done
+  faulted app agent 'app fix' "$(fk 3 2 1)"
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'app fix app stale app delete game fix app feat app docs app split'
-  assert_equal "$(jq -r 'select(.key == "app fix") | .why' <<<"$output")" 'cleanup, personal, #low, bug, beta'
+  assert_equal "$(jq -r 'select(.key == "app fix") | .why' <<<"$output")" 'cleanup, personal, #low, fault, beta'
   assert_equal "$(jq -r 'select(.key == "game fix") | .cleanup' <<<"$output")" 1
   # Empty scope turns it off: back to the feed rank.
   DISPATCH_CLEANUP_PROJECTS="" run cmd_suggest --json
@@ -392,19 +423,29 @@ game low: fleet, #low, beta, 4d old"
   assert_failure
 }
 
-@test "rank: at one feed rank a fix row goes before a feat row, and why calls it a bug" {
+@test "rank: a fault of any kind goes before a non-fault of its priority, and why calls it a fault from the feed's bit alone" {
   export DISPATCH_TODAY=2026-11-05
   project game beta "$SANDBOX/repos/game"
   row game agent 'game feat' "- [ ] feat(game): a new mode #high $T #c1104"
   row game agent 'game fix' "- [ ] fix(game): the score is wrong #high $T #c1104"
+  row game agent 'game hole' "- [ ] chore(game): close the open port #high #why/access-hole $T #c1104"
+  row game agent 'game unmarked fix' "- [ ] fix(game): the timer drifts #high $T #c1104"
   row game agent 'game urgent feat' "- [ ] feat(game): the menu #urgent $T #c1104"
-  ranked game agent 'game feat' "$(fk 3 1 1 2026-11-04)"
-  ranked game agent 'game fix' "$(fk 3 1 1 2026-11-04)"
-  ranked game agent 'game urgent feat' "$(fk 3 0 1 2026-11-04)"
+  # Feed ranks as notes-cli Rank::key prints them, with no due date and day 20761 (2026-11-04): a #high
+  # fault 53, a #high non-fault 55, an #urgent non-fault 51 (the live board's hc-1853 reads 53020794).
+  local plain=55020761 fault=53020761
+  ranked game agent 'game feat' "$plain"
+  faulted game agent 'game fix' "$fault"
+  faulted game agent 'game hole' "$fault"
+  # Negative control: a fix row the feed does not mark as a fault reads no label, whatever its kind.
+  ranked game agent 'game unmarked fix' "$plain"
+  ranked game agent 'game urgent feat' 51020761
   run cmd_suggest --json
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game urgent feat,game fix,game feat'
-  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'fleet, #high, bug, beta, 1d old'
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game urgent feat,game fix,game hole,game unmarked fix,game feat'
+  assert_equal "$(jq -r 'select(.key == "game fix") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game hole") | .why' <<<"$output")" 'fleet, #high, fault, beta, 1d old'
+  assert_equal "$(jq -r 'select(.key == "game unmarked fix") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
   assert_equal "$(jq -r 'select(.key == "game feat") | .why' <<<"$output")" 'fleet, #high, beta, 1d old'
 }
 
@@ -463,7 +504,7 @@ game low: fleet, #low, beta, 4d old"
 }
 
 @test "candidates: a kind that is off and a parent row never reach the judge; suggest says why" {
-  jq -n '{fix: {rank: 0, label: "bug", entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
+  jq -n '{fix: {rank: 0, entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
           feat: {rank: 1, entry: "/one-shot", rung: "build", exit: "pr", enabled: true},
           chore: {rank: 1, entry: "/one-shot", rung: "build", exit: "pr", enabled: false},
           decide: {rank: 1, entry: "", rung: "human", exit: "ask", enabled: false},
