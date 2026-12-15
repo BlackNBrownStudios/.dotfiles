@@ -748,9 +748,15 @@ so_subagent_prs() {
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line
-# each: the one ranking every so_latest reader shares.
+# each: the one ranking every so_latest reader shares. It streams and keeps one row per session, so
+# its memory follows the sessions, not the store: a slurp of the whole store was the largest process
+# in the morning briefing that systemd-oomd killed (ar-9309). On a tie the later row wins, and the
+# sessions come out in session_id order, as the slurp's max_by and group_by gave them.
 so_newest() {
-  jq -cn '[inputs] | group_by(.session_id) | map(max_by([.observed, .updated])) | .[]'
+  jq -cn 'reduce inputs as $r ({}; ($r.session_id | tojson) as $k
+            | if .[$k] == null or [$r.observed, $r.updated] >= [.[$k].observed, .[$k].updated]
+              then .[$k] = $r else . end)
+          | [.[]] | sort_by(.session_id) | .[]'
 }
 
 # so_latest OUT_DIR [SINCE IDS_FILE] - the newest observation of every session, one JSON line each.

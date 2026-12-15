@@ -18,7 +18,9 @@
 # Prints one line per ending owner row, then the totals as the last line.
 # Exit: 0 no entry ends soon, or every one that does has an open owner row holding its note; 1 an
 # entry with no open owner row, a row not noted yet (--dry-run) or that could not be noted, or an
-# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line).
+# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line), or
+# nothing trips but a quarantine.json lane's last read failed: its rows are an older read's, so it
+# is listed as unreadable and the other lanes are still noted (ar-9349).
 # A noted row is the warning delivered: with entries ending on most days of a 14-day window, a red
 # for every owned entry never cleared (ar-4494, 2026-11-24).
 set -uo pipefail
@@ -33,10 +35,14 @@ esac
 
 errs="$(mktemp)"; trap 'rm -f "$errs"' EXIT
 soon="$(hub quarantine soon 2>"$errs")"; rc=$?   # 1: an end that is not a date, the rest still print
-if [ "$rc" -gt 1 ]; then
+# 2 with `unreadable: <repo>:` lines: those lanes' last read failed and their rows are an older
+# read's, so they are not listed; the other lanes' rows still print and are noted (ar-9349)
+lanes="$(grep '^hub quarantine soon: unreadable: ' "$errs")"
+if [ "$rc" -gt 1 ] && [ -z "$lanes" ]; then
   echo "unreadable: $(paste -sd';' "$errs")"
   exit 2
 fi
+[ -z "$lanes" ] || { grep -v '^hub quarantine soon: unreadable: ' "$errs" > "$errs.rest"; mv "$errs.rest" "$errs"; }
 if [ -z "$soon" ] && [ "$rc" = 0 ]; then
   echo "No quarantine entry is about to end"
   exit 0
@@ -237,7 +243,16 @@ else line="$entries quarantine entries over $(n_rows "$rows") end soon (next $ne
 [ "$closed" = 0 ] || line+=", $closed with no open owner row"
 [ "$failed" = 0 ] || line+=", $failed could not be noted"
 [ "$undated" = 0 ] || line+="; $(n_rows "$undated") with an end that is not a date"
+unread=0
+while IFS= read -r e; do
+  [ -n "$e" ] || continue
+  unread=$((unread + 1))
+  echo "${e#hub quarantine soon: }, so its entries are not read"
+done <<<"$lanes"
+if [ "$unread" = 1 ]; then line+="; 1 lane unreadable"; elif [ "$unread" -gt 1 ]; then line+="; $unread lanes unreadable"; fi
 echo "$line"
-# hub's own exit too: an undated end it reported with no stderr line is still not a clear
-[ "$rc$closed$failed$undated$pending" = 00000 ] && exit 0
-exit 1
+# a red wins over unreadable: it names work to do now. hub's own exit 1 too: an undated end it
+# reported with no stderr line is still not a clear
+[ "$closed$failed$undated$pending" = 0000 ] && [ "$rc" != 1 ] || exit 1
+[ "$unread" = 0 ] || exit 2
+exit 0

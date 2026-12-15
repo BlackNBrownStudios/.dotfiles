@@ -1,22 +1,6 @@
 # shellcheck shell=bash
-# agent-queue lib/glue.sh: the bash the Rust hold evaluator runs as a program (cmd_glue): the forge read, the checkout a PR maps to, and the rbw listing.
+# agent-queue lib/glue.sh: the bash the Rust hold evaluator runs as a program (cmd_glue): the forge read and the rbw listing.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# stack_same_checkout <PR ref> <project> -- rc 1 when the PR lives in a repo whose checkout is not the
-# project's own: the dependent's worktree is cut in its project's checkout, which holds no commit of
-# that PR, so dispatch's start failed on it every pass and the kick runner read red (ar-5124: hc-956
-# after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
-# board-row gate (gate after/<row>) knows none, and the item it promotes is held by this check.
-# Unresolved on either side counts as the same: the old behaviour.
-# Glue: the evaluator (hold.rs) runs it (`glue same-checkout`) for every stack it found (hold.rs after_stack).
-stack_same_checkout() {
-  local repo proj pdir odir
-  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
-  repo="${BASH_REMATCH[1]}"
-  proj="$(project_of_repos_json "$repo" | jq -r '.[]' 2>/dev/null)" && [ -n "$proj" ] || return 0
-  pdir="$(project_repo_path "$proj")"; odir="$(project_repo_path "$2")"
-  [ -z "$pdir" ] || [ -z "$odir" ] || [ "$pdir" = "$odir" ]
-}
 
 # pr_listed_open <owner/repo#N> <checkout> -> the list file, when the PR is in its repo's open-PR list,
 # which gh reads once per repo per AQ_PR_TTL into $AQ_PR_CACHE/_open_<owner>_<repo>. Only a ref so_ref_forgejo reads on gh
@@ -41,8 +25,7 @@ pr_listed_open() {
 }
 
 # cmd_glue <probe> <arg>... -- the shared bash the hold evaluator runs as a program (hold_run passes it as --glue), until the forge client
-# is ported (plan P43): `pr-state <ref>`, `same-checkout <ref> <project>` (stack_same_checkout's exit) and
-# `rbw-listing`. pr-state prints OPEN and the list file on a second line when the PR is in its repo's open
+# is ported (plan P43): `pr-state <ref>` and `rbw-listing`. pr-state prints OPEN and the list file on a second line when the PR is in its repo's open
 # list (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state
 # so_pr_view reads (a Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say.
 cmd_glue() {
@@ -53,9 +36,8 @@ cmd_glue() {
       dir="$(so_pr_dir "$2")"
       if list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
       else so_pr_view "$2" "$dir" state .state; fi ;;
-    same-checkout) [ $# -eq 3 ] && stack_same_checkout "$2" "$3" ;;
     rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
-    *) die "usage: agent-queue glue pr-state <ref> | same-checkout <ref> <project> | rbw-listing" ;;
+    *) die "usage: agent-queue glue pr-state <ref> | rbw-listing" ;;
   esac
 }
 

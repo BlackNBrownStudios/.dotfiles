@@ -18,6 +18,7 @@ pub mod cli;
 pub mod cmd;
 pub mod conf;
 pub mod dialog;
+pub mod files;
 pub mod fmt;
 pub mod forge;
 pub mod heap;
