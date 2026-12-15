@@ -10,13 +10,12 @@
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 # shellcheck source=origin-repo.sh
 declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || return 1
+# shellcheck source=fmt.sh
+[ -n "${JQ_EPOCH:-}" ] || . "$_FORGE_PR_LIB/fmt.sh" || return 1   # JQ_EPOCH, for so_branch_prs
 
 # SO_FORGEJO_ERR says why a Forgejo read failed: rc 1 = no token or the read failed (worth a retry),
 # rc 2 = the host is not listed (never called). Seams: SO_CURL SO_RBW.
 SO_FORGEJO_PAGE=50   # Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever limit asks for
-# SO_FJ_EPOCH: a jq def, epoch, of a Forgejo timestamp: RFC 3339 in the server's zone (Z or +HH:MM), which fromdateiso8601 reads only as Z.
-SO_FJ_EPOCH='def epoch: sub("\\.[0-9]+"; "") | capture("^(?<t>.{19})(?<z>Z|(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2}))$")
-  | ((.t + "Z") | fromdateiso8601) - (if .z == "Z" then 0 else (if .sg == "+" then 1 else -1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) end);'
 SO_FORGEJO_TOKEN=""
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
 # state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape. headRefName is `#N`, the
@@ -170,7 +169,7 @@ so_branch_prs() {
       all+="$got"$'\n'
       # A full page reads on, unless since is set and the page reaches it (a PR with no readable updated_at never does).
       # bounded: a number and a number or null
-      more=$(jq -r --argjson n "$SO_FORGEJO_PAGE" --argjson s "$since" "$SO_FJ_EPOCH"'
+      more=$(jq -r --argjson n "$SO_FORGEJO_PAGE" --argjson s "$since" "$JQ_EPOCH"'
         length >= $n and ($s == null or ([.[].updated_at | epoch? // empty] | min // $s) >= $s)' <<<"$got" 2>/dev/null) || return 1
       [ "$more" = true ] || break
       page=$((page + 1))
