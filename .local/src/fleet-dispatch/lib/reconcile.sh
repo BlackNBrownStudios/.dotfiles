@@ -930,8 +930,9 @@ epic_verify_task() {
 # A dispatched session is named after its wt slot (`<repo>-agent-<n>`); any other name has no tree, and a slot
 # another open item now names (recycled) is that item's. Running and waiting keep the tree: restore and ask-resume
 # reopen the run in it. A review item's PR head is pushed and its lander works in `gh pr checkout`, so its tree goes
-# too, tried once per session: reap settles a review item every pass, and each try is an ssh and a fetch
-# ($DIR/archived/<slug>@<session>, pruned by reap_sweep).
+# too, tried once per run: reap settles a review item every pass, and each try is an ssh and a fetch
+# ($DIR/archived/<slug>@<session>@<started>, pruned by reap_sweep). The mark is written once wt has answered (archived,
+# or kept on purpose: landed, occupied) or another item holds the slot; an ssh or state-read failure tries again next pass.
 # Why: a run that died mid-work was requeued, a later run in another slot closed it ok, and the dead run's tree sat
 # held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532); review items held 13 of
 # hp-victus's 66 dotfiles trees with no session (2026-12-15, dispatch-stall-after-thursday P2).
@@ -941,20 +942,27 @@ reap_archive() {
   case $(item_state "$slug" "$5") in
   running | waiting) return 0 ;;
   review)
-    mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess"
+    mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;
   esac
   out=$(agent-queue list --json --state active 2>/dev/null |
     jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
       'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
-  [ -z "$mark" ] || { mkdir -p "${mark%/*}" && : >"$mark"; }
-  [ -z "$out" ] || { logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
+  [ -z "$out" ] || { archive_mark "$mark"; logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
   out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
+  case $rc in 0 | 1) archive_mark "$mark" ;; esac
   if [ "$rc" = 0 ] && [[ "$out" =~ archived\ [^[:space:]]+\ to\ ([^[:space:]]+) ]]; then
     logline "reaped $sess: queue item $slug's tree archived${host:+ on $host} to ${BASH_REMATCH[1]}; wt revive puts it back"
   else
     out=$(tail -n1 <<<"$out")
     logline "reaped $sess: queue item $slug's tree not archived${host:+ on $host} (wt archive rc $rc): ${out:-no output}"
   fi
+}
+
+# archive_mark <mark> -- record reap_archive's try for a review run (empty: not one). A failed write is logged:
+# without its mark, every pass tries that archive again.
+archive_mark() {
+  [ -z "$1" ] || { mkdir -p "${1%/*}" && : >"$1"; } ||
+    logline "reap: could not write the archive mark $1; the next pass tries that tree again"
 }

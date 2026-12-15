@@ -233,16 +233,22 @@ load 'common'
 @test "reap archives a review item's gone tree once, leaves a slot another item holds, and logs a refused archive" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" != archive ] || echo "archived $2 to /x/archive/$2@T.bundle"'
+  # A try that never reached wt (ssh down: 255) is tried again next pass; one wt answered is not.
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; exit 255'
   run cmd_reap
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "the open PR did not park the item in review"
   grep -qxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap did not archive the review item's gone tree"
+  stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" != archive ] || echo "archived $2 to /x/archive/$2@T.bundle"'
+  run cmd_reap
+  assert_success
+  run grep -cxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
   run cmd_reap
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "the item left review"
   run grep -cxF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  assert_output 2
   # A tree wt keeps (landed, occupied) stays, with wt's reason in the journal.
   started_item other lab:game-agent-2
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "wt: game-agent-2 is landed; nothing to archive" >&2; exit 1'
