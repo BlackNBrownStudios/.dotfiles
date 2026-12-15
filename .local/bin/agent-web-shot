@@ -43,8 +43,9 @@ session, and on exit signs each session out and deletes the key only if it minte
 --base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
 site is the `agents.` host, plural: `agent.` is no route, a 404 under Traefik's default cert.
 
---walk drives agent-web's write controls signed in (return with and without a why, bump, tag, and
-a refused /api/action) on a queue item and story row it makes and removes itself, printing one
+--walk drives agent-web's write controls signed in (park and unpark, return with and without a why,
+bump, tag, and a refused /api/action) on a queue item and story row it makes and on a claude it starts
+on the lease holder (tmux server aw-walk), removing each itself, printing one
 `ok|refused|skip|fail <control>[: <reason>]<TAB><png>` line per control and exiting 1 on a fail. It runs
 from the human's terminal or from a session in tmux, whose item owns no window. It walks the live site
 only (--login: the record goes in this machine's queue, the audit is read on the lease holder); with
