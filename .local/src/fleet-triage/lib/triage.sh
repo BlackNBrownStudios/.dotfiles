@@ -82,30 +82,19 @@ say_rowless() {
 # runner and every dispatch pass run triage, and two of them reading before either added filed the
 # same key twice, then dropped one as a dup (2026-11-25: 45 same-day dup drops of check rows, ar-6078).
 board_upsert() {
-  local board closed bare tag human p c text pri more m mc why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() detail=() split mem=() sym=() cs=()
+  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 failed=() twins=() detail=() split mem=() sym=()
   UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_FAILED=
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
   human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri _ more; do
-    mem=() sym=()
-    if [ -n "$more" ]; then
-      mapfile -t mem < <(upsert_lead "$board" "$closed" "$p" "$text" "$more")
-      p=${mem[0]%%$'\t'*} text=${mem[0]#*$'\t'} mem=("${mem[@]:1}")
-      for m in "${mem[@]}"; do sym+=(--detail "${m#*$'\t'}"); done
-    fi
+    mapfile -t mem < <(upsert_lead "$board" "$closed" "$p" "$text" "$more")
+    p=${mem[0]%%$'\t'*} text=${mem[0]#*$'\t'} sym=(); for m in "${mem[@]:1}"; do sym+=(--detail "${m#*$'\t'}"); done
     split=$(upsert_split "$p" "$text") || { say "$p: notes gave no title of the board's length that keeps its key, so it has no row"; failed+=("$p"); continue; }
     text=${split%%$'\t'*} split=${split#*$'\t'}; detail=(${split:+--detail "$split"}); row_size_default text
     c=$(key_cause "$p") || { say "$p: its key is longer than a cause notes takes, so it has no row"; failed+=("$p"); continue; }
-    # each open row with this cause, board order: "id TAB doing TAB lowercased text"
-    # the lead's first; then each other member's, the same cause's rows from before they were grouped
-    twins=() cs=("$c")
-    for m in "${mem[@]}"; do mc=$(key_cause "${m%%$'\t'*}") && cs+=("$mc"); done
-    for mc in "${cs[@]}"; do
-      mapfile -t -O "${#twins[@]}" twins < <(awk -F'\t' -v c="$mc" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) {
-        print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }' <<<"$board")
-    done
+    mapfile -t twins < <(upsert_twins "$board" "${mem[@]%%$'\t'*}")
     have=; hid=
     [ ${#twins[@]} -eq 0 ] || { hid=${twins[0]%%$'\t'*}; have=${twins[0]#*$'\t'*$'\t'}; }
     for twin in "${twins[@]:1}"; do
@@ -149,12 +138,9 @@ board_upsert() {
     # a row someone retitled keeps their title: it is still this cause's row, and takes only new symptoms
     elif [[ "$have" == "${p,,}"* ]] && { tag=$(upsert_reason "$p" "$hid" "$bare") && [ -n "$tag" ] || [ "$(sed -E 's/ #why\/[a-z-]+//' <<<"$have")" != "${text,,}" ]; }; then   # a kept row's reason is no change
       [[ "$have" == *", "* ]] || detail=()   # a title upsert_split gave holds no ", ", so this row's rest is on its detail line
-      if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$hid" --text "$text$tag" "${detail[@]}" "${sym[@]}" >/dev/null; then edited=$((edited + 1))
-      else say "edit failed for $p"; failed+=("$p"); fi
+      upsert_edit "$hid" "$p" --text "$text$tag" "${detail[@]}" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
     elif [ ${#sym[@]} -gt 0 ]; then
-      # notes writes only a symptom the row does not hold yet, and says "already detailed" when it holds them all
-      if out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$hid" "${sym[@]}"); then [[ "$out" == 'already detailed'* ]] || edited=$((edited + 1))
-      else say "edit failed for $p's symptoms"; failed+=("$p"); fi
+      upsert_edit "$hid" "$p" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
     fi
   done <<<"$1"
   upsert_lock_drop
@@ -168,6 +154,7 @@ board_upsert() {
 # on that row when a pass's first member changes (a unit that failed before its runner did).
 upsert_lead() {
   local m c pick='' rest=() members=("$3"$'\t'"$4")
+  [ -n "$5" ] || { printf '%s\n' "${members[0]}"; return 0; }   # a row of no group leads itself
   IFS=$'\037' read -ra rest <<<"$5"
   for m in "${rest[@]}"; do members+=("${m/$'\036'/$'\t'}"); done
   for m in "${members[@]}"; do
@@ -181,6 +168,27 @@ upsert_lead() {
   [ -n "$pick" ] || pick=${members[0]}
   printf '%s\n' "$pick"
   for m in "${members[@]}"; do [ "${m%%$'\t'*}" = "${pick%%$'\t'*}" ] || printf '%s\n' "$m"; done
+}
+
+# upsert_twins <board> <key>... -> each open fleet-bench row with a key's cause, "id TAB doing TAB lowercased
+# text", board order within a cause: the lead's (the first key) first, then each other member's, its cause's
+# rows from before the group was one row. A row is listed once, so the lead's row is never its own twin.
+upsert_twins() {
+  local k c
+  for k in "${@:2}"; do
+    c=$(key_cause "$k") || continue
+    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) {
+      print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }' <<<"$1"
+  done | awk '!s[$0]++'
+}
+
+# upsert_edit <id> <key> <edit arg>... -> rc 0 when notes edited row <id>, 2 when it wrote nothing (it writes
+# only a --detail the row does not hold yet, and says "already detailed" when it holds them all), 1 when the
+# edit failed, said.
+upsert_edit() {
+  local out
+  out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$1" "${@:3}") || { say "edit failed for $2"; return 1; }
+  [[ "$out" != 'already detailed'* ]] || return 2
 }
 
 # upsert_lock_take / upsert_lock_drop: the one process-wide lock on filing rows (BENCH_UPSERT_LOCK),
@@ -521,7 +529,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # fleet-bottleneck 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
 # "it triggers a loop of tasks and the reds never get fixed").
 triage_promote() {
-  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey gkey
+  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey
   $TRIAGE_HOLD_CMD >/dev/null 2>&1 || { echo 0; return 0; }
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
@@ -583,12 +591,7 @@ triage_promote() {
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
-    # the cause's row: board_upsert filed the group under whichever member held it (upsert_lead)
-    raw=
-    while IFS= read -r gkey; do
-      raw=$(awk -F'\t' -v c="$(key_cause "$gkey")" '$5 == c && $6 == "fleet-bench" { print $4; exit }' <<<"$board")
-      [ -z "$raw" ] || break
-    done < <(if [ "$cause" = - ]; then printf '%s\n' "$key"; else awk -F'\t' -v c="$cause" '$5 == c { print $1 }' <<<"$1"; fi)
+    raw=$(cause_row "$board" "$1" "$cause" "$key")
     # A row its own fix item (slug = its id) left started when it closed, with no live item behind it, is
     # queued again with --restart, as a todo one is (ar-4654): it waited 72h for the orphan pass. A row
     # started by hand has no such item and stays.
@@ -607,6 +610,19 @@ triage_promote() {
   done <<<"$1"
   triage_spent_write "$spent"
   echo "$n"
+}
+
+# cause_row <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed
+# on: board_upsert files a group (triage_group) under whichever member's key held a row (upsert_lead), so each
+# routed row of <cause> is tried in pass order; a key of no cause ("-") is its own group. Prints nothing when
+# no member has a row.
+cause_row() {
+  local k c
+  while IFS= read -r k; do
+    c=$(key_cause "$k") || continue
+    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
+  done < <(if [ "$3" = - ]; then printf '%s\n' "$4"; else awk -F'\t' -v c="$3" '$5 == c { print $1 }' <<<"$2"; fi)
+  return 0
 }
 
 # triage_ask_stands <items> <cause> -> the id of the ask the cause's newest item in <items> that recorded
