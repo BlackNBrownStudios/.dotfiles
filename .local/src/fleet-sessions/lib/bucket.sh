@@ -975,14 +975,21 @@ carried_by() {
 # and the item's idle session has nothing to do: carried like a filed item, never STALLED (ar-3580: ucp-671 PR #2506 on
 # agent-37's branch, in train #2919, read STALLED on agent-15). A red PR is nobody's landing, so the row stays STALLED.
 # The store is read with its checks, once per repo per pass (repo_prs): a PR merged since the last poll reads open for
-# at most one poll. A repo the store cannot answer for carries nothing.
+# at most one poll. A repo the store cannot answer for carries nothing. A green PR untouched for FLEET_GREEN_IDLE_MIN
+# carries nothing either: a lander or train that holds it pushes, edits or merges it well inside that, so no one is
+# landing it and its session reads STALLED, which the shepherd nudges (2026-12-15: 17 green PRs sat 2 days after
+# agent-land died on the private forge's 403, their sessions read WORKING and nothing re-ran a landing).
+: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
 item_open_prs() {
   local refs repo out=""
   refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
       | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
   [ -n "$refs" ] || { printf -- -; return; }
   while IFS= read -r repo; do
-    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" '.[] | select(.state == "OPEN" and (.ci // "") != "FAIL") | "\($r)#\(.number)"')"$'\n'
+    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" '.[]   # bounded: one integer
+      | select(.state == "OPEN" and (.ci // "") != "FAIL")
+      | select(.ci != "PASS" or ((.updated_at // "") | fromdateiso8601? // now) > now - $idle)
+      | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
   printf '%s' "${out:--}"

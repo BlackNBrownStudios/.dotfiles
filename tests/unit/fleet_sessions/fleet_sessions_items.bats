@@ -108,6 +108,29 @@ load 'common'
   assert_output 'STALLED clean, nothing on the branch, no plan file, its item ucp-671 is running here'
 }
 
+@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+  # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  local old fresh
+  old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ) fresh=$(date -u -d '-10 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\n' \
+    "$old" "$fresh" "$old" > "$LEDGER_DIR/prs.tsv"
+  local q='{"slug":"s1","state":"running","pr":"o/r#1"}
+{"slug":"s2","state":"running","pr":"o/r#2"}
+{"slug":"s3","state":"running","pr":"o/r#3"}
+{"slug":"s4","state":"running","pr":"o/r#4"}'
+  # green and idle 5h: no one lands it
+  run item_open_prs "$q" s1
+  [ "$output" = - ]
+  # green and touched 10 min ago, checks still running however old, or no time in the store: still carried
+  for s in s2:2 s3:3 s4:4; do
+    run item_open_prs "$q" "${s%%:*}"
+    assert_output "o/r#${s#*:}"
+  done
+  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
+  assert_output 'o/r#1'
+}
+
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
   local q
   q='{"slug":"ar-4554","state":"running","sessions":"sidA"}
