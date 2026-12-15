@@ -58,6 +58,7 @@
     "token-filter": {"writers": [], "holds": "a token-filter log whose tool is gone"},
     "token-usage": {"writer": ".local/lib/agent-usage-tokens.py", "holds": "nightly token-usage snapshots, one a day"},
     "tools": {"writers": [], "holds": "a stray ui-review script placed by hand"},
+    "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},
     "wt": {"writer": ".local/src/tmux/lib/worktree-done.sh", "holds": "the worktree done and reap log"}
   }

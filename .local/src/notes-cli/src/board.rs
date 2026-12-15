@@ -626,6 +626,9 @@ struct FeedRow {
     /// [`crate::rank`] as one number, smaller sooner: within a section, the sheet's order.
     /// Comparable across sheets, so a reader sorts by it instead of deriving its own order.
     rank: u64,
+    /// Whether `rank` ranks the row as a fault ([`crate::rank::Rank::fault`]: a `fix(area):`
+    /// row or a fault `#why/` reason), so a reader labels a fault from the rank's own bit.
+    fault: bool,
     /// `#dueMMDD` as `YYYY-MM-DD`.
     due: Option<String>,
     /// The project's target day (`Target:`, as `YYYY-MM-DD`) when the row is aimed at the targeted
@@ -1018,6 +1021,15 @@ fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
         && crate::projects::needs_brief(line, details)
 }
 
+/// The sheet section a sheet row sits in: `done` once checked, else its open section on that lane.
+fn sheet_section(lane: &str, line: &str) -> &'static str {
+    if md::is_checked(line) {
+        "done"
+    } else {
+        project_sweep::section_of(line, lane == "agent").name()
+    }
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1049,6 +1061,7 @@ fn feed_row(
         .zip(cased)
         .filter(|(t, _)| !words.contains(&t.as_str()) && !is_field_tag(t))
         .unzip();
+    let rank = crate::rank::aimed(line, today, o.aim);
     FeedRow {
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
@@ -1085,14 +1098,9 @@ fn feed_row(
         automation: true,
         untriaged: md::task_priority(line).is_none(),
         prio_why: crate::reasons::slug_of(line),
-        section: o.sheet_row.then(|| {
-            if md::is_checked(line) {
-                "done"
-            } else {
-                project_sweep::section_of(line, o.lane == "agent").name()
-            }
-        }),
-        rank: crate::rank::aimed(line, today, o.aim).key(),
+        section: o.sheet_row.then(|| sheet_section(o.lane, line)),
+        rank: rank.key(),
+        fault: rank.fault == 0,
         due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
         release_due: o
             .aim
@@ -1126,6 +1134,7 @@ fn epic_ranked(
     let mut rank = crate::rank::aimed(line, today, aim);
     rank.prio = prio.unwrap_or(md::PRIORITIES.len() - 1) as u8;
     row.rank = rank.key();
+    row.fault = rank.fault == 0;
     row
 }
 
