@@ -268,12 +268,17 @@ wt_landed() {
 # conflict resolution or an edit made in the merge does, and `--cc` shows it. A <rev> this repo
 # lacks is ignored, which only keeps the tree. With HEAD in a <rev> the walk is empty: landed.
 # The <rev>s reach git on stdin, since the head pass passes every merged PR head the store holds.
+# The rev-list walk here and in wt_in_merged_pr runs with GIT_NO_LAZY_FETCH=1 (git 2.45.1 and later):
+# in a partial clone (platform, unity-core: blob:none) each head the repo lacked was fetched from the
+# promisor remote, three tries each, and the 2026-12-15 gc ran past its 3600s step timeout on 16783
+# heads (ar-9783). A missing head is ignored, as in a full clone. The diff-tree below may still fetch
+# the blobs of a merge commit's own diff.
 wt_nothing_only_here() {
   local dir="$1" out c parents diff
   shift
   # --ignore-missing would drop an unborn HEAD too, and an empty walk reads as landed.
   git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null || return 1
-  out=$(wt_revs_not "$@" | git -C "$dir" rev-list --ignore-missing --stdin --parents HEAD --not --remotes 2>/dev/null) || return 1
+  out=$(wt_revs_not "$@" | GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin --parents HEAD --not --remotes 2>/dev/null) || return 1
   while read -r c parents; do
     [ -n "$c" ] || continue
     [[ "$parents" == *' '* ]] || return 1
@@ -424,7 +429,7 @@ wt_in_merged_pr() {
   git -C "$1" rev-parse --verify --quiet "$3^{commit}" >/dev/null || return 1
   heads=$(wt_merged_pr_heads "$1" "$2") && [ -n "$heads" ] || return 1
   # shellcheck disable=SC2086 # one oid a word, each checked to be hex
-  out=$(wt_revs_not $heads | git -C "$1" rev-list -n 1 --ignore-missing --stdin "$3" --not --remotes 2>/dev/null) || return 1
+  out=$(wt_revs_not $heads | GIT_NO_LAZY_FETCH=1 git -C "$1" rev-list -n 1 --ignore-missing --stdin "$3" --not --remotes 2>/dev/null) || return 1
   [ -z "$out" ]
 }
 
