@@ -407,6 +407,73 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(asks)" ]
 }
 
+# ar-9661: land-pr-...-5827 sat behind failed ar-8489 while ar-9635 landed ar-8489's PR. A live item that took over the
+# failed one's PR (its brief says #of/<failed> and it records a PR, or it records the PR the failed one did) takes the
+# chain's wait over: no return, no ask.
+@test "a failed blocker's dependents re-gate onto the live item that took over its PR, by #of tag or by the same PR, and dispatch once it lands (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  "$AQ" set fa row=game:gm-1
+  "$AQ" move fa done --status failed >/dev/null
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fb row=game:gm-2
+  legacy fc "after: fb fa" --project game --from shepherd "c"
+  "$AQ" set fc row=game:gm-3
+  # The taker: an active item whose brief names #of/fa and records a PR.
+  "$AQ" add --project game --from shepherd --slug tk "fix: take over fa #of/fa"
+  "$AQ" set tk pr=o/r#7
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output --partial "fb now waits on tk"
+  [ "$(field "$(item queued fb)" after)" = tk ]
+  [ "$(field "$(item queued fc)" after)" = "fb tk" ]
+  [ -z "$(asks)" ]
+  assert_not_called "ptask"
+  run bash -c "'$AQ' show fb --json | jq -r '.hold // \"\"'"
+  refute_output --partial "dead"
+  # The second pass changes nothing, and the hold clears when the taker closes ok.
+  run "$AQ" settle-after --all
+  assert_success
+  assert_output ""
+  "$AQ" set tk merged=aaa111 >/dev/null
+  "$AQ" move tk done --status ok >/dev/null
+  [ -z "$("$AQ" show fb --json | jq -r '.hold // ""')" ]
+}
+
+@test "a failed blocker's dependents re-gate onto an item that records the same PR the blocker did (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  "$AQ" set fa row=game:gm-1 open_pr=o/r#9
+  "$AQ" move fa done --status failed >/dev/null
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fb row=game:gm-2
+  "$AQ" add --project game --from shepherd --slug tk "land it"
+  "$AQ" set tk pr=o/r#9
+  run "$AQ" settle-after fa
+  assert_success
+  [ "$(field "$(item queued fb)" after)" = tk ]
+  [ -z "$(asks)" ]
+}
+
+@test "no taker, an unrelated live item, or a taker with no PR leaves the failed blocker's chain to the return or the ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  "$AQ" set fa row=game:gm-1
+  "$AQ" move fa done --status failed >/dev/null
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fb row=game:gm-2
+  # Names #of/fa but records no PR; another has a PR and no tag; a third is #of/fa-2, a different slug.
+  "$AQ" add --project game --from shepherd --slug t1 "fix: #of/fa"
+  "$AQ" add --project game --from shepherd --slug t2 "fix: unrelated"
+  "$AQ" set t2 pr=o/r#7
+  "$AQ" add --project game --from shepherd --slug t3 "fix: #of/fa-2"
+  "$AQ" set t3 pr=o/r#8
+  run "$AQ" settle-after fa
+  assert_success
+  [ "$(field "$(done_item fb)" end_reason)" = returned ]
+}
+
 # 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing
 # settled (ar-7308). A closed ask is a dead hold, and the reap guard sends its item back to the board row, which
 # owns a wait on the human and settles the dead #ask/ gate itself (fleet-dispatch settle_answered_gates).

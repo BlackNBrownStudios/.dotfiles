@@ -195,6 +195,8 @@ agent-queue	ask_created	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_have	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_cause	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_chain	.local/src/agent-queue/lib/settle.sh
+agent-queue	settle_taker	.local/src/agent-queue/lib/settle.sh
+agent-queue	settle_regate	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_tries	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_ask	.local/src/agent-queue/lib/settle.sh
 agent-queue	settle_stamp	.local/src/agent-queue/lib/settle.sh

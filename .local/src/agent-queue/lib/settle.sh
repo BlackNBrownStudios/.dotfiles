@@ -430,7 +430,8 @@ return_chain() {
 }
 
 # settle-after <slug> [<ask id>] | --all -- the queued items after: an item that closed failed (chain_of, the
-# failed item left out), which hold_for reads as dead for good (ar-6144). They go back to their board rows,
+# failed item left out), which hold_for reads as dead for good (ar-6144). When a live item took over the failed
+# one's PR (settle_taker), they wait on it instead and nothing else happens (ar-9661). Else they go back to their board rows,
 # each still waiting on the failed item's row (#after/<its id>, return_chain), when that row runs again on
 # its own: the failed item has a row, every item after it has one, none is the human's work (human_work), and
 # the row has tries left (settle_tries). Each closes returned, its cancel_cause naming the failed item, and
@@ -442,7 +443,7 @@ return_chain() {
 cmd_settle_after() {
   local usage="usage: agent-queue settle-after <slug> [<ask id>] | --all"
   [ "${1:-}" != --all ] || { settle_after_all; return; }
-  local slug="${1:?$usage}" aid="${2:-}" g i have="" row end left="" why="" rowless="" human="" SF
+  local slug="${1:?$usage}" aid="${2:-}" g i have="" row end left="" why="" rowless="" human="" tk="" SF
   local -a chain=() files=()
   # A slug still queued is no failed close: its own ask may be dead (settle_dead_ask), which leaves any other alone.
   [ -z "$(find_item "$slug")" ] || { settle_dead_ask "$slug" "$aid"; return; }
@@ -453,6 +454,8 @@ cmd_settle_after() {
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
   lock
   settle_chain "$slug" || { unlock; return 0; }
+  # Another live item took over the failed one's PR: the chain waits on it, nothing returns and no ask is filed (ar-9661).
+  if tk="$(settle_taker "$slug")"; then settle_regate "$slug" "$tk"; unlock; return 0; fi
   have="$(settle_have)"
   row="$(item_row "$SF")" end="$(fm_get "$SF" end_reason)"
   for i in "${!files[@]}"; do
@@ -528,6 +531,49 @@ settle_chain() {
   [ -n "$SF" ] && [ "$(fm_get "$SF" status)" = failed ] || return 1
   while IFS=$'\t' read -r s g; do [ "$s" = "$1" ] || { chain+=("$s"); files+=("$g"); }; done < <(chain_of "$1" "$SF")
   [ "${#chain[@]}" -gt 0 ]
+}
+
+# settle_taker <slug> -> the slug of a live item that took over the failed <slug>'s PR, from the caller's chain and SF
+# under the lock: an active item (running, waiting, review, queued) of the same project, outside the chain, that
+# records a PR the failed item recorded, or carries #of/<slug> in its brief and records a PR (a session that took the
+# work over from a failed item with no PR of its own). Fails when none did.
+settle_taker() {
+  local slug=$1 st g s p x proj prs
+  proj="$(fm_get "$SF" project)" prs="$(fm_get "$SF" pr) $(fm_get "$SF" open_pr)"
+  for st in running waiting review queued; do
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      s="$(fm_get "$g" slug)"
+      { [ "$s" != "$slug" ] && [ "$(fm_get "$g" project)" = "$proj" ]; } || continue
+      case " ${chain[*]} " in *" $s "*) continue ;; esac
+      p="$(fm_get "$g" pr) $(fm_get "$g" open_pr)"
+      [ -n "${p// /}" ] || continue
+      for x in $prs; do
+        [[ " $p " == *" $x "* ]] && { printf '%s' "$s"; return 0; }
+      done
+      if fm_body "$g" | grep -oE '#of/[A-Za-z0-9_.-]+' | grep -qxF "#of/$slug"; then printf '%s' "$s"; return 0; fi
+    done < <(items_in "$AQ_DIR/$st")
+  done
+  return 1
+}
+
+# settle_regate <slug> <taker> -- each chain item that waits on the failed <slug> waits on <taker> instead (the
+# caller's chain and files, the lock held): its after: slug swapped, its dead_ask: dropped, the move logged.
+settle_regate() {
+  local slug=$1 tk=$2 i g w new
+  for i in "${!files[@]}"; do
+    g="${files[i]}"
+    waits_on "$g" "$slug" || continue
+    new=""
+    for w in $(fm_get "$g" after); do
+      [ "$w" != "$slug" ] || w=$tk
+      case " $new " in *" $w "*) ;; *) new+="${new:+ }$w" ;; esac
+    done
+    fm_set "$g" after "$new"
+    [ -z "$(fm_get "$g" dead_ask)" ] || header_del "$g" dead_ask
+    item_event item-set "$g" --why "re-gated onto $tk: $slug closed failed, $tk took over its PR"
+    echo "agent-queue: ${chain[i]} now waits on $tk, which took over the PR of $slug (closed failed)"
+  done
 }
 
 # settle_tries <failed file> -> the tries its row has left after this failure, as fleet-dispatch's retry gate
