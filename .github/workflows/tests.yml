@@ -1276,9 +1276,7 @@ jobs:
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
-      credentials:
-        username: ci
-        password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      credentials: *registry-login
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
