@@ -195,7 +195,7 @@ esac"
   stub_prom 'exit 22'
   run "$SUBJECT" bottleneck --check pools
   assert_failure 2
-  assert_output --partial 'no pool series'
+  assert_output --partial 'pool query failed'
 }
 
 @test "bottleneck --check pools: an empty finished-job list is no wait, exit 0, while a real wait still trips (ar-9658)" {
@@ -210,6 +210,14 @@ esac"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 1
   assert_output --partial 'unity 30.5h'
+}
+
+@test "bottleneck --json: an empty finished-job list has no pool row, not an unreadable one (ar-9658)" {
+  stub_pools
+  run "$SUBJECT" bottleneck --json
+  assert_success
+  run jq -c '[.rows[] | select(.key | startswith("pool"))]' <<<"$output"
+  assert_output '[]'
 }
 
 @test "bottleneck --check with no name runs the stall and the pool checks, one line each, the worse exit code (ar-5153)" {

@@ -327,7 +327,7 @@ bottleneck_check_pools() {
   # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
   out=$(bench_store bottleneck-pools --data <(printf '%s\n' "$data") --max "$max" --win "$POOL_WAIT_WINDOW_H" 2>&1)
   rc=$?
-  [ "$rc" != 1 ] || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  [ "$rc" != 1 ] || { say "bottleneck --check pools: the Prometheus pool query failed"; return 2; }
   [ "$rc" = 0 ] || { say "bottleneck --check pools: fleet-bench store bottleneck-pools failed (exit $rc): $out"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
