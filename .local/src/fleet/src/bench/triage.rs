@@ -883,11 +883,15 @@ mod tests {
             format!(
                 "fleet-dispatch: could not start queue item {slug} (exit 1): wt new failed\n\
                  fleet-dispatch: started 2 queue item(s), then one launch failed: could not start queue item {slug} (exit 1)\n\
-                 inbox-triage: agent-runtime: left in place, the board's intake refused it: fix(logs): x error 1a2b3c4d:\n\
+                 inbox-triage: agent-runtime: left in place, the board's intake refused it: #from/fleet-bench fix(logs): x error 1a2b3c4d:\n\
                  HEAD is now at 1a2b3c4 fix(x): a failed run retries\n"
             )
         };
-        let (one, two) = (run("pelsa-lok-at-the-abundant-karp-p2"), run("ar-9180"));
+        let refused = "inbox-triage: agent-runtime: left in place, the board's intake refused it: #from/ar-9180 fix(x): build failed\n";
+        let (one, two) = (
+            run("pelsa-lok-at-the-abundant-karp-p2"),
+            run("ar-9180") + refused,
+        );
         write(&s.0.join("d.stderr.log"), &format!("{one}{two}"));
         let (n, m) = (one.len(), one.len() + two.len());
         write(
@@ -898,17 +902,22 @@ mod tests {
             ),
         );
         // fleet-bench's TRIAGE_INFO_RE default
-        let info = "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in |HEAD is now at )";
+        let info = "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at )";
         let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", info).unwrap();
         let sig = log_sig(
             b"d",
             b"fleet-dispatch: could not start queue item S (exit N): wt new failed",
         );
         let first = &one[..80];
+        let kept = String::from_utf8_lossy(&out);
+        assert!(
+            kept.contains("#from/ar-9180 fix(x): build failed"),
+            "an intake refusal of another row is kept: {kept}"
+        );
         assert_eq!(
             text(logs(&out, 2).rows(2)),
             format!("fix(logs): d error {sig}:\tfix(logs): d error {sig}: {first}\t#low\n"),
-            "one signature for both slugs; the start count, the echoed row and git's reset line file nothing"
+            "one signature for both slugs; the start count, the echoed fleet-bench row and git's reset line file nothing"
         );
     }
 
