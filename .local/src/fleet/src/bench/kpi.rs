@@ -156,7 +156,9 @@ fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
     let none = Value::Str(String::new());
     let full = Value::Str("full".into());
-    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none && r.or("context", &full) == &full
+    r.or("harness", &claude) == &claude
+        && r.or("effort", &none) == &none
+        && r.or("context", &full) == &full
 }
 
 /// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
@@ -869,10 +871,19 @@ mod tests {
 
     #[test]
     fn the_canary_baseline_is_claude_at_no_pinned_effort_on_the_full_context() {
-        for row in [r#"{}"#, r#"{"harness":"claude","effort":"","context":"full"}"#, r#"{"context":null}"#] {
+        for row in [
+            r#"{}"#,
+            r#"{"harness":"claude","effort":"","context":"full"}"#,
+            r#"{"context":null}"#,
+        ] {
             assert!(canary_base(&v(row)), "{row} is the baseline");
         }
-        for row in [r#"{"harness":"codex"}"#, r#"{"effort":"high"}"#, r#"{"context":"domain"}"#, r#"{"context":"minimal"}"#] {
+        for row in [
+            r#"{"harness":"codex"}"#,
+            r#"{"effort":"high"}"#,
+            r#"{"context":"domain"}"#,
+            r#"{"context":"minimal"}"#,
+        ] {
             assert!(!canary_base(&v(row)), "{row} is a lane of its own");
         }
     }
