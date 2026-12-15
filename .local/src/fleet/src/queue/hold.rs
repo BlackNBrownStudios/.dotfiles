@@ -1090,7 +1090,7 @@ mod tests {
     fn a_pr_stacks_only_in_its_own_projects_checkout_read_from_the_map() {
         let s = Scratch::new("hold-same");
         let w = world(&s);
-        // Neither checkout is cloned here: the map's paths decide, as project_repo_path did.
+        // Neither checkout is cloned here: the map's paths decide, as the shell project_repo_path does.
         write(
             &w.map,
             r#"{"paths": {"/x/game": "game", "/x/app": "app"},
