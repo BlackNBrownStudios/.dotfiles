@@ -91,6 +91,46 @@ label = "ubuntu-*"'
   assert_output 3
 }
 
+@test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read keeps the last answer until STALE and the sync OK; no open PR asks nothing (ar-9157)" {
+  prs_page o/game "$(gh_pr 8 open null feat-a)" "$(gh_pr 7 open null feat-b)" "$(gh_pr 5 closed 2025-11-06T05:00:00Z feat-c)"
+  echo '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[{"pullRequest":{"number":8}},{"pullRequest":{"number":5}}]}}}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["o/game"].merge_queue' "$PRS/sync.json"
+  assert_output '[5,8]'
+  run "$SUBJECT" prs o/game
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .merge_queue])' <<<"$output")" '[[8,true],[7,null],[5,null]]'
+  run grep -c '^graphql o/game$' "$GHD/calls"
+  assert_output 1
+  # a failed read keeps the last answer, so one bad call does not flip a queued PR to STALLED
+  touch "$GHD/graphql-o_game.fail"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | [.merge_queue, .error]' "$PRS/sync.json"
+  assert_output '[[5,8],null]'
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[true,null,null]'
+  # negative control: an answer past STALE reads as no queue
+  jq '.repos["o/game"].merge_queue_at = "2020-01-01T00:00:00Z"' "$PRS/sync.json" > "$PRS/sync.tmp" && mv "$PRS/sync.tmp" "$PRS/sync.json"
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[null,null,null]'
+  # a GraphQL answer with errors names their cause, not "no output"
+  rm "$GHD/graphql-o_game.fail"
+  echo '{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}' > "$GHD/graphql-o_game"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  assert_output --partial 'merge queue of o/game'
+  assert_output --partial 'Resource not accessible by integration'
+  # a store with no open PR never asks for the queue
+  prs_page o/empty "$(gh_pr 4 closed 2025-11-06T04:00:00Z feat-d)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync-prs o/empty
+  assert_success
+  run grep -c '^graphql' "$GHD/calls"
+  assert_output 0
+}
+
 @test "PR store: a revert names only the PRs right after its word or in its quoted title, not a ref later in the line (ar-2636)" {
   prs_page o/game "$(gh_pr 9 closed 2025-11-06T11:00:00Z restore 'chore: restore burst-3' $'Reverts #1509: burst-3 goes back. The volume from #1510 is unchanged.')" \
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
@@ -701,11 +741,13 @@ file = "checks.yml"'
   assert_output '[[30,"unclassed"]]'
 }
 
-@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once" {
+@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once with every job intact" {
   rules "$RULES"
   class_pass
   run "$SUBJECT"
   assert_success
+  jobs_before=$(jq -c '.jobs' "$JOBS")
+  [ "$(jq -c '.jobs | length' "$JOBS")" = 1 ]
   rules "${RULES//maintenance/full}"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
@@ -713,6 +755,11 @@ file = "checks.yml"'
   assert_output '[[30,"full"],[31,"gate"]]'
   run jq -sc 'map([.run_id, .class])' "$JOBS"
   assert_output '[[30,"full"]]'
+  # The archive is held packed in the pass (ar-9664): the whole-file rewrite still writes each job as read.
+  run jq -c '.jobs' "$JOBS"
+  assert_output "$jobs_before"
+  run jq -c 'select(.id == 30) | [.cost_min, .setup_only]' "$LEDGER"
+  assert_output '[28,false]'
   run jq -sc 'length' "$LEDGER"
   assert_output 2
 }

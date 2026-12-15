@@ -32,15 +32,18 @@
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
-//! - `review-merged --since EPOCH --cfg JSON --ci FILE --dir DIR [REPO FILE]...`: the merged PRs a
-//!   review counts (TSV), from the outcomes in DIR and each sections REPO's PR store in its FILE.
-//! - `review-keep-newest --ci FILE`: one line per PR left in FILE, the newest.
+//! - `review-merged --since EPOCH --cfg JSON --ci FILE [--moved JSON] --dir DIR [REPO FILE]...`: the
+//!   merged PRs a review counts (TSV), from the outcomes in DIR and each sections REPO's PR store
+//!   in its FILE. `--moved` (ci_moved: old slug -> the slug it moved to) makes a PR one PR under
+//!   either slug of a moved repo.
+//! - `review-keep-newest --ci FILE [--moved JSON]`: one line per PR left in FILE, the newest.
 //! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
 //!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
 //! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
+//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE` classes them and the idle
+//!   branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -192,6 +195,14 @@ pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
 /// A flag's value parsed as JSON (`--argjson`).
 fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     json::parse(need(c, flag)?).ok_or_else(|| Fail::Usage(format!("{}: {flag} is no JSON", c.op)))
+}
+
+/// `--moved`, ci_moved's old slug -> new slug map; none given, no repo moved.
+fn moved(c: &Call) -> Result<json::Value, Fail> {
+    match c.flag("--moved") {
+        Some(_) => json_flag(c, "--moved"),
+        None => Ok(json::Value::Null),
+    }
 }
 
 /// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
@@ -602,7 +613,7 @@ fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
     if c.words.len() % 2 == 1 {
         return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
     }
-    known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+    known_flags(c, &["--since", "--cfg", "--ci", "--moved", "--dir"])?;
     c.words
         .chunks(2)
         .map(|p| {
@@ -643,20 +654,32 @@ fn review_row(c: &Call) -> Result<String, Fail> {
 fn review_prs(c: &Call) -> Result<String, Fail> {
     flags_only(
         c,
-        &["--now", "--prs", "--items", "--branches", "--lim", "--off"],
+        &[
+            "--now",
+            "--prs",
+            "--items",
+            "--branches",
+            "--lim",
+            "--off",
+            "--forgejo",
+        ],
     )?;
     let t = whole::<i64>(c, "--now")?;
     let off = text_of(Some(need(c, "--off")?))?;
+    let lines = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let forgejo = text_of(Some(need(c, "--forgejo")?))?;
     let r = review::PrsIn {
         prs: values_of(c, "--prs")?,
         items: values_of(c, "--items")?,
         branches: values_of(c, "--branches")?,
         lim: json_flag(c, "--lim")?,
-        off: off
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect(),
+        off: lines(&off),
+        forgejo: lines(&forgejo),
     };
     Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }
@@ -668,11 +691,11 @@ fn review_op(c: &Call) -> Result<(), Fail> {
             let s = stores(c)?;
             let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
             let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::merged(since, &cfg, &s, &outs, &ci).map_err(Fail::Read)?
+            review::merged(since, &cfg, &s, &outs, &ci, &moved(c)?).map_err(Fail::Read)?
         }
         "review-keep-newest" => {
-            flags_only(c, &["--ci"])?;
-            review::keep_newest(Path::new(need(c, "--ci")?)).map_err(Fail::Read)?;
+            flags_only(c, &["--ci", "--moved"])?;
+            review::keep_newest(Path::new(need(c, "--ci")?), &moved(c)?).map_err(Fail::Read)?;
             String::new()
         }
         "review-row" => review_row(c)?,

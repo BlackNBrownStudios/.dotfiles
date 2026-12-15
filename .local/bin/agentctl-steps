@@ -12,6 +12,7 @@
 # declares WORKED or NOOP but exits non-zero is overruled the same way. The runner's word is the
 # worst step's (FAILED, STALLED, BLOCKED, WORKED, NOOP in that order), its words name each step,
 # and its reason is the reasons of the steps at that word, so a hold keeps the step's own reason.
+# A bad runner pass's bad_streak is its longest bad step's, not one more than its own last count.
 # Run by hand (no AGENTCTL_NAME), nothing is recorded and a step's word is its exit code.
 # Exit: 0 for WORKED or NOOP, 75 for BLOCKED (a held gate, not a failed unit), 1 otherwise.
 set -uo pipefail
@@ -80,6 +81,7 @@ for i in "${!names[@]}"; do
     *)
       mkdir -p "$STATE/$name"
       proof_streak_carry "$name"
+      prev="$(cat "$STATE/$name/bad_streak" 2>/dev/null)" || prev=
       printf 'PENDING' > "$STATE/$name/last-outcome"
       AGENTCTL_NAME="$name" timeout -k 60 "$LIMIT" "${argv[@]}"
       rc=$?
@@ -88,7 +90,12 @@ for i in "${!names[@]}"; do
       case "$word" in
         PENDING) word="${by_rc:-STALLED}"; proof_outcome "$name" "$word" "declared no outcome ($(exit_words "$rc"))" ;;
         WORKED | NOOP)
-          [ -z "$by_rc" ] || { proof_outcome "$name" "$by_rc" "declared $word, then exited $rc"; word="$by_rc"; } ;;
+          # The declared word ended the step's count; the overrule says the pass was not good, so
+          # the count it ended goes back first, and FAILED adds to it as for any bad pass.
+          [ -z "$by_rc" ] || {
+            [ -z "$prev" ] || printf '%s' "$prev" > "$STATE/$name/bad_streak"
+            proof_outcome "$name" "$by_rc" "declared $word, then exited $rc"; word="$by_rc"
+          } ;;
         BLOCKED | STALLED | FAILED) ;;
         *) proof_outcome "$name" FAILED "left '$word' as its outcome, not a verdict (exit $rc)"; word=FAILED ;;
       esac
@@ -110,7 +117,17 @@ if [ -n "$RUNNER" ]; then
     WORKED | NOOP) ;;
     *) for i in "${!names[@]}"; do [ "${words_of[$i]}" != "$worst" ] || proof_why "${why_of[$i]}"; done ;;
   esac
-  proof_report "$RUNNER" "$worst" "${joined%; }"
+  # A bad runner pass's streak is its longest bad step's, not one more than the runner's last: each
+  # step counts its own, and two steps failing once on two nights are no fault held for two passes
+  # (nightly-measure paged on exactly that, 2026-12-13, ar-2940). A step with no count reads as one.
+  streak=0
+  for i in "${!names[@]}"; do
+    case "${words_of[$i]}" in FAILED | STALLED) ;; *) continue ;; esac
+    s="$(cat "$STATE/${names[$i]}/bad_streak" 2>/dev/null)" || s=1
+    [[ "$s" =~ ^[1-9][0-9]*$ ]] || s=1
+    [ "$s" -le "$streak" ] || streak="$s"
+  done
+  PROOF_BAD_STREAK="$streak" proof_report "$RUNNER" "$worst" "${joined%; }"
 fi
 case "$worst" in
   WORKED | NOOP) exit 0 ;;

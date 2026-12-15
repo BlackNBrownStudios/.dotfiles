@@ -57,13 +57,16 @@ add() { FINDINGS+=("$1|$2|$3|$4"); }
 # reports "merged and fetched but not checked out". A stale remote ref makes it
 # quieter, never noisier.
 #
-# A commit merged within `dotfiles-autopull --lock-secs` of now is not counted: that is how long a
-# landing's `dotfiles-autopull --now` waits for the pass before it, so until then the checkout
-# moving is a pull in flight, not drift. Any session's fetch moves the shared origin/main ref the
-# moment a PR merges, and a probe landing in that window tripped the watch (2026-11-20: a 29s-old
-# merge, checked out 91s later). The age is the committer date, which is the merge time because
-# agent-land squash-merges; a merge commit's older parents still count at once. A wait autopull
-# cannot report gives no grace, so BEHIND stays as strict as it was.
+# A commit that reached origin/main within `dotfiles-autopull --lock-secs` of now is not counted:
+# that is how long a landing's `dotfiles-autopull --now` waits for the pass before it, so until
+# then the checkout moving is a pull in flight, not drift. Any session's fetch moves the shared
+# origin/main ref the moment a PR merges, and a probe landing in that window tripped the watch
+# (2026-11-20: a 29s-old merge, checked out 91s later). The arrival time is origin/main's own
+# reflog, not the committer date: under main's merge queue the squash is dated when the queue
+# built it, and #5723 reached main 14h after that date, so a 2-minute-old merge counted at once
+# (2026-12-12). The clock starts at this clone's fetch, so a merge first fetched late is reported
+# at most GRACE after that fetch. With no reflog, or a wait autopull cannot report, there is no
+# grace, so BEHIND stays as strict as it was.
 behind_grace() {
   local secs
   secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/dotfiles-autopull" --lock-secs 2>/dev/null)"
@@ -72,13 +75,13 @@ behind_grace() {
 GRACE="$(behind_grace)"
 
 check_behind() {
-  local repo="$1" name="$2" n head now
+  local repo="$1" name="$2" n head base=origin/main
   is_repo_root "$repo" || return 0
   head="$(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 0
-  now="$(date +%s)"
-  # A commit dated past now + GRACE (clock skew) counts at once, so skew cannot hide drift.
-  n="$(git -C "$repo" log --format=%ct HEAD..origin/main 2>/dev/null \
-    | awk -v lo=$((now - GRACE)) -v hi=$((now + GRACE)) '$1 < lo || $1 > hi { n++ } END { print n + 0 }')"
+  # Where origin/main stood GRACE seconds ago; what arrived since is the pull in flight.
+  [ "$GRACE" -gt 0 ] && git -C "$repo" rev-parse --quiet --verify "origin/main@{$GRACE.seconds.ago}" >/dev/null 2>&1 \
+    && base="origin/main@{$GRACE.seconds.ago}"
+  n="$(git -C "$repo" rev-list --count "HEAD..$base" 2>/dev/null)"
   [ "${n:-0}" -gt 0 ] && add BEHIND "$name" "$head" "$n commit(s) on origin/main not in the checked-out tree"
   return 0
 }
