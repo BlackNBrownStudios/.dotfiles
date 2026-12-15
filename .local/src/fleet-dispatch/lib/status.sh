@@ -137,11 +137,10 @@ cmd_starved() {
   # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
   [ -z "$dry" ] || echo "$dry"
-  # The target's spare and the gate share one room read (ACCT_ROWS); the target is read before any return, since a
-  # fleet held at it by STALLED sessions trips on every one (stalled_full).
+  # The target's spare and the gate share one room read (ACCT_ROWS), before any return: stalled_full trips on each.
   local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
   ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
-  local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE DISPATCH_LIVE STALLED_LIVE
+  local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
   dead=$(stuck_rows) kpi=$(unowned_streak) fill=$(fill_held_streak "$cut") failing=$(starts_failing "$cut") stalled=$(stalled_full)
   # A run start in the window proves the passes move the queue, which clears the high items they work
@@ -416,15 +415,17 @@ starts_failing() {
 }
 
 # stalled_full -> one line when the fleet is at its pace target (pace_target, already run: TOTAL_LIVE, TARGET,
-# TARGET_BY) and more than half its live dispatch sessions read STALLED (DISPATCH_LIVE, STALLED_LIVE: LIVE_JQ over the
-# fleet-sessions state), else nothing. A count of the state, no time constant: the jam lasts as long as the slots stay
+# TARGET_BY) and more than half its live dispatch sessions read STALLED (live_counts' dispatch and stalled, LIVE_JQ over
+# the fleet-sessions state), else nothing. A count of the state, no time constant: the jam lasts as long as the slots stay
 # held, and any pass at the target starts nothing, so the run-start and full-fleet returns would read it as healthy.
 # Why: on 2026-12-15 idle landers left by the forgejo outage held about 30 of 39 slots, dispatch sat at its target
 # starting nothing, and no red fired (plan plsea-look-at-all-composed-chipmunk P5).
 stalled_full() {
-  [ -n "${TOTAL_LIVE:-}" ] && [ -n "${STALLED_LIVE:-}" ] && [ -n "${DISPATCH_LIVE:-}" ] && [ "${TARGET_BY:-}" != unread ] || return 0
-  [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ $((STALLED_LIVE * 2)) -gt "$DISPATCH_LIVE" ] || return 0
-  echo "dispatch is at its pace target ($TOTAL_LIVE live sessions, the target is $TARGET) with $STALLED_LIVE of its $DISPATCH_LIVE live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives each one's verdict)"
+  local dispatch stalled
+  [ -n "${TOTAL_LIVE:-}" ] && [ "${TARGET_BY:-}" != unread ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || return 0
+  read -r dispatch stalled < <(jq -r '"\(.dispatch) \(.stalled)"' <<<"$(live_counts)" 2>/dev/null) || return 0
+  [[ "$dispatch $stalled" =~ ^[0-9]+\ [0-9]+$ ]] && [ $((stalled * 2)) -gt "$dispatch" ] || return 0
+  echo "dispatch is at its pace target ($TOTAL_LIVE live sessions, the target is $TARGET) with $stalled of its $dispatch live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives each one's verdict)"
 }
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind

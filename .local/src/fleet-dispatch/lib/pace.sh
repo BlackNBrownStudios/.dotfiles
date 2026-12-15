@@ -104,23 +104,25 @@ holder_takes() {
 # of 30 while 618 items waited. A NEEDS session waiting on the human is not counted either, so sessions
 # that cannot move never fill the target (NEEDS_LIVE is how many: headroom `needs`); one carrying on
 # past its own ask is busy and still counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of
-# TOTAL_LIVE are busy (WORKING, or NEEDS carrying on: headroom `working`); DISPATCH_LIVE how many of TOTAL_LIVE dispatch
-# started and STALLED_LIVE how many of those read STALLED (stalled_full). TARGET_BY says what set
+# TOTAL_LIVE are busy (WORKING, or NEEDS carrying on: headroom `working`). TARGET_BY says what set
 # TARGET: spare or unread. It is empty when the document is missing or older than state_stale_secs, and
 # an unknown count holds every start.
+# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
+# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+live_counts() {
+  # bounded: an epoch second or a count
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+}
+
 pace_target() {
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
-  # bounded: an epoch second or a count
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
-    "$FLEET_STATE_FILE" 2>/dev/null)
+  live=$(live_counts)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
   WORKING_LIVE=$(jq -r '.working // empty' <<<"$live" 2>/dev/null)
-  DISPATCH_LIVE=$(jq -r '.dispatch // empty' <<<"$live" 2>/dev/null)
-  STALLED_LIVE=$(jq -r '.stalled // empty' <<<"$live" 2>/dev/null)
   NEEDS_NOTE=; [ "${NEEDS_LIVE:-0}" -gt 0 ] && NEEDS_NOTE=", not counting $NEEDS_LIVE waiting on the human"
   if [[ "$spare" =~ ^-?[0-9]+$ && "$TOTAL_LIVE" =~ ^[0-9]+$ ]]; then
     TARGET=$(( TOTAL_LIVE + spare )); [ "$TARGET" -ge 0 ] || TARGET=0; TARGET_BY=spare
