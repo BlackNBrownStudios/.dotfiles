@@ -191,6 +191,39 @@ echo \"game-agent-\$k\""
 }
 
 
+# ar-9011: a serve whose pick failed with only its round's launches pending looped in start_items with no pick,
+# silent, until a pass waited on the lock: a round's launches phase ran 1396 s on 2026-12-12. Here every item is heavy:
+# round one launches 2, which take all 4 units, so the serve beside them has room for sessions but no unit and its pick
+# fails. It says why and returns while the launches still hold, and the round finishes once they end.
+@test "a serve whose pick fails beside the round's launches says why and returns, so its round finishes (ar-9011)" {
+  project game beta "$SANDBOX/repos/game"
+  export ACCT_FLEET_CAP=4
+  local i k pid
+  for i in 1 2 3 4; do agent-queue add --project game --slug "h$i" --weight heavy "heavy $i" >/dev/null; done
+  rm -f "$FLEET_DISPATCH_DIR/.wake"   # the adds are wakes of their own
+  mkfifo "$SANDBOX/in.1"
+  for k in 1 2; do mkfifo "$SANDBOX/go.$k"; done
+  wt_counted "[ \$k != 1 ] || echo in > '$SANDBOX/in.1'
+[ \$k -gt 2 ] || cat \"$SANDBOX/go.\$k\" >/dev/null
+echo \"game-agent-\$k\""
+  release() { for k in 1 2; do timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go.$k" || true; done; }
+  "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  pid=$!
+  timeout 30 cat "$SANDBOX/in.1" >/dev/null || { release; wait "$pid"; fail "launch 1 never started: $(cat "$SANDBOX/kick.out")"; }
+  echo "$(date +%s) item-moved closed-mid-launch" > "$FLEET_DISPATCH_DIR/.wake"
+  # The serve's line, read as it is written (tail -f), while launches 1 and 2 still hold: a serve that loops never says it.
+  timeout 30 grep -m1 -q 'launching, the next round reads it with them done' <(tail --pid="$pid" -n +1 -f "$SANDBOX/kick.out") ||
+    { release; kill "$pid" 2>/dev/null; wait "$pid" || :; fail "the serve did not return beside the held launches: $(cat "$SANDBOX/kick.out")"; }
+  release
+  wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
+  run cat "$SANDBOX/kick.out"
+  assert_output --regexp "a wake landed during the round's launches, 2 still launching or waiting for their wave: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
+  assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
+  # Round one's two started, each named once: the serve started none of its own.
+  assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
+}
+
+
 # ar-8909: a launch past its move to running is live in the queue read AND in the serve's LAUNCHING_N, so the serve
 # found no room (room 0: '3 launching, 1 of 4 live', PR 5511's fast tier). fresh_starts leaves the launching slugs out.
 @test "fresh_starts counts a running item once: one named as launching is left out (ar-8909)" {

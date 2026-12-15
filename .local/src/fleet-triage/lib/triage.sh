@@ -907,11 +907,12 @@ cmd_triage() {
 # triage_act <dry> <causes> -> builds the pass's rows from triage_snap's reads, then lists them (dry),
 # prints their causes, or files, queues and retires them.
 triage_act() {
-  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags
+  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags keep=keep
   gone=$(grep -c . <<<"$TRIAGE_GONE")
+  [ "$dry" = 1 ] && keep=''
   # A cause group's first row leads its board row (triage_group): a hold first, as it is its watch's trip with the
   # merges that broke it named, then faults before their symptoms (runners, units, watches, logs, reds).
-  rows=$({ triage_hold_rows; triage_rows; triage_log_rows; triage_red_rows; } | grep .)
+  rows=$({ triage_hold_rows; triage_rows; triage_log_rows; triage_red_rows $keep; } | grep .)
   keys=$(cut -f1 <<<"$rows")
   [ -n "$rows" ] && rows=$(triage_route "$rows")
   if [ -n "$causes" ]; then
