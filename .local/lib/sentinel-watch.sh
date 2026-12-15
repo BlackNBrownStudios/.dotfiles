@@ -58,8 +58,7 @@ watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quaranti
 watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
-# this machine's probe output: each RED line, else a vendor-check's worst rows, else every non-blank line,
-# since a probe that marks none may list one red a line, as pr-blocked lists one PR a line, ar-9657)
+# this machine's probe output: each RED line, else a vendor-check's worst rows, else its last line)
 # whose key (a leading timestamp dropped, each number N) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.

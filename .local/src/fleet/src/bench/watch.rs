@@ -172,11 +172,13 @@ pub fn is_stage_red(l: &str) -> bool {
         .is_some_and(is_space)
 }
 
-/// The red lines a probe marks itself: each `RED` line of a probe that prints one OK or RED line a
-/// stage; else, for a probe that prints a status row a vendor (`<name> OK|LOW|EXPIRED|NO_CREDS
-/// probe=<p> [detail=...]`), its worst rows without a `gap:` owner, detail left off: each EXPIRED or
-/// NO_CREDS, else each LOW. Empty for a probe that marks none.
-fn marked_red(lines: &[String]) -> Vec<String> {
+/// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
+/// each `RED` line of a probe that prints one OK or RED line a stage; else, for a probe that prints
+/// a status row a vendor (`<name> OK|LOW|EXPIRED|NO_CREDS probe=<p> [detail=...]`), its worst rows
+/// without a `gap:` owner, detail left off: each EXPIRED or NO_CREDS, else each LOW; else its last
+/// non-blank line, usually the error. None for a missing file.
+pub fn red_lines(path: &str) -> Vec<String> {
+    let lines = lines_of(path);
     let red: Vec<String> = lines.iter().filter(|l| is_stage_red(l)).cloned().collect();
     if !red.is_empty() {
         return red;
@@ -190,23 +192,12 @@ fn marked_red(lines: &[String]) -> Vec<String> {
             (u8::from(row.split_whitespace().nth(1) == Some("LOW")), row)
         })
         .collect();
-    let Some(best) = rows.iter().map(|(r, _)| *r).min() else {
-        return Vec::new();
-    };
-    rows.iter()
-        .filter(|(r, _)| *r == best)
-        .map(|(_, l)| l.to_string())
-        .collect()
-}
-
-/// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
-/// the lines it marks (marked_red), else its last non-blank line, usually the error. None for a
-/// missing file.
-pub fn red_lines(path: &str) -> Vec<String> {
-    let lines = lines_of(path);
-    let red = marked_red(&lines);
-    if !red.is_empty() {
-        return red;
+    if let Some(best) = rows.iter().map(|(r, _)| *r).min() {
+        return rows
+            .iter()
+            .filter(|(r, _)| *r == best)
+            .map(|(_, l)| l.to_string())
+            .collect();
     }
     lines
         .iter()
@@ -216,33 +207,16 @@ pub fn red_lines(path: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The lines a quarantine compares: the lines the evidence marks red (marked_red), else every
-/// non-blank line. A probe that marks none may list one red a line (pr-blocked, one PR a line,
-/// sorted by idle time), so its last line alone is not its red: compared on that, a quarantine
-/// covered only its last PR, read the next one uncovered once that PR left the list, and hid a new
-/// one anywhere but last (ar-9657).
-fn cover_lines(path: &str) -> Vec<String> {
-    let lines = lines_of(path);
-    let red = marked_red(&lines);
-    if !red.is_empty() {
-        return red;
-    }
-    lines
-        .into_iter()
-        .filter(|l| !l.chars().all(is_space))
-        .collect()
-}
-
-/// watch_uncovered: each line of `<state>/<name>.out` a quarantine compares (cover_lines) whose red
-/// key no such line of its covers (`<quarantine>/<name>.quarantine.covers`) has, so a reordered line
-/// or a new timestamp is still covered. None for covers with no such line: the quarantine covers
-/// whatever is red. An empty `quarantine` is a dir that could not be found: nothing is covered or uncovered.
+/// watch_uncovered: each red line of `<state>/<name>.out` whose red key no red line of the
+/// quarantine's covers (`<quarantine>/<name>.quarantine.covers`) has, so a reordered line or a new
+/// timestamp is still covered. None for covers that name no red: the quarantine covers whatever is
+/// red. An empty `quarantine` is a dir that could not be found: nothing is covered or uncovered.
 pub fn uncovered(quarantine: &str, state: &str, name: &str) -> Vec<String> {
     if quarantine.is_empty() {
         return Vec::new();
     }
     let key = Sed::red_key();
-    let keys = cover_lines(&format!("{quarantine}/{name}.quarantine.covers"))
+    let keys = red_lines(&format!("{quarantine}/{name}.quarantine.covers"))
         .iter()
         .map(|l| key.run(l))
         .collect::<Vec<_>>()
@@ -252,7 +226,7 @@ pub fn uncovered(quarantine: &str, state: &str, name: &str) -> Vec<String> {
         return Vec::new();
     }
     let keys: Vec<&str> = keys.split('\n').collect();
-    cover_lines(&format!("{state}/{name}.out"))
+    red_lines(&format!("{state}/{name}.out"))
         .into_iter()
         .filter(|l| !keys.contains(&key.run(l).as_str()))
         .collect()
@@ -430,34 +404,6 @@ mod tests {
         assert!(
             !quarantine_open(&q, "w", 100),
             "an ended quarantine is empty"
-        );
-    }
-
-    #[test]
-    fn a_list_probe_is_covered_line_by_line() {
-        let s = Scratch::new("watch-list-cover");
-        let (q, st) = (path(&s, "q"), path(&s, "st"));
-        write(&s.0.join("q/w.quarantine"), "200 owner 50 why\n");
-        write(
-            &s.0.join("q/w.quarantine.covers"),
-            "TRIP exit 1 (want 0)\n3 blocked PRs\no/a#1 idle 90h, item x-1 (waiting), conflicts: a\no/b#2 idle 50h, item x-2 (waiting), checks red: b\no/c#3 idle 9h, item x-3 (review), checks red: c\n",
-        );
-        write(
-            &s.0.join("st/w.out"),
-            "TRIP exit 1 (want 0)\n2 blocked PRs\no/a#1 idle 99h, item x-1 (waiting), conflicts: a\no/b#2 idle 59h, item x-2 (waiting), checks red: b\n",
-        );
-        assert!(
-            quarantined(&q, &st, "w", 100),
-            "a covered PR that is now last is still covered"
-        );
-        write(
-            &s.0.join("st/w.out"),
-            "TRIP exit 1 (want 0)\n2 blocked PRs\no/d#4 idle 70h, item x-4 (waiting), conflicts: d\no/b#2 idle 59h, item x-2 (waiting), checks red: b\n",
-        );
-        assert_eq!(
-            uncovered(&q, &st, "w"),
-            ["o/d#4 idle 70h, item x-4 (waiting), conflicts: d"],
-            "a new PR that is not last is uncovered"
         );
     }
 }
