@@ -892,3 +892,39 @@ EOF
   exec 4>&-
   assert_success
 }
+
+@test "add --plan files each phase row with a #why/ reason: the plan's --why at its priority, else epic-turn at normal, else none (ar-9450)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  # phase_add <slug>: the notes call that filed <slug>'s row (its brief is the first --detail, the item the last).
+  phase_add() { grep -F -- "--detail=item: $1 --" "$NOTES_FIXTURE/calls.log"; }
+  plan_fixture
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --priority normal
+  assert_success
+  for s in my-plan-p2 my-plan-p4 my-plan-p6; do
+    [ -n "$(phase_add "$s")" ] || { echo "no row filed for $s" >&2; false; }
+    phase_add "$s" | grep -qF -- '--why epic-turn --'
+  done
+  # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
+  # gets none, as an urgent reason on a high row is one notes refuses.
+  : > "$NOTES_FIXTURE/calls.log"
+  cat > "$SANDBOX/timed.md" <<'EOF2'
+## Phases
+
+- [ ] P1 Build the thing
+- [ ] P2 Cut the build (independent) (at 2099-01-01 21:00; the release window)
+EOF2
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
+  assert_success
+  phase_add timed-p1 | grep -qF -- '--why outage --'
+  run phase_add timed-p2
+  assert_success
+  refute_output --partial '--why'
+  # NEGATIVE CONTROL: a plan at high with no --why names no reason, since no high reason fits every phase.
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '## Phases\n\n- [ ] P1 One\n' > "$SANDBOX/hi.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/hi.md" --project level --priority high
+  assert_success
+  run phase_add hi-p1
+  assert_success
+  refute_output --partial '--why'
+}

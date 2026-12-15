@@ -64,6 +64,7 @@ mark() {
     ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
     return
   fi
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
   case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
   mkdir -p "$LEDGER"
   (
@@ -86,7 +87,10 @@ release_left() {
   done <<<"$1"
 }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
+escalate() {
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
+  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
+}
 
 # finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
 # the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.

@@ -675,9 +675,9 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
-    rows.sort_by_key(|x| !x.fixing_by.is_empty());
+    rows.sort_by_key(|x| !x.fixer.is_empty());
     c.first(rows.into_iter().map(|x| {
-        let (sub, hue) = match x.fixing_by.as_str() {
+        let (sub, hue) = match x.fixer.as_str() {
             // An unowned row's state already says so; "-" is the tab's blank owner, not a name.
             "" => match x.owner.as_str() {
                 "" | "-" => (x.state.clone(), x.hue()),

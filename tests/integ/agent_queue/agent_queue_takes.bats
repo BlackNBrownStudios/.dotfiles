@@ -51,19 +51,20 @@ taken_board() {
   [ "$(field "$(item running fourth)" takes)" = "arena:ar-5325" ]
 }
 
-@test "an owner check that cannot run refuses the add, never reads as a free row (a build older than the owners op)" {
+@test "an owner check that cannot run refuses the add, never reads as a free row (a build older than the add-takes op)" {
   taken_board
   "$AQ" add --running --project arena --session hub:arena-agent-1 --slug first --takes ar-5324 "First"
   sandbox_split_tool agent-queue
-  # The entry calls "$SANDBOX/bin/agent-queue store <op>": a front whose owners op exits 78, as one built before it does.
+  # The entry calls "$SANDBOX/bin/agent-queue store <op>": a front whose add-takes op (it runs the owner check) exits
+  # 78, as one built before it does.
   rm "$SANDBOX/bin/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store owners" ] || { echo "store: the fleet build is older than this bash" >&2; exit 78; }\nexec "%s/src/fleet/target/release/agent-queue" "$@"\n' "$SANDBOX" > "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store add-takes" ] || { echo "store: the fleet build is older than this bash" >&2; exit 78; }\nexec "%s/src/fleet/target/release/agent-queue" "$@"\n' "$SANDBOX" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$SANDBOX/bin/agent-queue" add --running --project arena --session hub:arena-agent-2 --slug second --takes ar-5324 "Second"
   assert_failure
   assert_output --partial "older than this bash"
   ! compgen -G "$AGENT_QUEUE_DIR/*/*-second.md"
-  # NEGATIVE CONTROL: the same copied front with a working owners op refuses on the owner, so the check above is the failed read.
+  # NEGATIVE CONTROL: the same copied front with a working add-takes op refuses on the owner, so the check above is the failed read.
   ln -sfn ../src/fleet/target/release/agent-queue "$SANDBOX/bin/agent-queue"
   run "$SANDBOX/bin/agent-queue" add --running --project arena --session hub:arena-agent-2 --slug second --takes ar-5324 "Second"
   assert_failure
