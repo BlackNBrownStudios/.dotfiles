@@ -1138,8 +1138,9 @@ EOS
   "$AQ" move term done --status ok >/dev/null
   assert_equal "$(field "$(done_item term)" outcome)" no-pr
   # An untyped phase its plan ticks "(no PR: ...)" is typed check at the close, so a session owes it no --why (ar-8838).
-  printf '# P\n\n## Phases\n\n- [x] board pass (no PR: 12 rows briefed)\n' > "$SANDBOX/cw.md"
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/cw.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cw.md" --project game >/dev/null || fail "add cw"
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/cw.md"
   run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move cw-p1 done --status ok
   assert_success
   assert_equal "$(field "$(done_item cw-p1)" type)/$(field "$(done_item cw-p1)" outcome)" check/unrated
