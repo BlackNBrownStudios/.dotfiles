@@ -68,6 +68,18 @@ fn interrupt_tag(tags: &str) -> bool {
     t.contains(" interrupt ") || t.contains(" #interrupt ")
 }
 
+/// The board tag (no `#`) of each `needs:<x>` item tag, `needs/<x>`: a needs tag routes the item, it is no
+/// gate, so it rides on the row. A row that goes to the outbox is filed by triage and promoted as a new item
+/// whose tags come from the row (fleet-dispatch `row_item_tags`), so without it the tag is lost (ar-9651: a
+/// needs:workflow-scope row could start on a host whose gh token cannot push workflows).
+fn needs_tags(tags: &str) -> Vec<String> {
+    tags.split_whitespace()
+        .filter_map(|t| t.strip_prefix("needs:"))
+        .filter(|x| hashtag(x))
+        .map(|x| format!("needs/{x}"))
+        .collect()
+}
+
 /// A gate or tag a hashtag can carry: `^[A-Za-z0-9][A-Za-z0-9_/-]*$`.
 fn hashtag(s: &str) -> bool {
     let mut cs = s.chars();
@@ -294,6 +306,16 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
+/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+fn row_tags(t: &Target) -> String {
+    let needs = needs_tags(t.f.tags);
+    t.gate_tags
+        .iter()
+        .chain(&needs)
+        .map(|g| format!(" #{g}"))
+        .collect()
+}
+
 /// A new row: proposed, added with the item's brief and tags, then started (or its twin or refusal dealt with).
 fn file_new(t: &Target, code: &str, said: &mut Said) {
     let f = t.f;
@@ -322,8 +344,7 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
     } else {
         format!(" #{}", f.priority)
     };
-    let gt: String = t.gate_tags.iter().map(|g| format!(" #{g}")).collect();
-    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{gt}"));
+    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{}", row_tags(t)));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let (rc, out) = t.n.call(
         &t.lab,
@@ -451,6 +472,7 @@ fn refresh_twin(t: &Target, id: &str, brief: &str, said: &mut Said) {
             tags.push(g.to_string());
         }
     }
+    tags.extend(needs_tags(t.f.tags));
     if tags.is_empty() {
         return;
     }
@@ -751,6 +773,30 @@ mod tests {
     }
 
     #[test]
+    fn an_inboxed_add_keeps_its_needs_tags_on_the_line_triage_files() {
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--agent add", 4, "inboxed"),
+        ]);
+        let said = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                tags: "validate needs:workflow-scope needs:cluster",
+                ..filing()
+            },
+        );
+        assert_eq!(said.out, ["intake"]);
+        assert!(
+            n.saw("-- Fix the thing #high #needs/workflow-scope #needs/cluster"),
+            "{:?}",
+            n.calls
+        );
+        assert!(needs_tags("validate size/s").is_empty());
+    }
+
+    #[test]
     fn overlaps_come_before_the_row_when_asked() {
         let n = Fake::new(&[(
             "--agent add",
@@ -790,14 +836,14 @@ mod tests {
         let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
         let f = Filing {
             repeat: true,
-            tags: "docs #cleanup cause:x",
+            tags: "docs #cleanup cause:x needs:workflow-scope",
             ..filing()
         };
         file_story(&n, &reg(), &free, &f);
         assert!(n.saw("--agent edit ar-5 --brief=more words"));
         assert_eq!(
             n.gated.borrow().as_slice(),
-            ["ar:ar-5 home agent high,docs,cleanup"]
+            ["ar:ar-5 home agent high,docs,cleanup,needs/workflow-scope"]
         );
 
         let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
