@@ -527,7 +527,7 @@ asker_map() {
 # when the record does not reach the row.
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
-# area_holders -> "<slug><TAB><project>/<area>" for every active queue item that holds its area, and queue_areas
+# area_holders -> "<slug><TAB><project>/<area>" for every active queue item that holds its area (a "-" area, what agent-queue stores for none, is none), and queue_areas
 # -> "<project>/<area>" alone, for every active queue item that names an area; area_holders fails on an unread
 # queue, so runnable never reads a failed read as no area held. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
@@ -549,7 +549,7 @@ area_holders() {
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
-    | select((.area // "") != "" and (.state != "queued" or in_flight))
+    | select((.area // "" | IN("", "-") | not) and (.state != "queued" or in_flight))
     | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
     | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }

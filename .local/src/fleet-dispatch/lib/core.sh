@@ -663,7 +663,7 @@ runnable() {
     --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ"'
     def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def area_bound: (any(.branch, .pr, .open_pr; words | length > 0) | not)
-      and (.area // "") != "" and (.tags | words | index("red")) == null;
+      and (.area // "" | IN("", "-") | not) and (.tags | words | index("red")) == null;
     def akey: "\(.project)/\(.area)" | ascii_downcase;
     map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
     | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
