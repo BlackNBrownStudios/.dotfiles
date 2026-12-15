@@ -76,7 +76,7 @@ pr_edit_body() {
 # head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
 # rule and would flatten the parent that --merge keeps.
 pr_merge() {
-  if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
+  if queue_base; then
     # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
     # home pool; tests.yml's queue-guard refuses it there too.
     [ "$cross" != true ] || { echo "#$pr's head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing" >&2; return 1; }
@@ -97,8 +97,8 @@ pr_merge() {
 }
 
 # pr_dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
-# (dequeuePullRequest) before catch_up merges the base into its head: GitHub refuses any push to a
-# queued PR's branch (GH006), both catch_up's own push and the lander's push of a resolved conflict
+# (dequeuePullRequest) before catch_up merges the base into its head, and on queue_conflict's exit 3:
+# GitHub refuses any push to a queued PR's branch (GH006), both catch_up's own push and the lander's push of a resolved conflict
 # (#5689, ar-9376). A conflicting head is dequeued too: it needs that push, and cannot merge from the
 # queue. Status 1 only when the PR is still queued after a failed dequeue, naming the hand step; a
 # failed read says the hand step and returns 0, as the PR may not be queued at all.
