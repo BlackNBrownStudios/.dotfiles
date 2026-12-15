@@ -174,7 +174,7 @@ process_run_live() {
   pids=$(pgrep -u "$(id -u)" -f "$pat" 2>/dev/null); [ $? -le 1 ] || return 0
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
-    [ -r "$DISPATCH_PROC/$p/environ" ] || return 0
+    [ -r "$DISPATCH_PROC/$p/environ" ] || { [ -e "$DISPATCH_PROC/$p" ] || continue; return 0; }
     tr '\0' '\n' <"$DISPATCH_PROC/$p/environ" | grep -qxF "AGENT_QUEUE_ITEM=$1" && return 0
   done
   return 1
