@@ -544,10 +544,12 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),

@@ -428,7 +428,9 @@ promote_refused() {
 # row_item_tags <tags> <row line> [task] -> the tags with the item tag of each row hashtag that carries one, each
 # once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
 # (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
-# with the cluster login and rbw. A `check(alert): ` row is a `red alert` item whichever path promotes it, as
+# with the cluster login and rbw; #needs/workflow-scope and #needs/lease give their needs: tags the same way.
+# An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
+# outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
 # triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
 # words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
@@ -436,7 +438,7 @@ promote_refused() {
 # hp-victus and could not push tests.yml (ar-9127). A requeue is stamped by its PR's files too (stamp_workflow_scope).
 row_item_tags() {
   local tags=$1 words=${2%%<!--*} pair t key
-  for pair in requested:requested needs/cluster:needs:cluster; do
+  for pair in requested:requested needs/cluster:needs:cluster needs/workflow-scope:needs:workflow-scope needs/lease:needs:lease; do
     [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
   done
   # The row's key: its words after its checkbox and any leading #tags (BOARD_TAGS_ERE: `#from/fleet-bench check(alert): ...`).
@@ -448,6 +450,49 @@ row_item_tags() {
   fi
   [[ "${3:-}" != *".github/workflows"* || " $tags " == *" needs:workflow-scope "* ]] || tags="${tags:+$tags }needs:workflow-scope"
   printf '%s\n' "$tags"
+}
+
+# bake_wait <details> <after/<row>>... -> the #at/ tag (`at/YYYY-MM-DD/HHMM`, local time) a row waits on when a
+# needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
+# sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
+# promote files them; the close comes minutes after the merge) plus N days. Prints nothing when no needs:
+# line asks it, that time has passed, or none of them closed ok (a row ticked by hand, an item pruned, a gate
+# cleared as stacked on an open PR): with no merge time to count from, the gate that cleared decides, as
+# before. N is read in base 10, so `08 days` is eight, never a bad octal. Why: the #after/ alone
+# cleared at the close, so ar-9045, a check of two days of runs after ar-9044's #5667, started 3 h after
+# it and the human returned it with #at/ by hand (ar-9405).
+bake_wait() {
+  local details="$1" n g fin s t=0 now; shift
+  n=$(grep -iE '^[[:space:]]*(- )?needs:' <<<"$details" | grep -oiE '[0-9]+ days? after [^.;]*merge' | awk 'NR == 1 { sub(/[^0-9].*/, ""); print }')
+  [ -n "$n" ] || return 0
+  now=$(date +%s)
+  for g in "$@"; do
+    fin=$(agent-queue show "${g#after/}" --json 2>/dev/null | jq -r 'select(.status == "ok") | .finished // empty' 2>/dev/null)
+    [ -n "$fin" ] && s=$(date -d "$fin" +%s 2>/dev/null) || continue
+    [ "$s" -le "$t" ] || t=$s
+  done
+  [ "$t" -gt 0 ] || return 0
+  t=$(( t + 10#$n * 86400 ))
+  [ "$t" -gt "$now" ] || return 0
+  # Rounded up to the minute the tag can name, so it never clears before the wait is over.
+  date -d "@$(( t + 59 ))" +at/%Y-%m-%d/%H%M
+}
+
+# promote_wait <profile> <project> <lane flag> <key> <cleared gate>... -- promote's skip (exit 1) for a row whose
+# needs: line asks N days after the fix its cleared #after/ waits on merged: an #at/ (bake_wait) takes that gate's
+# place on the row, so the row waits that long past the close. Only `start --now` (START_NOW) passes it: a plain hand start waits, as on any #at/.
+promote_wait() {
+  local prof="$1" project="$2" flag="$3" key="$4" g afters=() brm=() bake; shift 4
+  for g in "$@"; do [[ "$g" != after/* ]] || afters+=("$g") brm+=(--remove "$g"); done
+  [ "${#afters[@]}" -gt 0 ] || return 0
+  bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
+    'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
+  [ -n "$bake" ] || return 0
+  # shellcheck disable=SC2086 # $flag is promote's lane flag: one word (--agent) or none
+  np "$prof" ptask "$project" $flag tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
+    { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
+  say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
+  return 1
 }
 
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
@@ -465,7 +510,7 @@ row_item_tags() {
 # row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
 # from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
 promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=()
+  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=()
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
@@ -487,7 +532,6 @@ promote() {
     [ -z "${GATE_ST[$g]+x}" ] || gates+=("$g")
   done
   if [ "${#gates[@]}" -gt 0 ]; then
-    local passed=()
     if [ -n "${START_NOW:-}" ]; then
       for g in "${gates[@]}"; do
         [[ "$g" == after/* && "${GATE_ST[$g]}" == pending ]] || continue
@@ -497,12 +541,13 @@ promote() {
     gwait=$(gate_wait "${gates[*]}" "$key")
     [ -z "$gwait" ] || { say "skip $project: $key $gwait"; return 1; }
     [ "${#passed[@]}" = 0 ] || logline "human start past ${passed[*]}: $project $key"
+    [ -n "${START_NOW:-}" ] || promote_wait "$prof" "$project" "${flag[*]}" "$key" "${gates[@]}" || return 1
     for g in "${gates[@]}"; do
       rm+=(--remove "$g")
       # An #after/ that cleared as stacked leaves the item `after:` that item: it starts on its PR's
       # head (cmd_start) and agent-land merges it once that item closed ok.
       [ -z "${GATE_STACK[$g]:-}" ] || stacks="${stacks:+$stacks,}${GATE_STACK[$g]}"
-      for q in ${GATE_Q[$g]}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
+      for q in ${GATE_Q[$g]:-}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
     done
   fi
   # An epic is never one item: it is taken on by its path (take_epic), its row left open.

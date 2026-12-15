@@ -392,6 +392,48 @@ bats_require_minimum_version 1.5.0
 }
 
 
+# ar-9651: a session's `agent-queue add --tags needs:workflow-scope` goes to the outbox; the line triage files
+# carries #needs/workflow-scope (file_story), and the item promoted from that row must carry the tag again.
+@test "promote: an inboxed add's #needs/workflow-scope row gives its item needs:workflow-scope" {
+  project app beta "$SANDBOX/repos/app"
+  row app agent 'scoped one' '- [ ] scoped one #high #needs/workflow-scope <!-- id:gm-7 -->'
+  row app agent 'lease one' '- [ ] lease one #needs/lease <!-- id:gm-8 -->'
+  for k in 7 8; do
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:workflow-scope
+  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" needs:lease
+}
+
+# 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
+# started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).
+@test "promote: a #needs/cluster row and a row with a bare kubectl both need the cluster login, and neither may start on a worker" {
+  project app beta "$SANDBOX/repos/app"
+  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
+  row app agent 'Run kubectl on the workstation' '- [ ] Run kubectl on the workstation <!-- id:gm-8 -->'
+  row app agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
+  for k in 7 8 9; do
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
+  local it
+  for k in 7 8; do
+    it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
+    [ -n "$it" ] || fail "gm-$k was not queued"
+    cluster_login_item "$it" || fail "gm-$k does not read as needing the cluster login: $it"
+    run lease_why "$it" hp-victus
+    assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
+  done
+  # Negative control: a plain row's item may start on the worker.
+  it=$(agent-queue list --json --state queued | jq -c 'select(.slug == "gm-9")')
+  ! cluster_login_item "$it" || fail "a plain row reads as needing the cluster login: $it"
+  run lease_why "$it" hp-victus
+  assert_output ''
+}
+
+
 @test "focus: a focus with no work does not trip starved" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"

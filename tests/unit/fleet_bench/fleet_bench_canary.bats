@@ -378,6 +378,36 @@ STUB
   assert_equal "$(git rev-parse HEAD)" "$CBASE"
 }
 
+@test "canary start: built output a tracked directory's own .gitignore ignores, under a directory the base removes, is moved aside and the tree pins; score puts it back (ar-9660); a repo there moves nothing and refuses" {
+  canary_fixture
+  git -C "$CREPO" worktree add -q -b s1 "$SANDBOX/wt1" main
+  cd "$SANDBOX/wt1"
+  # HEAD adds a crate whose own .gitignore ignores /target and .env (as .local/src/fleet/ does /target); the base has neither.
+  mkdir -p crate; printf '/target\n.env\n' > crate/.gitignore; echo 'fn main() {}' > crate/main.rs
+  git add crate; git -c user.email=t@t -c user.name=t commit -qm 'add crate'; head=$(git rev-parse HEAD)
+  mkdir -p crate/target/release/deps; echo built > crate/target/release/bin; echo o > crate/target/release/deps/a.o; echo k=v > crate/.env
+  run "$SUBJECT" canary start greet
+  assert_success
+  assert_equal "$(git rev-parse HEAD)" "$CBASE"
+  assert_equal "$(git status --porcelain --ignored)" ''
+  [ ! -e crate ] || fail "crate/ stayed after the start"
+  # Scored, the tree is back on s1 with its ignored files where they were, and nothing kept aside.
+  AGENT_QUEUE_ITEM=canary-greet-w1 run "$SUBJECT" canary score greet
+  assert_success
+  assert_equal "$(git symbolic-ref --short HEAD)" s1
+  assert_equal "$(git status --porcelain)" ''
+  assert_equal "$(cat crate/target/release/bin crate/.env)" $'built\nk=v'
+  [ ! -e "$(git rev-parse --path-format=absolute --git-path fleet-bench-canary-kept)" ] || fail "score left the moved files aside"
+  # A git repo beside the output moves nothing: the start refuses and the tree is as it was.
+  mkdir -p crate/target/vendored; git init -q crate/target/vendored; echo keep > crate/target/vendored/work
+  run "$SUBJECT" canary start greet
+  assert_failure 2
+  assert_output --partial 'leaves crate untracked'
+  assert_equal "$(git symbolic-ref --short HEAD)" s1
+  assert_equal "$(git rev-parse HEAD)" "$head"
+  assert_equal "$(cat crate/target/vendored/work crate/target/release/bin crate/.env)" $'keep\nbuilt\nk=v'
+}
+
 @test "canary vendor: start links the main checkout's tests/vendor in; the oracle replaces one the run made, so it can neither hide nor fake bats; no bats to carry is an oracle that could not run" {
   canary_fixture
   # The main checkout's bats (ignored, as in dotfiles) runs the PR's check; the task runs that bats.

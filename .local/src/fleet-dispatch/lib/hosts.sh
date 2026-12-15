@@ -532,8 +532,9 @@ host_agent() {
 
 # route_unplaced <item json> -> the harness route picks with no host placed, from the item's cached verdict (lane_cached)
 # and the caller's account room (ACCT_RC, ACCT_ROWS), read now when it read none; the item's own agent when route picks none.
+# ROUTE_UNPLACED: it asks which harness the item runs on anywhere, so route skips the login-here check of a start here.
 route_unplaced() {
-  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
+  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1
   local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
   [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
   if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
@@ -550,7 +551,7 @@ host_lacks_clone() {
 # slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
 # <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the
 # pass place_host passes that worker over and pick_holds holds a start here, so a full slot pool costs the launches of the
-# round that found it (start_item_done marks it once they report), not a failed round after round until fail_run ends the pass (ar-9531). A pass or kick is one process, so the next one tries again. With no
+# launch wave that found it (start_round_run; start_item_done marks it once they report), not a failed round after round until fail_run ends the pass (ar-9531). A pass or kick is one process, so the next one tries again. With no
 # arguments slot_full says whether any start found a full pool, so a caller skips its lookups in the usual pass.
 # The map is these two functions' own memo, as _liveness_memo is run_liveness's: nothing else reads or writes it.
 declare -gA _slot_full=()
@@ -571,20 +572,46 @@ here_runs() {
   [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(lease_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
-# here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
-# the claude-acct sources file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for
-# claude, an item that stays here by design, or a source this machine reads. razer-laptop has the agy and codex
-# binaries but neither login, so its kit alone cannot tell (ar-7623).
-# A pass asks claude-acct once a source (here_src_home), as pick_item reads every queued item each start.
-declare -gA here_src_home=()
+# here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent), here_source_why's
+# answer for it. Nothing for an item that stays here by design: route refuses its harness at the start instead.
 here_harness_why() {
-  local agent src home
+  local agent
   agent=$(host_agent "$1")
-  [ -n "$agent" ] && [ "$agent" != claude ] || return 0
-  src=$(harness_source "$agent"); [ -n "$src" ] || return 0
-  [ -n "${here_src_home[$src]+set}" ] || here_src_home[$src]=$(claude-acct source-host "$src" 2>/dev/null)
-  home=${here_src_home[$src]}
-  [ -z "$home" ] || echo "$agent spends $src, whose login is on $home (host= in the claude-acct sources file)"
+  [ -z "$agent" ] || here_source_why "$agent"
+}
+
+# here_source_why <harness> -> why this machine cannot run <harness>: its source's row in the claude-acct sources
+# file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for claude or a source this
+# machine reads. razer-laptop has the agy and codex binaries but neither login, so its kit alone cannot tell (ar-7623).
+# It reads here_src_home, which a caller in the pass's own shell fills first (here_src_read), as a $(...) fill is lost.
+here_source_why() {
+  local src
+  [ "$1" != claude ] || return 0
+  src=$(harness_source "$1"); [ -n "$src" ] || return 0
+  here_src_read "$src"
+  [ -z "${here_src_home[$src]}" ] || echo "$1 spends $src, whose login is on ${here_src_home[$src]} (host= in the claude-acct sources file)"
+}
+
+# here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
+# calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
+declare -gA here_src_home=()
+here_src_read() { [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
+
+# place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
+# lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
+# razer-laptop held the lease and started codex items, which exit 'Not logged in', ar-9433). route_unplaced's ask
+# (ROUTE_UNPLACED) wants the harness anywhere, so it skips the login. Called in route's own shell, so here_src_read's fill holds.
+place_harness_why() {
+  pwhy=''
+  if [ -n "${PLACE_HOST:-}" ]; then
+    ! host_runs "$PLACE_HOST" "$1" || return 1
+    pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
+  fi
+  [ "${ROUTE_UNPLACED:-0}" = 0 ] || return 1   # mechanism: route_unplaced's own mark
+  here_src_read "$2"
+  pwhy=$(here_source_why "$1")
+  [ -n "$pwhy" ] || return 1
+  pwhy="${pwhy#"$1 "}, and this start is here"
 }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its

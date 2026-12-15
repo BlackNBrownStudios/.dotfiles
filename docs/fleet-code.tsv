@@ -97,7 +97,6 @@ agent-queue	job_admit	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_keep_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_door	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_guard	.local/src/agent-queue/lib/holds.sh
-agent-queue	stack_same_checkout	.local/src/agent-queue/lib/glue.sh
 agent-queue	pr_listed_open	.local/src/agent-queue/lib/glue.sh
 agent-queue	cmd_glue	.local/src/agent-queue/lib/glue.sh
 agent-queue	rbw_listing	.local/src/agent-queue/lib/glue.sh
@@ -870,6 +869,7 @@ fleet-dispatch	unplaced_lacking	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	unplaced	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	own_record	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_orphan	.local/src/fleet-dispatch/lib/reconcile.sh
+fleet-dispatch	parent_wait	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	land_row	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	row_done_items	.local/src/fleet-dispatch/lib/reconcile.sh
 fleet-dispatch	promote_cut	.local/src/fleet-dispatch/lib/reconcile.sh
