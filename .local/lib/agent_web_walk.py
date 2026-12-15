@@ -17,7 +17,17 @@ the line waits in the outbox for inbox-triage, so the item has no row while the 
 control then prints `skip`, and the other four run on the item alone. The walk cannot take that line
 back: inbox-triage reads it after the item closed and drops it (ask EGQ53u: file it at once instead).
 
+Park and unpark exit and resume a live claude (claude-acct park|unpark), so they run only on a claude
+the walk starts itself. agent-web plans a session action against the sessions of its own host
+(hub-core session_actions gather), so the claude starts there, through fleet-host-run, in tmux server
+CLAUDE_SERVER: one haiku turn in a scratch dir, user settings off (no hooks), typed into a shell so a
+park keeps its pane. Park waits, bounded, for the session's page to draw Park on an idle claude; a
+claude that never shows prints `refused park: <why>` and unpark skips. The claude's tmux session, its
+parked ledger and lock, and its scratch dir go on every exit path.
+
 The controls, in the order they run (return with a why closes the item, so it runs last):
+  park           Park session on the walk's own claude: ok on the session bar's "done."
+  unpark         Unpark session on it once its page offers Unpark: ok on "done."
   return-no-why  arm Return to board with no why: ok when Yes stays disabled and the input reads (required)
   bump           change the item's priority select: ok when the select keeps the new priority
   tag            the row's Tags... dialog on the Board, adding WALK_TAG: ok on "Tags saved."
@@ -36,6 +46,7 @@ path at the network layer of its own Firefox, from Marionette's chrome context, 
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -51,15 +62,31 @@ WALK_WHY = "agent-web-shot --walk: its own test item"
 # prefix-matched: item.returned, queue.bumped, board.tagged), or None for a control that writes nothing.
 CONTROLS = (("return-no-why", None), ("bump", "queue.bump"), ("tag", "board.tag"), ("action-load", None),
             ("return-why", "item.return"))
+# The session controls, run before the item's, and the audit action each ok leaves (session.parked,
+# session.unparked: hub-core audit past()).
+CLAUDE_CONTROLS = (("park", "session.park"), ("unpark", "session.unpark"))
 # How long a control waits in the page for its outcome before it reads as shown nothing, under
 # agent-web-shot's script timeout.
 WAIT_MS = 15000
-# The script timeout of the walk's browser: a control's script chains up to four such waits.
-SCRIPT_TIMEOUT_MS = 4 * WAIT_MS
+# How long a session control waits for agent-web's answer: it answers within RUN_MAX (hub-core
+# session_actions, 90 s), and a park or unpark waits on a claude exiting or resuming.
+RUN_WAIT_MS = 95000
+# The script timeout of the walk's browser, one WAIT_MS past its longest script: a session control
+# waits on its button, its confirm and agent-web's answer; an item control chains up to four WAIT_MS waits.
+SCRIPT_TIMEOUT_MS = max(2 * WAIT_MS + RUN_WAIT_MS, 4 * WAIT_MS) + WAIT_MS
 # The item and its row reach agent-web's host by store-sync and the notes sync, which no page event
 # names, so the record's page is opened again at this cadence until it shows the record, bounded;
 # each look at a drawn page waits SEEN_WAIT_MS for the record to show.
 SEEN_EVERY_S, SEEN_TRIES, SEEN_WAIT_MS = 5, 24, 2000
+# agent-web reads its host's sessions on a cadence of its own (a probe claude on 2026-12-14 showed
+# about two minutes after its start), so the walk's claude gets twice the item's tries.
+CLAUDE_TRIES = 2 * SEEN_TRIES
+# The walk's claude: its own tmux server on agent-web's host, so nothing of the fleet's shares it; the
+# cheapest model an account runs (the Lazer gateway is cheaper, but park refuses a claude on it); a
+# one-turn ask whose answer is not in the ask, so the pane showing it means the turn ran.
+CLAUDE_SERVER = "aw-walk"
+CLAUDE_MODEL = "haiku"
+CLAUDE_ASK, CLAUDE_SAID = "Reply with the sum of 20 and 22 in digits and nothing else.", "42"
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
 # The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled.
@@ -193,15 +220,107 @@ class Record:
         return clean
 
 
+def claude_start_script(name):
+    """sh, on agent-web's host: start the walk's claude in tmux session `name` of CLAUDE_SERVER, typed into
+    the pane's shell (a park exits claude and keeps the pane, an unpark types its resume there), step the
+    folder trust prompt and wait for its answer (claude-acct trust, bounded by CLAUDE_ACCT_MOVE_TIMEOUT),
+    and print `<pane> <window index> <session id>`, the id from claude's session registry."""
+    q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
+    launch = shlex.quote(f"claude-acct run --model {CLAUDE_MODEL} --setting-sources project {shlex.quote(CLAUDE_ASK)}")
+    return f"""set -eu
+n={q}; d="$HOME/.cache/aw-walk/$n"
+mkdir -p "$d"
+pw=$(tmux -L {srv} new-session -d -s "$n" -c "$d" -x 200 -y 50 -P -F '#{{pane_id}} #{{window_index}}')
+set -- $pw
+tmux -L {srv} send-keys -t "$1" -l {launch}
+tmux -L {srv} send-keys -t "$1" Enter
+claude-acct trust {srv} "$1" {shlex.quote(CLAUDE_SAID)} >&2 || {{ echo "its pane never showed the answer {CLAUDE_SAID}" >&2; exit 1; }}
+s=$(jq -r --arg n "$n" --arg p "$1" 'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' \\
+  "$HOME"/.claude/sessions/*.json 2>/dev/null | head -n 1)
+[ -n "$s" ] || {{ echo "its claude in $1 wrote no session registry entry" >&2; exit 1; }}
+printf '%s %s %s\\n' "$1" "$2" "$s"
+"""
+
+
+def claude_undo_script(name):
+    """sh, on agent-web's host: kill the walk's tmux session (and its claude), remove a parked ledger and
+    lock claude-acct left for it and its scratch dir; exit 1 naming what is still there."""
+    q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
+    return f"""n={q}
+tmux -L {srv} kill-session -t "=$n" 2>/dev/null
+. "$HOME/.local/lib/agent-store.sh"
+p="${{CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}"
+rm -f "$p/$n" "$p/.lock.$n"
+rm -rf "$HOME/.cache/aw-walk/$n"
+left=""
+tmux -L {srv} has-session -t "=$n" 2>/dev/null && left="tmux session {CLAUDE_SERVER}/$n"
+[ -e "$p/$n" ] && left="$left ledger $p/$n"
+[ -z "$left" ] || {{ echo "left:$left" >&2; exit 1; }}
+"""
+
+
+class Claude:
+    """The walk's own claude on agent-web's host, for park and unpark: started by `start`, removed by
+    `undo`, which every exit path runs. `host_run(script)` runs sh there and exits on a failure."""
+
+    def __init__(self, name, host_run):
+        self.name, self.host_run, self.started = name, host_run, False
+        self.sid = self.target = None
+
+    def start(self):
+        """Start it and read its session id and agent-web target; None, else why it could not."""
+        # Set before the start, so a signal during it still runs undo.
+        self.started = True
+        try:
+            out = self.host_run(claude_start_script(self.name)).split()
+        except SystemExit as e:
+            if isinstance(e.code, int):  # a signal (_exit_on_signal), not host_run's refusal
+                raise
+            return f"the walk could not start its claude on agent-web's host: {e}"
+        if len(out) != 3:
+            return f"the walk's claude start printed {' '.join(out)!r}, not a pane, window and session id"
+        _, win, self.sid = out
+        self.target = f"{CLAUDE_SERVER}/{self.name}:{win}"
+        return None
+
+    def undo(self):
+        """Remove the claude and what a park of it left. True when nothing was left."""
+        if not self.started:
+            return True
+        try:
+            self.host_run(claude_undo_script(self.name))
+        except SystemExit as e:
+            if isinstance(e.code, int):
+                raise
+            print(f"agent-web-shot: --walk: could not remove its claude {CLAUDE_SERVER}/{self.name} ({e}): on agent-web's"
+                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, and remove its ~/.agent/parked entry",
+                  file=sys.stderr)
+            return False
+        self.started = False
+        return True
+
+
 def _exit_on_signal(sig, _frame):
     raise SystemExit(128 + sig)
 
 
-def audited(lines, since, prefix, slug, rid):
-    """True when an ok audit line at or after `since` has an action starting with `prefix` and a
-    target that is the item `slug` or a row line carrying `id:<rid>` (board writes target the raw
-    line), never a longer id that starts with it."""
+def item_target(slug, rid):
+    """Whether an audit target is the item `slug` or a row line carrying `id:<rid>` (board writes
+    target the raw line), never a longer id that starts with it."""
     row = re.compile(rf"\bid:{re.escape(rid)}(?![\w-])") if rid else None
+    return lambda t: t == slug or bool(row and row.search(t))
+
+
+def session_target(name):
+    """Whether an audit target is the tmux session `name`: agent-web's `<server>/<name>:<window>`, or
+    claude-acct's `<name>` and `<name>:%<pane>`."""
+    one = re.compile(rf"(?:^|/){re.escape(name)}(?::|$)")
+    return lambda t: bool(one.search(t))
+
+
+def audited(lines, since, prefix, hit):
+    """True when an ok audit line at or after `since` has an action starting with `prefix` and a
+    target `hit` takes (item_target, session_target)."""
     for line in lines:
         try:
             e = json.loads(line)
@@ -209,8 +328,7 @@ def audited(lines, since, prefix, slug, rid):
             continue
         if not isinstance(e, dict) or e.get("at", 0) < since or e.get("outcome", "ok") != "ok":
             continue
-        target = str(e.get("target", ""))
-        if str(e.get("action", "")).startswith(prefix) and (target == slug or (row and row.search(target))):
+        if str(e.get("action", "")).startswith(prefix) and hit(str(e.get("target", ""))):
             return True
     return False
 
@@ -220,14 +338,22 @@ def audited(lines, since, prefix, slug, rid):
 # `bar()` is the item's action bar (actbar.js data-abar="item:<slug>").
 PRELUDE = r"""
 const done = arguments[arguments.length - 1], [slug, waitMs] = arguments;
-const until = (test) => new Promise((res) => {
+const until = (test, ms = waitMs) => new Promise((res) => {
   const now = test(); if (now) return res(now);
   const mo = new MutationObserver(() => { const v = test(); if (v) { mo.disconnect(); clearTimeout(t); res(v); } });
-  const t = setTimeout(() => { mo.disconnect(); res(null); }, waitMs);
+  const t = setTimeout(() => { mo.disconnect(); res(null); }, ms);
   mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
 });
 const bar = () => document.querySelector(`[data-abar="item:${CSS.escape(slug)}"]`);
+// The open session's bar (app.js renderActs draws it in #acts).
+const sbar = () => document.querySelector('#acts [data-abar^="session:"]');
 const words = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+// What a run on bar element b said (actbar.js abRun): {ok} on "done.", {refused: why} on "failed.", else null.
+const outcome = (b) => {
+  if (/: done\./.test(words(b))) return { ok: "" };
+  const e = b?.querySelector(".err");
+  return e && / failed\. /.test(words(e)) ? { refused: words(e).replace(/^.* failed\. /, "") } : null;
+};
 const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
 // Return to board armed on the item's bar: {yes, why} (its confirm and why input), or {fail}.
 const armReturn = async () => {
@@ -353,14 +479,41 @@ const why = arguments[2];
   const yes = await until(() => { const y = bar()?.querySelector("[data-abgo]"); return y && !y.disabled && y; });
   if (!yes) return { fail: "Yes stayed disabled with a why typed" };
   yes.click();
-  const out = await until(() => {
-    const t = words(bar());
-    if (/: done\./.test(t)) return { ok: "" };
-    const e = bar()?.querySelector(".err");
-    return e && / failed\. /.test(words(e)) ? { refused: words(e).replace(/^.* failed\. /, "") } : null;
-  });
+  const out = await until(() => outcome(bar()));
   return out || { fail: `Yes said nothing (the bar reads "${words(bar())}")` };
 })().then(done);
+"""
+
+
+# The walk's claude on its session page, ready for `verb`: its bar offers the verb, and for a park the
+# header reads idle (claude-acct parks only an idle claude). True once there.
+SEEN_CLAUDE = PRELUDE + r"""
+const verb = arguments[2];
+until(() => sbar()?.querySelector(`[data-abn="${verb}"]`)
+  && (verb !== "park" || document.querySelector("#d-dot")?.classList.contains("idle"))).then((b) => done(!!b));
+"""
+
+# Press `verb` on the session's bar, then its Yes, and wait runMs for agent-web's answer.
+SESSION_RUN = PRELUDE + r"""
+const [, , verb, runMs] = arguments;
+(async () => {
+  const go = await until(() => sbar()?.querySelector(`[data-abn="${verb}"]`));
+  if (!go) return { fail: `no ${verb} on the session's bar (it reads "${words(sbar())}")` };
+  go.click();
+  const yes = await until(() => { const y = sbar()?.querySelector("[data-abgo]"); return y && !y.disabled && y; });
+  if (!yes) return { fail: `${verb} armed with no enabled Yes` };
+  yes.click();
+  const out = await until(() => outcome(sbar()), runMs);
+  return out || { fail: `Yes said nothing in ${runMs / 1000} s (the bar reads "${words(sbar())}")` };
+})().then(done);
+"""
+
+# What agent-web's sessions table holds for the walk's claude, to say why it never showed: its rows'
+# target, bucket and session id, or the status the read failed with.
+LISTED = PRELUDE + r"""
+fetch(`/api/sessions/table?q=${encodeURIComponent(arguments[2])}`, { credentials: "same-origin" })
+  .then(async (r) => done(r.ok ? JSON.stringify(await r.json()).slice(0, 400) : `HTTP ${r.status}`))
+  .catch((e) => done(`the read failed: ${e}`));
 """
 
 
@@ -378,14 +531,15 @@ class Walk:
         except RuntimeError as e:
             return {"fail": f"the page script failed: {e}"}
 
-    def seen(self, h, probe, *args):
+    def seen(self, h, probe, *args, tries=SEEN_TRIES):
         """Load #h again until `probe` finds the record on it: the item and its row reach agent-web's
-        host by store-sync and the notes sync, which no page event names. False when it never did."""
-        for n in range(SEEN_TRIES):
+        host by store-sync and the notes sync, and a session by agent-web's own read of its host, which
+        no page event names. False when it never did."""
+        for n in range(tries):
             self.load(h)
             if self.js(probe, *args, wait_ms=SEEN_WAIT_MS) is True:
                 return True
-            if n + 1 < SEEN_TRIES:
+            if n + 1 < tries:
                 time.sleep(SEEN_EVERY_S)
         return False
 
@@ -402,6 +556,16 @@ class Walk:
             self.m.cmd("WebDriver:ExecuteScript", script=script, args=[])
         finally:
             self.m.cmd("Marionette:SetContext", value="content")
+
+    def session(self, claude, verb):
+        """Park or unpark the walk's claude from its session page, once the page offers the verb."""
+        if not self.seen(f"sessions/sessions/{claude.sid}", SEEN_CLAUDE, verb, tries=CLAUDE_TRIES):
+            listed = self.js(LISTED, claude.name)
+            why = (f"its session page never offered {verb.capitalize()} on an idle claude in"
+                   f" {CLAUDE_TRIES * SEEN_EVERY_S} s (/api/sessions/table?q={claude.name}: {listed})")
+            return {"refused" if verb == "park" else "fail": why}, self.shoot(verb)
+        r = self.js(SESSION_RUN, verb, RUN_WAIT_MS, wait_ms=WAIT_MS)
+        return r, self.shoot(verb)
 
     def return_no_why(self):
         r = self.js(RETURN_NO_WHY)
@@ -439,18 +603,63 @@ class Walk:
         return r, self.shoot("return-why")
 
 
+def judge(r, audit, hit, what, host_run, since):
+    """A control's (word, reason) from its page result `r`; an ok write is an ok only once agent-web's
+    audit has an `audit`* line whose target `hit` takes (`what` names it in the fail)."""
+    r = r if isinstance(r, dict) else {"fail": f"the page answered {r!r}"}
+    word = next((w for w in ("ok", "refused", "skip") if w in r), "fail")
+    reason = r.get(word) or ""
+    if word == "ok" and audit:
+        try:
+            if not audited(host_run(AUDIT_TAIL).splitlines(), since, audit, hit):
+                word, reason = "fail", f"the page said done, but actions.jsonl has no {audit}* line for {what}"
+        except SystemExit as e:
+            word, reason = "fail", f"the page said done, but agent-web's audit could not be read ({e})"
+    return word, reason
+
+
+def drive(walk, method, *args):
+    """Run a Walk control: (result, png), the browser's own failure said as a fail."""
+    try:
+        return getattr(walk, method)(*args)
+    except (RuntimeError, OSError) as e:  # Marionette's refusal, or the browser gone
+        return {"fail": f"the browser failed it: {e}"}, ""
+
+
+def walk_claude(walk, claude, host_run, since):
+    """Park then unpark the walk's own claude, print both lines, and remove it. The fail count."""
+    fails, parked = 0, False
+    why = claude.start()
+    for control, audit in CLAUDE_CONTROLS:
+        if why:
+            r, png = ({"refused": why} if control == "park" else {"skip": "park did not run"}), ""
+        elif control == "unpark" and not parked:
+            r, png = {"skip": "park was not ok, so there is nothing of the walk's to unpark"}, ""
+        else:
+            r, png = drive(walk, "session", claude, control)
+        word, reason = judge(r, audit, session_target(claude.name), claude.target, host_run, since)
+        parked = parked or (control == "park" and word == "ok")
+        fails += word == "fail"
+        print(walk_line(word, control, reason, png), flush=True)
+    if not claude.undo():
+        fails += 1
+    return fails
+
+
 def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
-    """Make the record, drive each control, print its line, check the audit, undo the record.
-    Returns the exit code: 1 when any control failed."""
+    """Make the record, park and unpark the walk's own claude, drive each item control, print each
+    line, check the audit, undo the claude and the record. Returns the exit code: 1 when any
+    control failed or the claude could not be removed."""
     slug = slug or "aw-walk-" + time.strftime("%y%m%d-%H%M%S")
-    rec = Record(slug, run)
+    rec, claude = Record(slug, run), Claude(slug, host_run)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
     since = int(time.time()) - 60  # the audit host's clock may run behind this one
     fails = 0
     try:
-        rec.make()
+        rec.make()  # first: a caller it refuses gets no claude started
         walk = Walk(m, rec, ready, shoot)
+        fails += walk_claude(walk, claude, host_run, since)
         try:
             shown = walk.open_item()
         except (RuntimeError, OSError) as e:
@@ -461,28 +670,16 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
             return 1
         rid = (rec.row or "").partition(":")[2]
         for control, audit in CONTROLS:
-            png = ""
-            try:
-                if control == "tag" and not rec.row:
-                    r = {"skip": "the item has no story row: a session's add files it through intake (ar-7422)"}
-                else:
-                    r, png = getattr(walk, control.replace("-", "_"))()
-            except (RuntimeError, OSError) as e:  # Marionette's refusal, or the browser gone
-                r = {"fail": f"the browser failed it: {e}"}
-            r = r if isinstance(r, dict) else {"fail": f"the page answered {r!r}"}
-            word = next((w for w in ("ok", "refused", "skip") if w in r), "fail")
-            reason = r.get(word) or ""
-            # An ok write is an ok only once agent-web's audit has a line for it.
-            if word == "ok" and audit:
-                try:
-                    lines = host_run(AUDIT_TAIL).splitlines()
-                    if not audited(lines, since, audit, slug, rid):
-                        word, reason = "fail", f"the page said done, but actions.jsonl has no {audit}* line for {slug} or {rid}"
-                except SystemExit as e:
-                    word, reason = "fail", f"the page said done, but agent-web's audit could not be read ({e})"
+            if control == "tag" and not rec.row:
+                r, png = {"skip": "the item has no story row: a session's add files it through intake (ar-7422)"}, ""
+            else:
+                r, png = drive(walk, control.replace("-", "_"))
+            word, reason = judge(r, audit, item_target(slug, rid), f"{slug} or {rid}", host_run, since)
             fails += word == "fail"
             print(walk_line(word, control, reason, png), flush=True)
         return 1 if fails else 0
     finally:
+        if not claude.undo():
+            print(f"agent-web-shot: --walk: its claude {CLAUDE_SERVER}/{slug} is left: see above", file=sys.stderr)
         if not rec.undo():
             print(f"agent-web-shot: --walk: {slug} or its row is left: see above", file=sys.stderr)

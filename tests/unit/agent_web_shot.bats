@@ -272,12 +272,15 @@ host=ws stdin=unset argv=sh -c"
 # printed as `run: <argv>`) and a fake page: WALK_PAGE is a JSON map of control to the page's answer,
 # WALK_CALLER the caller kind, WALK_TMUX_NAME the tmux session name a session caller reads, WALK_ROW the row the add files ("" for none), WALK_AUDIT the audit lines,
 # WALK_ADD_SIGNAL=1 a SIGTERM landing as the add returns, WALK_LIST_FAIL=1 every list after the first failing.
+# Its host_run fakes agent-web's host: the claude start prints `host: start` and gives WALK_CLAUDE (refused
+# with WALK_CLAUDE_FAIL), the undo prints `host: undo` (refused with WALK_UNDO_FAIL=1), any other script
+# reads the audit; `claude:` says at the end whether the walk's claude is still up.
 walk() {
   python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
 import json, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import agent_web_walk as w
-active, lists = {}, []
+active, lists, claude = {}, [], []
 def run(argv):
     print("run: " + " ".join(argv))
     if argv[:3] == ["env", "-u", "CLAUDE_CODE_SESSION_ID"]:
@@ -313,6 +316,13 @@ class Page:
         self.rec = rec
     def open_item(self):
         return os.environ.get("WALK_SEEN", "1") == "1"
+    def session(self, c, verb):
+        r = page.get(verb, {"ok": ""})
+        if r == "signal":
+            w._exit_on_signal(15, None)
+        if r == "raise":
+            raise RuntimeError("the browser went away")
+        return r, f"/out/walk-{verb}.png"
     def __getattr__(self, name):
         control = name.replace("_", "-")
         def drive():
@@ -326,18 +336,35 @@ class Page:
 w.Walk = Page
 now = int(time.time())
 audit = os.environ.get("WALK_AUDIT", "").replace("NOW", str(now))
+def host_run(script):
+    if "new-session" in script:
+        print("host: start")
+        claude.append(1)
+        if os.environ.get("WALK_CLAUDE_FAIL"):
+            raise SystemExit("fleet-host-run razer-laptop: exit 1: " + os.environ["WALK_CLAUDE_FAIL"])
+        return os.environ.get("WALK_CLAUDE", "%9 1 sid-1") + "\n"
+    if "kill-session" in script:
+        print("host: undo")
+        if os.environ.get("WALK_UNDO_FAIL") == "1":
+            raise SystemExit("fleet-host-run razer-laptop: exit 1: left: ledger")
+        claude.clear()
+        return ""
+    return audit
 try:
-    code = w.run_walk(None, "https://agents.example", None, lambda n: f"/out/walk-{n}.png", lambda s: audit, slug="aw-walk-t", run=run)
+    code = w.run_walk(None, "https://agents.example", None, lambda n: f"/out/walk-{n}.png", host_run, slug="aw-walk-t", run=run)
 except SystemExit as e:
     code = f"exit: {e}"
 except RuntimeError as e:
     code = f"raised: {e}"
 print(f"code: {code}")
 print("left: " + " ".join(active))
+print("claude: " + ("up" if claude else "gone"))
 PY
 }
 
-ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"ok"}
+ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1","outcome":"ok"}
+{"at":NOW,"action":"session.unparked","target":"aw-walk-t:%9","outcome":"ok","via":"cli"}
+{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"ok"}
 {"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok","to":"normal"}
 {"at":NOW,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}'
 
@@ -346,6 +373,11 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   assert_success
   assert_line --index 0 --partial "run: agent-panel caller --json"
   assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  # park and unpark run before the item controls, on the walk's own claude, removed right after
+  assert_line --index 3 "host: start"
+  assert_line --index 4 "$(printf 'ok park\t/out/walk-park.png')"
+  assert_line --index 5 "$(printf 'ok unpark\t/out/walk-unpark.png')"
+  assert_line --index 6 "host: undo"
   assert_line "$(printf 'ok return-no-why\t/out/walk-return-no-why.png')"
   assert_line "$(printf 'ok action-load\t/out/walk-action-load.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
@@ -354,6 +386,48 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   refute_line --partial "run: agent-queue cancel"
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
+  assert_line "left: "
+  assert_line "claude: gone"
+}
+
+@test "agent-web-shot --walk prints refused park and skips unpark when its claude cannot start, walks the item controls, and still removes the claude" {
+  WALK_AUDIT=$ALL_AUDITED WALK_CLAUDE_FAIL="its pane never showed the answer 42" run walk
+  assert_success
+  assert_line "$(printf "refused park: the walk could not start its claude on agent-web's host: fleet-host-run razer-laptop: exit 1: its pane never showed the answer 42\t")"
+  assert_line "$(printf 'skip unpark: park did not run\t')"
+  assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
+  assert_line "host: undo"
+  assert_line "code: 0"
+  assert_line "claude: gone"
+}
+
+@test "agent-web-shot --walk skips unpark after a park that was not ok, and fails a session ok with no audit line for its own claude" {
+  WALK_PAGE='{"park":{"refused":"busy mid-turn"}}' WALK_AUDIT=$ALL_AUDITED run walk
+  assert_line "$(printf 'refused park: busy mid-turn\t/out/walk-park.png')"
+  assert_line "$(printf "skip unpark: park was not ok, so there is nothing of the walk's to unpark\t")"
+  assert_line "code: 0"
+  WALK_AUDIT='{"at":NOW,"action":"session.parked","target":"lab/aw-walk-t2:1","outcome":"ok"}
+{"at":NOW,"action":"session.unparked","target":"aw-walk-t:%9","outcome":"ok"}' run walk
+  assert_line "$(printf 'fail park: the page said done, but actions.jsonl has no session.park* line for aw-walk/aw-walk-t:1\t/out/walk-park.png')"
+  assert_line "$(printf "skip unpark: park was not ok, so there is nothing of the walk's to unpark\t")"
+  assert_line "code: 1"
+  assert_line "claude: gone"
+}
+
+@test "agent-web-shot --walk signalled during park still removes its claude, the item and its row" {
+  WALK_PAGE='{"park":"signal"}' run walk
+  assert_line "code: exit: 143"
+  assert_line "host: undo"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "left: "
+  assert_line "claude: gone"
+}
+
+@test "agent-web-shot --walk whose claude cannot be removed says what to run on agent-web's host and exits 1" {
+  WALK_AUDIT=$ALL_AUDITED WALK_UNDO_FAIL=1 run walk
+  assert_line --partial "could not remove its claude aw-walk/aw-walk-t (fleet-host-run razer-laptop: exit 1: left: ledger): on agent-web's host run tmux -L aw-walk kill-session -t aw-walk-t"
+  assert_line --partial "its claude aw-walk/aw-walk-t is left: see above"
+  assert_line "code: 1"
   assert_line "left: "
 }
 
@@ -434,6 +508,7 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
 @test "agent-web-shot --walk signalled during its add still cancels the item and drops the row the item names" {
   WALK_ADD_SIGNAL=1 run walk
   assert_line "code: exit: 143"
+  refute_line "host: start"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
