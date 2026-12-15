@@ -1079,7 +1079,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 11] = [
+const SWITCHES: [&str; 12] = [
     "--no-items",
     "--cells",
     "--report",
@@ -1091,6 +1091,7 @@ const SWITCHES: [&str; 11] = [
     "--no-asks",
     "--no-merges",
     "--count",
+    "--keep",
 ];
 
 pub fn run(args: &[String]) -> i32 {

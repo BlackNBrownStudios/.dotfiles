@@ -430,7 +430,19 @@ ROWS
   watch local-one TRIP -3600 low
   printf 'NAME=alpha\n' > "$LEDGER_CONF_DIR/alpha.conf"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line 'check(red): watch voice_kitchen_puck is red #low'
+  assert_line --regexp '^check\(red\): watch voice_kitchen_puck is red since [0-9]{4}-[0-9]{2}-[0-9]{2} #low$'
   refute_line --partial 'local_one'
   refute_line --partial 'runner alpha'
+  # a dry run reads the since file and writes nothing; a pass that files keeps the day each red began (ar-9641)
+  [ ! -e "$TRIAGE_RED_SINCE_FILE" ]
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cut -f1 "$TRIAGE_RED_SINCE_FILE"
+  assert_line 'watch voice_kitchen_puck'
+  # a pass whose read failed leaves the file as it was, so no red is marked gone
+  local kept; kept=$(cat "$TRIAGE_RED_SINCE_FILE")
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/red-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_equal "$(cat "$TRIAGE_RED_SINCE_FILE")" "$kept"
 }
