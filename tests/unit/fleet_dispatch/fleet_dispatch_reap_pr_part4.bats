@@ -239,11 +239,12 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; [ -e "$NOTES_FIXTURE/land-unit.active" ]'
   stub journalctl 'echo "agent-land: checks failed on o/game#12"'
-  echo 0 > "$NOTES_FIXTURE/land-unit.rc"; : > "$NOTES_FIXTURE/land-unit.active"
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
+  : > "$NOTES_FIXTURE/land-unit.active"
   refute_output --partial 'land queue item fix-crash'
   run grep -c -- "^systemd-run --user --unit fleet-land-fix-crash --collect --quiet -p WorkingDirectory=/ --setenv=PATH=.* -- agent-land 12 --repo o/game --item fix-crash$" "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -253,6 +254,11 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'fix-crash'
   run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+  # The unit, not the stamp, holds it: a stamp lost after the start still starts no lander and no second unit.
+  agent-queue set fix-crash headless_land= >/dev/null
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  agent-queue set fix-crash "headless_land=$h1 $host" >/dev/null
   # It ended without landing it: one headless try per head, so the lander takes it, and the journal says why.
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
@@ -271,7 +277,8 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
   refute_output --partial 'headless'
-  # The fix turns it green; setup's stub fails the unit's start (no land-unit.rc).
+  # The fix turns it green; no unit runs, and setup's stub fails the unit's start (no land-unit.rc).
+  stub systemctl 'exit 3'
   fix_ended "$h2" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"

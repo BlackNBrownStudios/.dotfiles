@@ -406,12 +406,11 @@ headless_land() {
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
   stamp=$(jq -r '.headless_land // ""' <<<"$it")
-  if [ -n "$stamp" ]; then
-    [ "${stamp#* }" != "$host" ] || ! systemctl --user is-active --quiet "$unit" 2>/dev/null || return 0
-    if [ "${stamp%% *}" = "$head" ]; then
-      logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} (unit $unit on ${stamp#* }) ended without landing it, or runs on that host where this reap cannot see it ($(journalctl --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null | tail -n 1)); a lander session takes it"
-      return 1
-    fi
+  # The unit, not the stamp, says it runs: a stamp write that failed after the start leaves no stamp on a live unit.
+  ! systemctl --user is-active --quiet "$unit" 2>/dev/null || return 0
+  if [ "${stamp%% *}" = "$head" ]; then
+    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} (unit $unit on ${stamp#* }) ended without landing it, or runs on that host where this reap cannot see it ($(journalctl --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null | tail -n 1)); a lander session takes it"
+    return 1
   fi
   eval "plan=($(plan_land_args "$it"))"
   dispatch_land "$unit" "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" || {
