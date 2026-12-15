@@ -436,7 +436,8 @@ return_chain() {
 # the row has tries left (settle_tries). Each closes returned, its cancel_cause naming the failed item, and
 # the record says "returned: <slug> failed". Otherwise one ask is filed for the chain (settle_ask): its id
 # goes on each item as dead_ask:, so a later call files none while it is pending and acts on its answer
-# once answered (return, drop, keep); the ask's resume runs this again with its id. A slug live again, closed
+# once answered (return, drop, keep); the ask's resume runs this again with its id. Before any of that, a live
+# item that took over the failed one's PR takes the items waiting on it, with no return and no ask (settle_regate). A slug live again, closed
 # other than failed, or with nothing after it, is left alone. --all runs it for each failed slug a queued
 # item's dead hold names: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
 cmd_settle_after() {
@@ -453,6 +454,8 @@ cmd_settle_after() {
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
   lock
   settle_chain "$slug" || { unlock; return 0; }
+  # Another live item took over the failed one's PR: the items waiting on it wait on that item now, with no return and no ask.
+  if settle_regate "$slug"; then unlock; return 0; fi
   have="$(settle_have)"
   row="$(item_row "$SF")" end="$(fm_get "$SF" end_reason)"
   for i in "${!files[@]}"; do
@@ -493,6 +496,55 @@ cmd_settle_after() {
   exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 && [ -z "$(settle_have "$slug")" ] &&
     settle_ask "$slug" "returning them failed: ${why#agent-queue: }" "$row" "$rowless" "$end" || true
   return "$rc"
+}
+
+# settle_taker <slug> -> the live item that took over the failed <slug>'s work, if any: another active item of
+# the same project, outside the caller's chain, that lists a PR the failed item listed (pr: or open_pr:), else
+# one that names #of/<slug> in its brief and lists a PR. The caller holds the lock and has SF and chain from
+# settle_chain. An item that already closed ok is not searched (done/ is large and the tick is frequent); a
+# miss falls to the return or the ask.
+settle_taker() {
+  local slug=$1 proj prs t s st g tp text via=""
+  proj="$(fm_get "$SF" project)"
+  prs=" $(fm_get "$SF" pr) $(fm_get "$SF" open_pr) "
+  for st in queued running waiting review; do
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      s="$(fm_get "$g" slug)"
+      [ "$s" != "$slug" ] && [ "$(fm_get "$g" project)" = "$proj" ] || continue
+      case " ${chain[*]} " in *" $s "*) continue ;; esac
+      tp="$(fm_get "$g" pr) $(fm_get "$g" open_pr)"
+      [[ "$tp" == *[![:space:]]* ]] || continue
+      for t in $tp; do
+        [[ "${prs,,}" != *" ${t,,} "* ]] || { printf '%s' "$s"; return 0; }
+      done
+      text="$(fm_body "$g" | tr -c 'A-Za-z0-9#/_.-' ' ') $(fm_get "$g" tags | tr -c 'A-Za-z0-9#/_.-' ' ')"
+      [ -n "$via" ] || [[ " $text " != *" #of/$slug "* ]] || via=$s
+    done < <(items_in "$AQ_DIR/$st")
+  done
+  [ -n "$via" ] && printf '%s' "$via"
+}
+
+# settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
+# (settle_taker): the <slug> in its after: becomes the taker, its dead_ask: goes, and the record an item-set
+# line. Returns 0 when a taker was found, 1 when there is none. The caller holds the lock and has settled the
+# chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing waiting.
+settle_regate() {
+  local slug=$1 taker i w new
+  taker="$(settle_taker "$slug")" || return 1
+  for i in "${!files[@]}"; do
+    waits_on "${files[i]}" "$slug" || continue
+    new=""
+    for w in $(fm_get "${files[i]}" after); do
+      [ "$w" != "$slug" ] || w=$taker
+      new+="${new:+ }$w"
+    done
+    new="$(word_list "$new")"
+    fm_set "${files[i]}" after "$new"
+    header_del "${files[i]}" dead_ask
+    item_event item-set "${files[i]}" --why "after=$new: $slug failed, $taker took over its PR"
+    echo "re-gated ${chain[i]} onto $taker, which took over the PR of failed $slug"
+  done
 }
 
 # ask_created <id> -> when the ask was filed, as epoch seconds; 0 when that cannot be read.
