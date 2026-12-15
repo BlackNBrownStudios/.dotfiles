@@ -328,6 +328,24 @@ impl Registry {
             .find(|p| p.is_dir())
     }
 
+    /// The checkout path the registry gives project `name`'s repo (`trackers.<name>.repo`, else
+    /// `name`), cloned here or not: `project_repo_path`'s answer, None where that is "". Two
+    /// projects share a checkout when they have the same one.
+    pub fn repo_path(&self, name: &str) -> Option<&str> {
+        let repo = self
+            .tracker(name)
+            .and_then(|t| t.get("repo"))
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+            .unwrap_or(name);
+        self.raw
+            .get("paths")?
+            .as_object()?
+            .iter()
+            .find(|(_, v)| v.as_str() == Some(repo))
+            .map(|(k, _)| k.as_str())
+    }
+
     /// The host of forge `forge` (`forges.<forge>`); None when the
     /// registry does not list it.
     pub fn forge_host(&self, forge: &str) -> Option<&str> {
@@ -983,6 +1001,27 @@ mod tests {
         assert_eq!(r.code("beta").as_deref(), Some("bt"));
         assert_eq!(r.code("gamma"), None, "no code set");
         assert_eq!(r.code("epsilon"), None, "a malformed code is no code");
+    }
+
+    #[test]
+    fn a_repo_path_follows_the_project_repo_and_needs_no_clone() {
+        let r = Registry::parse(
+            r#"{"paths": {"/x/game": "game", "/x/app": "app"},
+                "trackers": {"level": {"repo": "game"}, "notes": {"repo": null}, "app": {}}}"#,
+        )
+        .unwrap();
+        assert_eq!(r.repo_path("level"), Some("/x/game"), "a project in a repo");
+        assert_eq!(
+            r.repo_path("app"),
+            Some("/x/app"),
+            "a repo, never cloned here"
+        );
+        assert_eq!(
+            r.repo_path("notes"),
+            None,
+            "a repo: null project is its own name"
+        );
+        assert_eq!(r.repo_path("nope"), None, "not mapped");
     }
 
     #[test]

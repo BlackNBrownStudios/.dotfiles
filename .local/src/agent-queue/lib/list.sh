@@ -66,8 +66,13 @@ cmd_list() {
     fi
     return 0
   fi
-  items="$(collect "${sel[@]}")" || die "could not read the queue"
+  # The order's board read (row_prios) covers every row a live item works, so with no done item listed
+  # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
+  local AQ_ROW_FEED=""
+  [[ " $states " == *" done "* ]] || AQ_ROW_FEED="$(mktemp)" || die "could not make a temp file"
+  items="$(collect "${sel[@]}")" || { rm -f -- "$AQ_ROW_FEED"; die "could not read the queue"; }
   [ -z "$points" ] || items="$(sizing_join "$items")"
+  [ -z "$AQ_ROW_FEED" ] || rm -f -- "$AQ_ROW_FEED"
   if [ -n "$json" ]; then
     jq -c '.[]' <<<"$items"
     return 0
@@ -647,7 +652,7 @@ items_json() {
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
   local -A LIST_MEMO=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=() HB_WHY=() HB_DEAD=() HB_STACK=()
-  local LIST_MEMO_ON=1 recs listed="" act=() old=() held=() rc
+  local LIST_MEMO_ON=1 recs listed="" act=() old=() held=() rc hfd hpid="" hout
   local -a QI_DONE_WANT=()
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
@@ -660,12 +665,22 @@ items_json() {
   if [ ${#old[@]} -eq 0 ]; then :; elif [ -n "$rows" ]; then AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}" >/dev/null
   else listed="$(AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"; fi
   {
-    # done_side first: it sets QI_FIN, which the active items' finishes read.
+    # done_side first: it sets QI_FIN, which the active items' finishes read. The holds' call (holds_load's)
+    # runs while it reads done/, its answer read after: each was about 0.1 s of a queued listing on hp-victus,
+    # one after the other (ar-9524).
     [ -n "$rows" ] || {
-      done_side "$listed"
       for f in "${act[@]}"; do [[ "$f" != */queued/* ]] || held+=("$f"); done
-      [ ${#held[@]} -eq 0 ] || holds_load "${held[@]}" < <(for f in "${held[@]}"; do
-        printf '%s\x1f%s\x1f%s\x1f\n' "${QI_AFTER[$f]-}" "${QI_TAGS[$f]-}" "$f"; done)
+      if [ ${#held[@]} -gt 0 ]; then
+        exec {hfd}< <(for f in "${held[@]}"; do
+          printf '%s\x1f%s\x1f%s\x1f\n' "${QI_AFTER[$f]-}" "${QI_TAGS[$f]-}" "$f"; done | hold_store hold-for)
+        hpid=$!
+      fi
+      done_side "$listed"
+      if [ -n "$hpid" ]; then
+        hout="$(cat <&"$hfd")"
+        exec {hfd}<&-
+        if wait "$hpid"; then holds_set "$hout" "${held[@]}"; fi
+      fi
       for f in "${act[@]}"; do
         a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
         for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
@@ -814,10 +829,17 @@ class_window() {
 # order_filter <states...> -> ORDER with $rowprio (row_prios), $agestep and $agenow bound. A listing with
 # queued items binds $mix (mix_json, given the listing's states and days); any other orders without it, so a
 # read of running or done items pays no read of done/. $agenow is AQ_AGE_NOW, else the wall clock.
+# The board read (row_prios) runs while mix_json counts: each took about 0.15 s of a queued listing on
+# hp-victus, one after the other (ar-9524).
 order_filter() {
-  local mix=null rows agenow="$AQ_AGE_NOW"
+  local mix=null rows agenow="$AQ_AGE_NOW" rf pid
+  rf="$(mktemp)" || return 1
+  row_prios "$@" >"$rf" &
+  pid=$!
   [[ " $* " != *" queued "* ]] || mix="$(mix_json "$@")"
-  rows="$(row_prios "$@")"
+  wait "$pid"
+  rows="$(<"$rf")"
+  rm -f -- "$rf"
   [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
   printf '%s %s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
     "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$STARTED_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
@@ -885,6 +907,12 @@ board_ids() {
   [ "${#ids[@]}" -eq 0 ] || notes board --json "${ids[@]}"
 }
 
+# row_feed <board>:<key>... -> the board read cmd_list's order made (AQ_ROW_FEED, every row a live item
+# works) when it made one, else board_ids of those keys.
+row_feed() {
+  if [ -s "${AQ_ROW_FEED-}" ]; then cat -- "$AQ_ROW_FEED"; else board_ids "$@"; fi
+}
+
 # sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
 # board row it works (item_row's "<board>:<key>"), the one size store: board_ids names both on every
 # row, open or closed; an open copy of a row wins over a closed one. An item with no row, or whose row
@@ -893,7 +921,7 @@ board_ids() {
 sizing_join() {
   local joined keys=()
   mapfile -t keys < <(jq -r '.[].row // empty' <<<"$1" 2>/dev/null)
-  [ "${#keys[@]}" -gt 0 ] && command -v notes >/dev/null && joined="$(jq -c --slurpfile b <(board_ids "${keys[@]}" 2>/dev/null |
+  [ "${#keys[@]}" -gt 0 ] && command -v notes >/dev/null && joined="$(jq -c --slurpfile b <(row_feed "${keys[@]}" 2>/dev/null |
     jq -c '[.rows[]? | select(.project != null and .id != null) | {key: (.project + ":" + .id), value: {points, size}, open: (.state == "open" or .state == "doing")}]
       | sort_by(.open) | map(del(.open)) | from_entries' 2>/dev/null) '
     ($b[0] // {}) as $m

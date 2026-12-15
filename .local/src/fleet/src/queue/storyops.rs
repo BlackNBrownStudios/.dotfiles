@@ -55,7 +55,7 @@ const OPS: [(&str, &[&str]); 10] = [
     ),
     ("board-row-priority", &["--project", "--row", "--default"]),
     ("row-prio-write", &["--file", "--priority"]),
-    ("row-prios", &["--states"]),
+    ("row-prios", &["--states", "--feed"]),
     (
         "takes-warn",
         &[
@@ -250,7 +250,12 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "row-prios" => {
             let dir = Path::new(c.need("--dir")?);
             let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
-            if let Some(j) = storyprio::row_prios(n, dir, &states) {
+            if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
+                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse.
+                match v(c, "--feed") {
+                    "" => {}
+                    f => std::fs::write(f, feed).map_err(|e| format!("{f}: {e}"))?,
+                }
                 println!("{j}");
             }
         }

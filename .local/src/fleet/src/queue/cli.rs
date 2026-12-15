@@ -458,6 +458,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
         add_stacks: c.flag("--add-stacks").is_some(),
         add_project: c.flag("--add-project").unwrap_or("").into(),
         glue: c.need("--glue")?.into(),
+        map: project_map::map_path(),
     })
 }
 

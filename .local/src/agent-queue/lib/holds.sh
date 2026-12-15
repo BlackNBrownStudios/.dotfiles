@@ -55,8 +55,16 @@ add_stacks() {
 # one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
 # a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
 holds_load() {
-  local out why dead stk i=1
+  local out
   out="$(hold_store hold-for)" || return
+  holds_set "$out" "$@"
+}
+
+# holds_set <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
+# order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
+holds_set() {
+  local out="$1" why dead stk i=1
+  shift
   while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
     HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
     i=$((i + 1))
