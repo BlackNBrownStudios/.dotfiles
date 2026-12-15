@@ -249,7 +249,7 @@ land_waited() {
 # a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
-  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run || return 0
   [ -z "$outage_open" ] || return 0
   local waited
   waited="$(land_waited)" || exit 2

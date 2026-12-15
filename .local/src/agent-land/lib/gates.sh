@@ -39,12 +39,14 @@ hold_gate() {
   local name='' scopes files names='' out
   [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # shellcheck disable=SC2086 # a word list: one --for name each
-  out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) && hold_park "$out" &&
+  if out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}); then
+    hold_park "$out" "$names"
     fail hold "land is held: ${out#held: }. Nothing merged: $(
       case $out in
         *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
         *) echo "wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}" ;;
       esac)"
+  fi
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
@@ -55,11 +57,11 @@ hold_gate() {
   # gate: al-hold-gate
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$("$HOLD_BIN" covers "$name" ${names:+--for $names} <<<"$files" 2>&1) && return 0
-  hold_park "$out"
+  hold_park "$out" "$names"
   fail hold "$(paste -sd';' <<<"$out" | sed 's/;/; /g'). Nothing merged: wait for the hold to end, or ask its setter to grant ${item:-<item>} (agent-hold grant <resource> ${item:-<item>})"
 }
 
-# hold_park OUT: hold_gate refused on OUT, its `held: <resource> since ...` lines. No re-run in this session passes
+# hold_park OUT NAMES: hold_gate refused on OUT, its `held: <resource> since ...` lines, for the item's grant NAMES. No re-run in this session passes
 # while a hold stands, and an idle lander holds a dispatch slot and its area (plan plsea-look-at-all-composed-chipmunk
 # P2), so the item's own session parks the item behind the first hold OUT names that stands for it (hold_requeue: exit
 # 6). Otherwise it returns 0 and hold_gate fails as before: a hand session or a dry run, human.in_loop (no hold file, so
@@ -69,10 +71,12 @@ hold_park() {
   own_run || return 0
   [[ "$pr_ref" == */*'#'* ]] || return 0 # open_pr: needs owner/repo#N
   while IFS= read -r line; do
-    [[ "$line" == 'held: '* ]] || continue
+    [[ "$line" == 'held: '* && "$line" != *'by human.in_loop:'* ]] || continue
     res=${line#held: }
     res=${res%% *}
-    held_for_item "$res" && hold_requeue "$res" "the hold gate refused #$pr"
+    held_for_item "$res" "$2" || continue
+    hold_requeue "$res" "the hold gate refused #$pr"
+    return 0
   done <<<"$1"
   return 0
 }
@@ -560,12 +564,13 @@ pair_held_requeue() {
   die "$1 failed while ${held_line#held: }, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
 }
 
-# held_for_item RES: rc 0 while hold RES stands for the item as dispatch reads it (agent-hold check --no-caller, with
-# its grant names), its hold line in $held_line; rc 1 when it is free, the read fails, or there is no item.
+# held_for_item RES [NAMES]: rc 0 while hold RES stands for the item as dispatch reads it (agent-hold check --no-caller, with
+# its grant NAMES, looked up when not given), its hold line in $held_line; rc 1 when it is free, the read fails, or there is no item.
 held_for_item() {
   local names rc=0
   [ -n "${item:-}" ] || return 1
-  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  names=${2:-}
+  [ -n "$names" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # shellcheck disable=SC2086 # a word list: one --for name each
   held_line=$("$HOLD_BIN" check "$1" --no-caller --for $names 2>&1) || rc=$?
   held_line=$(lastline "$held_line")
