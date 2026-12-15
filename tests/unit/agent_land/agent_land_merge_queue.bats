@@ -370,9 +370,8 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 
 @test "a queued PR whose head conflicts with its moved base leaves the merge queue before exit 3, so the lander's push of the resolution is not refused (GH006, ar-9376)" {
   queue_base
-  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  : >"$NOTES_FIXTURE/merge.conflicts"
+  : >"$NOTES_FIXTURE/tree.conflicts"
   printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
   run "$LAND" 42 --item ship
   assert_failure 3
@@ -380,44 +379,42 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   assert_output --partial 'behind origin/main by 1 and merging it conflicts'
   run grep -c '^gh api graphql -f id=PR_kw42 .*dequeuePullRequest' "$LOG"
   assert_output 1
-  run grep -c '^git push\|pr merge' "$LOG"
+  run grep -c '^git merge -q\|^git push\|pr merge' "$LOG"
   assert_output 0
 }
 
-@test "a queued PR merged up cleanly leaves the merge queue before the push, then lands through the queue again" {
+@test "a queued PR behind its base with no conflict is neither dequeued nor merged up: the queue tests the merged tree, and it lands through the queue (toasty-spindle P5)" {
   queue_base
-  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
-  # the merged-up head's green watch lists the gate too
-  echo "$GATE_LISTED" >>"$NOTES_FIXTURE/checks.cancelled"
   run "$LAND" 42 --item ship
   assert_success
+  assert_line "fetch: origin/main moved on by 1; main's merge queue tests the head merged with it, so no merge-up"
   assert_line 'landed #42'
-  [ "$(grep -n 'dequeuePullRequest' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" ]
+  run grep -c 'dequeuePullRequest\|^git merge -q\|^git push -q' "$LOG"
+  assert_output 0
   run grep '^gh pr merge' "$LOG"
   assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
 }
 
-@test "a queued PR whose dequeue fails fails at push before any merge, naming the hand dequeue with the PR's node id" {
+@test "a conflicting queued PR whose dequeue fails still exits 3 before any merge, naming the hand dequeue with the PR's node id" {
   queue_base
-  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
   printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
   echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
   run "$LAND" 42 --item ship
-  assert_failure 1
+  assert_failure 3
   assert_output --partial "dequeuePullRequest(input: {id: \"PR_kw42\"})"
-  assert_output --partial "agent-land: push failed: #42 is in main's merge queue and the dequeue failed"
+  assert_output --partial "#42 is in main's merge queue, which refuses a push to its head, and the dequeue failed"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
   run grep -c '^git merge -q\|^git push\|pr merge' "$LOG"
   assert_output 0
 }
 
 @test "negative control: a PR not in the merge queue is never dequeued; its conflict exits 3 as before" {
   queue_base
-  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  : >"$NOTES_FIXTURE/merge.conflicts"
+  : >"$NOTES_FIXTURE/tree.conflicts"
   printf '%s\n' '{"id":"PR_kw42","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
   run "$LAND" 42 --item ship
   assert_failure 3
@@ -429,9 +426,8 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 
 @test "negative control: a dequeue that fails because the queue let the PR go since the read is no failure; the conflict exits 3 as before" {
   queue_base
-  own_lines_move
   printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  : >"$NOTES_FIXTURE/merge.conflicts"
+  : >"$NOTES_FIXTURE/tree.conflicts"
   printf '%s\n' "$QUEUED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
   echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
   run "$LAND" 42 --item ship
@@ -439,4 +435,50 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   assert_line "fetch: #42 left main's merge queue on its own before the dequeue"
   assert_output --partial 'behind origin/main by 1 and merging it conflicts'
   refute_output --partial 'dequeue failed'
+}
+
+@test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2; main's merge queue tests the head merged with it, so no merge-up"
+  assert_line 'landed #42'
+  run grep -c '^git merge -q\|^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 0
+  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "negative control: the same behind head on a base with no merge_queue rule is merged up and pushed before the checks" {
+  queue_base "$GATE_RULE"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+  refute_output --partial 'merge queue tests the head'
+}
+
+@test "a queue base, behind main and merging it conflicts: exit 3 before the checks, nothing merged, pushed or enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 2 and merging it conflicts: resolve the merge and re-run'
+  run grep -c '^git merge -q\|^git push -q\|pr checks 42$\|^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a queue base whose merge with main turns into a conflict during the checks: exit 3 after them, never enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 1 and merging it conflicts: resolve the merge and re-run'
+  run grep -c 'pr checks 42$' "$LOG"
+  refute_output 0
+  run grep -c '^git merge -q\|^git push -q\|^gh pr merge' "$LOG"
+  assert_output 0
 }
