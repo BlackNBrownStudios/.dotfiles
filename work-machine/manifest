@@ -19,6 +19,8 @@
 # Terminal, editor, desktop
 .tmux.conf
 .local/src/tmux/
+# The hub world opens `notes path`, which the notes profile resolves to the work notes here
+.config/tmux-servers/hub.conf
 .local/bin/rgs
 .local/bin/tmx
 .local/bin/wt
