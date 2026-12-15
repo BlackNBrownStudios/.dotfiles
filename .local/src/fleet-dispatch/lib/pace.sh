@@ -489,12 +489,13 @@ human_floor_start() {
   return "$rc"
 }
 
-# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
-acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the round's
+# pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
 
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
-# start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
+# pick of a round reads afresh, since a start moves the burn: acct_rows). Its pick, the best account with room; while a
 # floor is open and there is none, the best refused for its pace alone (room.reasons == ["pace"]):
 # the reserve, its 5h window and committed burn still refuse. Sets ACCT_DIR (empty for the main
 # account), ACCT_WHY (claude-acct's own refusal sentence, plus why an open floor lifted none) when none may, and ACCT_PAST_PACE=1 when
