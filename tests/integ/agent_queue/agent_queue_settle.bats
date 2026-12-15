@@ -322,6 +322,106 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_output "fz "
 }
 
+# ar-9661: land-pr-...-5827 sat behind failed ar-8489 for good while ar-9635 landed ar-8489's PR #5830.
+@test "a failed blocker whose PR a live item took over re-gates the items after it onto that item, with no return and no ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fc)" after)" = fb ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  assert_called "--stage queue --action item-set --from game --item fb"
+  assert_called "after=ft: fa failed, ft took over its PR"
+  [ -z "$(asks)" ]
+  run grep -c "ptask game --agent unstart" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # It is held on ft now, and the hold clears when ft lands.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output "after ft"
+  "$AQ" set ft merged=aaa111
+  run "$AQ" move ft done --status ok
+  assert_success
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output ""
+  # A later tick finds nothing to settle.
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued fb)" ]
+}
+
+@test "a live item that names #of/<failed> in its brief and lists a PR takes over too (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  "$AQ" add --project game --running --slug ft "redo the work #of/fa"
+  "$AQ" set ft pr=o/game#9
+  "$AQ" move fa running >/dev/null
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ -z "$(asks)" ]
+}
+
+# Negative controls: the same failure, each with a taker the search must not take.
+@test "a failed blocker with no taker, an unrelated live item, or a taker with no PR still returns or asks (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  # Unrelated live item with its own PR, one in another project on the same PR, and an #of/ taker with no PR.
+  "$AQ" add --project game --running --slug fu "unrelated"
+  "$AQ" set fu pr=o/game#3
+  "$AQ" add --project app --running --slug fo "other project"
+  "$AQ" set fo pr=o/game#7
+  "$AQ" add --project game --running --slug fn "redo the work #of/fa"
+  # A phase sibling on a PR that lists partial: yes shares it by design.
+  "$AQ" add --project game --running --slug fp "phase of a shared PR"
+  "$AQ" set fp pr=o/game#7
+  sed -i '0,/^pr: /s//partial: yes\npr: /' "$(item running fp)"
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  refute_output --partial "re-gated"
+  # The old path ran: fb went back to its row.
+  [ "$(field "$(done_item fb)" end_reason)" = returned ]
+  [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+@test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fb)" after_by_hand)" = yes ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" after_by_hand)" ]
+}
+
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {
   settle_fd 2
   "$AQ" add --project game --from shepherd --slug ha "a"

@@ -620,6 +620,19 @@ impl App {
         true
     }
 
+    /// Settings' Fleet and Bars table keys (`settingstab::Tables`); a changed view scrolls to the top.
+    pub(super) fn settings_key(&mut self, k: KeyEvent) -> bool {
+        let read = self.polls.settings.data.as_ref();
+        match self.on.tables.key(self.on.settings, k, read) {
+            Took::No => false,
+            Took::Typing => true,
+            Took::View => {
+                self.scroll = 0;
+                true
+            }
+        }
+    }
+
     /// Reports' and Settings' own keys: Left and Right step the inner tab, each from its top.
     pub(super) fn inner_key(&mut self, k: KeyEvent) -> bool {
         let (tab, on) = match self.tab {

@@ -56,6 +56,27 @@ load 'fleet_dispatch_run_harness'
   assert_called 'agent-codex run -m gpt-6.1-sol'
 }
 
+# 2026-12-11: razer-laptop held the lease, and with no account room route sent pmp-476, a claude item, to codex there,
+# whose login is on cachyos-x8664-main alone; codex exited 'Not logged in' before its first event (ar-9433).
+@test "with no account room, the lease holder that lacks codex's login never starts an item on codex here" {
+  route_ready
+  srcs codex:ok:5
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct '[ "$1 ${2:-}" != "source-host codex" ] || { cat "$NOTES_FIXTURE/codex.home" 2>/dev/null; exit 0; }; exec claude-acct-room "$@"'
+  echo cachyos-x8664-main > "$NOTES_FIXTURE/codex.home"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item fix-menu'
+  assert_output --partial 'codex: spends codex, whose login is on cachyos-x8664-main (host= in the claude-acct sources file), and this start is here'
+  assert_not_called 'agent-codex run'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue on a machine without codex's login: $output"
+  # Negative control: on the machine that reads codex (source-host says nothing) the same pass runs it on codex.
+  rm "$NOTES_FIXTURE/codex.home"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane while no account has room'
+  assert_called 'agent-codex run -m gpt-6.1-sol'
+}
+
 # 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick, room_fits and
 # unplaced ran `model-lane trainee` (2 s) once an item, and passes on cachyos-x8664-main hit the 30m RuntimeMaxSec (ar-8959).
 @test "a pass with a fleet worker reads the trainee lane once, however many queued items its picks walk" {

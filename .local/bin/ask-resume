@@ -119,12 +119,12 @@ run_resume() { # $1=id $2=project $3=command
   # that PR; done refuses an item whose PR has not merged. ar-4681: a close once reached agent-queue
   # with an empty state and the item stayed open; the cause was not reproduced. close() passes the state
   # as literal arguments from each call site and logs the very arguments it passed, so a repeat shows
-  # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review.
+  # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review. One refused with exit 9 (a plan phase whose box is still open, ar-9096) parks it in waiting, where reap runs it again.
   # shellcheck disable=SC2016 # the inner shell's $1..$4: the prompt, max turns, the item and its session id
   "${detach[@]}" env AGENT_QUEUE_ITEM="$slug" bash -c '
     agentctl-run --agent ask-resume -p "$1" --max-turns "$2" ${4:+--session-id "$4"}; rc=$?
     item="$3"
-    close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
+    close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" != 9 ] || { set -- waiting; agent-queue move "$item" waiting >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
     it="$(agent-queue show "$item" --json 2>/dev/null)"
     [ "$(jq -r .state <<<"$it")" = running ] || exit "$rc"
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review
