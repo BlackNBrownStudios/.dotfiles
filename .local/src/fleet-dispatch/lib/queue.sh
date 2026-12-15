@@ -323,6 +323,7 @@ start_round_run() {
     done
     round_mark finish
     todo=("${todo[@]:wave}")
+    ! slot_full || round_slot_hold
     [ "$stop" = 0 ] && [ "${#todo[@]}" -gt 0 ] || break
     ! kick_yields || { yielded=1; break; }
     why=$(gate)   # its seconds count in the next wave's launches
@@ -341,6 +342,24 @@ start_round_run() {
   [ "$DRY" = 1 ] || round_steps_say
   rm -rf "$d"
   [ "$stop" = 0 ]
+}
+
+# round_slot_hold -- start_round_run's picks not yet launched (todo) whose repo a wave found with no free worktree slot
+# where they start (slot_full) are held, not launched: their units and share go back, they leave the round, and each
+# counts in taken and slot_held as start_item_done's rc 8 does. Why: a round picks all its items before its first
+# wave, so pick_holds reads a slot_full mark only at the next round's picks, and a later wave launched the held repo
+# again (ar-9531).
+round_slot_hold() {
+  local i a; local -a keep=()
+  for i in "${todo[@]}"; do
+    if slot_full "${r_host[i]}" "$(project_repo_path "$(jq -r .project <<<"${r_it[i]}")")"; then
+      start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; item_skip "${r_it[i]}" slot
+      taken=$((taken + 1)) slot_held=$((slot_held + 1))
+      say "queue item ${r_slug[i]} waits for a free worktree slot${r_host[i]:+ on ${r_host[i]}}; it stays queued, as a launch this round found none"
+      for a in r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door; do unset "${a}[$i]"; done
+    else keep+=("$i"); fi
+  done
+  todo=("${keep[@]}")
 }
 
 # round_mark <phase> -- add to start_round_run's rs[<phase>] the seconds since its last mark (rs_t): each wave adds
@@ -1030,7 +1049,7 @@ start_item_done() {
   elif [ "$rc" -eq 8 ]; then
     # cmd_start found every worktree slot of its repo taken where it starts (start_fresh, wt new's EX_TEMPFAIL): a wait for a
     # slot to free, not a failed launch. Counted as failures, 331 such starts 2026-12-11..13 ended rounds at fail_run (ar-9531).
-    # The rest of the pass starts no more of that repo there (slot_full: place_host, pick_holds).
+    # The rest of the pass starts no more of that repo there (slot_full: place_host, pick_holds, round_slot_hold).
     slot_full_mark "$PLACE_HOST" "$(project_repo_path "$(jq -r .project <<<"$PICKED")")"
     slot_held=$((slot_held + 1)); say "queue item $slug waits for a free worktree slot${PLACE_HOST:+ on $PLACE_HOST}; it stays queued, and this pass starts no more of its repo there"; return 4
   else
