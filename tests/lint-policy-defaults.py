@@ -27,7 +27,7 @@ shrinks it.
 The start-path rule (plan plsea-look-at-all-composed-chipmunk): in the files a dispatch start runs through
 (START_PATH), a time limit is one more shape: a ${NAME:-<n>} or ${NAME:=<n>} default, a NAME=$((...)) assignment,
 a NAME=<n> assignment, or a literal `timeout <n>`, where NAME reads as a time (TIME_NAME) and <n> is not 0 (0 is no limit). Each one
-carries `# measured: <evidence> p99 <N>s` on its line or the comment line above, and a literal limit is at least
+carries `# measured: <evidence> p99 <N>s` on its line or in the comment block above, and a numeric limit is at least
 twice that p99. A mechanism: marker or a settings row does not pass it: #5454 set an assumed 90 s on `wt new
 --host` under a mechanism: marker, and starts that took 81 to 90 s failed 264 times (2026-12-11..13). The ones in
 the tree when the rule landed are in tests/start-path-limits.baseline, which only shrinks the same way. Exit 0
@@ -49,7 +49,9 @@ RUST_CONST = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]
 # The variable a shell default is assigned to, which a row may name instead of the env var behind it
 # (land.CHECKS_WAIT_TIMEOUT is CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}").
 SHELL_ASSIGN = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)=")
-MARKER = re.compile(r"(?:#|//)\s*(?:mechanism|measured):\s*\S")
+MARKER = re.compile(r"(?:#|//)\s*mechanism:\s*\S")
+# On the start path a measured: marker stands in for mechanism:, because scan_start_path holds it to its p99.
+START_MARKER = re.compile(r"(?:#|//)\s*(?:mechanism|measured):\s*\S")
 RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
 # The start-path rule's files: fleet-dispatch, the ssh layer under it, and wt, which a start runs on a worker.
 START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh", "/.local/src/tmux/worktree.sh", "/.local/src/tmux/lib/worktree-")
@@ -118,7 +120,9 @@ def hits(path, text):
     if rust and "/tests/" in "/" + path:
         return
     lines = text.splitlines()
-    prev = ""
+    start = on_start_path(path)
+    marker = START_MARKER if start else MARKER
+    above = []  # the comment lines right above: one on the general rule, the whole block on the start path
     for n, line in enumerate(lines, 1):
         if rust:
             if opens_test_mod(lines, n - 1):
@@ -129,10 +133,10 @@ def hits(path, text):
             found = SHELL_DEFAULT.findall(line)
             m = SHELL_ASSIGN.match(line)
             alias = m.group(1) if m and len(found) == 1 else None
-        marked = len(found) == 1 and (bool(MARKER.search(line)) or (prev.lstrip().startswith(("#", "//")) and bool(MARKER.search(prev))))
+        marked = len(found) == 1 and (bool(marker.search(line)) or any(marker.search(c) for c in (above if start else above[-1:])))
         for name in found:
             yield name, alias, n, marked
-        prev = line
+        above = above + [line] if line.lstrip().startswith(("#", "//")) else []
 
 
 def parse_baseline(text):
@@ -202,7 +206,7 @@ def on_start_path(path):
 def start_limits(text):
     """(NAME, line number, value or None, measured p99 or None) for each time limit in one start-path file's
     text. NAME is `timeout` for a literal one; a $((...)) assignment has no value to compare."""
-    prev = ""
+    block = []  # the contiguous comment lines right above, any of which may hold the measured: marker
     for n, line in enumerate(text.splitlines(), 1):
         code = line.split(" #", 1)[0] if not line.lstrip().startswith("#") else ""
         found = [(name, float(v)) for name, v in SHELL_DEFAULT_VALUE.findall(code) if TIME_NAME.search(name)]
@@ -213,11 +217,11 @@ def start_limits(text):
         if m and TIME_NAME.search(m.group(1)):
             found.append((m.group(1), None))
         found += [("timeout", float(v)) for v in LITERAL_TIMEOUT.findall(code)]
-        mm = MEASURED.search(line) or (MEASURED.search(prev) if prev.lstrip().startswith("#") else None)
+        mm = MEASURED.search(line) or next((m for m in map(MEASURED.search, reversed(block)) if m), None)
         for name, value in found:
             if value != 0:
                 yield name, n, value, (float(mm.group(1)) if mm else None)
-        prev = line
+        block = block + [line] if line.lstrip().startswith("#") else []
 
 
 def scan_start_path(root, files, whole):
