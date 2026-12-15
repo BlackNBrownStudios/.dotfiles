@@ -283,7 +283,7 @@ fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static 
             .into(),
             ..Default::default()
         },
-        section: section.into(),
+        section: Shown::name(section),
     }
 }
 
@@ -368,7 +368,7 @@ fn a_setting_value_sorts_as_a_number_and_since_by_its_second() {
 fn a_setting_row_serializes_as_its_item_plus_its_section() {
     let v = serde_json::to_value(&settings()[0]).unwrap();
     assert_eq!(v["key"], "pace.RESERVE_PCT");
-    assert_eq!(v["section"], "Capacity");
+    assert_eq!(v["section"]["text"], "Capacity", "a Shown, as every text a person reads");
     assert_eq!(v["since_at"], 100);
     assert!(
         v.get("item").is_none(),
@@ -401,7 +401,7 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
     let rows = setting_rows(&groups, "fleet");
     let got: Vec<_> = rows
         .iter()
-        .map(|r| (r.item.key.as_str(), r.section.as_str()))
+        .map(|r| (r.item.key.as_str(), r.section.full()))
         .collect();
     assert_eq!(
         got,
