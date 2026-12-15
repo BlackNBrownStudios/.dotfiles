@@ -57,12 +57,12 @@ add_stacks() {
 holds_load() {
   local out
   out="$(hold_store hold-for)" || return
-  holds_set "$out" "$@"
+  holds_apply "$out" "$@"
 }
 
-# holds_set <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
+# holds_apply <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
 # order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
-holds_set() {
+holds_apply() {
   local out="$1" why dead stk i=1
   shift
   while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do

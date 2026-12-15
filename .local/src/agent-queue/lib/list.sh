@@ -679,7 +679,7 @@ items_json() {
       if [ -n "$hpid" ]; then
         hout="$(cat <&"$hfd")"
         exec {hfd}<&-
-        if wait "$hpid"; then holds_set "$hout" "${held[@]}"; fi
+        if wait "$hpid"; then holds_apply "$hout" "${held[@]}"; fi
       fi
       for f in "${act[@]}"; do
         a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
