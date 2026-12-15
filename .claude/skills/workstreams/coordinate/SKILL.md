@@ -1,7 +1,7 @@
 ---
 name: coordinate
 description: >-
-  Keep this window open as coordinator, watching every row, item and PR it filed until each is live and validated. Only on the human's words: /coordinate, "stay coordinator", "stay open until this lands". Never for critical work alone. Doing the work: one-shot.
+  Keep this window open as coordinator, watching every row, item and PR it filed until each is merged and live, then reports and closes. Only on the human's words: /coordinate, "stay coordinator", "stay open until this lands". Never for critical work alone. Doing the work: one-shot.
 argument-hint: "[plan file, goal, or sprint <project>]"
 metadata:
   category: workstreams
@@ -12,12 +12,12 @@ metadata:
 
 # coordinate
 
-The human asked this window to stay and see its work through: this window stays open until it does. The chain still does the work (one fresh session per phase, dispatch picks the rows); you follow it until every piece is merged and live and the human has validated it, step in when one stalls or fails, and answer the human whenever they type here. Only the human's own words in this conversation start this mode: critical work alone is never a reason to stay open (wind-down step 0), and no script starts it.
+The human asked this window to stay and see its work through: this window stays open until it does. The chain still does the work (one fresh session per phase, dispatch picks the rows); you follow it until every piece is merged and live, step in when one stalls or fails, and answer the human whenever they type here. Only the human's own words in this conversation start this mode: critical work alone is never a reason to stay open (wind-down step 0), and no script starts it.
 
 ## Scope and triggers
 
 - The human typed `/coordinate`, optionally with a plan file, a goal ("the CI fixes from this review") or `sprint <project>` (follow that project's open sprint to its cut), or told this session in their own words to stay and see the work through ("stay coordinator", "remain open until this all lands"). `/wind-down` routes such an order here (its step 0.3).
-- Covers: the hold, the ledger of what you filed, the event watch, stepping in, the final report and the human's validation.
+- Covers: the hold, the ledger of what you filed, the event watch, stepping in, and the final report that closes the window.
 - Not for: building phases yourself (the plan standard's Chain rule still holds: queue them), a whole-fleet view (`fleet-lead`), nudging other sessions (`shepherd`), every red at once (`fix-red`, which can run under this mode).
 
 ## Steps
@@ -81,34 +81,11 @@ Tell the human one line per tick or intervention, never per event. Then arm `coo
 
 You run no timed stall check. A stalled item session is the shepherd's to find: it nudges it, then closes its window, and the `unstarted`, `item-cancelled` or `reopened` that follows reaches you through step 4. A pending ask needs no watch either: relay it once in plain words, and `agent-ask deliver` types the answer into this window. A row dispatch never starts is the `fleet-dispatch` skill's question when the human asks why it is slow. While every open line waits on the human, the window wakes zero times, which is the point.
 
-### 6. Validate with the human
+### 6. Report and close
 
 In sprint mode the version roll ends the follow-through (when the human asks where the sprint is, re-read the project's non-queued `.version` from the board: a version other than the plan's is the roll): rows still open then carry to the next window (`sprint` step 6), so strike them as `carried to <next version>` and put the window score in the final report.
 
-Every ledger line is ticked (merged and live, or dropped with a reason the human accepted). Merged and live is not done: the human validates it. A ticked line is no longer watched (`coord-watch` reads only open lines and exits 3 on a ledger with none), so the watch ends here: stop the background `coord-watch` (TaskStop) and drop the mode label, keeping the hold:
-
-```bash
-fleet-sessions label self -coordinator   # keep stay; the Stop check 89-coord-watch.sh reads this label
-```
-
-Write the final report (what landed and how to check each piece, what was dropped and why, what you took over), and in the same turn file the validation ask and set it to reopen this session:
-
-```bash
-agent-ask post --options 'a=validated: drop the hold and let the window close|b=not yet: name what is wrong, it joins the ledger' \
-  --recommend a --why "every ledger line is merged and live" --context "<plan file>" "Validated <goal>?"
-```
-
-```bash
-agent-ask reopen-on-answer <id>
-```
-
-Then end the turn and wait with nothing armed: no watch, cron or wakeup. The answer reaches this session by itself: `agent-ask deliver` types it into the live pane, and if the window closed on its quiet timer meanwhile, `reopen-on-answer` starts it again with the answer. `stay` keeps the window until quiet `FLEET_CHAT_CLOSE_H`. The ask (the `!N` count and the asks list) is what shows the wait. A re-armed watch on a ticked ledger is only a timer: 2026-11-22 one woke 58 times over 29h and repeated the question each time. `stop-post.d/86-empty-wakes.sh` blocks any session, a coordinator included, after 4 empty Monitor expiries.
-
-A "not yet" adds its lines to the ledger, then `fleet-sessions label self +coordinator` and arm the watch again (step 3); steps 4 and 5 carry them.
-
-### 7. Done
-
-On the human's "validated", drop the hold (step 6 already stopped the watch):
+Every ledger line is ticked (merged and live, or dropped with a reason the human accepted): the coordination is done. Never file an ask only to have the human validate it: an ask is for a decision the work is blocked on, and nothing is blocked here (the human, 2026-12-15). Stop the background `coord-watch` (TaskStop), drop both labels and the watch's state:
 
 ```bash
 fleet-sessions label self -stay -coordinator
@@ -116,8 +93,8 @@ rm -f ~/.local/state/coord-watch/<plan basename>.ts   # the watch's cursor; skil
 rm -f ~/.local/state/coord-watch/session-"$CLAUDE_CODE_SESSION_ID".plan   # the plan the Stop check reads; skill-drift: ignore (coord-watch makes its state dir on first run)
 ```
 
-End on one line saying the hold is dropped. The normal quiet timer closes the window; the human's own `/wind-down` closes it at once.
+Write the final report (what landed and how to check each piece, what was not verified, what was dropped and why, what you took over), then close the window (`wind-down`). Something the human later finds wrong is new work, filed from whichever window they say it in. A re-armed watch on a ticked ledger is only a timer: 2026-11-22 one woke 58 times over 29h.
 
 ## Talking to it
 
-The human types in this window at any time; another session reaches it over SendMessage (`fleet-comms`). A new ask from the human joins the ledger as a line. An analysis ask ("are we on time", "why is CI red", "what merged today") is answered here by the skill that owns it (`release-coordinator`, `ci-cleanup`, `day-log`, `fleet-bench`); the answer does not join the ledger unless it files work. The human ends the mode early with `/wind-down`, or by asking you to stop coordinating (run step 7's label removal and say so).
+The human types in this window at any time; another session reaches it over SendMessage (`fleet-comms`). A new ask from the human joins the ledger as a line. An analysis ask ("are we on time", "why is CI red", "what merged today") is answered here by the skill that owns it (`release-coordinator`, `ci-cleanup`, `day-log`, `fleet-bench`); the answer does not join the ledger unless it files work. The human ends the mode early with `/wind-down`, or by asking you to stop coordinating (run step 6's label removal and say so).
