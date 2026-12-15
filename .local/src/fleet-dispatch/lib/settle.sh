@@ -449,8 +449,8 @@ settle_held() { stage_held land >/dev/null; }
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
 # merged: commit in the checkout of the repo its PR names, with proof "pr:<N> commit:<sha12>"; with no proof the
-# row is left started and the reason logged once (reap_stuck), so a false close never happens. A close notes
-# refuses (an open child row) goes the same way: its first error line is logged, keyed on the row so a changing error is one fact.
+# row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
+# for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
@@ -494,6 +494,7 @@ close_row() {
     return 0
   fi
   if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
+    ! parent_wait "$1" "$key" "$line" "$err" "$pr" "$oid" "$prof" "$project" "${flag[@]}" || return 0
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
     reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: ${err:-notes gave no reason}" \
       "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
