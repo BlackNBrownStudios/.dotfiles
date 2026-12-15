@@ -138,6 +138,7 @@ cmd_preview() {
 # numbers are nice for agent-panel's `3:1` labels, not worth minutes per agent.
 wt_next_slot() {
   local repo="$1" main="$2" n=1 path owner fresh=''
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' # one store read for the scan (wt_merged_heads_warm)
   while [ "$n" -le 99 ]; do
     path="$WT_ROOT/$repo-agent-$n"
     if wt_slot_claimed "$repo-agent-$n"; then
@@ -149,6 +150,7 @@ wt_next_slot() {
       # way, and asking tmux first is 45ms.
       if ! wt_session_exists "$repo-agent-$n" &&
         owner=$(wt_main_repo "$path") && [ "$owner" = "$main" ] &&
+        { [ -n "$WT_MERGED_HEADS_READ" ] || wt_merged_heads_warm; } &&
         wt_reap_reason "$path" >/dev/null; then
         printf '%s\trecycle\n' "$n"
         return 0
