@@ -148,3 +148,19 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   run cat "$LOG/aq"
   assert_output $'link after-deploy-2431-36100b9-home-config agent-runtime:ar-9701 profile=personal\noutbox-filed ar-9669 agent-runtime:ar-9701 profile=personal'
 }
+
+@test "a second story row filed on another board is dropped on that board, and a free-text value naming a flag is not read as it (ar-9700)" {
+  ROW=home-config:hc-1
+  BOARD='{"projects":[{"project":"home-config","profile":"personal"}]}'
+  notes() {
+    printf '%s\n' "$*" >>"$LOG/notes"
+    case " $* " in *" file "*) printf 'filed x\n  - [ ] check(deploy): recheck <!-- id:hc-2138 -->\n    item: menus\n' ;; esac
+  }
+  file_line agent-runtime '- [ ] #agent #from/menus check(deploy): recheck' 'check(deploy): recheck' \
+    --as --project --project home-config --why --dup
+  [ "$FILED_ID" = hc-1 ] || fail "FILED_ID=$FILED_ID"
+  run grep -- ' drop ' "$LOG/notes"
+  assert_output 'ptask home-config --agent drop --why a second story row of item menus, which works home-config:hc-1 -- hc-2138'
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus home-config:hc-1 profile=personal'
+}

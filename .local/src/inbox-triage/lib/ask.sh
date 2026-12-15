@@ -239,10 +239,17 @@ regate_outbox() {
 }
 
 # opt_arg <flag> <ptask file args>: the value `<flag> <value>` among them gives (the open row `--dup` joins, the
-# board `--project` files on); empty for none.
+# board `--project` files on); empty for none. A free-text value (--why, --as, --want) is skipped, so one that
+# reads as a flag is never taken for it.
 opt_arg() {
   local flag=$1; shift
-  while [ $# -gt 1 ]; do [ "$1" != "$flag" ] || { printf '%s\n' "$2"; return 0; }; shift; done
+  while [ $# -gt 1 ]; do
+    case "$1" in
+      "$flag") printf '%s\n' "$2"; return 0 ;;
+      --why | --as | --want) shift ;;
+    esac
+    shift
+  done
 }
 
 # move_out <project> <raw> <text> <why> [tagged]: one outbox line into <project>'s inbox, with <why>
