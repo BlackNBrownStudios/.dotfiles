@@ -73,6 +73,27 @@ work_role() {
   [ -f "$PUB/.local/bin/fleet-tool" ] # the checkout itself is untouched
 }
 
+@test "--apply removes a private link no tracked path names and a dangling link, and keeps a theme render" {
+  work_role
+  mkdir -p "$PRIV/.local/src/tool/target" "$HOME/.local/src/tool/target" "$HOME/.claude/commands" "$HOME/.config"
+  echo bin >"$PRIV/.local/src/tool/target/out" # untracked build output of the private repo
+  echo theme >"$PUB/.config/starship.toml"     # an ignored theme-switch render
+  ln -s ../../../../.dotfiles-private/.local/src/tool/target/out "$HOME/.local/src/tool/target/out"
+  ln -s ../../.dotfiles-private/.claude/commands/gone.md "$HOME/.claude/commands/gone.md" # deleted there
+  ln -s .dotfiles/.gone-rc "$HOME/.gone-rc"                                               # dangling
+  ln -s ../.dotfiles/.config/starship.toml "$HOME/.config/starship.toml"
+  run "$WD" --apply
+  assert_success
+  assert_output --partial 'removed ~/.local/src/tool/target/out'
+  assert_output --partial 'removed ~/.claude/commands/gone.md'
+  assert_output --partial 'removed ~/.gone-rc'
+  refute_output --partial 'starship.toml'
+  [ ! -L "$HOME/.local/src/tool/target/out" ] && [ ! -L "$HOME/.claude/commands/gone.md" ] && [ ! -L "$HOME/.gone-rc" ]
+  [ -f "$PRIV/.local/src/tool/target/out" ] # the checkout keeps the file
+  [ -L "$HOME/.config/starship.toml" ]      # a live link to a public render stays
+  [ -L "$HOME/.local/bin/mine" ]            # not a dotfiles link: left alone
+}
+
 @test "a second --apply --quiet is silent and clean" {
   work_role
   "$WD" --apply >/dev/null

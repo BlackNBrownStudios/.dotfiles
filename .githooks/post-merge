@@ -1,6 +1,7 @@
 #!/bin/bash
 # Post-merge hook: reload systemd --user when a merge changed a user unit, restart Noctalia when it
-# changed its plugins (below), and re-render theme-switch's generated files when a merge removed them.
+# changed its plugins, reload sketchybar when it changed its config (below), and re-render
+# theme-switch's generated files when a merge removed them.
 #
 # THE HAZARD THIS EXISTS FOR
 # --------------------------
@@ -57,6 +58,16 @@ if ! git diff --quiet ORIG_HEAD HEAD -- "$NOCTALIA_PLUGINS" 2>/dev/null \
   && systemctl --user is-active --quiet noctalia.service 2>/dev/null; then
   echo "post-merge: $NOCTALIA_PLUGINS changed, restarting noctalia.service to load it"
   systemctl --user --no-block restart noctalia.service || echo "post-merge: restart failed; run it by hand" >&2
+fi
+
+# sketchybar keeps the config it read at start, so a pulled sketchybarrc or item never reached the bar
+# until a reload (a work machine showed the fleet dot for a week after its work-role gate landed).
+# A bar that is not running answers no query and stays stopped.
+SKETCHYBAR=".config/sketchybar"
+if ! git diff --quiet ORIG_HEAD HEAD -- "$SKETCHYBAR" 2>/dev/null \
+  && command -v sketchybar >/dev/null && sketchybar --query bar >/dev/null 2>&1; then
+  echo "post-merge: $SKETCHYBAR changed, reloading sketchybar"
+  sketchybar --reload || echo "post-merge: sketchybar reload failed; run it by hand" >&2
 fi
 
 THEME_SWITCH="$PUB/.local/src/theme/theme-switch"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # .githooks/post-merge restarts noctalia.service when a merge in the stowed checkout changed the
 # Noctalia plugins: Noctalia's hot reload misses a file git replaced, so without the restart a
-# pulled chip.luau never loads. It also reloads systemd --user when a merge changed a user unit and
-# re-renders a missing generated theme file, and a merge anywhere else does none of these. Each test merges in a throwaway repo with a stub systemctl.
+# pulled chip.luau never loads. It also reloads systemd --user when a merge changed a user unit,
+# reloads a running sketchybar when a merge changed its config, and re-renders a missing generated theme file, and a merge anywhere else does none of these. Each test merges in a throwaway repo with a stub systemctl.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -12,6 +12,8 @@ setup() {
   export FX="$BATS_TEST_TMPDIR"
   printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$FX/calls.log"\n{ [ "${NOCTALIA_ACTIVE:-1}" = 1 ] || [ "$2" != is-active ]; } && { [ "${RELOAD_FAILS:-0}" = 0 ] || [ "$2" != daemon-reload ]; }\n' > "$SANDBOX/bin/systemctl"
   chmod +x "$SANDBOX/bin/systemctl"
+  printf '#!/usr/bin/env bash\necho "sketchybar $*" >> "$FX/calls.log"\n[ "${BAR_RUNNING:-1}" = 1 ]\n' > "$SANDBOX/bin/sketchybar"
+  chmod +x "$SANDBOX/bin/sketchybar"
   REPO="$SANDBOX/repo"
   git init -q -b main "$REPO"
   git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
@@ -21,6 +23,8 @@ setup() {
   echo one > "$REPO/.config/systemd/user/demo.service"
   echo one > "$REPO/docs/desk.md"
   echo one > "$REPO/.config/environment.d/10-path.conf"
+  mkdir -p "$REPO/.config/sketchybar"
+  echo one > "$REPO/.config/sketchybar/sketchybarrc"
   git -C "$REPO" add -A && git -C "$REPO" commit -qm base
   export DOTFILES="$REPO"
 }
@@ -63,6 +67,28 @@ restarts() { grep -c 'restart noctalia.service' "$FX/calls.log" || true; }
   run merge_change .local/share/noctalia/plugins/dotfiles-chips/chip.luau
   assert_success
   [ "$(restarts)" = 0 ]
+}
+
+bar_reloads() { grep -c 'sketchybar --reload' "$FX/calls.log" || true; }
+
+@test "a merge that changes the sketchybar config reloads the running bar" {
+  run merge_change .config/sketchybar/sketchybarrc
+  assert_success
+  assert_output --partial 'reloading sketchybar'
+  [ "$(bar_reloads)" = 1 ]
+}
+
+@test "a merge that leaves the sketchybar config alone does not reload the bar" {
+  run merge_change docs/desk.md
+  assert_success
+  [ "$(bar_reloads)" = 0 ]
+}
+
+@test "a bar that is not running is not reloaded by a merge" {
+  export BAR_RUNNING=0
+  run merge_change .config/sketchybar/sketchybarrc
+  assert_success
+  [ "$(bar_reloads)" = 0 ]
 }
 
 reloads() { grep -c 'systemctl --user daemon-reload' "$FX/calls.log" || true; }
