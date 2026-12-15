@@ -645,7 +645,7 @@ canary_ablate() {
   jq -e '(.tasks | type == "array" and length > 0) and (.reps | type == "number" and . >= 1) and (.min_gain_pts | type == "number")' "$BENCH_CANARY_ABLATION" >/dev/null 2>&1 ||
     { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks, reps and min_gain_pts"; return 2; }
   jq -n --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'
-    $a[0] as $cfg | ($cfg.tasks | length) * $cfg.reps as $want
+    $a[0] as $cfg | (($cfg.tasks | length) * $cfg.reps) as $want
     | ["minimal", "domain", "full"] as $order
     | ($k | canary_graded | map(select((.harness // "claude") == "claude" and (.id | IN($cfg.tasks[])) and (.context // "" | IN($order[]))))) as $rows
     | [$order[] as $c | ($rows | map(select(.context == $c))) as $cr
