@@ -641,7 +641,7 @@ def itemkey: "\(.repo // "" | split("/") | .[-2:] | join("/") | ascii_downcase)#
 # number names no repo, so it credits nothing: PR numbers repeat across repos.
 def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
   | [scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)") | "\(.[0])#\(.[1])"];
-# escape($o): what the outcome rows ($o, outcomes_latest) of the sessions of an item read of the PRs it
+# escape($o): what the outcome rows ($o, {session_id: row}, folded by models_json from outcomes_latest) of the sessions of an item read of the PRs it
 # names, merged PRs on a final row alone, whose observation came after the revert window
 def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(.state == "MERGED" and .final and (itemkey | IN($pk[])))] as $p
   | {seen: ($p | length > 0), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};
