@@ -352,6 +352,15 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
     if waiting.iter().any(|l| &l.raw == line) {
         return Ok(Appended::Waiting);
     }
+    // A line keyed by a cause already waiting under that cause is the same fault again.
+    if let Some(c) = project_tasks::cause_of(line) {
+        if waiting
+            .iter()
+            .any(|l| project_tasks::cause_of(&l.raw) == Some(c))
+        {
+            return Ok(Appended::Waiting);
+        }
+    }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
         let Some(out) = joined_content(&content, twin, &joined, &block[1..]) else {
             return Ok(Appended::Waiting);
@@ -702,6 +711,8 @@ struct Waiting {
     want: Option<String>,
     origin: Option<&'static str>,
     from: Option<String>,
+    /// The cause its marker carries (`ptask add --cause`), stamped on the row it files.
+    cause: Option<project_tasks::Cause>,
 }
 
 /// The routing tags an automated line carries that are no part of its row: `#from/<writer>`,
@@ -722,7 +733,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
     if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
         return None;
     }
-    let mut text = md::without_agent_tag(&md::without_project_tag(&l.text));
+    let words = project_tasks::before_marker(&l.text);
+    let mut text = md::without_agent_tag(&md::without_project_tag(words));
     for t in tags
         .iter()
         .filter(|t| ROUTING.iter().any(|r| t.starts_with(r)))
@@ -740,6 +752,7 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
         want: tag("want/"),
         from: tag("from/"),
         origin: project_tasks::carried_origin(&l.text),
+        cause: project_tasks::Cause::of(&l.raw),
         text,
     })
 }
@@ -773,7 +786,9 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
         let _sheet = p.lock(project_tasks::LOCK)?;
-        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
+        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
+            .asking(queue)
+            .with_cause(w.cause);
         let rc = project_tasks::intake::file(
             p,
             log,

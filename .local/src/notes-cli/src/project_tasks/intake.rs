@@ -111,11 +111,24 @@ struct Draft<'a> {
 }
 
 impl Draft<'_> {
-    /// Whether the row is a twin of an open one, refused (exit 3). A human's want that joins an
+    /// Whether the row is a twin of an open one, refused (exit 3). A caused row twins the open row
+    /// with its cause first, whatever either title says, and never a title twin keyed by another
+    /// cause ([`other_causes_out`]). A human's want that joins an
     /// open row must still mark it, and the chain event log must say whose words it is: dropped here
     /// the row counted against the project share (ar-6060).
     fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
-        if !refuse_twin(&self.path, &self.content, self.text, writer.key.as_deref()) {
+        let content = match &writer.cause {
+            Some(c) => {
+                if let Some(open) = cause_twin(&self.content, &c.id) {
+                    let at = self.path.display();
+                    eprintln!("already open on {at} by cause {}: {}", c.id, open.trim());
+                    return true;
+                }
+                std::borrow::Cow::Owned(other_causes_out(&self.content, &c.id))
+            }
+            None => std::borrow::Cow::Borrowed(self.content.as_str()),
+        };
+        if !refuse_twin(&self.path, &content, self.text, writer.key.as_deref()) {
             return false;
         }
         if self.want.is_some_and(crate::projects::human_channel) && self.lane == Lane::Agent {
@@ -141,7 +154,17 @@ fn propose(
     inbox: bool,
 ) -> Result<i32> {
     let texts = [d.text.to_string()];
-    let block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &[], &d.details)?;
+    let marker: Vec<String> = writer.cause.iter().flat_map(Cause::tokens).collect();
+    let block = new_rows(
+        p,
+        d.name,
+        &d.proj_dir,
+        &texts,
+        d.to,
+        d.cur,
+        &marker,
+        &d.details,
+    )?;
     let mut block = crate::agent_sheet::stamp_lane(block, d.lane, &d.proj_dir);
     if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
@@ -171,7 +194,7 @@ fn propose(
     if writer.checks_epic_system() {
         refuse_unknown_system(d.text, &canon, systems)?;
     }
-    if let Some(rc) = inbox_unready(p, log, d, &block)? {
+    if let Some(rc) = inbox_unready(p, log, d, &block, writer)? {
         return Ok(rc);
     }
     if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want)? {
@@ -254,11 +277,22 @@ fn inbox_block(
 /// a filing puts it on the board once it is shaped, its `--to` as a version tag and its details
 /// under it. The why goes to stderr and to a `refused` intake event, and the exit is
 /// [`EXIT_INBOXED`], as for a row sent to the outbox; None when the row may go on.
-fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, block: &[String]) -> Result<Option<i32>> {
+fn inbox_unready(
+    p: &Profile,
+    log: &Logger,
+    d: &Draft,
+    block: &[String],
+    writer: &Writer,
+) -> Result<Option<i32>> {
     let Some((_, why)) = unready_block(d.lane, block) else {
         return Ok(None);
     };
+    // Its cause rides in the line's marker, so the filing that puts it on the board stamps it.
     let line = md::add_tag(&format!("- [ ] {}", d.text), "#agent");
+    let line = match &writer.cause {
+        Some(c) => c.stamp(&line),
+        None => line,
+    };
     let note = format!(": not ready: {why}");
     let (dir, name) = (&d.proj_dir, d.name);
     let block = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;

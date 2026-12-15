@@ -222,6 +222,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::Retire { dry_run: true, .. }
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -319,6 +320,22 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Retire {
+            origin,
+            keep,
+            proof,
+            dry_run,
+        } => {
+            let r = project_tasks::Retire {
+                origin: &origin,
+                keep: &keep,
+                proof: proof.as_deref(),
+                dry_run,
+            };
+            // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
+            let by = project_tasks::Writer::from_env(Some(&origin));
+            project_tasks::retire(prof, log, name, lane, &r, &by)
+        }
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }
