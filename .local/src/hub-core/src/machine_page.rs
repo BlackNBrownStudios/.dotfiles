@@ -28,7 +28,8 @@ pub const NO_MACHINE: &str = "no machine named";
 pub const BOARD: &str = "kb-fleet";
 /// The most recent CI jobs the page lists.
 pub const RECENT: usize = 50;
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+/// Bytes in a GiB, the divisor both machine tables print memory and disk in.
+pub(crate) const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// One fixed runner on the machine, one kind of CI job pod placed on it (`JobPod::kind`, the
 /// scale set or ScaledJob), or one class of the rest of the machine (`workload`: apps, agents,

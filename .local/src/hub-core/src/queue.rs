@@ -2,9 +2,10 @@
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
 //! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
-//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps the `all`
-//! list and the stats until the store or a board sheet moves, so every view in a process shares
-//! one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
+//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
+//! list (every active item and today's finished ones), the window's earlier finished days and the
+//! stats until the store or a board sheet moves, so every view in a process shares one run of
+//! each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
 //! board rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates
 //! section.
 
@@ -589,13 +590,7 @@ impl Item {
     /// opened item: its session, project and board row, then each PR and that PR's CI runs.
     pub fn links(&self) -> Vec<ItemLink> {
         let mut out = vec![];
-        let mut add = |what, text: &str, link| {
-            out.push(ItemLink {
-                what,
-                text: text.to_string(),
-                link,
-            })
-        };
+        let mut add = |what, text: &str, link| out.push(ItemLink::new(what, text, link));
         // A session page is found by the item it worked (`session_page::find`), live or ended.
         if let Some(s) = self.session.as_deref().filter(|s| !s.is_empty()) {
             add("session", s, Link::to(Kind::Session, self.slug.clone()));
@@ -964,6 +959,16 @@ pub struct ItemLink {
     pub link: Link,
 }
 
+impl ItemLink {
+    pub fn new(what: &'static str, text: &str, link: Link) -> ItemLink {
+        ItemLink {
+            what,
+            text: text.to_string(),
+            link,
+        }
+    }
+}
+
 /// Each PR a record names, then that PR's CI runs: the tail of `Item::links` and `Red::links`.
 pub fn pr_links<'a>(prs: impl Iterator<Item = &'a str>) -> Vec<ItemLink> {
     let mut out = vec![];
@@ -1068,12 +1073,13 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
-/// comes from the runner's `Memo` when it has one; an active state reads only its `today` half,
-/// which holds every active item, so a cold read does not wait on the earlier days' (ar-8853).
+/// comes from the runner's `Memo` when it has one, and reads only its `today` half, which holds
+/// every active item and today's finished ones: a cold read neither waits on the earlier days'
+/// (ar-8853) nor runs a second `agent-queue list` for them (ar-9438).
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
-            "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
+            "all" => return memo.today(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.today(runner).map(|a| active(&a)),
             "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
             "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),

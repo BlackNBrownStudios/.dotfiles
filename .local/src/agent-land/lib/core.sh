@@ -24,14 +24,23 @@ land_failed() {
 
 fail() {
   local next=''
-  [ -z "${pr_landed:-}" ] ||
+  # --repo only redirects gh, so a Forgejo PR is re-run from a checkout of its repo, never with --repo.
+  if [ -z "${pr_landed:-}" ]; then :
+  elif [ -n "${fj:-}" ]; then
+    next="; #$pr is merged and only its record is left: from a checkout of ${repo:-${fj#*/}}, re-run agent-land $pr${item:+ --item $item} to finish it"
+  else
     next="; #$pr is merged and only its record is left: re-run agent-land $pr${repo:+ --repo $repo}${item:+ --item $item} to finish it"
+  fi
   printf 'agent-land: %s failed: %s%s\n' "$1" "$2" "$next" >&2
   land_failed "$1" "$2$next"
   exit 1
 }
 
 lastline() { printf '%s' "$1" | tail -n 1; }
+
+# iso_epoch TIME: the epoch seconds of an ISO TIME (GitHub's Z, Forgejo's +hh:mm, fractional seconds or not), or a
+# failure on anything else. fmt.sh's JQ_EPOCH (the entry point sources it), not date -d, which BSD date (the mac-mini) lacks (ar-9207).
+iso_epoch() { jq -ner --arg t "$1" "$JQ_EPOCH"' $t | epoch // empty' 2>/dev/null; }
 
 # checkout_origin_owner DIR [gh|fj]: the owner in DIR's origin URL, or nothing (never a failure under pipefail). With gh
 # or fj, only an origin on that forge counts (github.com is GitHub, any other host Forgejo): a checkout cloned from the

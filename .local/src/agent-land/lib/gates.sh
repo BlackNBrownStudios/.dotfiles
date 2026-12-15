@@ -97,12 +97,16 @@ loose_gate() {
 # ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
 # where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
 # exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
-# `open_pr:` is set first, so a phase stacked on this item can start while these checks run.
+# `open_pr:` is set first, so a phase stacked on this item can start while these checks run; the one it
+# replaces stays in prior_open, for a --partial landing to hand open_pr: back to (agent-land, ar-9167).
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
-  [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
-    echo "item: could not record open_pr:$pr_ref on $item" >&2
+  if [ -z "$done_as" ]; then
+    # Read now, not from $it: another landing may have moved open_pr: since the run began.
+    prior_open=$(aq_retry show "$item" --json 2>/dev/null | jq -r '.open_pr // ""') || prior_open=''
+    aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 || echo "item: could not record open_pr:$pr_ref on $item" >&2
+  fi
   for s in $(jq -r '.after // ""' <<<"$it"); do
     dep=$(aq_retry show "$s" --json 2>/dev/null) || dep=''
     [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
@@ -342,6 +346,58 @@ pin_gate() {
   fail pin "${why}merged, the PR would undo submodule work $base landed. Nothing merged: pin each one at or past $base's commit (git -C <path> checkout <commit>; git add <path>), push and re-run; to undo submodule work on purpose, revert it inside the submodule and pin that commit"
 }
 
+# The repo's quarantine reader and list (unity-core-playground), as schedules-sync's QUARANTINE_FILES names them.
+QUARANTINE_READER=scripts/test/quarantine.py QUARANTINE_LIST=config/ci/quarantine.txt
+
+# quarantine_files: rc 0 when HEAD holds both the reader and the list, from the repo root wherever agent-land runs.
+quarantine_files() {
+  local have
+  have=$(git ls-tree --full-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST") ||
+    fail quarantine "git ls-tree HEAD could not list $QUARANTINE_LIST. Nothing merged: re-run"
+  [ "$(grep -c . <<<"$have")" -eq 2 ]
+}
+
+# quarantine_rows: the ids of the rows this landing closes, lowercased, one a line: the item's own row and the rows it
+# takes, less a row another open item still works, which the board step and close_rows leave open (row_worker). A
+# queue that cannot be read leaves every row in, so the check is never skipped for it.
+quarantine_rows() {
+  local r
+  read_open || :
+  jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
+    while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
+}
+
+# quarantine_gate: a full landing whose head's quarantine list still names a row it closes stops, since a closed
+# owner row trips quarantine-expiry (5 trips; ucp-4132 closed on #3782 with 7 entries left for ucp-4542, ar-8975).
+# The PR re-points each line's owner to the open row that carries the work, or deletes the line (a lift), and re-runs.
+# The repo's own reader runs on HEAD's copy of its folder and the list's (git archive: the reader imports its
+# siblings and reads config/ci), report --json as schedules-sync reads it, so the line format has one parser and it
+# is the head's. A --partial landing or another PR of a done item closes no row, so is not checked, nor a repo
+# without both files. A list it cannot read stops too. Before the checks and on the head that merges.
+# gate: al-quarantine-gate
+quarantine_gate() {
+  [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
+  quarantine_files || return 0
+  local rows tmp out err hits
+  rows=$(quarantine_rows)
+  [ -n "$rows" ] || return 0
+  tmp=$(mktemp -d)
+  mkdir "$tmp/head"
+  { git -C "$(git rev-parse --show-toplevel)" archive HEAD "${QUARANTINE_READER%/*}" "${QUARANTINE_LIST%/*}" | tar -x -C "$tmp/head"; } 2>"$tmp/err" &&
+    out=$(cd "$tmp/head" && python3 -E -s "$QUARANTINE_READER" report --json --file "$QUARANTINE_LIST" 2>"$tmp/err") &&
+    jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
+    err=$(cat "$tmp/err"); rm -rf "$tmp"
+    fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${err:-the reader printed no report}")). Nothing merged: fix the list, push and re-run"
+  }
+  rm -rf "$tmp"
+  # shellcheck disable=SC2086  # one row a word
+  out=$(jq -r '.tests[] | select(.row | ascii_downcase as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
+  [ -n "$out" ] || return 0
+  hits=$(awk -F'\t' '{ n[$1]++; if (n[$1] <= 3) t[$1] = t[$1] (n[$1] > 1 ? ", " : "") $2 }
+    END { for (r in n) printf "%s owns %d (%s%s); ", r, n[r], t[r], (n[r] > 3 ? ", ..." : "") }' <<<"$out")
+  fail quarantine "$QUARANTINE_LIST still names row(s) this landing closes: ${hits}closed, they trip quarantine-expiry. Nothing merged: in this PR re-point each line's owner to the open row that carries the work, or delete the line to lift it, then push and re-run"
+}
+
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
@@ -479,7 +535,7 @@ split_gate() {
   local hits open
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+    { pair_held_requeue "the search for open PRs naming $item"; die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"; }
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
     | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
@@ -507,17 +563,49 @@ pair_branch_gate() {
   esac
   is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
   out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
-    die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"
+    { pair_held_requeue "listing the branches of $pair"; die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"; }
   while read -r _ ref; do
     # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
     [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
     b=${ref#refs/heads/}
-    prs=$(so_branch_prs "$pair" "$b") || die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"
+    prs=$(so_branch_prs "$pair" "$b") || { pair_held_requeue "reading the PRs of $pair's branch $b"; die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"; }
     [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
   done <<<"$out"
   [ "${#bare[@]}" -eq 0 ] && return 0
   # gate: al-split-gate
   die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
+}
+
+# PAIR_HOLD: the agent-hold resource set while the private forge cannot be read (agent-hold set forgejo).
+PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
+
+# pair_held_requeue WHAT: a read of a dotfiles landing's forges (WHAT names it) failed. While PAIR_HOLD is in
+# force for the item, that is the outage the hold names and a re-run cannot pass, so a dispatched session's item
+# goes back to the queue behind the hold (agent-queue requeue --hold; dispatch restarts it on release) with this
+# PR in open_pr:, which the next run's brief continues, and agent-land exits 6: end with /wind-down, not auto. A
+# hand session or a dry run is refused with the requeue command. No hold in force (or a requeue that fails)
+# returns, and the caller refuses as before. Why: on 2026-12-13 sessions died here on the private forge's 403 under
+# the forgejo hold with "re-run", held green PRs for hours and tripped fleet-bottleneck each day (ar-9614).
+pair_held_requeue() {
+  local names held rc=0 out
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) ;; *) return 0 ;; esac
+  [ -n "${item:-}" ] || return 0
+  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  held=$("$HOLD_BIN" check "$PAIR_HOLD" --no-caller --for $names 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  held=$(lastline "$held")
+  if [ "$dry" -eq 0 ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ]; then
+    # Requeue first, so a failed requeue leaves the item as it was; open_pr: then names the PR for the next run's brief.
+    if out=$(aq_retry requeue "$item" --hold "$PAIR_HOLD" 2>&1); then
+      out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) || echo "agent-land: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
+      echo "agent-land: $1 failed while ${held#held: }, so no re-run can pass: $item is requeued behind hold $PAIR_HOLD with $pr_ref in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)" >&2
+      exit 6
+    fi
+    echo "agent-land: requeueing $item behind hold $PAIR_HOLD failed: $(lastline "$out")" >&2
+    return 0
+  fi
+  die "$1 failed while ${held#held: }, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
 }
 
 # split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way
@@ -548,7 +636,7 @@ plan_pr_gate() {
   refs=$(plan_pr_refs "${files[@]}")
   [ -n "$refs" ] || return 0
   all=$(pr_open_listed "$1") ||
-    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+    { pair_held_requeue "listing open PRs for the refs ${files[*]} names"; die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"; }
   open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
     | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
     | ($full | sub("^[^/]*/"; "")) as $short

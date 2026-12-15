@@ -92,6 +92,8 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
+  { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
+  { tab: "settings", inner: "bars", name: "settings-bars", row: `#settings [data-in="bars"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
@@ -246,7 +248,8 @@ function measure({ width, row: selector }) {
     pageOverflowX: document.documentElement.scrollWidth - width,
     firstRowTop: row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null,
     tableOverflowX: widest ? widest.scrollWidth - scrollBox(widest).clientWidth : null,
-    leadVisible: box ? box.left >= 0 && box.right <= width : null,
+    // A lead drawn zero wide (a desktop max-width: 0 left on in the phone layout) is hidden, not visible.
+    leadVisible: box ? box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= width : null,
     leadMethod: marked ? "data-role" : lead ? "widest-text" : null,
     badText: document.body.innerText.match(/.{0,50}(\b(undefined|NaN)\b|\[object ).{0,20}/)?.[0] ?? null,
   };
