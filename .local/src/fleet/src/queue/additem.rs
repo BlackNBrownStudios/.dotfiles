@@ -1,7 +1,7 @@
 //! The steps of an add that need no other bash: the guards the entry runs before it (a work
 //! machine queues nothing; a client's project is hidden off that client's machine), the project of
 //! the working directory, the priority an add files at, and the item file it writes. The ops that
-//! call them are in addops.rs; the rest of the add is still lib/add.sh (plan P82 to P84).
+//! call them are in addops.rs; the add verb that calls every step in order is still lib/add.sh (plan P85).
 
 use project_map::Registry;
 use std::io::Write;

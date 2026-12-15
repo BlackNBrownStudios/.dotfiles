@@ -44,7 +44,11 @@ impl App {
                     self.read_shepherd();
                 }
             }
-            Msg::QueueFiles => self.read_queue(),
+            Msg::QueueFiles => self.queue_files(),
+            Msg::QueueDue => {
+                self.queue_read.armed = false;
+                self.queue_files();
+            }
             m => self.handle_boards(m),
         }
     }
@@ -480,6 +484,7 @@ impl App {
                 self.controls.running = None;
                 self.controls.said = Some(r);
                 self.read_sessions();
+                self.read_queue();
             }
             m => self.handle_queue(m),
         }
@@ -533,6 +538,7 @@ impl App {
             Msg::ProposalActed(r) => {
                 self.prv.said = Some(r);
                 self.read_proposals();
+                self.read_queue();
             }
             // Every other variant has its arm in an earlier step of the chain.
             _ => {}
@@ -693,6 +699,7 @@ impl App {
         self.read_infra();
         self.read_jobs();
         self.read_boards();
+        queuedue::forget_memo(self.runner.as_ref());
         self.read_queue();
         if self.tab == Tab::Alerts {
             self.read_reds();

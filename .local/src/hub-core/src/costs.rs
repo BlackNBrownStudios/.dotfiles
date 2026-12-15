@@ -22,15 +22,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::budget::Budget;
 use crate::burn::{self, Burn};
 use crate::display::{Notes, Shown};
 use crate::fleet_cost::FleetCost;
 use crate::queue;
+use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::Runner;
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
-const DAY: i64 = 24 * 3600;
+/// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
+pub const DAY: i64 = 24 * 3600;
 
 /// The `by:` switch, in the bar's order.
 pub const CUTS: [&str; 8] = [
@@ -41,7 +44,8 @@ pub const WINDOWS: [(&str, i64); 3] = [("24h", DAY), ("7d", 7 * DAY), ("30d", 30
 /// What the tab opens on: the model cut over a week, the view of the mockup in the plan.
 pub const DEFAULT_CUT: &str = "model";
 pub const DEFAULT_WINDOW: &str = "7d";
-/// A source older than this turns amber: the token snapshot is written nightly.
+/// A source older than this turns amber: the token snapshot and `stages.json` are written nightly,
+/// so a day and a half without a new one is a stopped filer.
 pub const STALE_SECS: i64 = 36 * 3600;
 /// The Grafana board with the spend trends; the tab draws no chart (dashboards rule 3).
 pub const DASHBOARD: &str = "kb-agents-overview";
@@ -391,11 +395,17 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
             c.live = Some(crate::spend_history::live(f));
             block
         }
-        Err(e) => crate::fleet_cost::missing(e),
+        Err(e) => FleetCost {
+            why: Some(reading::nothing_read(&e)),
+            ..FleetCost::default()
+        },
     };
     c.budget = match crate::budget::load(&paths.budget) {
         Ok(f) => crate::budget::build(&f, now),
-        Err(e) => crate::budget::missing(e),
+        Err(e) => Budget {
+            why: Some(reading::nothing_read(&e)),
+            ..Budget::default()
+        },
     };
 }
 

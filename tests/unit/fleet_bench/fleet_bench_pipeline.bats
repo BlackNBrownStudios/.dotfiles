@@ -125,7 +125,12 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   [ "$(jq '.drift' <<<"$output")" = 0 ]
+  # two reads cross, each once: the steps record and the chain event log (ingest_path, ar-9017)
   run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
+  assert_output 2
+  run grep -c steps-stub "$SANDBOX/ssh.log"
+  assert_output 1
+  run grep -c ingest-record "$SANDBOX/ssh.log"
   assert_output 1
   # A holder that does not answer leaves the drift unread, never this machine's 2.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
@@ -336,7 +341,8 @@ SH
   printf '#!/usr/bin/env bash\n[ "$*" = "get dispatch.LOW_WATER" ] && echo 500\n' > "$SANDBOX/bin/settings-stub"
   printf '#!/usr/bin/env bash\n[ "$1" = holder ] && echo razer\n' > "$SANDBOX/bin/lease-stub"
   chmod +x "$SANDBOX/bin/settings-stub" "$SANDBOX/bin/lease-stub"
-  export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub
+  # this machine is the holder razer, so the event log read is the one written above (ingest_path, ar-9017)
+  export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub FLEET_HOST=razer
   run "$SUBJECT" pipeline --json
   assert_success
   # g-6 is older than 24h, the dispatch start is another stage's, and g-3 held twice is one held row

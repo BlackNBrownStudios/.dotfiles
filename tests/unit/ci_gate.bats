@@ -1437,6 +1437,20 @@ weights_run() {
   assert_failure
 }
 
+@test "a job container's registry password is never empty, so a fork's run (no secrets) passes Set up job (ar-9090)" {
+  # One credentials block (the anchor) that every job container reuses.
+  run grep -cE '^ +credentials:$' "$WF"
+  assert_output 0
+  run grep -cE '^ +credentials: &registry-login$' "$WF"
+  assert_output 1
+  [ "$(grep -cE '^ +credentials: \*registry-login$' "$WF")" -ge 2 ] || fail "want the rust-image containers (queue-bin, notes) on the anchor"
+  # An empty password is "Unexpected value" at template time; the fallback keeps it non-empty.
+  run grep -cE '^ +password: ' "$WF"
+  assert_output 1
+  run grep -cE "^ +password: \\\$\{\{ secrets\.CI_REGISTRY_PASSWORD \|\| '[^']+' \}\}\$" "$WF"
+  assert_output 1
+}
+
 # run_group_alive <job> <git rc>: <job>'s first step, the merge queue's dead-group check, under a stub git
 # that logs its arguments and exits <git rc>. Exit 3 with a reason when the job's first step is not that check.
 run_group_alive() {
