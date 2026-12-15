@@ -92,9 +92,10 @@ canary_lane() {
 # A base that leaves untracked a path HEAD tracks is refused and the tree put back: git could not remove a directory
 # that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933), which score's clean
 # would delete, and the run would start on a tree that is not base. Files HEAD ignored in such a directory (built
-# output whose .gitignore the base removes: .local/src/fleet/target/, ar-9660) are deleted first, so they hold nothing.
+# output whose .gitignore the base removes: .local/src/fleet/target/, ar-9660) are moved aside first (canary_clear_ignored),
+# and canary_restore moves them back.
 canary_start() {
-  local t top base orig from ign left mark
+  local t top base orig from left mark ign=()
   t=$(canary_task "${1:?usage: fleet-bench canary start <id>}") || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary start: not in a git worktree"; return 2; }
   base=$(jq -r .base <<<"$t")
@@ -109,11 +110,10 @@ canary_start() {
   printf '%s\t%s\n' "$orig" "$(git -C "$top" rev-parse "$base^{commit}")" >"$mark" || { say "canary start: could not record $orig in $mark"; return 1; }
   from=$(git -C "$top" rev-parse HEAD) || return 1
   # Listed before the checkout, while the .gitignore that ignores them is still in the tree.
-  ign=$(git -C "$top" -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory) || { rm -f "$mark"; return 1; }
+  mapfile -d '' -t ign < <(git -C "$top" ls-files -z --others --ignored --exclude-standard --directory)
   git -C "$top" checkout -q --detach "$base" || { rm -f "$mark"; return 1; }
   left=$(canary_left "$top" "$from")
-  if [ -n "$left" ] && [ -n "$ign" ]; then
-    canary_clear_ignored "$top" "$left" "$ign"
+  if [ -n "$left" ] && [ "${#ign[@]}" -gt 0 ] && canary_clear_ignored "$top" "$left" "${ign[@]}"; then
     left=$(canary_left "$top" "$from")
   fi
   left=$(paste -sd ' ' <<<"$left")
@@ -135,21 +135,46 @@ canary_left() {
   done
 }
 
-# canary_clear_ignored <tree> <left> <ignored> -> each <ignored> path (HEAD's, listed before the checkout) inside a
-# <left> path deleted, unless it holds a git repo of its own, then that left path's emptied directories, as the
-# checkout would have removed them. Start's clean check means nothing else untracked was in the tree at HEAD.
+# canary_kept <tree> -> the directory in the tree's own git dir that holds what canary_clear_ignored moved aside, at
+# its path in the tree; <dir>.list names each moved path, NUL-separated
+canary_kept() { git -C "$1" rev-parse --path-format=absolute --git-path fleet-bench-canary-kept; }
+
+# canary_clear_ignored <tree> <left> <ignored>... -> each <ignored> path (HEAD's, listed before the checkout) inside a
+# <left> path moved to canary_kept, then the left paths' emptied directories removed, as the checkout would have
+# removed them. A .git anywhere under a left path (a submodule's copy, a repo) moves nothing, rc 1, so the refusal
+# leaves the tree as it found it. Start's clean check means nothing else untracked was in the tree at HEAD.
 canary_clear_ignored() {
-  local l p
+  local top=$1 left=$2 l p kept moved=()
+  shift 2
   while IFS= read -r l; do
-    [ -n "$l" ] || continue
-    while IFS= read -r p; do
+    [ -z "$(find "$top/$l" -name .git -print -quit 2>/dev/null)" ] || return 1
+    for p in "$@"; do
       p=${p%/}
-      case "$p" in "$l" | "$l"/*) ;; *) continue ;; esac
-      [ -z "$(find "$1/$p" -name .git -print -quit 2>/dev/null)" ] || continue
-      rm -rf -- "${1:?}/$p"
-    done <<<"$3"
-    [ ! -d "$1/$l" ] || find "$1/$l" -depth -type d -empty -delete
-  done <<<"$2"
+      case "$p" in "$l" | "$l"/*) moved+=("$p") ;; esac
+    done
+  done <<<"$left"
+  [ "${#moved[@]}" -gt 0 ] || return 1
+  kept=$(canary_kept "$top") || return 1
+  for p in "${moved[@]}"; do
+    mkdir -p "$kept/$(dirname -- "$p")" && mv -- "$top/$p" "$kept/$p" && printf '%s\0' "$p" >>"$kept.list" ||
+      { say "canary start: could not move $top/$p aside to $kept"; return 1; }
+  done
+  while IFS= read -r l; do
+    [ ! -d "$top/$l" ] || find "$top/$l" -depth -type d -empty -delete
+  done <<<"$left"
+}
+
+# canary_unkeep <tree> -> each path canary_clear_ignored moved aside moved back into the tree, and canary_kept
+# removed; a path the tree holds again is left in canary_kept, said
+canary_unkeep() {
+  local kept p left=0
+  kept=$(canary_kept "$1") && [ -s "$kept.list" ] || return 0
+  while IFS= read -r -d '' p; do
+    if [ -e "$1/$p" ] || ! { mkdir -p "$1/$(dirname -- "$p")" && mv -- "$kept/$p" "$1/$p"; }; then
+      say "canary: could not move $p back into $1, so it stays in $kept"; left=1
+    fi
+  done <"$kept.list"
+  [ "$left" = 1 ] || rm -rf -- "$kept" "$kept.list"
 }
 
 # canary_mark <tree> -> the file in the tree's own git dir (per worktree) that holds `<place>\t<base sha>`: where
@@ -165,10 +190,12 @@ canary_marked() {
 }
 
 # canary_restore <tree> <place> -> the tree checked out at <place> (a branch it attaches, else a commit,
-# detached), and its canary_mark removed; rc 1 when the checkout fails, the mark kept
+# detached), what canary start moved aside back in it (canary_unkeep), and its canary_mark removed; rc 1 when the
+# checkout fails, the mark kept
 canary_restore() {
   if git -C "$1" show-ref --verify -q "refs/heads/$2"; then git -C "$1" checkout -q "$2" --
   else git -C "$1" checkout -q --detach "$2" --; fi || return 1
+  canary_unkeep "$1"
   rm -f "$(canary_mark "$1")"
 }
 
@@ -251,6 +278,7 @@ canary_score() {
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
     ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it"
+    [ ! -s "$(canary_kept "$top").list" ] || say "canary score: the ignored files canary start moved aside stay in $(canary_kept "$top")"
     return 0
   fi
   { git -C "$top" reset -q --hard "$base" && git -C "$top" clean -fdq; } ||
