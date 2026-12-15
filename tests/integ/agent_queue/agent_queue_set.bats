@@ -100,7 +100,7 @@ load 'common'
   "$AQ" add --project game --running --slug c "c" >/dev/null
   "$AQ" move a done --status failed --end limit >/dev/null
   "$AQ" move b done --status failed --end limit >/dev/null
-  "$AQ" move c done --status failed >/dev/null
+  "$AQ" move c done --status cancelled >/dev/null   # names no end; a failed close would record stopped (ar-9764)
   run "$AQ" stats --json
   assert_success
   assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'
