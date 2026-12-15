@@ -12,6 +12,7 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod bar_card;
 mod cap;
 mod ci_unread;
 mod flow_card;
@@ -19,6 +20,7 @@ mod groups;
 mod health;
 mod need_card;
 mod trader_card;
+pub use bar_card::{bar, with_bar};
 pub use flow_card::flow;
 pub use groups::{groups, Group, GROUPS};
 pub use health::health;
@@ -222,7 +224,7 @@ fn opens(id: &str) -> &str {
         "done" | "queue" => "flow",
         "health" => "infra",
         // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
-        "trader" => "agents",
+        "trader" | "bar" => "agents",
         tab => tab,
     }
 }
@@ -1322,6 +1324,7 @@ pub const ORDER: &[&str] = &[
     "releases",
     "schedules",
     "projects",
+    "bar",
 ];
 
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
@@ -1345,10 +1348,8 @@ pub const SECTION: &[(&str, &str)] = &[
     ("projects", "work"),
 ];
 
-/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
-/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
-/// took the sales and P&L figure off the Overview.
-pub const WIDGET_ONLY: &[&str] = &["trader"];
+/// Cards only the phone widget draws: Bar's status pills and Trader's paper P&L (ar-7320 P4).
+pub const WIDGET_ONLY: &[&str] = &["trader", "bar"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {

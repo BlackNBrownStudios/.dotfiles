@@ -489,12 +489,28 @@ human_floor_start() {
   return "$rc"
 }
 
-# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
-acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the round's
+# pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
+
+# shared_read <key> <command...> -> the command's stdout, stderr and rc, read once a round of picks: the first
+# call in the round (PICK_SHARE, start_round_pick) runs it and keeps all three under <key>, each later call of the
+# round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
+# Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
+# nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
+# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444).
+shared_read() {
+  local f
+  [ -n "${PICK_SHARE:-}" ] || { "${@:2}"; return; }
+  f=$PICK_SHARE/${1//\//%}
+  [ -e "$f.rc" ] || { "${@:2}" >"$f.out" 2>"$f.err"; echo "$?" >"$f.rc"; }
+  cat "$f.out"; [ ! -s "$f.err" ] || cat "$f.err" >&2
+  return "$(<"$f.rc")"
+}
 
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
-# start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
+# pick of a round reads afresh, since a start moves the burn: acct_rows). Its pick, the best account with room; while a
 # floor is open and there is none, the best refused for its pace alone (room.reasons == ["pace"]):
 # the reserve, its 5h window and committed burn still refuse. Sets ACCT_DIR (empty for the main
 # account), ACCT_WHY (claude-acct's own refusal sentence, plus why an open floor lifted none) when none may, and ACCT_PAST_PACE=1 when
@@ -597,6 +613,15 @@ short_floor_start() {
   return "$rc"
 }
 
+# started_epochs <now> -> the epoch second of each dispatch `started` event in the WAKE_SETTLE_MIN minutes before
+# <now>, one a line; an event whose time cannot be parsed reads as <now>. pending_load's read, shared by a round.
+started_epochs() {
+  notes log --days 2 --json 2>/dev/null |
+    # bounded: two epoch seconds
+    jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null
+}
+
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
@@ -615,17 +640,16 @@ pending_load() {
   local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
   now=$(date +%s)
-  eps=$(notes log --days 2 --json 2>/dev/null |
-    # bounded: two epoch seconds
-    jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
-      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)
+  eps=$(shared_read started-epochs started_epochs "$now")
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
+  # The epochs may be a round's shared read (shared_read), taken before now: the window is cut again here.
+  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v win="$(( WAKE_SETTLE_MIN * 60 ))" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
     NF { age = now - $1; if (age < 0) age = 0
+         if (age > win) next
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
@@ -775,8 +799,9 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
-# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
+# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
+# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
@@ -855,14 +880,30 @@ bot_read_item() {
   case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
 }
 
-# lease_item <item json> -- rc 0 for an item only the tools lease holder (fleet_tools_host) starts: it needs the cluster
-# login (cluster_login_item) or lands on a repo whose grant refuses the forge bot (bot_read_item).
-lease_item() { cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
+# dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
+# holds no onward ssh key to the holder, so holder_hop ends in 'Permission denied' (verify-ar-8419, ar-8906).
+dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
+
+# lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
+# holder's dispatch state (dispatch_lease_item), needs the cluster login (cluster_login_item) or lands on a repo whose
+# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
+lease_item() { dispatch_lease_item "$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+
+# lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
+# needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
+lease_host() { if dispatch_lease_item "$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
 
 # lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
-# is no lease_item, or the machine holds the tools lease).
+# is no lease_item, or the machine holds each lease the item needs).
 lease_why() {
   local login need tail g
+  if dispatch_lease_item "$1"; then
+    need="its proof reads the fleet lease holder's live dispatch state (needs:lease)" tail='which only %s, the fleet lease holder, answers locally'
+    login=$(fleet_lease_host fleet) || { echo "$need, and no machine is known to hold the fleet lease (fleet-lease status)"; return 0; }
+    # shellcheck disable=SC2059 # tail is the format above
+    [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
+  fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
@@ -873,10 +914,11 @@ lease_why() {
   printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
-# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
+# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its work may change .github/workflows, so
 # its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
 # `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
-# own_parked_pr and adopt-prs stamp it on a requeue whose PR changes a workflow (stamp_workflow_scope).
+# promote stamps it on a row whose words or brief name .github/workflows; own_parked_pr and adopt-prs on a requeue
+# whose PR changes a workflow (stamp_workflow_scope).
 workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
@@ -890,7 +932,7 @@ workflow_scope_why() {
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
   fi
-  echo "its PR changes .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
+  echo "its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
 }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,
@@ -940,7 +982,7 @@ gate() {
   fi
   # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (cluster_item, in pick_item)
   # and starts that spend the gateway (load_gateway_down, in route and floor_gate).
-  github=$(fleet-assess --github 2>/dev/null)
+  github=$(shared_read github fleet-assess --github 2>/dev/null)
   case "$github" in
     '' | *unreadable*) why+=("github budget unreadable") ;;
     *LOW*) why+=("$github") ;;
