@@ -37,6 +37,15 @@ land_orphan() {
   close_row "$1" "${2:-}" "$it"
 }
 
+# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
+# board_orphan_started (ar-9698). An open row (land_row's `open`) is rc 1, for reap_stuck: notes' unstart is a no-op that exits 0 there.
+parent_wait() {
+  local r
+  [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
+  reap_unstuck "$1"; logline "$r"; echo "$r"
+  settle_event "$8" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$2" --pr "$5" --sha "$6"
+}
+
 # land_row <project> <row id> -- an open agent row whose work merged while it stayed open: each done
 # item naming it with a PR, newest first, goes to land_orphan with its own record, so a later run
 # under the same slug (agent-queue show reads the newest) does not hide the one that landed. On

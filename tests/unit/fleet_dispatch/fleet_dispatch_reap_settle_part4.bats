@@ -259,3 +259,18 @@ load 'common'
   grep -qF "reaped game-agent-3: queue item early's tree not archived: queue item later holds that slot now" "$FLEET_DISPATCH_JOURNAL" ||
     fail "the journal does not say which item holds the slot"
 }
+
+# Each read of an item is an `agent-queue show`, about 0.1 s: a gone item took 5 (restart check, state, fields, row,
+# closed check), and 76 gone items a pass on razer spent most of 'reap sessions' (ar-9667). NEGATIVE CONTROL: before
+# reap_settle shared its reads this counted 5.
+@test "reap reads a gone item twice, before its settle and after it, and still fails it and un-starts its row (ar-9667)" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' '- [/] fix crash'
+  started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
+  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || echo show >> "$BATS_TEST_TMPDIR/shows"; command agent-queue "$@"; }
+  run cmd_reap
+  assert_success
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" failed
+  grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/shows")" 2
+}

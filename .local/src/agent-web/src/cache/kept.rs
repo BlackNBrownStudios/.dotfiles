@@ -7,8 +7,8 @@
 //! for at most `LOADED_FOR`, so a restart reruns no CLI inside that window; any other is loaded
 //! stale, answered at once and refreshed behind by the first request. The file names the build
 //! that wrote it, when its read landed and when it was written; a file that does not parse as
-//! this build's type, reads back different, or is older than `MAX_AGE` is deleted, and that cache
-//! starts cold. A failed read is never written.
+//! this build's type, reads back different, or (not a restart's) holds a read older than
+//! `MAX_AGE` is deleted, and that cache starts cold. A failed read is never written.
 
 use agent_core::now_secs;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,8 @@ use super::{EventCache, Inner, Kept, ReadCache};
 const EVERY: Duration = Duration::from_secs(60);
 
 /// A snapshot older than this is not loaded: its sessions and counts are too old to show even
-/// for the seconds before the first refresh lands (a host that was off overnight).
+/// for the seconds before the first refresh lands (a host that was off overnight). A restart's
+/// file is loaded at any age: the stopped server answered that read at once to its next request.
 // mechanism: bounds how old a loaded read can be, not an operator setting
 const MAX_AGE: Duration = Duration::from_secs(30 * 60);
 
@@ -158,7 +159,9 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
 ) -> Result<In<K, T>, String> {
     let f = In::<K, T>::deserialize(was).map_err(|e| e.to_string())?;
     let age = now_secs().saturating_sub(f.saved);
-    if age > MAX_AGE.as_secs() {
+    // A read no page asked since it landed (judge-eval, the briefing) would otherwise be dropped
+    // on every restart past `MAX_AGE` after its landing, and rerun cold (ar-9428).
+    if age > MAX_AGE.as_secs() && !restarted(f.written) {
         return Err(format!("written {age}s ago, past {}s", MAX_AGE.as_secs()));
     }
     match serde_json::to_value(&f.value).ok().as_ref() == Some(&was["value"]) {
@@ -167,15 +170,22 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
     }
 }
 
-/// When a loaded read counts as read, or None to load it stale: written more than `RESTART_GAP`
-/// ago, or stamped ahead of this clock (a clock set back since). Never older than its own age, and
-/// never fresh for longer than `LOADED_FOR`.
+/// A file written within `RESTART_GAP` of now: a stop and start, so the server ran until it wrote
+/// it. False for one stamped ahead of this clock (a clock set back since).
+fn restarted(written: u64) -> bool {
+    now_secs()
+        .checked_sub(written)
+        .is_some_and(|gap| gap <= RESTART_GAP.as_secs())
+}
+
+/// When a loaded read counts as read, or None to load it stale: not a restart's (`restarted`), or
+/// its read stamped ahead of this clock. Never older than its own age, and never fresh for longer
+/// than `LOADED_FOR`.
 fn loaded_at<K, T>(f: &In<K, T>, ttl: Duration) -> Option<Instant> {
-    let now = now_secs();
-    if now.checked_sub(f.written)? > RESTART_GAP.as_secs() {
+    if !restarted(f.written) {
         return None;
     }
-    let age = Duration::from_secs(now.checked_sub(f.saved)?);
+    let age = Duration::from_secs(now_secs().checked_sub(f.saved)?);
     Instant::now().checked_sub(age.max(ttl.saturating_sub(LOADED_FOR)))
 }
 
@@ -328,9 +338,15 @@ mod tests {
         format!(r#"{{"build":"x","saved":{saved},"written":{written},"key":null,"value":3}}"#)
     }
 
-    /// Loads `body` as `name` and asks it once: whether that first request started a refresh. The
-    /// test runtime runs one thread, so the refresh it spawned has not run by the check.
-    async fn refreshes_on_load(name: &'static str, body: String, outdate: bool) -> bool {
+    /// Loads `body` as `name` and asks it once, as a page or as the warm (`warming`): whether that
+    /// first request started a refresh. The test runtime runs one thread, so the refresh it
+    /// spawned has not run by the check.
+    async fn refreshes_on_load(
+        name: &'static str,
+        body: String,
+        outdate: bool,
+        warm: bool,
+    ) -> bool {
         let dir = scratch(name);
         write(&dir.join(format!("{name}.json")), body.as_bytes());
         let c: ReadCache<u32, 60> = ReadCache::new(name);
@@ -338,8 +354,12 @@ mod tests {
         if outdate {
             c.outdate();
         }
-        let got = c.get((), async { Ok::<u32, String>(4) }).await.unwrap();
-        assert_eq!(*got, 3, "{name}: the snapshot answers at once");
+        let ask = c.get((), async { Ok::<u32, String>(4) });
+        let got = match warm {
+            true => super::super::warming(ask).await,
+            false => ask.await,
+        };
+        assert_eq!(*got.unwrap(), 3, "{name}: the snapshot answers at once");
         let _ = std::fs::remove_dir_all(&dir);
         c.inner().refreshing.load(Ordering::SeqCst)
     }
@@ -350,11 +370,56 @@ mod tests {
     #[tokio::test]
     async fn a_snapshot_loads_fresh_only_right_after_a_stop() {
         let now = now_secs();
-        assert!(!refreshes_on_load("kept-test-restart", file(now - 5, now - 1), false).await);
+        let restart = file(now - 5, now - 1);
+        assert!(!refreshes_on_load("kept-test-restart", restart, false, false).await);
         let outage = file(now - 5, now - RESTART_GAP.as_secs() - 5);
-        assert!(refreshes_on_load("kept-test-outage", outage, false).await);
-        assert!(refreshes_on_load("kept-test-ahead", file(now + 600, now), false).await);
-        assert!(refreshes_on_load("kept-test-event", file(now - 5, now - 1), true).await);
+        assert!(refreshes_on_load("kept-test-outage", outage, false, false).await);
+        let ahead = file(now + 600, now);
+        assert!(refreshes_on_load("kept-test-ahead", ahead, false, false).await);
+        let event = file(now - 5, now - 1);
+        assert!(refreshes_on_load("kept-test-event", event, true, false).await);
+    }
+
+    /// The warm after a restart reruns no read the stop kept, however old: landings restart every
+    /// 8 to 19 minutes, past every kept read's TTL, so it reran all of them (ar-9428). A page's
+    /// request still refreshes one past its TTL, and the warm still refreshes one loaded stale.
+    #[tokio::test]
+    async fn the_warm_refreshes_no_read_a_restart_loaded() {
+        let now = now_secs();
+        // Landed 25 minutes before a stop 1 s ago: past its 60 s TTL.
+        let old = || file(now - 25 * 60, now - 1);
+        assert!(!refreshes_on_load("kept-test-warm-old", old(), false, true).await);
+        assert!(!refreshes_on_load("kept-test-warm-event", old(), true, true).await);
+        // Negative controls: a page's request, and a file an outage left (loaded stale).
+        assert!(refreshes_on_load("kept-test-page-old", old(), false, false).await);
+        let outage = file(now - 5, now - RESTART_GAP.as_secs() - 5);
+        assert!(refreshes_on_load("kept-test-warm-outage", outage, false, true).await);
+    }
+
+    /// A restart's file is loaded whatever its read's age: a read no page asked since it landed
+    /// (judge-eval, the briefing) was dropped on every restart past `MAX_AGE` and reran cold. Any
+    /// other file past `MAX_AGE` is still dropped.
+    #[test]
+    fn a_restart_loads_a_read_past_max_age() {
+        let dir = scratch("restart-old");
+        let now = now_secs();
+        let landed = now - MAX_AGE.as_secs() - 600;
+        let kept = dir.join("kept-test-restart-old.json");
+        write(&kept, file(landed, now - 1).as_bytes());
+        let c: ReadCache<u32, 60> = ReadCache::new("kept-test-restart-old");
+        c.keep_in(&dir);
+        assert!(kept.exists(), "a restart's file is not dropped");
+        assert!(c.inner().kept.try_lock().unwrap().is_some(), "loaded");
+        let crashed = dir.join("kept-test-crashed-old.json");
+        let gone = now - RESTART_GAP.as_secs() - 5;
+        write(&crashed, file(landed, gone).as_bytes());
+        let c: ReadCache<u32, 60> = ReadCache::new("kept-test-crashed-old");
+        c.keep_in(&dir);
+        assert!(
+            !crashed.exists(),
+            "an outage's file past MAX_AGE is dropped"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A read with a long TTL loaded fresh answers no longer than `LOADED_FOR`: the build before

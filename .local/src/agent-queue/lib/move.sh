@@ -19,13 +19,14 @@ cmd_claim() {
   case "$(fm_get "$f" agent)" in ''|claude)
     [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
   esac
-  cur="$(fm_get "$f" sessions)"
-  case " $cur " in
-    *" $sid "*) echo "$slug: $sid already claimed" ;;
-    *) fm_set "$f" sessions "${cur:+$cur }$sid"
-      item_event item-claimed "$f" --why "$sid"
-      echo "$slug: claimed by $sid" ;;
-  esac
+  if names_sid "$f" "$sid"; then
+    echo "$slug: $sid already claimed"
+  else
+    cur="$(fm_get "$f" sessions)"
+    fm_set "$f" sessions "${cur:+$cur }$sid"
+    item_event item-claimed "$f" --why "$sid"
+    echo "$slug: claimed by $sid"
+  fi
   # A session that claims a queued item for itself works it, so it runs, recorded as add --running
   # records a hand start: a queued item is dispatch's to start, and it started a second session on one
   # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
