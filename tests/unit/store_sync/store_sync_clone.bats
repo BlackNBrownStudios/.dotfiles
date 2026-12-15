@@ -950,6 +950,24 @@ EOF
   run cat "$SANDBOX/ssh.args"
   assert_line "$SANDBOX/id key"
   assert_line IdentitiesOnly=yes
+  assert_line ControlMaster=auto
+  assert_line --regexp "^ControlPath=$XDG_RUNTIME_DIR/store-ssh-"
+}
+
+# A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the
+# only place, so each call connects on its own (ar-9667).
+@test "with no runtime dir, a store call keeps its ssh connection to itself" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+  peer a
+  conf "ssh://git@forge.invalid:2222/x/store.git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  XDG_RUNTIME_DIR='' PATH="$SANDBOX/bin:$PATH" run on a --now
+  assert_success
+  run cat "$SANDBOX/ssh.args"
+  assert_line BatchMode=yes
+  refute_line ControlMaster=auto
 }
 
 @test "an origin that refuses every push still leaves the write on backup, and says so" {

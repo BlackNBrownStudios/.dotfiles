@@ -184,6 +184,22 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "queued|"
 }
 
+# The reap acts on its start-of-pass snapshot, minutes old by the time it reaches an item: one started again since
+# its handoff is no longer handed off, and its live session is not closed (ar-9667). NEGATIVE CONTROL: with no read
+# before tmux-close, the snapshot's handoff closed it.
+@test "reap: a handed-off review item no longer handed off by the time the pass reaches it keeps its live session (ar-9667)" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || sed -i '/^awaiting:/d' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md; command agent-queue "$@"; }
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+}
 
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
