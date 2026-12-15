@@ -101,9 +101,9 @@
 #   fleet-bench bottleneck [--json | --check [stalled|pools]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
 #                                --check with no name runs both, one line each, the worse exit code;
-#                                --check pools (the pool-wait watch) exits 1 when any pool's waited job-hours
-#                                over the window pass pool_wait_hours_max, naming each pool, 2 on no bound or
-#                                no pool series;
+#                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
+#                                waited past pool_wait_hours_max job-hours over the last 24h, naming each pool
+#                                with its jobs and the workflow that waited most, 2 on no bound or no pool series;
 #                                --check stalled exits 1 when a session STALLED in the newest sample has
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
 #                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
