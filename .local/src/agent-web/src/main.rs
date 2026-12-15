@@ -417,7 +417,6 @@ fn router(state: Shared) -> Router {
         .merge(log_routes())
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
-        .layer(middleware::from_fn(kept_probe))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
@@ -540,31 +539,17 @@ fn is_write(method: &Method, path: &str) -> bool {
     ![Method::GET, Method::HEAD, Method::OPTIONS].contains(method) && path != "/api/send"
 }
 
-/// A request whose user agent carries `cache::KEPT_UA` (the deploy check) is answered from the
-/// kept reads alone (`cache::kept_only`): its two passes ask every tab just after a restart, and
-/// the refreshes they started held agent-web at 160 CPU-s 90 s after a landing, against 17 after
-/// a restart with no check (ar-9704).
-async fn kept_probe(req: Request, next: Next) -> Response {
-    let kept = req
-        .headers()
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ua| ua.contains(cache::KEPT_UA));
-    match kept {
-        true => cache::kept_only(next.run(req)).await,
-        false => next.run(req).await,
-    }
-}
-
 /// After a write through this server (an answer, a park, a board or session action), the first
 /// paint's own caches are outdated before its file event lands: the page's next read answers at
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),

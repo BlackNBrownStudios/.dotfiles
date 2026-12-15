@@ -145,21 +145,33 @@ pub async fn kept_only<F: Future>(read: F) -> F::Output {
     KEPT_ONLY.scope((), read).await
 }
 
-/// `read` in the caller's `kept_only`, when it is in one, for a read it moves into a task of its
-/// own: a task-local does not cross `tokio::spawn`.
-pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
-    let kept = KEPT_ONLY.try_with(|_| ()).is_ok();
-    async move {
-        match kept {
-            true => kept_only(read).await,
-            false => read.await,
-        }
+/// `read` in `kept_only` when `kept`, else as it is.
+pub async fn kept_only_if<F: Future>(kept: bool, read: F) -> F::Output {
+    match kept {
+        true => kept_only(read).await,
+        false => read.await,
     }
 }
 
+/// `read` in the caller's `kept_only`, when it is in one, for a read it moves into a task of its
+/// own: a task-local does not cross `tokio::spawn`.
+pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
+    kept_only_if(KEPT_ONLY.try_with(|_| ()).is_ok(), read)
+}
+
 /// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
-/// the deploy check runs, puts it there (the same literal is in that script).
+/// the deploy check runs, puts it there (the same literal is in that script). The check's two
+/// passes ask every tab just after a restart, and the refreshes they started held agent-web at
+/// 160 CPU-s 90 s after a landing, against 17 after a restart with no check (ar-9704).
 pub const KEPT_UA: &str = "agent-web-kept";
+
+/// Whether a request asks to be answered `kept_only`: its user agent carries `KEPT_UA`.
+pub fn asks_kept_only(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ua| ua.contains(KEPT_UA))
+}
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.

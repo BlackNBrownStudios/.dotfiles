@@ -26,7 +26,12 @@ async fn refreshes(ua: &str) -> usize {
                 }
             }),
         )
-        .layer(middleware::from_fn(kept_probe));
+        .layer(middleware::from_fn(
+            |req: Request, next: middleware::Next| async move {
+                let kept = cache::asks_kept_only(req.headers());
+                cache::kept_only_if(kept, next.run(req)).await
+            },
+        ));
     let req = Request::builder()
         .uri("/r")
         .header(header::USER_AGENT, ua)
