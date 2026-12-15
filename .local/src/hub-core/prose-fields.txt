@@ -23,6 +23,7 @@ key app_href
 key applies
 key area
 key argv
+key arm_key
 key artifact
 key artifacts
 key as_of
@@ -38,6 +39,7 @@ key base
 key before_version
 key body_md
 key branch
+key brief_path
 key bucket
 key budget_duration
 key budget_from
@@ -52,7 +54,9 @@ key caller
 key cancelled_by
 key case
 key category
+key cause_id
 key causes_from
+key chain_step
 key channel
 key channels
 key check_groups
@@ -95,9 +99,11 @@ key ended_at
 key ends
 key enforced_from
 key epic
+key eta_basis
 key eta_day
 key eta_on
 key event
+key evidence_ref
 key exit
 key expires
 key failed
@@ -204,6 +210,7 @@ key parked_until
 key part
 key path
 key paths
+key pattern_keys
 key phase
 key picture
 key plan
@@ -254,6 +261,8 @@ key route
 key route_key
 key route_model
 key route_transport
+key row_id
+key row_ids
 key run
 key run_type
 key runbook_url
@@ -398,47 +407,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open deliverables.rs brief_says 1
-open deliverables.rs coverage_says 1
-open deliverables.rs done_says 1
-open deliverables.rs plan_says 1
-open deliverables.rs step 1
-open departments.rs evidence 1
-open departments.rs item 1
-open departments.rs last_says 1
-open departments.rs name 1
-open departments.rs numbers_says 1
-open departments.rs outbound_says 1
-open departments.rs question 1
-open dispatch_now.rs cap 1
-open dispatch_now.rs counts_error 1
-open dispatch_now.rs held 1
-open dispatch_now.rs label 1
-open dispatch_now.rs limits_error 1
-open dispatch_now.rs now 1
-open dispatch_now.rs outcome 1
-open dispatch_now.rs pass_error 1
-open dispatch_now.rs reason 1
-open dispatch_now.rs room 1
-open dispatch_now.rs waiting_error 1
-open display.rs text 1
-open epics.rs basis 1
-open epics.rs brief 1
-open epics.rs no_eta 1
-open epics.rs open 1
-open epics.rs row 1
-open epics.rs rows 1
-open epics.rs step 1
-open fix_owner.rs fixing_by 1
-open flake.rs arm 1
-open flake.rs cause 1
-open flake.rs name 1
-open flake_read.rs bound 1
-open flake_read.rs cause 1
-open flake_read.rs error 1
-open flake_read.rs fails 1
-open flake_read.rs flips 1
-open flake_read.rs patterns 1
 open fleet.rs caps 1
 open fleet.rs description 2
 open fleet.rs detail 2

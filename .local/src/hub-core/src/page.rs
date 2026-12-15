@@ -284,8 +284,8 @@ pub fn epic_line(e: &Epic, now: i64) -> String {
     if let Some(p) = weighted([e]) {
         s += &format!("  {p}%");
     }
-    s += &format!("  [{}]", e.step);
-    s += if e.brief.is_some() {
+    s += &format!("  [{}]", e.chain_step);
+    s += if e.brief_path.is_some() {
         "  brief yes"
     } else {
         "  brief no"
@@ -337,7 +337,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
     let verify: Vec<String> = c
         .epics
         .iter()
-        .filter(|e| e.step == "landed")
+        .filter(|e| e.chain_step == "landed")
         .map(|e| {
             format!(
                 "verify: {} ({} of {} rows landed, no live proof)",
@@ -703,7 +703,7 @@ pub fn read_with(
     p.systems_says = format!("{} systems, {open_epics} open epics", p.systems.len());
     if let Some(n) = chain
         .as_ref()
-        .map(|c| c.unlinked.rows.len())
+        .map(|c| c.unlinked.row_ids.len())
         .filter(|n| *n > 0)
     {
         p.systems_says += &format!(" ({n} rows with no epic)");
