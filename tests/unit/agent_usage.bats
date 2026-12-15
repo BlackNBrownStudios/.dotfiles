@@ -369,11 +369,11 @@ burn() {
   burn_home
   { cat "$PROM_LIB"; echo 'vm_q() { return 1; }'; } > "$HOME/vm-down.sh"
   { cat "$PROM_LIB"; echo 'prom_q() { return 1; }'; } > "$HOME/prom-down.sh"
-  w() { TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, (.cost_error // "" | split(":")[0])]'; }
+  w() { TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, (.cost_error | if . then split(":")[0] else . end)]'; }
   # the 2026-01-01 window is past the stub's week of Prometheus history: VictoriaMetrics alone prices it
   assert_equal "$(PROM_LIB="$HOME/vm-down.sh" w)" '[null,"VictoriaMetrics did not answer"]'
   # Prometheus holding it (history from 2025), VictoriaMetrics down still prices it
-  assert_equal "$(PROM_FROM=1735689600 PROM_LIB="$HOME/vm-down.sh" w)" '[5.0,""]'
+  assert_equal "$(PROM_FROM=1735689600 PROM_LIB="$HOME/vm-down.sh" w)" '[5.0,null]'
   # negative control: Prometheus down says so, never a VictoriaMetrics figure in its place
   assert_equal "$(PROM_LIB="$HOME/prom-down.sh" w)" '[null,"Prometheus did not answer"]'
 }
