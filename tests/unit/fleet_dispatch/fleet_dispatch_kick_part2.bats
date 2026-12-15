@@ -217,7 +217,7 @@ echo \"game-agent-\$k\""
   release
   wait "$pid" || fail "the kick failed: $(cat "$SANDBOX/kick.out")"
   run cat "$SANDBOX/kick.out"
-  assert_output --regexp "a wake landed during the round's launches, 2 still launching: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
+  assert_output --regexp "a wake landed during the round's launches, 2 still launching or waiting for their wave: reading it beside them \[wake [0-9]+ item-moved closed-mid-launch\]"
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
