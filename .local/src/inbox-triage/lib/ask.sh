@@ -154,8 +154,12 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # keep it as an improvement (the gate),
 # and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
+# The row is linked and regated on the board it was filed on: `--project`'s, else <project>'s. Why: a line
+# in agent-runtime's inbox filed on home-config was linked as agent-runtime:hc-2138, so its item's close
+# missed the row and dispatch promoted it again (ar-9700).
 file_line() {
-  local p="$1" raw="$2" text="$3" out err errf rc; shift 3
+  local p="$1" raw="$2" text="$3" out err errf rc on; shift 3
+  on="$(opt_arg --project "$@")"; on="${on:-$p}"
   FILED_ID="" DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
@@ -169,10 +173,10 @@ file_line() {
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
     # So does the row `--dup` joined, which the CLI does not print: a blocker joined to an open row still regates.
-    [ -n "$FILED_ID" ] || FILED_ID="$(dup_arg "$@")"
+    [ -n "$FILED_ID" ] || FILED_ID="$(opt_arg --dup "$@")"
     FILED=$((FILED + 1))
-    link_item "$p" "$out"
-    regate_outbox "$p" "$raw" "$FILED_ID"
+    link_item "$on" "$out"
+    regate_outbox "$on" "$raw" "$FILED_ID"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -234,9 +238,11 @@ regate_outbox() {
   fi
 }
 
-# dup_arg <ptask file args>: the open row id a `--dup <id>` among them names; empty for none.
-dup_arg() {
-  while [ $# -gt 1 ]; do [ "$1" != --dup ] || { printf '%s\n' "$2"; return 0; }; shift; done
+# opt_arg <flag> <ptask file args>: the value `<flag> <value>` among them gives (the open row `--dup` joins, the
+# board `--project` files on); empty for none.
+opt_arg() {
+  local flag=$1; shift
+  while [ $# -gt 1 ]; do [ "$1" != "$flag" ] || { printf '%s\n' "$2"; return 0; }; shift; done
 }
 
 # move_out <project> <raw> <text> <why> [tagged]: one outbox line into <project>'s inbox, with <why>
