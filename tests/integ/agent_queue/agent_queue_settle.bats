@@ -155,11 +155,13 @@ load 'common'
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m1.md)"
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   [ "$(field "$f" cancel_why)" = gone ]
-  run "$AQ" move m2 done --status failed --why "x"
-  assert_failure; assert_output --partial "--why, --as and --ask record a cancel"
-  # a failed close from a session still needs no reason
+  run "$AQ" move m2 done --status failed --as moot
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # a failed close from a session needs no --why: it records what the close observed (ar-9031)
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
   assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)"
+  [[ "$(field "$f" note)" == "closed failed with no reason given"*"(sess-9)" ]] || fail "note: $(field "$f" note)"
 }
 
 # 2026-11-12 (ar-2299): a bulk return by `cancel` left every item after: it dead, and a cleanup then
