@@ -114,7 +114,7 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost to a reboot)'
   refute_output --partial 'failed queue item fix-crash'
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
+  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom // "-"] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|-'   # a reboot is no mark on the host (place_host)
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, which booted at 2026-11-03T11:00:00Z after the run started; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
 }
 
@@ -158,7 +158,7 @@ load 'fleet_dispatch_reap_ended'
   grep -qF "journalctl --user -u agent-*-fix\\x2dcrash-*.scope --since @$(date -ud 2026-11-03T10:00:00Z +%s)" "$NOTES_FIXTURE/calls.log" ||
     fail "the worker's journal was not read for the item's scopes since its start: $(grep journalctl "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
+  assert_equal "$(jq -r '[.state, .salvage, .lost, .oom] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a|razer-laptop'
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 oom-killed on razer-laptop: an OOM kill ended its agent scope; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'oom-killed on razer-laptop, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the OOM kill'
 }

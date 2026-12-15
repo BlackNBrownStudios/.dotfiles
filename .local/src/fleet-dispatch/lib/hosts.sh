@@ -693,14 +693,18 @@ host_share() {
 # another peer holds the lease, and it goes last whatever host that is: only "last" names it, and
 # pick_item asks for it after this machine's own room. With razer-laptop holding the lease the
 # workstation was its roomiest worker and took 211 of 580 starts 12-03 to 12-05 (ar-7609).
+# A worker an earlier run of the item was OOM-killed on (`oom:`, settle_item) is never its place: can-we-right-merry-moler-p2
+# was OOM-killed twice on hp-victus and needed a hand start elsewhere (ar-9741). A reboot or an unanswered host is no mark on it.
 place_host() {
-  local name need share best='' top=-1 ws dir=''
+  local name need share best='' top=-1 ws dir='' oom
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   ! slot_full || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
+  oom=$(jq -r '.oom // empty' <<<"$1")
   ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
     case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
+    [ "$name" != "$oom" ] || continue
     [ -n "${HOST_PROBE[$name]:-}" ] && [ -z "$(host_why "$name" "$need")" ] || continue
     [ -z "$dir" ] || ! slot_full "$name" "$dir" || continue
     share=$(host_share "$name")

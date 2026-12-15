@@ -262,6 +262,26 @@ load 'fleet_dispatch_run_holds'
   TARGET=1 pick_item "$heavy"$'\n'"$fleet" || fail "an item over the target kept the units: $PICK_WHY"
 }
 
+# ar-9741: can-we-right-merry-moler-p2 was OOM-killed twice on hp-victus (oom_killed, ar-9026) and needed a hand start
+# elsewhere. An item settle_item marked `oom:` goes to another worker with room, or to none.
+@test "placement skips the worker an item's run was OOM-killed on, not one it was lost on to a reboot" {
+  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false}\n{"name":"razer-laptop","place":true,"local":false}'
+  HOST_PROBE=([hp-victus]="0.5 16 1 50" [razer-laptop]="0.5 16 1 50")
+  host_takers() { echo hp-victus; echo razer-laptop; }
+  host_why() { :; }
+  host_share() { [ "$1" = hp-victus ] && echo 50 || echo 30; }
+  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
+  assert_success
+  assert_output razer-laptop
+  # negative control: a run lost to a reboot leaves no oom:, and the roomier hp-victus takes it again
+  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a"}'
+  assert_success
+  assert_output hp-victus
+  host_takers() { echo hp-victus; }
+  run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
+  assert_failure
+}
+
 # 2026-12-01: the fill left a full-share project's rows on the board but #red and the human's #requested (the human: block none).
 @test "project share: a full share's fill promotes every capped row, a plain #urgent one as a #requested one" {
   project game beta "$SANDBOX/repos/game"
