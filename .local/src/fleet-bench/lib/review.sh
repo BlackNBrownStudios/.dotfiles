@@ -327,7 +327,8 @@ prs_json() {
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (nobody owns it), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
-# delete. --check prints one line per PR or branch in that class and exits 1 when any is (stranded and
+# delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
+# each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read.
 cmd_prs() {
