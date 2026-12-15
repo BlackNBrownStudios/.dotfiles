@@ -400,19 +400,22 @@ keep_improvement() {
 }
 
 # keep_idea <from> <raw> <text> <project> <why> <board>: the `idea` verdict. Only the person's own
-# outbox line about a project on the board moves, word for word, to that project's ideas.md
-# (`notes outbox idea`, which refuses an agent's line); a session's line, an inbox line or one of
-# no project is left. Returns 1 when the line was left or could not be moved. route calls it as keep_"$action", beside keep_improvement.
+# outbox line about a project on the board moves, word for word, to that project's ideas.md;
+# `notes outbox idea` is the one judge of whose line it is and refuses an agent's, a look or a plan
+# (exit 2) or an unknown project (3), and such a line is left, not counted failed. Returns 1 when
+# the line was left or could not be moved. route calls it as keep_"$action", beside keep_improvement.
 keep_idea() {
-  local from="$1" raw="$2" text="$3" dest="$4" board="$6"
-  [ "$from" = outbox ] && ! is_session "$text" || { leave "idea verdict on a line that is not the person's outbox line"; return 1; }
+  local from="$1" raw="$2" dest="$4" board="$6" rc=0
+  [ "$from" = outbox ] || { leave "idea verdict on a line that is not in the outbox"; return 1; }
   jq -e --arg p "$dest" 'any(.projects[]; .project == $p)' <<<"$board" >/dev/null \
     || { leave "idea of no project on the board: ${dest:-none}"; return 1; }
   if [ "$DRY" = 1 ]; then printf 'would keep idea [%s] %s\n' "$dest" "$raw"; return 0; fi
-  notes outbox idea --project "$dest" -- "$raw" >/dev/null || {
-    say "outbox: idea not moved, left: $raw"
-    FAILED=$((FAILED + 1)); return 1
-  }
+  notes outbox idea --project "$dest" -- "$raw" >/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2 | 3) leave "idea refused by notes outbox idea (exit $rc)"; return 1 ;;
+    *) say "outbox: idea not moved, left: $raw"; FAILED=$((FAILED + 1)); return 1 ;;
+  esac
 }
 
 # ask_context <n> <text>: what the person wrote around outbox line <n>, so an answer to the

@@ -579,16 +579,18 @@ pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Res
     take_line(p, log, raw, "dropped", "", why)
 }
 
-/// `idea_line`'s exit when the line is an agent's (`#agent` or `#from/`), not the person's.
-pub(crate) const EXIT_NOT_THEIRS: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
+/// `idea_line`'s exit when the line is no note to self: an agent's (`#agent` or `#from/`), or
+/// one that asks for a look (`#ask`, `#investigate`) or a plan (`#plan`, `#go`).
+pub(crate) const EXIT_NOT_IDEA: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
 
 /// `notes outbox idea --project <p> -- <raw>`: take the person's own outbox line that is `raw`
 /// byte for byte and append it, its `#p:` word off, to `<p>`'s `ideas.md` as `- [ ] <text>`
 /// (the template header first when the file is new): a note to self that names no task waits
 /// there, not in Needs you (triage's `idea` verdict). `ideas.md` is the person's own file
-/// (`improve` never writes it), so a line an agent wrote stays and exits 2 ([`EXIT_NOT_THEIRS`]);
-/// a name that is no project exits 3. The idea is written first, so a failed second write leaves
-/// it in both places, never in neither, and a line already in the file is not written twice.
+/// (`improve` never writes it), so a line an agent wrote stays and exits 2 ([`EXIT_NOT_IDEA`]),
+/// as does a look or a plan line, whose ask would be lost there; a name that is no project exits
+/// 3. The idea is written first, so a failed second write leaves it in both places, never in
+/// neither, and a block already in the file is not written twice.
 pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<i32> {
     let _lock = lock(p)?;
     let content = read(p)?;
@@ -603,7 +605,15 @@ pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<
         eprintln!(
             "'{raw}' is an agent's line; ideas.md takes only the person's own words, so it stays"
         );
-        return Ok(EXIT_NOT_THEIRS);
+        return Ok(EXIT_NOT_IDEA);
+    }
+    let plan = line
+        .text
+        .split_whitespace()
+        .any(|w| w.eq_ignore_ascii_case("#plan") || w.eq_ignore_ascii_case("#go"));
+    if plan || md::look_tag(&line.raw).is_some() {
+        eprintln!("'{raw}' asks for a look or a plan, which ideas.md would lose, so it stays");
+        return Ok(EXIT_NOT_IDEA);
     }
     let dir = match projects::project_dir(p, project) {
         Ok(d) => d,
@@ -625,37 +635,37 @@ pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<
     Ok(0)
 }
 
-/// Append `block` to `dir/ideas.md`, the template header first when the file is new; nothing
-/// when its first line is already there, so a retried move writes it once.
+/// Add `block` to `dir/ideas.md`, the template header first when the file is new: at the end, or
+/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (README
+/// "Project files"). Nothing when the whole block is already there, so a retried move writes once.
 fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
-    use std::io::Write;
     let path = dir.join("ideas.md");
     // Only a missing file is empty: an unreadable one must not get a second header.
-    let have = match fs::read_to_string(&path) {
+    let mut body = match fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => bail!("reading {}: {e}", path.display()),
     };
-    if have.lines().any(|l| l == block[0]) {
+    if body.is_empty() {
+        body = format!("{}\n\n", projects::ideas_template(name).trim_end());
+    } else if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let add: String = block.iter().map(|l| format!("{l}\n")).collect();
+    if format!("\n{body}").contains(&format!("\n{add}")) {
         return Ok(path);
     }
-    let mut out = if have.is_empty() {
-        format!("{}\n\n", projects::ideas_template(name).trim_end())
-    } else if have.ends_with('\n') {
-        String::new()
-    } else {
-        "\n".into()
-    };
-    for l in block {
-        out.push_str(l);
-        out.push('\n');
+    let mut off = 0;
+    let doc_notes = body.split_inclusive('\n').find_map(|l| {
+        let here = off;
+        off += l.len();
+        (l.trim_end() == "## Doc notes").then_some(here)
+    });
+    match doc_notes {
+        Some(at) => body.insert_str(at, &format!("{add}\n")),
+        None => body.push_str(&add),
     }
-    // One write, so two movers appending at once cannot interleave within a line.
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)?
-        .write_all(out.as_bytes())?;
+    md::write_atomic(&path, &body)?;
     Ok(path)
 }
 
@@ -1303,10 +1313,7 @@ mod tests {
         fs::write(&p.outbox, format!("{}{mine}\n{agents}\n", skeleton())).unwrap();
         let ideas = root.join("lab/projects/current/demo/ideas.md");
 
-        assert_eq!(
-            idea_line(&p, &log, "demo", agents).unwrap(),
-            EXIT_NOT_THEIRS
-        );
+        assert_eq!(idea_line(&p, &log, "demo", agents).unwrap(), EXIT_NOT_IDEA);
         assert_eq!(idea_line(&p, &log, "nope", mine).unwrap(), EXIT_NO_PROJECT);
         assert!(!ideas.exists(), "a refused move writes nothing");
         assert_eq!(lines(&p).unwrap().len(), 2);
@@ -1325,6 +1332,31 @@ mod tests {
         fs::write(&p.outbox, format!("{}{mine}\n", skeleton())).unwrap();
         assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
         assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // A look or a plan line is an ask, not a note: it stays.
+        for ask in [
+            "- [ ] #ask does the nas backup still run?",
+            "- [ ] wings for the boss #plan",
+        ] {
+            fs::write(&p.outbox, format!("{}{ask}\n", skeleton())).unwrap();
+            assert_eq!(
+                idea_line(&p, &log, "demo", ask).unwrap(),
+                EXIT_NOT_IDEA,
+                "{ask}"
+            );
+            assert_eq!(lines(&p).unwrap().len(), 1);
+        }
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // Above the person's Doc notes; the same first line with a new detail is a new block.
+        fs::write(&ideas, format!("{got}\n## Doc notes\n\n- readme: say X\n")).unwrap();
+        let again = "- [ ] Wings, pauper to king #c1209 #urgent";
+        fs::write(&p.outbox, format!("{}{again}\n  on OLED too\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", again).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(&ideas).unwrap(),
+            format!("{got}\n- [ ] Wings, pauper to king #c1209 #urgent\n    on OLED too\n\n## Doc notes\n\n- readme: say X\n")
+        );
 
         let day = chrono::Local::now().format("%Y-%m-%d").to_string();
         let ev = ingest::on_day(&p, &day);
