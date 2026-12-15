@@ -28,7 +28,7 @@ use crate::{bad, ApiResult, Shared};
 /// The unit whose record this reads: `agent-web-exit`'s `AGENT_WEB_UNIT` default.
 const UNIT: &str = "agent-web.service";
 /// The days the counts cover.
-const WINDOW_DAYS: i64 = 7;
+const WINDOW_DAYS: i64 = 7; // mechanism: the body's field names (`stops_7d`) promise this window
 
 /// Where the route reads: the record, `/proc/self/cgroup`, and the cgroup mount. A test points
 /// each at a fixture.
@@ -78,6 +78,19 @@ impl Line {
     fn planned(&self) -> bool {
         self.reason.is_some() || self.result.as_deref() == Some("success")
     }
+
+    /// The body's `last_stop`.
+    fn json(&self) -> Value {
+        json!({
+            "at": self.at,
+            "host": self.host,
+            "result": self.result,
+            "code": self.code,
+            "status": self.status,
+            "reason": self.reason,
+            "planned": self.planned(),
+        })
+    }
 }
 
 /// The counts over a record's text at `now`. A line that is not a record line is counted in
@@ -120,26 +133,12 @@ fn summarize(text: &str, now: DateTime<Utc>) -> Value {
             _ => unrecorded += u64::from(prev == Some("start")),
         }
     }
-    let last_stop = lines
-        .iter()
-        .rev()
-        .find(|(_, l)| l.event == "stop")
-        .map(|(_, l)| {
-            json!({
-                "at": l.at,
-                "host": l.host,
-                "result": l.result,
-                "code": l.code,
-                "status": l.status,
-                "reason": l.reason,
-                "planned": l.planned(),
-            })
-        });
+    let last_stop = lines.iter().rev().find(|(_, l)| l.event == "stop");
     json!({
         "stops_7d": stops,
         "unplanned_7d": unplanned,
         "unrecorded_7d": unrecorded,
-        "last_stop": last_stop,
+        "last_stop": last_stop.map(|(_, l)| l.json()),
         "skipped_lines": skipped,
     })
 }

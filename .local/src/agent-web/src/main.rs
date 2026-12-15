@@ -159,7 +159,6 @@ struct AppState {
     push: push::Pusher,
     /// What `/api/phone*` reads from the environment: the HA token, and the `notes` it runs.
     phone: phone::Config,
-    /// Where `/healthz/restarts` reads the stop record and the cgroup's oom_kill count.
     restarts: restarts::Sources,
     /// `/api/watch` as served: the fleet state with its asks, and the shepherd's transitions.
     watch: cache::EventCache<(Bytes, bool), WATCH_SECS>,
@@ -327,8 +326,7 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
-/// The probe, the phone token's verdicts and the stop record, all with no key: the last two hold
-/// counts and times only, so a watch needs no Secret (`phone::health`, `restarts::health`).
+/// The probe and the keyless health documents: counts and times only, so a watch needs no Secret.
 fn health_routes() -> Router<Shared> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
