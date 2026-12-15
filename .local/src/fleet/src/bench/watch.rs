@@ -8,6 +8,13 @@
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
 use crate::ere::Ere;
 
+/// A slug in log_norm: a digit in its first part, a digit in a later part, or four parts or more.
+/// Each alternative ends on a word boundary, so a global replace never resumes mid-word.
+const SLUG: &str = concat!(
+    r"\b([a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)+",
+    r"|[a-z0-9]+(-[a-z0-9]+)*-[a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)*",
+    r"|[a-z0-9]+(-[a-z0-9]+){3,})\b"
+);
 /// A watch whose last poll is older than this many intervals is stale.
 const STALE_FACTOR: i64 = 3; // mechanism: the factor watch-companion-loop polls within
 /// The interval of a manifest with none, or one the loop's to_secs refuses.
@@ -136,13 +143,17 @@ impl Sed {
     }
 
     /// log_norm: a line with what varies between runs taken out, so one error is one signature: a
-    /// leading timestamp, quoted strings, paths, hex ids and numbers become placeholders.
+    /// leading timestamp, quoted strings, paths, slugs, hex ids and numbers become placeholders. A
+    /// slug is a hyphen-joined lowercase word with a digit in it or of four parts or more (a queue
+    /// item, a row id, a branch: `ar-9180`, `pelsa-lok-at-the-abundant-karp-p2`); a tool or host
+    /// name such as `fleet-dispatch-kick` or `hp-victus` has neither and stays.
     pub fn log_norm() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
             (r#""[^"]*""#, "\"Q\"", true),
             ("'[^']*'", "'Q'", true),
             (r#"(~|\.)?(/[^[:space:]/:"']+)+/?"#, "P", true),
+            (SLUG, "S", true),
             (r"\b[0-9a-f]{7,}\b", "H", true),
             ("[0-9]+", "N", true),
             ("[[:space:]]+", " ", true),
@@ -335,6 +346,17 @@ mod tests {
             "failed \"Q\" at P:N sha H 'Q'"
         );
         assert_eq!(n.run("open ./rel/path/ and ~/x"), "open P and P");
+        assert_eq!(
+            n.run(
+                "fleet-dispatch-kick: could not start queue item pelsa-lok-at-the-abundant-karp-p2"
+            ),
+            "fleet-dispatch-kick: could not start queue item S"
+        );
+        assert_eq!(
+            n.run("row ar-9180 of have-bee-gone-for-snoopy-dewdrop on hp-victus: validate-ar-8622-27e53e17 failed"),
+            "row S of S on hp-victus: S failed"
+        );
+        assert_eq!(n.run("2026-12-10 a1-b x-2"), "S S S");
         let k = Sed::red_key();
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),

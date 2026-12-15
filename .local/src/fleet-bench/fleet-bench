@@ -408,6 +408,7 @@ esac
 TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: each watch's manifest, for its severity and what
 : "${TRIAGE_LOG_HOURS:=24}"        # triage: the runs whose stderr is read for error signatures
 : "${TRIAGE_ERR_RE:=error|fatal|traceback|failed}"   # triage: a stderr line that may be an error (case-blind)
+: "${TRIAGE_INFO_RE:=^(fleet-dispatch: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in |HEAD is now at )}"   # triage: an error-looking stderr line that is info, never a row (case-blind): a start count that repeats the launch failure said on its own line, inbox-triage echoing a row it left, git naming the commit it reset to
 : "${TRIAGE_FIX_CAP:=4}"            # triage: red fixes queued a day, every route together but a tripped watch's (one item a watch at a time bounds those)
 : "${TRIAGE_FIX_DAYS:=7}"           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent (reds_spent)

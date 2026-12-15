@@ -273,12 +273,18 @@ fn cut(s: &str, n: usize) -> &str {
 /// log_lines' read of one proof state dir: each run of runs.jsonl finished at or after `since` with
 /// a numeric err range (`err[1] >= err[0]`), oldest first, whose `<name>.stderr.log` is readable and
 /// still holds the range, as `<name> TAB <err start>`; then for each line of that byte range the
-/// case-folded `err_re` matches (`grep -aiE`), tabs and CRs dropped, `<name> TAB <err start> TAB
-/// <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it fed read none.
-pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String> {
+/// case-folded `err_re` matches (`grep -aiE`) and the case-folded `info_re` does not (an
+/// error-looking line that is info, never a row; empty: none is), tabs and CRs dropped, `<name> TAB
+/// <err start> TAB <log_norm> TAB <line>`. A ledger jq could not read gives nothing, as the pipe it
+/// fed read none.
+pub fn log_lines(sd: &Path, since: i64, err_re: &str, info_re: &str) -> Result<Vec<u8>, String> {
     let ledger = sd.join("runs.jsonl");
     let b = std::fs::read(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
-    let (re, norm) = (Ere::icase(err_re), Sed::log_norm());
+    let errs = Errs {
+        re: Ere::icase(err_re),
+        info: (!info_re.is_empty()).then(|| Ere::icase(info_re)),
+        norm: Sed::log_norm(),
+    };
     let mut out = Vec::new();
     for (name, a_text, b_text) in log_runs(&String::from_utf8_lossy(&b), since) {
         // the bash read each through `[ -ge ]`, which takes a whole number only
@@ -298,7 +304,7 @@ pub fn log_lines(sd: &Path, since: i64, err_re: &str) -> Result<Vec<u8>, String>
         out.extend_from_slice(format!("{name}\t{a_text}\n").as_bytes());
         if b > a && a >= 0 {
             let lead = format!("{name}\t{a_text}\t");
-            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &re, &norm);
+            run_errors(&mut out, file, a as u64, (b - a) as u64, &lead, &errs);
         }
     }
     Ok(out)
@@ -345,16 +351,29 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
     rows
 }
 
-/// The `len` bytes of `file` from `start`, each line `re` matches (`grep -aiE`) with tabs, CRs and
-/// NULs dropped (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
+/// What log_lines keeps of a run's lines and how it keys them: an error line (`re`) that is no info
+/// line (`info`), and its log_norm.
+struct Errs {
+    re: Ere,
+    info: Option<Ere>,
+    norm: Sed,
+}
+
+impl Errs {
+    fn keeps(&self, line: &str) -> bool {
+        self.re.is_match(line) && !self.info.as_ref().is_some_and(|i| i.is_match(line))
+    }
+}
+
+/// The `len` bytes of `file` from `start`, each line `errs` keeps with tabs, CRs and NULs dropped
+/// (`tr -d '\t\r'`, and bash's read drops a NUL), as `<lead><log_norm> TAB <line>`.
 fn run_errors(
     out: &mut Vec<u8>,
     mut file: std::fs::File,
     start: u64,
     len: u64,
     lead: &str,
-    re: &Ere,
-    norm: &Sed,
+    errs: &Errs,
 ) {
     use std::io::{Read, Seek, SeekFrom};
     let mut range = Vec::new();
@@ -365,7 +384,7 @@ fn run_errors(
     for line in range.split(|&c| c == b'\n') {
         // grep -a matched a line with a NUL in it, which the C string regexec reads cannot hold
         let text: Vec<u8> = line.iter().copied().filter(|&c| c != 0).collect();
-        if line.is_empty() || !re.is_match(&String::from_utf8_lossy(&text)) {
+        if line.is_empty() || !errs.keeps(&String::from_utf8_lossy(&text)) {
             continue;
         }
         let line: Vec<u8> = text
@@ -373,7 +392,7 @@ fn run_errors(
             .filter(|c| !matches!(c, b'\t' | b'\r'))
             .collect();
         out.extend_from_slice(lead.as_bytes());
-        out.extend_from_slice(norm.run(&String::from_utf8_lossy(&line)).as_bytes());
+        out.extend_from_slice(errs.norm.run(&String::from_utf8_lossy(&line)).as_bytes());
         out.push(b'\t');
         out.extend_from_slice(&line);
         out.push(b'\n');
@@ -824,7 +843,7 @@ mod tests {
                  {{\"name\":\"a\",\"finished\":260,\"err\":[9,3]}}\n"
             ),
         );
-        let out = String::from_utf8(log_lines(&s.0, 100, "error|fail").unwrap()).unwrap();
+        let out = String::from_utf8(log_lines(&s.0, 100, "error|fail", "").unwrap()).unwrap();
         assert_eq!(
             out,
             "a\t0\n\
@@ -838,7 +857,7 @@ mod tests {
             "{\"name\":\"a\",\"finished\":200,\"err\":{}}\n",
         );
         assert_eq!(
-            log_lines(&s.0, 100, "error").unwrap(),
+            log_lines(&s.0, 100, "error", "").unwrap(),
             b"",
             "jq failed on .err[0] of an object"
         );
@@ -848,13 +867,49 @@ mod tests {
             "{\"name\":\"d\",\"finished\":200,\"err\":[0,14]}\n",
         );
         assert_eq!(
-            log_lines(&s.0, 100, "failed").unwrap(),
+            log_lines(&s.0, 100, "failed", "").unwrap(),
             b"d\t0\nd\t0\tdisk failed\tdisk failed\n",
             "grep -a matches a line with a NUL; read drops the NUL"
         );
         write(&s.0.join("runs.jsonl"), "not json\n");
-        assert_eq!(log_lines(&s.0, 100, "error").unwrap(), b"");
-        assert!(log_lines(&s.0.join("none"), 100, "error").is_err());
+        assert_eq!(log_lines(&s.0, 100, "error", "").unwrap(), b"");
+        assert!(log_lines(&s.0.join("none"), 100, "error", "").is_err());
+    }
+
+    #[test]
+    fn two_runs_failing_to_start_different_items_are_one_row_and_info_lines_none() {
+        let s = Scratch::new("triage-log-slugs");
+        let run = |slug: &str| {
+            format!(
+                "fleet-dispatch: could not start queue item {slug} (exit 1): wt new failed\n\
+                 fleet-dispatch: started 2 queue item(s), then one launch failed: could not start queue item {slug} (exit 1)\n\
+                 inbox-triage: agent-runtime: left in place, the board's intake refused it: fix(logs): x error 1a2b3c4d:\n\
+                 HEAD is now at 1a2b3c4 fix(x): a failed run retries\n"
+            )
+        };
+        let (one, two) = (run("pelsa-lok-at-the-abundant-karp-p2"), run("ar-9180"));
+        write(&s.0.join("d.stderr.log"), &format!("{one}{two}"));
+        let (n, m) = (one.len(), one.len() + two.len());
+        write(
+            &s.0.join("runs.jsonl"),
+            &format!(
+                "{{\"name\":\"d\",\"finished\":200,\"err\":[0,{n}]}}\n\
+                 {{\"name\":\"d\",\"finished\":300,\"err\":[{n},{m}]}}\n"
+            ),
+        );
+        // fleet-bench's TRIAGE_INFO_RE default
+        let info = "^(fleet-dispatch: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in |HEAD is now at )";
+        let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", info).unwrap();
+        let sig = log_sig(
+            b"d",
+            b"fleet-dispatch: could not start queue item S (exit N): wt new failed",
+        );
+        let first = &one[..80];
+        assert_eq!(
+            text(logs(&out, 2).rows(2)),
+            format!("fix(logs): d error {sig}:\tfix(logs): d error {sig}: {first}\t#low\n"),
+            "one signature for both slugs; the start count, the echoed row and git's reset line file nothing"
+        );
     }
 
     fn reds(s: &Scratch) -> WatchReds {
