@@ -808,10 +808,7 @@ fn status(
             Line::from(vec![
                 Span::styled(format!("    {}  ", c.check_name), Style::default()),
                 Span::styled(c.state.clone(), level(c.level, p)),
-                Span::styled(
-                    format!("  {}  {}", ups.join("  "), c.latency_text.full()),
-                    p.dim(),
-                ),
+                Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
             ]),
             w,
         ));
