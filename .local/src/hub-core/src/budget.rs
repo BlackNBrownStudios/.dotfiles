@@ -349,9 +349,7 @@ pub fn build(f: &File, now: i64) -> Budget {
             });
             let name = Shown::name(&group_name(&id));
             Some(Group {
-                spent: Shown::chip(
-                    &sum(lines.iter().filter_map(|l| l.spent)).map_or("-".into(), usd_est),
-                ),
+                spent: usd_chip(sum(lines.iter().filter_map(|l| l.spent))),
                 month: sum(lines.iter().filter_map(|l| l.projected))
                     .map_or("-".into(), |m| format!("~{}", usd_est(m))),
                 bills: lines.into_iter().map(|l| bill(l, &name)).collect(),
@@ -397,13 +395,18 @@ fn sum(figures: impl Iterator<Item = f64>) -> Option<f64> {
     figures.reduce(|a, b| a + b)
 }
 
+/// A dollar figure as a chip, `-` when none was read.
+fn usd_chip(v: Option<f64>) -> Shown {
+    Shown::chip(&v.map_or("-".into(), usd_est))
+}
+
 fn bill(l: &Line, group: &Shown) -> Bill {
     Bill {
         account: l.name.clone(),
         group: group.clone(),
         kind: l.kind.clone(),
-        cap: Shown::chip(&l.cap.map_or("-".into(), usd_est)),
-        spent: Shown::chip(&l.spent.map_or("-".into(), usd_est)),
+        cap: usd_chip(l.cap),
+        spent: usd_chip(l.spent),
         month: l.projected.map_or("-".into(), usd_est),
         note: Shown::note(&note(l)),
         status: l.status.clone(),

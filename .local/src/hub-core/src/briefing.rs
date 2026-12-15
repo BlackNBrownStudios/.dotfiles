@@ -1271,6 +1271,14 @@ pub fn since_last_night(now: i64, state: Value, queue: Queue, home: Home) -> Nig
     night(&gather_from(last_night(now), now, || (state, queue, home)))
 }
 
+/// comms' one-line inbox summary (`stats-summary.txt`), None when unread or empty.
+fn mail_stats(comms: &std::path::Path) -> Option<Shown> {
+    std::fs::read_to_string(comms.join("stats-summary.txt"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| Shown::note(&s))
+}
+
 /// The inputs, with Home's from `home`, which runs beside the done list and the Prometheus read.
 fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)) -> Inputs {
     use crate::session_actions::System;
@@ -1374,10 +1382,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         releases,
         drill: drill_links(&home_dir),
         sources,
-        mail_stats: std::fs::read_to_string(comms.join("stats-summary.txt"))
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| Shown::note(&s)),
+        mail_stats: mail_stats(&comms),
         sales: None,
         trader: None,
         errors: Shown::notes(errors),

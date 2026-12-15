@@ -119,8 +119,9 @@ function askOptions(a) {
   const notes = a.notes || [];
   const rows = a.options.map((o, i) => {
     const rec = o === a.recommend;
-    const note = shownFull(notes[i]) ? `<span class="aon">${esc(shownFull(notes[i]))}</span>` : "";
-    const why = rec ? `<span class="aow">recommended${shownFull(a.why) ? ": " + esc(shownFull(a.why)) : ""}</span>` : "";
+    const noteText = shownFull(notes[i]), whyText = shownFull(a.why);
+    const note = noteText ? `<span class="aon">${esc(noteText)}</span>` : "";
+    const why = rec ? `<span class="aow">recommended${whyText ? ": " + esc(whyText) : ""}</span>` : "";
     return `<button class="aopt${rec ? " rec" : ""}" data-a="${esc(o)}"><span class="aok">${esc(o)}</span>${note}${why}</button>`;
   }).join("");
   // Park takes it off Needs you until its revisit date (agent-ask park, by its item's priority).
@@ -140,8 +141,9 @@ function askCard(n) {
   // then the answers.
   const prev = (a.previews || []).map((p, i) => `<a href="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" target="_blank" rel="noopener">` +
     `<img src="/api/asks/${encodeURIComponent(a.id)}/preview/${i}" alt="${esc(p)}" loading="lazy"></a>`).join("");
+  const judge = shownFull(a.judge_line);
   const tail = `${a.context ? `<div class="actx md">${md(a.context)}</div>` : ""}${prev ? `<div class="aprev">${prev}</div>` : ""}` +
-    `${shownFull(a.judge_line) ? `<div class="cline">${esc(shownFull(a.judge_line))}</div>` : ""}${askOptions(a)}`;
+    `${judge ? `<div class="cline">${esc(judge)}</div>` : ""}${askOptions(a)}`;
   const kind = a.kind && a.kind !== "question" ? esc(a.kind) : "";
   const band = needBand(n.label, [esc(a.project), from ? `from ${esc(from)}` : "headless", kind, a.created ? waited(a.created) : "", esc(n.holds_line)]);
   const body = shownFull(a.title) ? a.body : "";

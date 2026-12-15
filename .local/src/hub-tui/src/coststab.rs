@@ -16,6 +16,7 @@
 use agent_core::fmt::usd_est;
 use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
+use hub_core::display::Shown;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
@@ -993,16 +994,9 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     }
     let mut out = vec![clip_line(Line::from(head), w)];
     if !b.partial.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!(
-                    "partial, not counted: {}",
-                    hub_core::display::Shown::joined(&b.partial, ", ")
-                ),
-                p.warn(),
-            ),
-            w,
-        ));
+        let partial = Shown::joined(&b.partial, ", ");
+        let line = Line::styled(format!("partial, not counted: {partial}"), p.warn());
+        out.push(clip_line(line, w));
     }
     if !b.needs.is_empty() {
         out.push(clip_line(
@@ -1060,13 +1054,8 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
         .iter()
         .map(|c| format!("{} {}", c.project, c.usd))
         .collect();
-    for (head, items) in [
-        ("BY PROJECT  ", project),
-        (
-            "BY LANE     ",
-            b.by_lane.iter().map(|l| l.full().to_string()).collect(),
-        ),
-    ] {
+    let lanes = b.by_lane.iter().map(|l| l.full().to_string()).collect();
+    for (head, items) in [("BY PROJECT  ", project), ("BY LANE     ", lanes)] {
         for (i, l) in wrap(&items, "  ", w.saturating_sub(head.len()))
             .into_iter()
             .enumerate()

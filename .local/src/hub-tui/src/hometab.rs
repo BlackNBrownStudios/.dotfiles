@@ -184,7 +184,8 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                         briefing::Level::Bad => cell(a.level.word(), p.bad()),
                         _ => cell(a.level.word(), p.warn()),
                     };
-                    let fix = match (&r.fix, v.fixes.get(a.name)) {
+                    let queued = r.fix.as_ref().map(|f| &f.queue_item);
+                    let fix = match (queued, v.fixes.get(a.name)) {
                         (None, _) => "".into(),
                         (_, Some(None)) => cell("queueing", p.dim()),
                         (_, Some(Some(Ok(slug)))) => cell(format!("queued {slug}"), p.dim()),
@@ -192,13 +193,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                             cell(format!("F retry: {e}"), p.warn())
                         }
                         (_, Some(Some(Err(e)))) => cell(format!("failed: {e}"), p.warn()),
-                        (
-                            Some(Fix {
-                                queue_item: Some(slug),
-                                ..
-                            }),
-                            None,
-                        ) => cell(format!("queued {slug}"), p.dim()),
+                        (Some(Some(slug)), None) => cell(format!("queued {slug}"), p.dim()),
                         _ if next == Some(a.name) => "F queue a fix".into(),
                         _ => cell("queue a fix", p.dim()),
                     };
@@ -215,10 +210,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
         out.extend(t.fit_wrapped(w, p.dim()).0);
     }
     if !n.ok_line.is_empty() {
-        out.push(clip_line(
-            Line::styled(n.ok_line.full().to_string(), p.dim()),
-            w,
-        ));
+        out.push(clip_line(Line::styled(n.ok_line.to_string(), p.dim()), w));
     }
 }
 

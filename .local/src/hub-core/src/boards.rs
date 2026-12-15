@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use agent_core::agent::{Agent, Gaps};
 
+use crate::display::Shown;
 use crate::session_actions::Runner;
 
 /// Transitions sent to the Sessions tab: about a day of a busy fleet, sync lines included.
@@ -229,7 +230,7 @@ pub struct Ask {
     pub kind: String,
     /// The whole question as asked; `title` and `body_md` are its two parts.
     #[serde(deserialize_with = "crate::display::read::note")]
-    pub question: crate::display::Shown,
+    pub question: Shown,
     /// The option names, each the answer its button sends, so a key.
     #[serde(rename = "options")]
     pub choices: Vec<String>,
@@ -258,28 +259,28 @@ pub struct Ask {
     /// sentence too long for headline's cap makes the whole question the title (a TSV row is one
     /// line): a card wraps, so it never shows a cut title over the same question again.
     #[serde(deserialize_with = "crate::display::read::name")]
-    pub title: crate::display::Shown,
+    pub title: Shown,
     /// Markdown the card renders whole, so not one role's line.
     #[serde(rename = "body")]
     pub body_md: String,
     /// What each option does, in `options` order ("" for a bare option), from `--options a=...`.
     #[serde(deserialize_with = "crate::display::read::notes")]
-    pub notes: Vec<crate::display::Shown>,
+    pub notes: Vec<Shown>,
     /// The background the asker gave (`--context`), markdown the card renders whole.
     #[serde(rename = "context")]
     pub context_md: String,
     /// Why the asker recommends its option (`--why`).
     #[serde(deserialize_with = "crate::display::read::note")]
-    pub why: crate::display::Shown,
+    pub why: Shown,
     /// The judge's policy rule (its name) and its reason, who answered (human, judge, shepherd)
     /// and the message an in-session answer came from: the card's Details fold.
     #[serde(rename = "rule")]
     pub judge_rule: String,
     #[serde(deserialize_with = "crate::display::read::note")]
-    pub reason: crate::display::Shown,
+    pub reason: Shown,
     pub answered_by: String,
     #[serde(deserialize_with = "crate::display::read::note")]
-    pub answer_note: crate::display::Shown,
+    pub answer_note: Shown,
     /// When the judge's answer goes out unless the human replies; empty on an ask not armed.
     pub assume_at: String,
     /// Until when the human parked it (`agent-ask park`, UTC); empty on an ask not parked.
@@ -288,7 +289,7 @@ pub struct Ask {
     pub previews: Vec<String>,
     /// The judge's verdict as one line (`Ask::judge_words`); empty for an ask it never judged.
     #[serde(deserialize_with = "crate::display::read::note")]
-    pub judge_line: crate::display::Shown,
+    pub judge_line: Shown,
     /// The id of the live judge answer this ask audits (`--audit-of`); empty for any other ask.
     /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
@@ -380,7 +381,7 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 project: col(1),
                 status: col(3),
                 kind: col(4),
-                question: crate::display::Shown::note(q),
+                question: Shown::note(q),
                 choices: list(f[6]),
                 queue_item: col(7),
                 recommended: col(10),
@@ -391,25 +392,25 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 claude_session: col(15),
                 judge_call: col(16),
                 answered_by: col(17),
-                title: crate::display::Shown::name(&title),
+                title: Shown::name(&title),
                 body_md: body,
-                notes: crate::display::Shown::notes(at(18).split('|')),
+                notes: Shown::notes(at(18).split('|')),
                 context_md: col(19),
-                why: crate::display::Shown::note(at(20)),
+                why: Shown::note(at(20)),
                 judge_rule: col(21),
-                reason: crate::display::Shown::note(at(22)),
-                answer_note: crate::display::Shown::note(at(23)),
+                reason: Shown::note(at(22)),
+                answer_note: Shown::note(at(23)),
                 assume_at: col(24),
                 parked_until: col(26),
                 previews: list(at(31))
                     .iter()
                     .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
                     .collect(),
-                judge_line: crate::display::Shown::default(),
+                judge_line: Shown::default(),
                 audit_of: col(32),
                 judge_level: col(33),
             };
-            a.judge_line = crate::display::Shown::note(&a.judge_words());
+            a.judge_line = Shown::note(&a.judge_words());
             Some(a)
         })
         .collect()
@@ -1243,10 +1244,10 @@ pub struct Phases {
     pub total: u64,
     /// The first unchecked phase.
     #[serde(default, deserialize_with = "crate::display::read::next_opt")]
-    pub next: Option<crate::display::Shown>,
+    pub next: Option<Shown>,
     /// fleet-bench's finish estimate as fleet-sessions wrote it: `HH:MM <basis>`.
     #[serde(default, deserialize_with = "crate::display::read::note_opt")]
-    pub eta: Option<crate::display::Shown>,
+    pub eta: Option<Shown>,
     /// The same estimate as epoch seconds, so a view can tell a past one from a future one.
     pub eta_epoch: Option<i64>,
     /// fleet-sessions' overdue verdict on this session (`overdue`: phase, name, age_min, expected_min,
@@ -1298,11 +1299,11 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
                 Phases {
                     done: r["phases_done"].as_u64().unwrap_or(0),
                     total,
-                    next: r["next_phase"].as_str().map(crate::display::Shown::next),
+                    next: r["next_phase"].as_str().map(Shown::next),
                     eta: r["eta"]
                         .as_str()
                         .filter(|e| !e.is_empty() && *e != "-")
-                        .map(crate::display::Shown::note),
+                        .map(Shown::note),
                     eta_epoch: r["eta_epoch"].as_i64(),
                     overdue: r.get("overdue").filter(|o| o.is_object()).cloned(),
                 },
@@ -1316,7 +1317,7 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
 pub struct Rundown {
     /// The file name, `<YYYY-MM-DD>T<HHMM>Z[-N].md`.
     pub file: String,
-    pub title: crate::display::Shown,
+    pub title: Shown,
     /// `YYYY-MM-DD HH:MM UTC`, as written.
     pub stamp: String,
     /// Markdown the card renders whole, so not one role's line.
@@ -1345,14 +1346,14 @@ pub fn parse_rundown(file: &str, text: &str) -> Rundown {
         {
             Rundown {
                 file: file.into(),
-                title: crate::display::Shown::name(title),
+                title: Shown::name(title),
                 stamp: stamp.into(),
                 body_md: body.trim_end().into(),
             }
         }
         _ => Rundown {
             file: file.into(),
-            title: crate::display::Shown::name(file),
+            title: Shown::name(file),
             stamp: String::new(),
             body_md: text.trim_end().into(),
         },
