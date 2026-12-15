@@ -1194,8 +1194,8 @@ paths_to_commit() {
     <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
 }
 
-# 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push
-# failed (rejected because another machine pushed first, or a transient error).
+# 0 the remote holds HEAD, 1 unreachable or a backup that cannot take HEAD (FETCH_ERR says why), 2 a
+# merge conflict, 3 the push failed (rejected because another machine pushed first, or a transient error).
 sync_one() {
   local r="$1" ref files=() err
   PUSH_ERR=""
@@ -1259,6 +1259,14 @@ sync_one() {
   fi
   rm -f "$cf"
   [ "$(ref_of "$r")" = "$(g rev-parse HEAD)" ] && return 0
+  push_head "$r"
+}
+
+# push_head <remote>: sync_one's push of HEAD, with its return codes; a backup that cannot take HEAD
+# (backup_cannot_take) is not pushed.
+push_head() {
+  local r="$1"
+  if [ "$r" = backup ] && backup_cannot_take; then return 1; fi
   if PUSH_ERR=$(net "$r" -C "$STORE" push -q "$r" "HEAD:refs/heads/$BRANCH" 2>&1); then
     g update-ref "refs/remotes/$r/$BRANCH" HEAD
     return 0
