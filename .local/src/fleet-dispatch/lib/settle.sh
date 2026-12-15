@@ -50,7 +50,7 @@ reap_settle() {
   it=$(agent-queue show "$1" --json 2>/dev/null)
   settle_row "$1" "$it"
   # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
-  [ "$(jq -r '.state // empty' <<<"$it" 2>/dev/null)" != "done" ] || reap_seen "$1"
+  [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -863,8 +863,7 @@ reap_ask_held() {
 # or before its `after:` item finished, goes back to queued/ for its next start.
 # Each note is added in front of the one the session left (note_add), never over it.
 settle_item() {
-  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after
-  if [ $# -ge 5 ]; then st=$(jq -r '.state // empty' <<<"$5" 2>/dev/null); else st=$(item_state "$1"); fi
+  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1" ${5+"$5"})
   # set_end -- why this run ended, asked only by the branches that record it.
   set_end() { why=$(item_end "$it"); [ -z "$why" ] || end=(--end "$why"); }
   # requeue_blocked <slug> <session> <reason> -- back to queued/, where the next start waits on what blocked
@@ -1172,7 +1171,7 @@ settle_sessionless() {
     settle_item "$1" unrecorded '' '' "$it"
     now=$(agent-queue show "$1" --json 2>/dev/null)
     settle_row "$1" "$now"
-    [ "$(jq -r '.state // empty' <<<"$now" 2>/dev/null)" != "done" ] || return 0
+    [ "$(item_state "$1" "$now")" != "done" ] || return 0
   fi
   flag="no session recorded${pr:+ (PR $pr)}: nothing watches this item; agent-queue claim it from a session, or close it"
   note=$(jq -r '.note // ""' <<<"$it")

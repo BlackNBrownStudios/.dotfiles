@@ -478,7 +478,10 @@ is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 # harness_sandbox <harness> -> the lane sandbox profile its runs are held to (its `sandbox` in the map), or nothing.
 harness_sandbox() { jq -r --arg h "$1" '.harnesses[$h].sandbox // empty' "$HARNESSES" 2>/dev/null; }
 
-item_state() { agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; }
+# item_state <slug> [item json] -> its queue state, from the json when the caller already read it (ar-9667).
+item_state() {
+  if [ $# -ge 2 ]; then jq -r '.state // empty' <<<"$2" 2>/dev/null; else agent-queue show "$1" --json 2>/dev/null | jq -r '.state // empty'; fi
+}
 
 # LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
 # first validate item queued after author $a, from a slurped queue list.
