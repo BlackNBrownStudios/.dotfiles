@@ -19,13 +19,14 @@ cmd_claim() {
   case "$(fm_get "$f" agent)" in ''|claude)
     [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
   esac
-  cur="$(fm_get "$f" sessions)"
-  case " $cur " in
-    *" $sid "*) echo "$slug: $sid already claimed" ;;
-    *) fm_set "$f" sessions "${cur:+$cur }$sid"
-      item_event item-claimed "$f" --why "$sid"
-      echo "$slug: claimed by $sid" ;;
-  esac
+  if names_sid "$f" "$sid"; then
+    echo "$slug: $sid already claimed"
+  else
+    cur="$(fm_get "$f" sessions)"
+    fm_set "$f" sessions "${cur:+$cur }$sid"
+    item_event item-claimed "$f" --why "$sid"
+    echo "$slug: claimed by $sid"
+  fi
   # A session that claims a queued item for itself works it, so it runs, recorded as add --running
   # records a hand start: a queued item is dispatch's to start, and it started a second session on one
   # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
@@ -389,6 +390,20 @@ cmd_requeue() {
 # which the next brief names first (handoff_line). The item goes back to queued with end_reason: handoff, an
 # unrated end (lib/end-reasons.sh), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2) per item, so a run that
 # keeps handing off finishes where it is instead.
+# await_pr <item file> <owner>/<repo>#<N> -- handoff --await's record: `awaiting:` names the PR, and it is the item's PR
+# for the owner pass, so an item already recording PRs keeps them, the awaited one added once. An open PR has no merge
+# to list, so merged: goes, as set drops it on a new pr: and agent-land's partial record leaves it empty beside an open
+# ref: a partial's merge kept beside the open PR put the lists out of step and the final landing died in settle_prior
+# (ar-9229). Dropped on every --await, so an item already out of step is repaired; the final landing reads each merge
+# from the forge instead.
+await_pr() {
+  local f="$1" await="$2" cur
+  fm_set "$f" awaiting "$await"
+  cur="$(fm_get "$f" pr)"
+  case " $cur " in *" $await "*) ;; *) fm_set "$f" pr "${cur:+$cur }$await" ;; esac
+  header_del "$f" merged
+}
+
 # --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's checks and
 # ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole context. The item goes to
 # review with `pr:` set instead of queued, so no fresh session starts at once only to wait again: fleet-dispatch
@@ -440,12 +455,7 @@ cmd_handoff() {
   f="$(find_item "$slug")"; [ -n "$f" ] || die "$slug left the queue on its move to $to: nothing to hand off to"
   # An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
   if [ -n "$sv" ]; then fm_set "$f" salvage "$sv"; else header_del "$f" salvage; fi
-  # The awaited PR is the item's PR for the owner pass; an item already recording PRs keeps them, the awaited one added.
-  if [ -n "$await" ]; then
-    fm_set "$f" awaiting "$await"
-    local cur; cur="$(fm_get "$f" pr)"
-    case " $cur " in *" $await "*) ;; *) fm_set "$f" pr "${cur:+$cur }$await" ;; esac
-  else header_del "$f" awaiting; fi
+  if [ -n "$await" ]; then await_pr "$f" "$await"; else header_del "$f" awaiting; fi
   fm_set "$f" handoff "$note"
   fm_set "$f" handoffs "$((n + 1))"
   item_event item-set "$f" --why "handoff $((n + 1)) of $max: $note${sv:+, from $sv}"

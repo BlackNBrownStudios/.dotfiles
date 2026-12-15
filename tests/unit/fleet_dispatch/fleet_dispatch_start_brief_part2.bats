@@ -632,7 +632,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session planned \
     --cwd "$SANDBOX/repos/game" --resume conv-plan
   assert_success
-  assert_called "-c $SANDBOX/repos/game AGENT_QUEUE_ITEM=plan-work ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode plan --allow-dangerously-skip-permissions --resume conv-plan"
+  assert_called "-c $SANDBOX/repos/game AGENT_QUEUE_ITEM=plan-work AGENT_QUEUE_SID=conv-plan ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode plan --allow-dangerously-skip-permissions --resume conv-plan"
   # The session filed its own item (no origin): a hand session, so no @dispatch label.
   assert_not_called '@dispatch'
   f=$(qitem running plan-work)
@@ -644,7 +644,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session planned2 \
     --cwd "$SANDBOX/repos/game" --resume conv-plan
   assert_success
-  assert_called "AGENT_QUEUE_ITEM=plan-work ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-plan"
+  assert_called "AGENT_QUEUE_ITEM=plan-work AGENT_QUEUE_SID=conv-plan ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-plan"
 }
 
 

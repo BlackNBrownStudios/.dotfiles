@@ -43,8 +43,8 @@ STUB
   assert_line 'agent-web deploy check: cold under 1000 ms, slowest agents.example #infra 640 ms; warm under 300 ms, slowest agents.example #infra 210 ms'
   run cat "$S/calls"
   assert_line --index 0 --partial 'http://127.0.0.1:8791/healthz'
-  assert_line --index 1 'shot --login --time --every-tab --budget 1000'
-  assert_line --index 2 'shot --login --time --every-tab --budget 300'
+  assert_line --index 1 'shot --login --kept --time --every-tab --budget 1000'
+  assert_line --index 2 'shot --login --kept --time --every-tab --budget 300'
 }
 
 @test "deploy-check fails naming each tab over budget with its ms, and never prints the unit's environment" {

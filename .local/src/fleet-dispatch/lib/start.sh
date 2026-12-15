@@ -348,7 +348,7 @@ start_resumed() {
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     lane_sandbox "$cwd" || return 1
     # A resume keeps the compaction arm its start recorded (compact_arm), whatever the knob reads now.
-    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$(printf '%q' "$resume") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
@@ -381,7 +381,9 @@ start_claude_cmd() {
   sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
   lane_sandbox "$cwd" "$host" || return 1
   compact_arm "$item"
-  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
+  # AGENT_QUEUE_SID names this run's own id, which start_record claims only once the pane is open and the round
+  # pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is an older run's (ar-9389).
+  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$sid $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
   [ "$mode" = plan ] || mode=bypassPermissions
   launch_mode claude "$mode"
   cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
@@ -468,8 +470,10 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
+  # A worker's wt new runs under the measured start deadline (DISPATCH_START_SSH_S), set by env past no_inherit's
+  # unset: a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE.
+  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit ${host:+env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S"} wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
+  [ -n "$session" ] || { say "wt new failed for queue item $item${host:+ on $host}; it stays queued${host:+ (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)}"; exec 8>&-; return 1; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`

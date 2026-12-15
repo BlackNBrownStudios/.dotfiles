@@ -37,6 +37,15 @@ land_orphan() {
   close_row "$1" "${2:-}" "$it"
 }
 
+# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
+# board_orphan_started (ar-9698). An open row (land_row's `open`) is rc 1, for reap_stuck: notes' unstart is a no-op that exits 0 there.
+parent_wait() {
+  local r
+  [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
+  reap_unstuck "$1"; logline "$r"; echo "$r"
+  settle_event "$8" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$2" --pr "$5" --sha "$6"
+}
+
 # land_row <project> <row id> -- an open agent row whose work merged while it stayed open: each done
 # item naming it with a PR, newest first, goes to land_orphan with its own record, so a later run
 # under the same slug (agent-queue show reads the newest) does not hide the one that landed. On
@@ -912,4 +921,31 @@ epic_verify_task() {
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
+}
+
+# reap_archive <slug> <server> <tmux session> <host> <item json> -- <host> is the item's (empty: this machine); once settle_item has moved the item out of running, waiting and
+# review (requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
+# which keeps a landed, occupied or submodule-holding tree and removes one only after its bundle verifies; the journal
+# names the bundle. The note is left as settle_item wrote it: epics and the requeue guards match its head.
+# A dispatched session is named after its wt slot (`<repo>-agent-<n>`); any other name has no tree, and a slot
+# another open item now names (recycled) is that item's. Waiting and review keep the tree: ask-resume reopens a
+# waiting run in it, and a review item's PR head is pushed.
+# Why: a run that died mid-work was requeued, a later run in another slot closed it ok, and the dead run's tree sat
+# held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532).
+reap_archive() {
+  local slug=$1 sess=$3 host=$4 out rc
+  [[ "$sess" =~ -agent-[0-9]+$ ]] || return 0
+  case $(item_state "$slug" "$5") in running | waiting | review) return 0 ;; esac
+  out=$(agent-queue list --json --state active 2>/dev/null |
+    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
+      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
+    { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
+  [ -z "$out" ] || { logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
+  out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && [[ "$out" =~ archived\ [^[:space:]]+\ to\ ([^[:space:]]+) ]]; then
+    logline "reaped $sess: queue item $slug's tree archived${host:+ on $host} to ${BASH_REMATCH[1]}; wt revive puts it back"
+  else
+    out=$(tail -n1 <<<"$out")
+    logline "reaped $sess: queue item $slug's tree not archived${host:+ on $host} (wt archive rc $rc): ${out:-no output}"
+  fi
 }

@@ -34,7 +34,7 @@
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
-#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats, starved, headroom, hosts and row-state run on the holder (holder_hop)
+#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats, starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
@@ -190,7 +190,7 @@ esac
 : "${DISPATCH_WORKFLOW_SCOPE_GH_S:=20}"   # mechanism: how long workflow_scope_held waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
 : "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (bot_grants, one try); a forge that misses it skips the rest of the probe's reads
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
-: "${DISPATCH_CLUSTER_WORDS:=kubectl +--context|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
+: "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
@@ -221,8 +221,12 @@ LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
+# shellcheck source=../lib/watch-item.sh
+. "$HERE/../lib/watch-item.sh"   # json_watch, watch_close_held: reap_close_ok's red item whose watch still trips
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
+# shellcheck source=../agent-queue/lib/row-parent.sh
+. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: close_row leaves a parent with open children to them (agent-queue's, outside the block: not this tool's lib)
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 BOARD_TAGS_JQ=$(jq -rn --arg e "$BOARD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_key
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
@@ -310,7 +314,8 @@ ROUND_STEPS_KEEP=2000   # mechanism: rounds of 2 or more starts only, a day or m
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
+ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (row_state_failed), which starved pages on (row_state_failing); a written record removes it
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
@@ -735,10 +740,18 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
-WORKER_PULL_SECS=60
+WORKER_PULL_SECS=60   # measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 # A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
-# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound).
-SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries
+# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound). A start's wt new is
+# not one of these calls: it carries DISPATCH_START_SSH_S.
+# measured: worker calls other than a start, a full sync 8 to 16 s, panel reads under 1 s (#5423), p99 16s
+SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
+# A start's `wt new --host` runs under its own deadline, never SSH_DEADLINE: #5454 handed it the 90 s above, which
+# no one had measured against wt new, and on 2026-12-11..13 it failed 264 starts that took 81 to 90 s (ar-9172). Past
+# this deadline the worker is wedged (an OOM host that keeps its ssh link, ar-646), not slow: the host is skipped for
+# the rest of the run and the item stays queued.
+# measured: 452 starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation, razer-laptop and hp-victus, 2026-12-07..14: p50 5 s, p90 34 s, max 84 s (starts past 90 s were cut, so the tail is longer), p99 67s
+: "${DISPATCH_START_SSH_S:=300}"
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 

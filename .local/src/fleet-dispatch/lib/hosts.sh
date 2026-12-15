@@ -532,8 +532,9 @@ host_agent() {
 
 # route_unplaced <item json> -> the harness route picks with no host placed, from the item's cached verdict (lane_cached)
 # and the caller's account room (ACCT_RC, ACCT_ROWS), read now when it read none; the item's own agent when route picks none.
+# ROUTE_UNPLACED: it asks which harness the item runs on anywhere, so route skips the login-here check of a start here.
 route_unplaced() {
-  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
+  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1
   local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
   [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
   if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
@@ -557,20 +558,46 @@ here_runs() {
   [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(lease_why "$1" '')" ] && [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
-# here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
-# the claude-acct sources file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for
-# claude, an item that stays here by design, or a source this machine reads. razer-laptop has the agy and codex
-# binaries but neither login, so its kit alone cannot tell (ar-7623).
-# A pass asks claude-acct once a source (here_src_home), as pick_item reads every queued item each start.
-declare -gA here_src_home=()
+# here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent), here_source_why's
+# answer for it. Nothing for an item that stays here by design: route refuses its harness at the start instead.
 here_harness_why() {
-  local agent src home
+  local agent
   agent=$(host_agent "$1")
-  [ -n "$agent" ] && [ "$agent" != claude ] || return 0
-  src=$(harness_source "$agent"); [ -n "$src" ] || return 0
-  [ -n "${here_src_home[$src]+set}" ] || here_src_home[$src]=$(claude-acct source-host "$src" 2>/dev/null)
-  home=${here_src_home[$src]}
-  [ -z "$home" ] || echo "$agent spends $src, whose login is on $home (host= in the claude-acct sources file)"
+  [ -z "$agent" ] || here_source_why "$agent"
+}
+
+# here_source_why <harness> -> why this machine cannot run <harness>: its source's row in the claude-acct sources
+# file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for claude or a source this
+# machine reads. razer-laptop has the agy and codex binaries but neither login, so its kit alone cannot tell (ar-7623).
+# It reads here_src_home, which a caller in the pass's own shell fills first (here_src_read), as a $(...) fill is lost.
+here_source_why() {
+  local src
+  [ "$1" != claude ] || return 0
+  src=$(harness_source "$1"); [ -n "$src" ] || return 0
+  here_src_read "$src"
+  [ -z "${here_src_home[$src]}" ] || echo "$1 spends $src, whose login is on ${here_src_home[$src]} (host= in the claude-acct sources file)"
+}
+
+# here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
+# calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
+declare -gA here_src_home=()
+here_src_read() { [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
+
+# place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
+# lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
+# razer-laptop held the lease and started codex items, which exit 'Not logged in', ar-9433). route_unplaced's ask
+# (ROUTE_UNPLACED) wants the harness anywhere, so it skips the login. Called in route's own shell, so here_src_read's fill holds.
+place_harness_why() {
+  pwhy=''
+  if [ -n "${PLACE_HOST:-}" ]; then
+    ! host_runs "$PLACE_HOST" "$1" || return 1
+    pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
+  fi
+  [ "${ROUTE_UNPLACED:-0}" = 0 ] || return 1   # mechanism: route_unplaced's own mark
+  here_src_read "$2"
+  pwhy=$(here_source_why "$1")
+  [ -n "$pwhy" ] || return 1
+  pwhy="${pwhy#"$1 "}, and this start is here"
 }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
@@ -977,18 +1004,22 @@ booted_since() {
   [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
 }
 
-# oom_killed <host> <slug> <started> -- exit 0 when the item's agent scope on that fleet worker ended "Failed with
-# result 'oom-kill'" since the run started: systemd-oomd (or the kernel) killed the session for the host's memory, and
-# the run did nothing wrong. claude-acct names the scope agent-<project>-<item>-<pid>.scope, each part systemd-escaped
+# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's agent scope on that fleet worker since
+# the run started: systemd-oomd ("systemd-oomd killed N process(es) in this unit.") or the kernel ("Failed with result
+# 'oom-kill'") killed the session for the host's memory, and the run did nothing wrong. An oomd kill of a tmux pane
+# scope logs only the first line, so either line is a witness (ar-9137 on razer-laptop, 2026-12-12; ar-9368).
+# claude-acct names the scope agent-<project>-<item>-<pid>.scope, each part systemd-escaped
 # (fleet acct/launch.rs unit_part: ar-8589 is ar\x2d8589), so the glob finds the item's scopes on the worker. A
 # worker that does not answer, or a start that does not parse, is no witness. Reap reads it only for a gone item.
 # hp-victus's oomd killed ar-8589's whole scope at 06:31Z on 2026-12-11 under memory pressure on its 9G slice, and
 # reap closed it failed stopped (ar-9026).
+# The journal is read whole into a variable, not piped into grep -q: the oomd line comes before the scope's last lines,
+# so grep -q exits early and pipefail reads the writer's SIGPIPE as no match.
 oom_killed() {
-  local s u
-  [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) &&
-    fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null |
-      grep -q "Failed with result .oom-kill."
+  local s u j
+  [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) || return 1
+  j=$(fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null)
+  grep -qE "Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
 }
 
 # host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
@@ -1005,6 +1036,6 @@ lost_why() {
     printf '%s\t%s\t%s\n' "host $1 lost to a reboot" "its host $1 is lost to a reboot" \
       "lost with its host $1, which booted at $(date -ud "@$(host_btime "$1")" +%FT%TZ) after the run started"
   else
-    printf '%s\t%s\t%s\n' "oom-killed on $1" "oom-killed on $1" "oom-killed on $1: its agent scope ended Failed with result 'oom-kill'"
+    printf '%s\t%s\t%s\n' "oom-killed on $1" "oom-killed on $1" "oom-killed on $1: an OOM kill ended its agent scope"
   fi
 }
