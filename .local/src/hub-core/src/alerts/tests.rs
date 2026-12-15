@@ -76,7 +76,7 @@ fn ok_watches() -> Vec<Watch> {
 }
 
 #[test]
-fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
+fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
     let hold = |resource: &str, kind: &str, by: &str, age: i64| Hold {
         resource: resource.into(),
         kind: kind.into(),

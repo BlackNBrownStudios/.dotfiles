@@ -190,18 +190,23 @@ pub struct Watch {
     /// `OK`, `TRIP`, `pending`, `paused` or `missing`.
     pub state: String,
     pub since: Option<i64>,
+    /// The manifest's `severity:` (`release-state`); a trip is red only at urgent.
+    pub severity: String,
     #[serde(skip_deserializing)]
     pub level: Level,
 }
 
 impl Watch {
-    /// A watch tripped is broken and one that was never written is a gap; `pending` has simply
+    /// A watch tripped at urgent is broken, any other trip needs a look (`alerts::sev_hue`), and
+    /// one that was never written is a gap; `pending` has simply
     /// not run yet and `paused` was set aside on purpose, which `release-state check` does not
     /// count either; the telemetry cell names each paused one.
     fn judged(&self) -> Level {
         match self.state.as_str() {
-            "TRIP" => Level::Bad,
-            "missing" => Level::Warn,
+            "TRIP" if crate::alerts::sev_hue(&self.severity) == crate::home::Level::Red => {
+                Level::Bad
+            }
+            "TRIP" | "missing" => Level::Warn,
             _ => Level::Ok,
         }
     }

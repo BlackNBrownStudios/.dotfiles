@@ -417,7 +417,7 @@ fn infra(i: &Inputs) -> Area {
             if !new.is_empty() {
                 let loud = new
                     .iter()
-                    .any(|w| matches!(w.severity.as_str(), "high" | "urgent"));
+                    .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
                 level = level.max(if loud { Level::Bad } else { Level::Warn });
                 parts.push(format!(
                     "{} since {}",

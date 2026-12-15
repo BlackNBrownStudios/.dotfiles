@@ -313,7 +313,7 @@ fn a_blocked_run_is_not_ok_in_workers_or_nightly() {
 fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
     let mut i = green();
     let mut w = watch("source-pace", "TRIP", NOW - 3600);
-    w.severity = "high".into();
+    w.severity = "urgent".into();
     i.watches.as_mut().unwrap().push(w);
     let inf = area(&build(&i), "Infra").clone();
     assert_eq!(inf.level, Level::Bad);
