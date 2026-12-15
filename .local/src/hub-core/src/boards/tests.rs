@@ -426,7 +426,7 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     let s = state(&f, &Fixed(Ok(tsv.into())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
-    assert_eq!(s["asks"][0]["question"], "Which one?");
+    assert_eq!(s["asks"][0]["question"]["text"], "Which one?");
     assert_eq!(s["asks"][0]["created"], 1_793_916_000);
     assert_eq!(s["asks"][0]["session"], "dotfiles-agent-1");
     assert_eq!(s["asks"][0]["task"], "");

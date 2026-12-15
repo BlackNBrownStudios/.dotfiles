@@ -565,11 +565,13 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
                 .and_then(Role::of_key)
                 .zip(m.get("text").and_then(Value::as_str));
             if let Some((role, text)) = shown {
-                out.push(Text {
-                    path: path.to_string(),
-                    role,
-                    text: text.to_string(),
-                });
+                if !text.trim().is_empty() {
+                    out.push(Text {
+                        path: path.to_string(),
+                        role,
+                        text: text.to_string(),
+                    });
+                }
                 return;
             }
             for (k, v) in m {
@@ -838,7 +840,7 @@ mod tests {
     fn walk_reads_shown_objects_and_the_prose_fields_of_a_page() {
         let page = json!({
             "needs": [{"title": "Answer the ask", "id": "ar-1", "text": "ignored"}],
-            "running": [{"title": Shown::title("Fix it"), "slug": "x"}],
+            "running": [{"title": Shown::title("Fix it"), "slug": "x", "summary": Shown::default()}],
             "headline": "Two things need you.",
             "money": ["Spent $3"],
             "count": 4,
