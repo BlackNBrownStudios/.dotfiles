@@ -387,8 +387,8 @@ route() {
         fi
         line_dest[$n]="${dest:-$from}"
         ;;
-      improvement)
-        keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" && line_dest[$n]="${dest:-$from}" || continue ;;
+      improvement|idea)
+        keep_"$action" "$from" "$raw" "$text" "$dest" "$how" "$board" && line_dest[$n]="${dest:-$from}" || continue ;;
       ask)
         [ "$from" = outbox ] && ! is_session "$text" || { left "$from" "$text" "${why:-skipped}"; continue; }
         # Only projects on the board, at most three, in the model's order.

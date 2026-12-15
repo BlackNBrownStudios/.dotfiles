@@ -579,6 +579,86 @@ pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Res
     take_line(p, log, raw, "dropped", "", why)
 }
 
+/// `idea_line`'s exit when the line is an agent's (`#agent` or `#from/`), not the person's.
+pub(crate) const EXIT_NOT_THEIRS: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
+
+/// `notes outbox idea --project <p> -- <raw>`: take the person's own outbox line that is `raw`
+/// byte for byte and append it, its `#p:` word off, to `<p>`'s `ideas.md` as `- [ ] <text>`
+/// (the template header first when the file is new): a note to self that names no task waits
+/// there, not in Needs you (triage's `idea` verdict). `ideas.md` is the person's own file
+/// (`improve` never writes it), so a line an agent wrote stays and exits 2 ([`EXIT_NOT_THEIRS`]);
+/// a name that is no project exits 3. The idea is written first, so a failed second write leaves
+/// it in both places, never in neither, and a line already in the file is not written twice.
+pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<i32> {
+    let _lock = lock(p)?;
+    let content = read(p)?;
+    let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
+        eprintln!("no outbox line is '{raw}'");
+        return Ok(1);
+    };
+    let from = md::find_hashtags_cased(&line.text)
+        .iter()
+        .any(|t| t.starts_with("from/"));
+    if from || md::agent_tag(&line.text) {
+        eprintln!(
+            "'{raw}' is an agent's line; ideas.md takes only the person's own words, so it stays"
+        );
+        return Ok(EXIT_NOT_THEIRS);
+    }
+    let dir = match projects::project_dir(p, project) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}; the line stays in the outbox");
+            return Ok(EXIT_NO_PROJECT);
+        }
+    };
+    let text = md::without_project_tag(&line.text);
+    let mut block = vec![format!("- [ ] {text}")];
+    block.extend(md::detail_lines("  ", &line.details));
+    let name = project_map::canonical(project);
+    let file = append_idea(&dir, &name, &block)?;
+    md::write_atomic(&p.outbox, &rest)?;
+    let why = format!("moved: {name} ideas.md");
+    ingest::record(p, &closing("dropped", "", &line, Some(&why)));
+    log.info("outbox", &format!("idea to {}", file.display()));
+    println!("moved {text}\n  -> {}", file.display());
+    Ok(0)
+}
+
+/// Append `block` to `dir/ideas.md`, the template header first when the file is new; nothing
+/// when its first line is already there, so a retried move writes it once.
+fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let path = dir.join("ideas.md");
+    // Only a missing file is empty: an unreadable one must not get a second header.
+    let have = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => bail!("reading {}: {e}", path.display()),
+    };
+    if have.lines().any(|l| l == block[0]) {
+        return Ok(path);
+    }
+    let mut out = if have.is_empty() {
+        format!("{}\n\n", projects::ideas_template(name).trim_end())
+    } else if have.ends_with('\n') {
+        String::new()
+    } else {
+        "\n".into()
+    };
+    for l in block {
+        out.push_str(l);
+        out.push('\n');
+    }
+    // One write, so two movers appending at once cannot interleave within a line.
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?
+        .write_all(out.as_bytes())?;
+    Ok(path)
+}
+
 /// Take the outbox line that is `raw` byte for byte out of the outbox and record it as `action`
 /// (`dropped`, or `moved` to `to` for a line that went on waiting in a project's Inbox).
 fn take_line(
@@ -1209,6 +1289,47 @@ mod tests {
         assert_eq!((m.from.as_str(), m.to.as_str()), ("outbox", "demo"));
         assert_eq!(m.key.as_deref(), Some("fix x a thing"));
         assert!(lines(&p).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The person's note to self goes to `ideas.md` byte for byte, once, with the template header
+    /// on a new file; an agent's line and a name that is no project stay in the outbox.
+    /// Negative control: with the agent check taken out, the `#from/` line lands in `ideas.md`.
+    #[test]
+    fn an_idea_moves_only_the_persons_own_line_to_ideas_md() {
+        let (root, p, log) = vault("idea");
+        let mine = "- [ ] Wings, pauper to king #c1209 #urgent #p:demo";
+        let agents = "- [ ] #p:demo #from/bd-9 feat(x): wings";
+        fs::write(&p.outbox, format!("{}{mine}\n{agents}\n", skeleton())).unwrap();
+        let ideas = root.join("lab/projects/current/demo/ideas.md");
+
+        assert_eq!(
+            idea_line(&p, &log, "demo", agents).unwrap(),
+            EXIT_NOT_THEIRS
+        );
+        assert_eq!(idea_line(&p, &log, "nope", mine).unwrap(), EXIT_NO_PROJECT);
+        assert!(!ideas.exists(), "a refused move writes nothing");
+        assert_eq!(lines(&p).unwrap().len(), 2);
+
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        let got = fs::read_to_string(&ideas).unwrap();
+        assert!(got.starts_with("# demo - ideas\n"), "{got}");
+        assert!(
+            got.ends_with("\n\n- [ ] Wings, pauper to king #c1209 #urgent\n"),
+            "{got}"
+        );
+        let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.raw).collect();
+        assert_eq!(left, [agents]);
+
+        // A retried move of the same words writes nothing twice.
+        fs::write(&p.outbox, format!("{}{mine}\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let d = ev.iter().find(|e| e.action == "dropped").unwrap();
+        assert_eq!(d.why.as_deref(), Some("moved: demo ideas.md"));
         let _ = fs::remove_dir_all(&root);
     }
 }
