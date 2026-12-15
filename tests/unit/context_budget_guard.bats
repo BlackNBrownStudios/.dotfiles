@@ -12,6 +12,7 @@ setup() {
   mkdir -p "${CONTEXT_BUDGET_GLOBAL_FILE%/*}"
   # the restated-instruction check reads the live corpus unless a test serves its own
   export SKILL_DRIFT_BIN="$BATS_TEST_TMPDIR/no-skill-drift"
+  GLOBAL_MAX="$(sed -n 's/^CONTEXT_BUDGET_GLOBAL=//p' "$BATS_TEST_DIRNAME/../../.config/context-budget/budget.conf")"
 }
 
 fill() { head -c "$2" /dev/zero | tr '\0' x > "$1"; }
@@ -39,16 +40,16 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
   assert_output ""
 }
 
-@test "the global CLAUDE.md over 15 KB warns" {
-  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 15361
+@test "the global CLAUDE.md over its budget warns" {
+  fill "$CONTEXT_BUDGET_GLOBAL_FILE" "$((GLOBAL_MAX + 1))"
   run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_failure 2
   assert_output --partial "global CLAUDE.md"
-  assert_output --partial "> 15360"
+  assert_output --partial "> $GLOBAL_MAX"
 }
 
-@test "the global CLAUDE.md under budget passes, line length is not checked there" {
-  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 15000
+@test "the global CLAUDE.md at its budget passes, line length is not checked there" {
+  fill "$CONTEXT_BUDGET_GLOBAL_FILE" "$GLOBAL_MAX"
   run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_success
   assert_output ""
@@ -130,7 +131,7 @@ write_payload() { jq -nc --arg p "$1" --arg c "$2" '{tool_name: "Write", tool_in
   export DRIFT_DOCS="$CLAUDE_MD
 $LESSON
 $MEM"
-  head -c 20481 /dev/zero | tr '\0' x >> "$CLAUDE_MD"
+  head -c "$((GLOBAL_MAX + 1))" /dev/zero | tr '\0' x >> "$CLAUDE_MD"
   run bash "$HOOK" <<< "$(write_payload "$CLAUDE_MD" "$RULE")"
   assert_failure 2
   assert_output --partial 'is over budget'
