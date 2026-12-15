@@ -714,7 +714,7 @@ epics_fixture() {
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tunknown\nb.md\tunknown'
-  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/notes"   # --json with no event: an empty stream
+  printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tnone\nb.md\tnone'
   # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)

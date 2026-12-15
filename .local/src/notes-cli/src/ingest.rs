@@ -932,6 +932,20 @@ mod tests {
     }
 
     #[test]
+    fn a_json_trace_that_matches_nothing_is_an_empty_stream_and_exit_0_the_text_one_fails() {
+        // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there was
+        // read by its words, and when #5294 reworded them every `epic: new` plan read unknown.
+        let dir = std::env::temp_dir().join(format!("ingest-trace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        record(&p, &Event::new("added", "outbox", "", "an unrelated line"));
+        assert_eq!(trace(&p, "#plan/never-proposed", true).unwrap(), 0);
+        assert_eq!(trace(&p, "#plan/never-proposed", false).unwrap(), 1);
+        assert_eq!(trace(&p, "unrelated", true).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn events_round_trip_and_read_back_by_day() {
         let dir = std::env::temp_dir().join(format!("ingest-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

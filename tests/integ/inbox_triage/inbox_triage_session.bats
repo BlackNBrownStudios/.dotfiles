@@ -710,13 +710,6 @@ blocker_and_nice() {
   run notes log --trace '#plan/pause-menu'
   assert_success
   assert_output --partial "$eid"
-  # --json with nothing matched is an empty stream and exit 0, the read plan_epic_verdicts takes as none;
-  # the text form still fails, for a human
-  run notes log --trace '#plan/never-proposed' --json
-  assert_success
-  assert_output ''
-  run notes log --trace '#plan/never-proposed'
-  assert_failure 1
 }
 
 @test "epic proposal: one an open epic already covers joins its twin, and a system that is none of the project's is refused and stays" {
