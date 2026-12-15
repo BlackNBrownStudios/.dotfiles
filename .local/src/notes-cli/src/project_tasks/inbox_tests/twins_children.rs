@@ -1087,6 +1087,33 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
     assert_eq!(v.read(), before, "a refusal writes nothing");
 }
 
+// ar-9526: a child whose queue item is only queued (`[/]`, no `run:`) is held as a running
+// one is: dropping its parent leaves it open for the item to close.
+#[test]
+fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
+    let v = vault(
+        "queued-kid",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [/] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-2 -->\n",
+    );
+    let before = v.read();
+    let err = drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::Id("sc-1".into()),
+        Some("moot"),
+        None,
+        Lane::Human,
+        Some(&Children::Close),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("sc-2 under sc-1 is started"), "{err}");
+    assert_eq!(v.read(), before, "the queued child stays open");
+}
+
 #[test]
 fn a_parent_of_an_unverified_child_closes_unverified() {
     let v = vault(
