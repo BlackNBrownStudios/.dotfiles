@@ -196,13 +196,15 @@ fn merged_between(row: &Value, lo: f64, hi: f64) -> bool {
         .is_some_and(|m| m > lo && m <= hi)
 }
 
-/// jq's `ownerless` on an active item: running, in review or waiting, with no session.
+/// jq's `ownerless` on an active item: running, in review or waiting, with no session, and not marked
+/// `ask_pending` (items_owned: a waiting item whose `ask:` tag names a pending ask, which is its owner).
 fn ownerless(item: &Value) -> bool {
     let empty = |k: &str| item.or(k, &Value::Str(String::new())) == &Value::Str(String::new());
     item.at("mode").as_str() != Some("job")
         && item.at("state").as_str() != Some("queued")
         && empty("session")
         && empty("sessions")
+        && item.at("ask_pending") != &Value::Bool(true)
 }
 
 fn agent_rows(feed: &Value) -> Vec<&Value> {
@@ -609,6 +611,15 @@ mod tests {
             r#"[{"state":"running","session":""},{"state":"running","session":"s"},{"state":"queued"},{"mode":"job","state":"running"},{"state":"review","sessions":"a b"}]"#,
         ));
         assert_eq!(at(&l, "ownerless_running"), "1");
+    }
+
+    #[test]
+    fn ownerless_skips_a_waiting_item_gated_on_a_pending_ask() {
+        let mut l = links();
+        l.items = Some(v(
+            r#"[{"state":"waiting","ask_pending":true},{"state":"waiting","ask_pending":false},{"state":"waiting"}]"#,
+        ));
+        assert_eq!(at(&l, "ownerless_running"), "2");
     }
 
     #[test]

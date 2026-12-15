@@ -154,3 +154,41 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   run "$STEPS_BIN" 'one=say WORKED ok'
   assert [ ! -e "$AGENTCTL_STATE_DIR/one/bad_streak" ]
 }
+
+# nightly-measure paged on 2026-12-13 with a runner streak of 2 made of two steps failing once each (ar-2940).
+@test "the runner's bad streak is its longest bad step's, so two steps failing once on two passes is a streak of one" {
+  export AGENTCTL_NAME=feeds
+  run "$STEPS_BIN" 'one=say FAILED timeout 1; two=say WORKED ok'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 1
+  run "$STEPS_BIN" 'one=say WORKED ok; two=say FAILED unread 1'
+  assert_equal "$(state feeds)" FAILED
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 1
+  # Negative control: the same step failing again is a fault held, a streak of 2.
+  run "$STEPS_BIN" 'one=say WORKED ok; two=say FAILED unread 1'
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 2
+  run "$STEPS_BIN" 'one=say WORKED ok; two=say WORKED ok'
+  assert [ ! -e "$AGENTCTL_STATE_DIR/feeds/bad_streak" ]
+}
+
+@test "the runner takes the longest of several bad steps' streaks, a STALLED one or one with no count included" {
+  export AGENTCTL_NAME=feeds
+  run "$STEPS_BIN" 'one=say FAILED down 1; two=say WORKED ok'
+  run "$STEPS_BIN" 'one=say FAILED down 1; two=say - - 0'
+  assert_equal "$(state two)" STALLED
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 2
+  # A bad step whose count is gone reads as one: the runner keeps the longer step's.
+  printf '#!/usr/bin/env bash\nrm -f "$AGENTCTL_STATE_DIR/$AGENTCTL_NAME/bad_streak"; printf FAILED > "$AGENTCTL_STATE_DIR/$AGENTCTL_NAME/last-outcome"\n' > "$SANDBOX/bin/nocount"
+  chmod +x "$SANDBOX/bin/nocount"
+  run "$STEPS_BIN" 'one=say FAILED down 1; two=nocount'
+  assert_equal "$(state two)" FAILED
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 3
+}
+
+@test "a step that declares WORKED and then exits non-zero keeps its bad streak and adds the pass" {
+  export AGENTCTL_NAME=feeds
+  run "$STEPS_BIN" 'one=say FAILED down 1'
+  run "$STEPS_BIN" 'one=say WORKED fine 1'
+  assert_equal "$(state one)" FAILED
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/one/bad_streak")" 2
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/feeds/bad_streak")" 2
+}

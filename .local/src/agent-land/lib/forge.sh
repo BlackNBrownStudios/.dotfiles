@@ -76,15 +76,19 @@ pr_edit_body() {
 # head is never enqueued, nor a --merge (foreign_merge's, or a train's): the queue squashes by its
 # rule and would flatten the parent that --merge keeps.
 pr_merge() {
-  if [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; then
+  if queue_base; then
     # A queue run carries no head repo for tests.yml's routing, so a fork's code would run on the
     # home pool; tests.yml's queue-guard refuses it there too.
     [ "$cross" != true ] || { echo "#$pr's head is on a fork, and the merge queue would run its code on the home pool: a fork PR merges only by the human's --admin landing" >&2; return 1; }
     [ "$method" != --merge ] || { echo "#$pr must land as a merge commit, and $base's merge queue squashes every PR: a merge-commit landing goes by the human's --admin" >&2; return 1; }
     # The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier entry's.
     # A re-run on a PR already queued goes straight to the wait: gh pr merge says it is queued, exit 0.
-    local since
-    since=$(date -u -d '-2 min' +%Y-%m-%dT%H:%M:%SZ)
+    # GNU date reads -d @N, BSD date (the mac-mini) -r N; an empty SINCE would let pr_queue_wait take every old
+    # removal event as this entry's, so an unknown one enqueues nothing (ar-9118).
+    local now since
+    now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+      date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
+      { echo "pr_merge: no enqueue time for #$pr (date +%s, then -d @N for GNU or -r N for BSD, failed), so it was not enqueued" >&2; return 1; }
     gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
     return
   fi
@@ -92,21 +96,62 @@ pr_merge() {
   fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
 }
 
+# pr_dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
+# (dequeuePullRequest) before catch_up merges the base into its head, and on queue_conflict's exit 3:
+# GitHub refuses any push to a queued PR's branch (GH006), both catch_up's own push and the lander's push of a resolved conflict
+# (#5689, ar-9376). A conflicting head is dequeued too: it needs that push, and cannot merge from the
+# queue. Status 1 only when the PR is still queued after a failed dequeue, naming the hand step; a
+# failed read says the hand step and returns 0, as the PR may not be queued at all.
+pr_dequeue() {
+  [ -z "$fj" ] && checks_policy && [ "$queue" = yes ] || return 0
+  local nwo=${pr_ref%#*} out id
+  [ "$nwo" != "$pr_ref" ] || nwo=$repo
+  local hand="gh api graphql -f query='mutation { dequeuePullRequest(input: {id: \"<node-id>\"}) { clientMutationId } }' (<node-id>: gh pr view $pr --json id -q .id)"
+  if ! id=$(pr_queued_id); then
+    echo "agent-land: could not read whether #$pr is in $base's merge queue ($(lastline "$id")): if it is, GitHub refuses a push to its head until it is dequeued: $hand" >&2
+    return 0
+  fi
+  [ -n "$id" ] || return 0
+  hand=${hand//"<node-id>"/$id}
+  if ! out=$(gh api graphql -f id="$id" -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }' 2>&1); then
+    # The queue may have merged or removed it since the read: only a PR still queued fails.
+    if id=$(pr_queued_id) && [ -z "$id" ]; then
+      echo "fetch: #$pr left $base's merge queue on its own before the dequeue"
+      return 0
+    fi
+    echo "agent-land: #$pr is in $base's merge queue, which refuses a push to its head, and the dequeue failed ($(lastline "$out")): dequeue it ($hand), then re-run" >&2
+    return 1
+  fi
+  echo "fetch: took #$pr out of $base's merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"
+}
+
+# pr_queued_id: the PR's node id when it is OPEN and in its base's merge queue, empty when it is not
+# (merged or closed reads as not queued); status 1 with gh's error or the answer on a failed read.
+pr_queued_id() {
+  local nwo=${pr_ref%#*} out
+  [ "$nwo" != "$pr_ref" ] || nwo=$repo
+  out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state isInMergeQueue } } }' 2>&1) || { printf '%s\n' "$out"; return 1; }
+  jq -er '.data.repository.pullRequest | if .state != null and .state != "OPEN" then "" elif .isInMergeQueue == true then .id elif .isInMergeQueue == false then "" else error("no isInMergeQueue") end' <<<"$out" 2>/dev/null || { printf '%s\n' "$out"; return 1; }
+}
+
 # pr_queue_wait HEAD SINCE: the enqueued PR's wait, one read per QUEUE_POLL, until it reads MERGED (status
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue. A PR
-# closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in.
+# That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
+# removal reason if any, never "never entered".
+# A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
+# A removal by hand (reason manual) is no red when queue_by_hand reads it as one: it says who removed it and the run's state.
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st why runs run jobs gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc hand hrc jobs readerr gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
     if out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
         state isInMergeQueue autoMergeRequest { enabledAt }
-        timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt } } } } } }' 2>&1); then
+        timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } } } }' 2>&1); then
       st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
       case $st in
       MERGED) return 0 ;;
@@ -115,19 +160,33 @@ pr_queue_wait() {
         [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
       REMOVED) gone=$((gone + 1))
         [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
-        why=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
-          | if length == 0 then "" else (.[-1].reason // "no reason given") end' <<<"$out")
-        jobs='its merge_group run is not found' run=''
-        if runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,conclusion,createdAt 2>&1) &&
-          run=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0].databaseId // empty' <<<"$runs") && [ -n "$run" ]; then
-          jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
-          jobs="run $run, failed: ${jobs:-none listed}"
+        ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
+          | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
+        why=${ev%%$'\t'*} who=${ev#*$'\t'}
+        jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
+        if [ "$why" = merge_conflict ]; then :
+        elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
+          ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
+          readerr=$(lastline "$runs")
+        elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
+            | [.databaseId, .status // "", .conclusion // ""] | map(tostring) | join("|")' <<<"$runs" 2>&1); then
+          readerr="unreadable answer: $(lastline "$sel")" sel=''
+        else
+          # "|", not a tab: IFS whitespace collapses, so an empty status would shift the conclusion into it.
+          IFS='|' read -r run rstatus rconc <<<"$sel"
+          if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
         fi
-        # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
-        # the PR ever entered the queue (a conflict with the base, an unmet requirement).
-        [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run" >&2; return 1; }
-        why=${why:-no removal event since the enqueue}
-        echo "#$pr left $base's merge queue unmerged ($why; $jobs): fix the red on the PR (fix-ci), push, then re-run" >&2
+        if [ -n "$run" ]; then
+          if [ "$why" = manual ]; then
+            hrc=0 hand=$(queue_by_hand "$run" "$rstatus" "$rconc") || hrc=$?
+            case $hrc in 1) hand='' ;; 2) sleep "$QUEUE_POLL"; continue ;; 3) readerr=$hand hand='' ;; esac
+          fi
+          if [ -z "$hand" ] && [ -z "$readerr" ]; then
+            jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
+            jobs="run $run, failed: ${jobs:-none listed}"
+          fi
+        fi
+        queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
         return 1 ;;
       *) net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; } ;;
       esac
@@ -138,6 +197,39 @@ pr_queue_wait() {
   done
   echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
   return 1
+}
+
+# queue_removed WHY WHO RUN HAND READERR JOBS: what the lander does about a PR the queue removed unmerged, one line
+# on stdout (pr_queue_wait). WHY is the removal event's reason ('' with none since the enqueue), RUN the newest
+# merge_group run since the enqueue, HAND queue_by_hand's no-red state, READERR a failed run read, JOBS the run's failed jobs.
+queue_removed() {
+  local why=$1 who=$2 run=$3 hand=$4 readerr=$5 jobs=$6
+  # merge_conflict (GitHub's lowercase reason, seen on #5743): the head no longer merges onto the base or an
+  # entry ahead of it, so there is no red, and no run is read.
+  [ "$why" != merge_conflict ] || { echo "#$pr left $base's merge queue unmerged (merge_conflict): its head conflicts with $base or an entry ahead of it in the queue, no red to fix; merge origin/$base in (once that entry lands), resolve, push, then re-run agent-land"; return; }
+  # A failed read says nothing about whether a merge_group run exists, so it never reads as "never entered".
+  [ -z "$readerr" ] || { echo "#$pr is out of $base's merge queue unmerged (${why:-no removal event since the enqueue}), and its merge_group runs could not be read ($readerr): read them (gh run list --event merge_group); a red run is fixed on the PR, no run since the enqueue means merge $base in; push, then re-run"; return; }
+  [ -z "$hand" ] || { echo "#$pr was removed from $base's merge queue by hand (manual${who:+, by $who}; $hand): no red to fix; re-run agent-land once $base's queue should take it again"; return; }
+  # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
+  # the PR ever entered the queue (a conflict with the base, an unmet requirement).
+  [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run"; return; }
+  echo "#$pr left $base's merge queue unmerged (${why:-no removal event since the enqueue}; $jobs): fix the red on the PR (fix-ci), push, then re-run"
+}
+
+# queue_by_hand RUN STATUS CONCLUSION: whether a removal by hand (reason manual) left no red. A person emptied
+# the queue while the run was still going, or it ended cancelled, success, neutral or skipped, and no job of it
+# failed or timed out: status 0 and the run's state (#5415, run 48902357635). Status 1 is a red run, that red.
+# A failed read of its jobs is 2 when it is the network's (read again), else 3 and the read error, never a red.
+queue_by_hand() {
+  local red
+  [ "$2" != completed ] || [[ $3 =~ ^(cancelled|success|neutral|skipped)$ ]] || return 1
+  if ! red=$(gh run view "$1" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' 2>&1); then
+    net_error "$red" && return 2
+    echo "run $1's jobs: $(lastline "$red")"
+    return 3
+  fi
+  [ -z "$red" ] || return 1
+  if [ "$2" = completed ]; then echo "run $1 ended $3"; else echo "run $1 still ${2//_/ }"; fi
 }
 
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a

@@ -447,7 +447,7 @@ check_owner_copies() { # <doc> <file>...
   assert_success
 }
 
-@test "negative controls for the generated rules: a fresh vocabulary list, a jq read of status and pr, a Python read and an owned writer's own read are each found or left alone" {
+@test "negative controls for the generated rules: a fresh vocabulary list, a jq read of status and pr, a Python read, an owned writer's own read and a binary file are each found or left alone" {
   local t="$BATS_TEST_TMPDIR/tree" copies
   mkdir -p "$t/hub-core/src"
   # a bucket list spelled in a new Rust reader, the kind of copy that left LANDED out
@@ -467,7 +467,9 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' "jq -r '.status, .pr' \"\$f\"" > "$t/no-compare"
   # a column roster that names a few kind words among many other names is not the kinds list
   printf '%s\n' '"section", "type", "title", "epic", "priority", "state", "when",' '"lane", "stage", "run", "hold", "pr", "ci", "stuck",' > "$t/hub-core/src/columns.rs"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare" "$t/hub-core/src/columns.rs"
+  # a binary file (a NUL in its first 8000 bytes) is skipped as grep -I skips it, even with the list in it
+  printf '\0%s\n' '    let done = ["NEEDS", "STALLED", "DONE", "LANDED"];' > "$t/hub-core/src/blob.rs"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare" "$t/hub-core/src/columns.rs" "$t/hub-core/src/blob.rs"
   assert_failure
   assert_output --partial "buckets: a copy outside its home"
   assert_output --partial "$t/hub-core/src/cards.rs:1: a list of 4 session-bucket words"
@@ -481,6 +483,7 @@ check_owner_copies() { # <doc> <file>...
   refute_output --partial "branch.rs"
   refute_output --partial "no-compare"
   refute_output --partial "columns.rs"
+  refute_output --partial "blob.rs"
 }
 
 @test "negative controls for debt: a copy not listed, a stale entry, a missing file, a count above the pin and one below it all fail" {
