@@ -51,6 +51,7 @@
 .claude/skills/workstreams/code-hygiene -> .claude/skills/code-hygiene
 .claude/skills/workstreams/rigor -> .claude/skills/rigor
 .claude/skills/workstreams/discuss -> .claude/skills/discuss
+.claude/skills/workstreams/env-test -> .claude/skills/env-test
 .claude/skills/authoring/docs-write -> .claude/skills/docs-write
 .claude/skills/authoring/svg-diagram -> .claude/skills/svg-diagram
 .claude/skills/authoring/marp-slide -> .claude/skills/marp-slide
