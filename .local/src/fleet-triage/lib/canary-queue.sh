@@ -273,9 +273,10 @@ canary_queue_top_up() {
 # canary_ablate [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
 # of BENCH_CANARY_ABLATION under each condition (full, domain, minimal), `reps` runs a cell, as claude lanes at low priority (the
 # lane queue's own). A cell already queued is kept (canary_known), so a second pass queues only what is missing. The scorer is
-# `fleet-bench canary ablate`; the file holds the task set, the reps and the pre-registered gain, which it also reads.
+# `fleet-bench canary ablate`; a cell that fails is said and the rest still queue (rc 1). The full arm runs the same brief as the two others
+# (it ends the session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition. The file holds the task set, the reps and the pre-registered gain, which it also reads.
 canary_ablate() {
-  local dry='' reps rep ctx n=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
+  local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-triage canary ablate [--dry-run]"; return 2 ;; esac
   [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
   only_ids=$(jq -r '.tasks | join(",")' "$BENCH_CANARY_ABLATION") reps=$(jq -r '.reps' "$BENCH_CANARY_ABLATION") || return 2
@@ -286,9 +287,10 @@ canary_ablate() {
   fi
   for rep in $(seq 1 "$reps"); do
     for ctx in full domain minimal; do
-      CANARY_QUIET=1 canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || return 1
+      CANARY_QUIET=1 canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
       n=$((n + CANARY_ADDED))
     done
   done
   say "canary ablate: $n queued for $(canary_week) (the rest already queued)"
+  return $rc
 }

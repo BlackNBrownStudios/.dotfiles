@@ -412,9 +412,9 @@ canary_lanes() {
     | ($ts | split("\n") | map(select(length > 0) | fromjson | {key: .id, value: .pts}) | from_entries) as $pts
     | [$k[] | select(canary_base and canary_ran)] as $base
     | ($base | map(.id) | unique) as $bt
-    | $k | group_by([.harness // "claude", .model // "", .effort // "", .context // ""] + (if $by == "pts" then [$pts[.id // ""] // 0] else [] end)) | map(
+    | $k | group_by([.harness // "claude", .model // "", .effort // "", (.context // "" | if . == "full" then "" else . end)] + (if $by == "pts" then [$pts[.id // ""] // 0] else [] end)) | map(
         (.[0] | {harness: (.harness // "claude"), model: (.model // null), effort: (.effort // null)}
-          + (if .context then {context: .context} else {} end)
+          + (if .context and .context != "full" then {context: .context} else {} end)
           + (if $by == "pts" then {pts: $pts[.id // ""]} else {} end)) as $lane
         | any(.[]; canary_base) as $isbase
         | length as $all | map(select(.instrument)) as $inst
