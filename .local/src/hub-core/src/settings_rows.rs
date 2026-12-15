@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::settings_live::{HoldRow, WatchRow};
 use crate::settings_page::{Event, Group, Item, ProjectRow};
 use crate::table::{Row, Val};
@@ -28,7 +29,7 @@ fn cell(s: &str) -> Val {
 pub struct SettingRow {
     #[serde(flatten)]
     pub item: Item,
-    pub section: String,
+    pub section: Shown,
 }
 
 /// Every setting of the sections drawn on `inner` (`settings_page::inner_of`: `fleet` or `bars`),
@@ -40,7 +41,7 @@ pub fn setting_rows(groups: &[Group], inner: &str) -> Vec<SettingRow> {
         .flat_map(|g| {
             g.items.iter().map(|it| SettingRow {
                 item: it.clone(),
-                section: g.title.full().to_string(),
+                section: g.title.clone(),
             })
         })
         .collect()
@@ -65,7 +66,7 @@ impl Row for SettingRow {
         let it = &self.item;
         match col {
             "setting" => cell(&it.label),
-            "section" => cell(&self.section),
+            "section" => cell(self.section.full()),
             // a locked row has no value to show, only the PR that changes it
             "value" if it.kind == "locked" => Val::None,
             "value" => cell(&it.value_text),
@@ -106,7 +107,7 @@ impl Row for SettingRow {
             &it.key,
             &it.description,
             it.detail.full(),
-            &self.section,
+            self.section.full(),
             &it.value_text,
             &it.by,
         ]

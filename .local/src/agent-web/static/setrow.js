@@ -105,7 +105,7 @@ function setRow(it, o) {
   const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(it.label)}</button>${pills}`;
   const desc = it.description || it.key;
   const lead = `<td>${rec2(label, it.label, esc(desc), shownFull(it.detail) || desc)}</td>`;
-  const section = o.section ? `<td class="muted">${esc(it.section || "-")}</td>` : "";
+  const section = o.section ? `<td class="muted">${esc(shownFull(it.section) || "-")}</td>` : "";
   const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : (() => {
     const f = o.draft(it);
     // A draft off the value in force (typed, not yet Set, or refused) says what is in force under it.

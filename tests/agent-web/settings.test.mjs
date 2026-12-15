@@ -69,7 +69,7 @@ const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, ch
 // Its Fleet and Bars keys are each one table of SettingRow rows (an item plus its section's title),
 // and its groups only Flow's (intake, dispatch).
 const SET_COLS = ["setting", "section", "value", "source", "by", "since"];
-const setTableOf = (p, inner) => cut(p.groups.filter((g) => g.inner === inner).flatMap((g) => g.items.map((it) => ({ ...it, section: g.title.text }))), SET_COLS);
+const setTableOf = (p, inner) => cut(p.groups.filter((g) => g.inner === inner).flatMap((g) => g.items.map((it) => ({ ...it, section: g.title }))), SET_COLS);
 const served = (p) => {
   if (!p) return p;
   const { projects, ...rest } = p;

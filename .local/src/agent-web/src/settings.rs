@@ -495,7 +495,7 @@ mod tests {
         let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
         assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
         assert_eq!(v["fleet"]["table"]["total"], 3);
-        assert_eq!(v["fleet"]["rows"][0]["section"], "Hooks");
+        assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
         assert_eq!(
             v["bars"]["table"]["state"], "changed",
             "the k keys are Bars' own"
