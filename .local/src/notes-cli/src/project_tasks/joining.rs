@@ -15,8 +15,14 @@ pub(super) fn dup_target(
 ) -> Option<String> {
     match how {
         How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !linked => caused_row(base, line)
-            .or_else(|| (!as_is).then(|| joined_twin(base, texts, line)).flatten()),
+        How::Rows { texts, .. } if !linked => caused_row(base, line).or_else(|| {
+            // A row keyed by another cause is another fault, however alike its title.
+            let base = match Cause::of(&line.raw) {
+                Some(c) => std::borrow::Cow::Owned(other_causes_out(base, &c)),
+                None => std::borrow::Cow::Borrowed(base),
+            };
+            (!as_is).then(|| joined_twin(&base, texts, line)).flatten()
+        }),
         _ => None,
     }
 }

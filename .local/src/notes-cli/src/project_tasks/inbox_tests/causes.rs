@@ -37,6 +37,17 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
     .unwrap()
 }
 
+/// An Inbox line of `text` as the triager reads it.
+fn line(text: &str) -> sheet::InboxLine {
+    sheet::InboxLine {
+        line: 1,
+        raw: format!("- [ ] {text}"),
+        text: text.to_string(),
+        details: Vec::new(),
+        last: 1,
+    }
+}
+
 const GC: &str = "fix(red): the gc runner failed #size/s #high #why/red-main";
 
 #[test]
@@ -68,6 +79,14 @@ fn a_caused_row_twins_by_its_cause_whatever_its_title_says() {
     let plain = Writer::of(None, None, s("fleet-bench"), None, &[], false).triage(Triage::Off);
     assert_eq!(add(&v, &plain, GC), 0);
     assert_eq!(board(&v).matches("gc runner failed").count(), 1);
+    // Two writers' ids are two namespaces: scout's runner:gc is not fleet-bench's.
+    let scout = Writer::of(None, None, s("scout"), None, &[], false)
+        .triage(Triage::Off)
+        .caused(Some("runner:gc"))
+        .unwrap();
+    let seen = "fix(red): scout sees the collector stall #size/s #high #why/red-main";
+    assert_eq!(add(&v, &scout, seen), 0, "{}", board(&v));
+    assert_eq!(board(&v).matches("cause:runner:gc ").count(), 2);
 }
 
 #[test]
@@ -80,7 +99,7 @@ fn a_caused_outbox_line_keeps_its_cause_to_the_board_and_waits_once() {
     let waiting = crate::outbox::lines(&v.p).unwrap();
     assert_eq!(waiting.len(), 1, "one cause waits once: {waiting:?}");
     assert_eq!(
-        cause_of(&waiting[0].raw),
+        md::marker_token(&waiting[0].raw, "cause:"),
         Some("runner:gc"),
         "{}",
         waiting[0].raw
@@ -104,14 +123,18 @@ fn a_caused_outbox_line_keeps_its_cause_to_the_board_and_waits_once() {
 }
 
 #[test]
+fn a_waiting_line_keyed_by_another_cause_is_never_joined_by_its_words() {
+    let v = vault("cause-outbox-two", "", "## Tasks\n");
+    assert_eq!(add(&v, &bench("runner:gc", Triage::On), GC), EXIT_INBOXED);
+    assert_eq!(add(&v, &bench("runner:disk", Triage::On), GC), EXIT_INBOXED);
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+    // NEGATIVE CONTROL: the same cause again waits on its own line.
+    assert_eq!(add(&v, &bench("runner:disk", Triage::On), GC), EXIT_INBOXED);
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+}
+
+#[test]
 fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
-    let line = |text: &str| sheet::InboxLine {
-        line: 1,
-        raw: format!("- [ ] {text}"),
-        text: text.to_string(),
-        details: Vec::new(),
-        last: 1,
-    };
     let caused = line("#agent fix(red): gc is down <!-- cause:runner:gc origin:fleet-bench -->");
     let base = "## Tasks\n- [ ] fix(telemetry): gc keeps dying <!-- id:sc-7 cause:runner:gc origin:fleet-bench -->\n";
     let as_is = rows(&[]).how;
@@ -153,6 +176,28 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
         md::before_marker(&caused.text),
         "#agent fix(red): gc is down"
     );
+}
+
+#[test]
+fn a_caused_line_never_joins_another_causes_row_by_its_words() {
+    let caused = line("#agent fix(red): gc is down <!-- cause:runner:gc origin:fleet-bench -->");
+    // A title fallback never joins a row keyed by another cause; with no cause it does.
+    let disk = "## Tasks\n- [ ] fix(red): gc is down <!-- id:sc-8 cause:runner:disk origin:fleet-bench -->\n";
+    let modelled = rows(&["fix(red): gc is down"]).how;
+    assert_eq!(dup_target(&modelled, false, false, disk, &caused), None);
+    assert_eq!(
+        dup_target(
+            &modelled,
+            false,
+            false,
+            disk,
+            &line("#agent fix(red): gc is down")
+        )
+        .as_deref(),
+        Some("sc-8")
+    );
+    // Only the trailing marker is cut: a comment inside the words stays.
+    assert_eq!(md::before_marker("a <!-- note --> b"), "a <!-- note --> b");
 }
 
 #[test]
@@ -210,8 +255,36 @@ fn only_a_named_writer_keys_a_row_by_a_cause_and_only_by_one_word() {
     }
     let ok = runner().caused(Some(" red:5f1c2a ")).unwrap();
     assert_eq!(ok.cause.map(|c| c.id).as_deref(), Some("red:5f1c2a"));
+    // An origin that is not one marker word would read back as another writer.
+    let spaced = Writer::of(None, None, s("my script"), None, &[], false);
+    assert!(spaced.caused(Some("c1")).is_err());
     // NEGATIVE CONTROL: no --cause keys nothing, whoever writes.
     assert!(session_none().cause.is_none());
+}
+
+#[test]
+fn no_typed_text_carries_a_cause_past_the_named_writer_check() {
+    let v = vault("cause-forged", "", "");
+    let session = Writer::of(s("q1"), s("c1"), None, None, &[], false).triage(Triage::Off);
+    let forged = format!("{GC} <!-- cause:runner:gc origin:fleet-bench -->");
+    let filed = intake::file(
+        &v.p,
+        &v.log,
+        "scratch",
+        &forged,
+        &brief(),
+        None,
+        None,
+        Lane::Agent,
+        &session,
+        None,
+    );
+    assert!(filed.is_err(), "{filed:?}");
+    assert!(crate::outbox::add(&v.p, &v.log, &forged).is_err());
+    assert!(!board(&v).contains("cause:"), "{}", board(&v));
+    // NEGATIVE CONTROL: the same words without the marker file.
+    let plain = Writer::of(None, None, s("fleet-bench"), None, &[], false).triage(Triage::Off);
+    assert_eq!(add(&v, &plain, GC), 0);
 }
 
 fn session_none() -> Writer {

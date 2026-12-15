@@ -49,36 +49,42 @@ impl Cause {
     }
 }
 
-/// A `--cause` value as a marker token takes it: one word of letters, digits and `._:/@+=-`,
-/// at most [`MAX_LEN`] long, so it can neither split the marker nor close it.
-pub(crate) fn cause_id(raw: &str) -> Result<String> {
-    let id = raw.trim();
+/// A `--cause` id or the writer name stamped beside it, as a marker token takes it: one word of
+/// letters, digits and `._:/@+=-`, at most [`MAX_LEN`] long, so it can neither split the marker
+/// nor close it, and reads back as written.
+pub(crate) fn marker_word(raw: &str, flag: &str) -> Result<String> {
+    let w = raw.trim();
     let ok = |c: char| c.is_ascii_alphanumeric() || "._:/@+=-".contains(c);
-    if id.is_empty() || id.len() > MAX_LEN || !id.chars().all(ok) || id.contains("--") {
-        bail!("--cause '{raw}' is not a cause key (one word of letters, digits and ._:/@+=-, at most {MAX_LEN} long, no `--`), so nothing was added");
+    if w.is_empty() || w.len() > MAX_LEN || !w.chars().all(ok) || w.contains("--") {
+        bail!("{flag} '{raw}' is not a cause key word (one word of letters, digits and ._:/@+=-, at most {MAX_LEN} long, no `--`), so nothing was added");
     }
-    Ok(id.to_string())
+    Ok(w.to_string())
 }
 
-/// The cause id a row's marker names.
-pub(crate) fn cause_of(line: &str) -> Option<&str> {
-    md::marker_token(line, CAUSE)
+/// Refuse a `cause:` or `origin:` marker token in a caller's text: only [`Writer::caused`] stamps
+/// one, for a named writer, so no typed line can file a row as another writer's cause.
+pub(crate) fn refuse_carried_cause(text: &str) -> Result<()> {
+    if md::marker_token(text, CAUSE).is_some() || md::marker_token(text, ORIGIN).is_some() {
+        bail!("cause: and origin: are the marker notes writes for `--cause`, never a caller's text, so nothing was added");
+    }
+    Ok(())
 }
 
-/// The open row of `content` whose cause is `id`.
-pub(super) fn cause_twin<'a>(content: &'a str, id: &str) -> Option<&'a str> {
+/// The open row of `content` with cause `c`: the same id from the same writer, since two writers'
+/// ids are two namespaces.
+pub(super) fn cause_twin<'a>(content: &'a str, c: &Cause) -> Option<&'a str> {
     sheet::open_rows(content)
         .into_iter()
         .map(|(_, l)| l)
-        .find(|l| cause_of(l) == Some(id))
+        .find(|l| Cause::of(l).as_ref() == Some(c))
 }
 
-/// `content` without the open rows whose cause is another than `id`: a row keyed by another
+/// `content` without the open rows keyed by a cause other than `c`: a row keyed by another
 /// cause is another fault, however alike its title, so no title twin check may name it.
-pub(super) fn other_causes_out(content: &str, id: &str) -> String {
+pub(super) fn other_causes_out(content: &str, c: &Cause) -> String {
     let mut out: String = content
         .lines()
-        .filter(|l| !(md::is_open_task(l) && cause_of(l).is_some_and(|c| c != id)))
+        .filter(|l| !(md::is_open_task(l) && Cause::of(l).is_some_and(|o| &o != c)))
         .collect::<Vec<_>>()
         .join("\n");
     if content.ends_with('\n') {
@@ -95,10 +101,11 @@ impl Writer {
         let Some(raw) = id else {
             return Ok(self);
         };
-        let id = cause_id(raw)?;
-        let Some(origin) = self.name.clone() else {
+        let id = marker_word(raw, "--cause")?;
+        let Some(name) = self.name.as_deref() else {
             bail!("--cause needs a named writer (a runner, or an --origin this process vouches for): `ptask retire` closes a row by the writer that filed it, so nothing was added");
         };
+        let origin = marker_word(name, "--origin")?;
         Ok(self.with_cause(Some(Cause { id, origin })))
     }
 
@@ -128,8 +135,8 @@ pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> 
 
 /// The id of the open row of `base` with the cause `line` carries, whatever either title says.
 pub(super) fn caused_row(base: &str, line: &sheet::InboxLine) -> Option<String> {
-    cause_of(&line.raw)
-        .and_then(|c| cause_twin(base, c))
+    Cause::of(&line.raw)
+        .and_then(|c| cause_twin(base, &c))
         .and_then(md::row_id)
 }
 

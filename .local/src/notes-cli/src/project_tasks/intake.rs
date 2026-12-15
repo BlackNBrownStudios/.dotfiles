@@ -33,6 +33,7 @@ pub(crate) fn file(
     let typed = text.trim();
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
+    refuse_carried_cause(typed)?;
     let (text, row_details) = row_line(typed, details)?;
     if decision::routes_to_ask(lane, writer, text) {
         bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
@@ -119,12 +120,12 @@ impl Draft<'_> {
     fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
         let content = match &writer.cause {
             Some(c) => {
-                if let Some(open) = cause_twin(&self.content, &c.id) {
+                if let Some(open) = cause_twin(&self.content, c) {
                     let at = self.path.display();
                     eprintln!("already open on {at} by cause {}: {}", c.id, open.trim());
                     return true;
                 }
-                std::borrow::Cow::Owned(other_causes_out(&self.content, &c.id))
+                std::borrow::Cow::Owned(other_causes_out(&self.content, c))
             }
             None => std::borrow::Cow::Borrowed(self.content.as_str()),
         };

@@ -318,6 +318,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_cause(text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
@@ -353,11 +354,11 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
         return Ok(Appended::Waiting);
     }
     // A line keyed by a cause already waiting under that cause is the same fault again.
-    let cause = project_tasks::cause_of(line);
+    let cause = project_tasks::Cause::of(line);
     if cause.is_some()
         && waiting
             .iter()
-            .any(|l| project_tasks::cause_of(&l.raw) == cause)
+            .any(|l| project_tasks::Cause::of(&l.raw) == cause)
     {
         return Ok(Appended::Waiting);
     }
@@ -400,6 +401,7 @@ fn waiting_twin<'a>(
     };
     let row = self::waiting(&new)?;
     let from = row.from.as_deref()?;
+    let cause = project_tasks::Cause::of(line);
     // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
     // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
     let mut rows = format!("## {}\n", sheet::TASKS);
@@ -409,6 +411,10 @@ fn waiting_twin<'a>(
         else {
             continue;
         };
+        // A line keyed by another cause is another fault, however alike its words.
+        if project_tasks::Cause::of(&l.raw).is_some_and(|c| Some(&c) != cause.as_ref()) {
+            continue;
+        }
         rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
         for f in md::find_hashtags_cased(&l.text)
             .iter()
