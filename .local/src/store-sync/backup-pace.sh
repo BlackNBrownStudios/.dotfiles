@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # store-sync's backup pacing, sourced by .local/bin/store-sync at start, whose helpers (sync_one)
-# and state (SYNC_DIR, BACKUP_FAILS, and cmd_sync's down and why maps) it uses.
+# and state (SYNC_DIR, BACKUP_FAILS, and cmd_sync's mode, down and why maps) it uses.
 
 # How often a sync retries a backup that keeps refusing HEAD while origin takes it. Each try holds
 # the sync lock for its whole upload: on 2026-12-08 GitHub refused two 160 MB archive bundles for
@@ -10,14 +10,17 @@ BACKUP_RETRY_S=1800
 
 # backup_due: whether this sync tries backup. One with no failure streak always; one in a streak
 # once per BACKUP_RETRY_S, timed by the backup-tried stamp that track_backup sets when a streak
-# starts. Decided once per sync (BACKUP_DUE), so a second round, which a merge retry or an origin
-# merge that moved HEAD runs, keeps the first round's answer.
+# starts. A --now sync (cmd_sync's mode; sync_lock widens one that takes a bulk-want to all) is never
+# due and leaves the stamp alone, so the retry stays due for the bulk pass: each retry holds the sync
+# lock for its whole upload, and on 2026-12-11 a failing GitHub push held a worker's new queue items
+# 7 minutes behind the started rows the notes sync had carried (hc-2065). Decided once per sync (BACKUP_DUE), so a second
+# round, which a merge retry or an origin merge that moved HEAD runs, keeps the first round's answer.
 backup_due() {
   local tried="$SYNC_DIR/backup-tried"
   if [ -z "${BACKUP_DUE:-}" ]; then
     BACKUP_DUE=0
     if [ -f "$BACKUP_FAILS" ]; then
-      if [ -n "$(find "$tried" -mmin "-$((BACKUP_RETRY_S / 60))" 2>/dev/null)" ]; then BACKUP_DUE=1; else touch "$tried"; fi
+      if [ "${mode:-}" = now ] || [ -n "$(find "$tried" -mmin "-$((BACKUP_RETRY_S / 60))" 2>/dev/null)" ]; then BACKUP_DUE=1; else touch "$tried"; fi
     fi
   fi
   return "$BACKUP_DUE"
