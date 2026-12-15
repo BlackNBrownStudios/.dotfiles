@@ -3,6 +3,7 @@
 
 usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
        agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
+       agent-web-shot --login [--base URL] --walk --out DIR
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
 as DIR/<hash>-<width>[-<scheme>].png, the whole page, in the system color scheme or the --scheme
@@ -42,6 +43,13 @@ session, and on exit signs each session out and deletes the key only if it minte
 --base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
 site is the `agents.` host, plural: `agent.` is no route, a 404 under Traefik's default cert.
 
+--walk drives agent-web's write controls signed in (return with and without a why, bump, tag, and
+a refused /api/action) on a queue item and story row it makes and removes itself, printing one
+`ok|refused|skip|fail <control>[: <reason>]<TAB><png>` line per control and exiting 1 on a fail. It runs
+from the human's terminal or from a session in tmux, whose item owns no window. It walks the live site
+only (--login: the record goes in this machine's queue, the audit is read on the lease holder); with
+no --base, the `agents.` host of the site list. How each control is read: ../lib/agent_web_walk.py.
+
 The browser is a scratch one from ../lib/marionette.py: a new profile under ~/.cache/agent-web-shot/,
 removed on exit, and only the Firefox it started is stopped.
 """
@@ -59,6 +67,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from marionette import scratch_firefox  # noqa: E402
+import agent_web_walk  # noqa: E402
 
 # Answers [the tab the page says it has drawn (#main's data-drawn), ms since its load began] once
 # it says so; [null, ms] at once on a page with no #main (the sign-in page: a cookie that is not
@@ -170,6 +179,13 @@ def whole_page(m, width, height):
     if hidden > 0:
         m.cmd("WebDriver:SetWindowRect", width=width, height=height)
     return png
+
+
+def save_page(m, width, height, path):
+    """Save whole_page's PNG at path and give the path."""
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(whole_page(m, width, height)))
+    return path
 
 
 # How long a page may take to draw before the shot is taken anyway, with a warning.
@@ -356,15 +372,52 @@ def parse_args():
     ap.add_argument("--budget", type=int, metavar="MS", help="with --time: exit 1 if a page takes longer")
     ap.add_argument("--every-tab", action="store_true", help="every top and inner tab the page lists")
     ap.add_argument("--waterfall", action="store_true", help="with --time: each page's requests up to its drawn mark")
+    ap.add_argument("--walk", action="store_true", help="drive the write controls on a record the walk makes and removes")
     ap.add_argument("hashes", nargs="*")
     a = ap.parse_args()
+    if a.walk:
+        if a.hashes or a.every_tab or a.time or a.budget is not None or a.waterfall or a.scheme:
+            ap.error("--walk takes no HASH, --every-tab, --time, --budget, --waterfall or --scheme")
+        if not a.login:
+            ap.error("--walk needs --login: it walks the live site, whose queue and audit are the fleet's")
+        if a.base and len(a.base) > 1:
+            ap.error("--walk walks one --base")
     if a.budget is not None or a.waterfall:
         a.time = True
     if not a.time and not a.out:
         ap.error("--out is required unless --time")
-    if not a.hashes and not a.every_tab:
+    if not a.hashes and not a.every_tab and not a.walk:
         ap.error("name a HASH or --every-tab")
     return a
+
+
+def walk_base(bases):
+    """The base --walk drives: the one named, else the site list's `agents.` host."""
+    if len(bases) == 1:
+        return bases[0]
+    agents = [b for b in bases if urllib.parse.urlsplit(b).hostname.startswith("agents.")]
+    if not agents:
+        sys.exit(f"agent-web-shot: --walk: no agents. host in the site list ({', '.join(bases)}): name one --base")
+    return agents[0]
+
+
+def walk_main(a, bases):
+    """--walk: sign in to one base and run agent_web_walk on it; exits with its code."""
+    base = walk_base(bases)
+    with contextlib.ExitStack() as stack:
+        cookies = stack.enter_context(signed_in([base], a.cookie.split("=")[0]))
+        m = stack.enter_context(scratch_firefox("agent-web-shot", a.width, a.height, {}, agent_web_walk.SCRIPT_TIMEOUT_MS))
+        sign_in(m, base, cookies[base])
+
+        def shoot(name):
+            return save_page(m, a.width, a.height, os.path.join(a.out, f"walk-{name}.png"))
+
+        def ready(h):  # drawn, and its own tab: a fallback tab (drew set) never holds the record
+            ms, drew = open_page(m, base, h, f"#{h}")
+            return ms is not None and drew is None
+
+        code = agent_web_walk.run_walk(m, base, ready, shoot, on_agent_web_host)
+    sys.exit(code)
 
 
 def main():
@@ -372,6 +425,8 @@ def main():
     if a.out:
         os.makedirs(a.out, exist_ok=True)
     bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
+    if a.walk:
+        walk_main(a, bases)
     prefs = {}
     if a.scheme:  # what prefers-color-scheme reports to the page: 0 dark, 1 light
         prefs["layout.css.prefers-color-scheme.content-override"] = 0 if a.scheme == "dark" else 1
@@ -396,11 +451,7 @@ def main():
                 if miss:
                     over.append(miss)
                 continue
-            png = whole_page(m, a.width, a.height)
-            path = os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")
-            with open(path, "wb") as f:
-                f.write(base64.b64decode(png))
-            print(path)
+            print(save_page(m, a.width, a.height, os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")))
     if over:
         print(f"agent-web-shot: over {a.budget} ms: {', '.join(over)}", file=sys.stderr)
         sys.exit(1)
