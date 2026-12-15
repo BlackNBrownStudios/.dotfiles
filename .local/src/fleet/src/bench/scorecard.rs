@@ -1306,6 +1306,20 @@ mod tests {
     }
 
     #[test]
+    fn waiting_check_reads_waits_not_stalls() {
+        let w = vs(
+            r#"{"target":"s:1","last_epoch":9,"stalled_now_min":0,"waiting_now_min":1500}
+{"target":"s:2","last_epoch":9,"stalled_now_min":900,"waiting_now_min":0}"#,
+        );
+        assert_eq!(
+            bottleneck_now(&w, &v("24"), WAITING),
+            "1 session waiting on you now, unanswered past 24h: s:1 25h\n",
+            "a stall is not a wait"
+        );
+        assert_eq!(bottleneck_now(&w, &v("25"), WAITING), "");
+    }
+
+    #[test]
     fn bottleneck_checks_trip_past_their_bound() {
         let w = vs(r#"{"target":"s:1","last_epoch":9,"stalled_now_min":300}
 {"target":"s:2","last_epoch":9,"stalled_now_min":200}
@@ -1326,16 +1340,6 @@ mod tests {
             "at the bound is inside it"
         );
         assert_eq!(bottleneck_now(&[], &v("1"), STALLED), "");
-        let w = vs(
-            r#"{"target":"s:1","last_epoch":9,"stalled_now_min":0,"waiting_now_min":1500}
-{"target":"s:2","last_epoch":9,"stalled_now_min":900,"waiting_now_min":0}"#,
-        );
-        assert_eq!(
-            bottleneck_now(&w, &v("24"), WAITING),
-            "1 session waiting on you now, unanswered past 24h: s:1 25h\n",
-            "a stall is not a wait"
-        );
-        assert_eq!(bottleneck_now(&w, &v("25"), WAITING), "");
         let d = bottleneck("pools", r#"{"a":2,"b":4}"#, "null", "");
         assert_eq!(
             bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
