@@ -416,9 +416,7 @@ cmd_rollup() {
   while IFS=$'\t' read -r kind cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi
-    c=$(rollup_cause "$kind" "$cause")
-    hit=$(awk -F'\t' -v c="$c" 'match($4, /<!--.*-->/) { m = " " substr($4, RSTART + 4, RLENGTH - 7) " "
-      if (index(m, " cause:" c " ") && index(m, " origin:fleet-dispatch ")) { print $4; exit } }' <<<"$board")
+    c=$(rollup_cause "$kind" "$cause"); hit=$(rollup_open "$c" "$board")
     if [ -n "$hit" ]; then
       echo "joined $(sed -n 's/.*<!-- id:\([^ ]*\).*/\1/p' <<<"$hit" | grep . || echo 'its open row'): $title ($n since ${since%T*}: $pairs)"
     elif [ "$dry" = 1 ]; then
@@ -472,6 +470,13 @@ cmd_rollup() {
 # rollup_cause <kind> <cause> -> the row's cause: rollup:<kind>:<12 hex of the cause's sha1>, one word notes
 # takes whatever the cause's words are, the same for every pair that names that cause.
 rollup_cause() { printf 'rollup:%s:%s\n' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
+
+# rollup_open <cause> <board> -> the open or started row (a `ptask list` line, its text field 4) fleet-dispatch
+# filed with that cause, by its marker, whatever its title says now; nothing when none is.
+rollup_open() {
+  awk -F'\t' -v c="$1" 'match($4, /<!--.*-->/) { m = " " substr($4, RSTART + 4, RLENGTH - 7) " "
+    if (index(m, " cause:" c " ") && index(m, " origin:fleet-dispatch ")) { print $4; exit } }' <<<"$2"
+}
 
 # rollup_retire <since> <dry> -- closes each open rollup row (cause rollup:...) whose cause has no event in
 # the window: every input read again with no stamps, so a cause filed earlier still counts its old events, and

@@ -111,10 +111,10 @@ board_upsert() {
     done
     # A key a person has started on the human sheet is theirs: an agent row filed here would make triage_twins
     # drop the row they are working (an open sheet copy with no agent row is a stray it drops, ar-6265).
-    if [ -z "$have" ] && awk -F'\t' -v c="$c" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == "fleet-bench" { f = 1 } END { exit !f }' <<<"$human"; then
+    if [ -z "$have" ] && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$human"; then
       say "$p: started on the human sheet, left there"; continue
     fi
-    id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" '$2 == c && $3 == "fleet-bench" { print $1; exit }' <<<"$closed")
+    id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
     if [ -n "$id" ]; then
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
@@ -128,7 +128,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "fleet-bench" --cause "$c" --key "$p") || rc=$?
+      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
@@ -161,11 +161,11 @@ upsert_lead() {
   for m in "${rest[@]}"; do members+=("${m/$'\036'/$'\t'}"); done
   for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
   done
   [ -n "$pick" ] || for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" '$2 == c && $3 == "fleet-bench" { f = 1 } END { exit !f }' <<<"$2" && { pick=$m; break; }
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { f = 1 } END { exit !f }' <<<"$2" && { pick=$m; break; }
   done
   [ -n "$pick" ] || pick=${members[0]}
   printf '%s\n' "$pick"
@@ -179,7 +179,7 @@ upsert_twins() {
   local k c
   for k in "${@:2}"; do
     c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) {
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w && match($4, /<!-- id:[^ ]+/) {
       print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }' <<<"$1"
   done | awk '!s[$0]++'
 }
@@ -335,7 +335,7 @@ triage_group() {
 key_row_id() {
   local c
   c=$(key_cause "$2") || return 1
-  awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) { print substr($4, RSTART + 8, RLENGTH - 8); f = 1; exit }
+  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w && match($4, /<!-- id:[^ ]+/) { print substr($4, RSTART + 8, RLENGTH - 8); f = 1; exit }
     END { exit !f }' <<<"$1"
 }
 
@@ -383,7 +383,7 @@ triage_human() {
     c=$(key_cause "$key") || { say "$key: its key is longer than a cause notes takes, so it has no row"; continue; }
     row_size_default text
     why=$(upsert_why "$key" "$pri")
-    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench --cause "$c" >/dev/null 2>&1 || rc=$?
+    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" >/dev/null 2>&1 || rc=$?
     # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.
     case "$rc" in 0 | 4) ;; *) continue ;; esac
     $TRIAGE_NOTIFY_CMD -t 'Needs you' -d "needs:$sheet:$key" "$sheet sheet: $key" >/dev/null 2>&1
@@ -645,7 +645,7 @@ cause_row() {
   local k c
   while IFS= read -r k; do
     c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
   done < <(if [ "$3" = - ]; then printf '%s\n' "$4"; else awk -F'\t' -v c="$3" '$5 == c { print $1 }' <<<"$2"; fi)
   return 0
 }
@@ -720,9 +720,9 @@ triage_backfill() {
       elif id=${BASH_REMATCH[1]} && ! c=$(key_cause "$key"); then
         say "backfill: $key is too long for a cause" >&2
       elif [ "$dry" = 1 ]; then
-        echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
-      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" "${lane[@]}" edit "$id" --cause "$c" --origin "fleet-bench" >/dev/null </dev/null; then
-        line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
+        echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
+      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" "${lane[@]}" edit "$id" --cause "$c" --origin "$TRIAGE_WRITER" >/dev/null </dev/null; then
+        line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
       else
         say "backfill: could not stamp $id ($key)" >&2
       fi
@@ -854,7 +854,7 @@ triage_retire() {
   alerts_read=$(alerts_readable)
   proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] && verdicts=$(runner_verdicts "$sd")
   while IFS=$'\t' read -r scope _ _ _ raw cause origin; do
-    [ "$origin" = "fleet-bench" ] && key=$(cause_key "$cause") && [[ $raw =~ $marker_id ]] || continue
+    [ "$origin" = "$TRIAGE_WRITER" ] && key=$(cause_key "$cause") && [[ $raw =~ $marker_id ]] || continue
     row=${BASH_REMATCH[1]}
     # only these kinds close on recovery; a lesson row is retro's (retro_retire)
     case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '* | 'fix(runner): '* | 'check(red): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac

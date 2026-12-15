@@ -1,6 +1,10 @@
 # shellcheck shell=bash
 # fleet-triage lib/improve.sh: One KPI past its threshold at a time with a check written first: the improve subcommand (file, claim, list) and the retro verdicts on claims whose PR landed.
-# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+# Function definitions only, and TRIAGE_WRITER; the entry point sources it (docs/architecture.md "Fleet code").
+
+# The writer fleet-bench's caused rows name (their origin), and the runner name notes must see to take that
+# --origin and to let it retire them.
+TRIAGE_WRITER=fleet-bench # mechanism: the runner name notes vouches an origin by, no operator choice
 
 # improve_closes <live claims json> -> the record of how each claim's subject closed, one notes-log
 # line each: the log since the oldest claim, plus for a row the log has no close for, its close from
@@ -86,8 +90,8 @@ improve_claim_write() {
 improve_add() {
   local out rc=0 why=() cause=() name=${AGENTCTL_NAME:-}
   [ -z "${3:-}" ] || why=(--why "$3")
-  [ -z "${4:-}" ] || { cause=(--cause "$4"); name=fleet-bench; }
-  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$1" --detail "$2" "${why[@]}" --origin fleet-bench "${cause[@]}") || rc=$?
+  [ -z "${4:-}" ] || { cause=(--cause "$4"); name=$TRIAGE_WRITER; }
+  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$1" --detail "$2" "${why[@]}" --origin "$TRIAGE_WRITER" "${cause[@]}") || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   grep -oE '<!-- id:[a-z]+-[0-9]+' <<<"$out" | awk 'NR==1' | sed 's/^<!-- id://' | grep . ||
     { say "improve: the row was added but notes printed no id, so nothing claims it"; return 1; }
@@ -273,7 +277,7 @@ retro_retire() {
   while IFS=$'\t' read -r k _; do
     [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
   done <<<"$1"
-  AGENTCTL_NAME=fleet-bench $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin fleet-bench --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared lesson rows were not all retired"
   json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
     { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
@@ -282,7 +286,7 @@ retro_retire() {
     group_by(.kpi)[] | max_by(.at) | . as $v | (($k[$v.kpi] // {})["7d"]) as $a
     | select(move($v.from; $a; (if $v.bound == "max" then -1 else 1 end); $flat) | IN("flat", "improved") | not)
     | "kpi:\($v.kpi)"' <<<"$verdicts")
-  AGENTCTL_NAME=fleet-bench $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin fleet-bench --within 'kpi:' --keep "${keep[@]}" >/dev/null ||
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'kpi:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared kpi rows were not all retired"
 }
 
@@ -304,7 +308,7 @@ cmd_retro() {
     return 0
   fi
   # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
-  AGENTCTL_NAME="fleet-bench" board_upsert "$grows" || return 1
+  AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
   retro_retire "$grows"
   upsert_report "$grows" "$IMPROVE_LINE"
 }

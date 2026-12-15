@@ -134,6 +134,7 @@ setup() {
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
   stub_notes_log
+  stub_notes_retire
   # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
@@ -359,18 +360,7 @@ case "${args[0]}" in
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
-      retire)   # retire --origin <o> [--within <prefix>] --keep <cause>... [--dry-run]: each open [ ] row of that origin whose
-        # cause is under the prefix and not kept is ticked (dry run: `would retire <id> (cause <c>)`), as notes does
-        o= w= keep=" " dry=0
-        for ((k = 3; k < ${#args[@]}; k++)); do case ${args[k]} in --origin) o=${args[++k]} ;; --within) w=${args[++k]} ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="${args[k]} " ;; esac; done
-        awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
-            c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
-            if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
-              match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
-              if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
-            }
-            if (!dry) print }' "$f" > "$f.out"
-        if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi ;;
+      retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -408,6 +398,26 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes-log"
+}
+
+# stub_notes_retire -- the notes stub's `ptask <p> [--agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
+# `--origin <o> [--within <prefix>] --keep <cause>... [--dry-run]` ticks each open [ ] row of that origin whose cause is under
+# the prefix and not kept (dry run: prints `would retire <id> (cause <c>)` and changes nothing), as notes does.
+stub_notes_retire() {
+  cat > "$SANDBOX/bin/notes-retire" <<'EOF'
+#!/usr/bin/env bash
+f=$1; shift; o= w= keep=" " dry=0
+while [ $# -gt 0 ]; do case $1 in --origin) o=$2; shift ;; --within) w=$2; shift ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="$1 " ;; esac; shift; done
+awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
+    c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
+    if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
+      match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
+      if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
+    }
+    if (!dry) print }' "$f" > "$f.out"
+if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi
+EOF
+  chmod +x "$SANDBOX/bin/notes-retire"
 }
 
 # dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
