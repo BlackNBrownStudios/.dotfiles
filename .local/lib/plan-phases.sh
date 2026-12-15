@@ -291,7 +291,7 @@ plan_epic_tag() { local f b; for f; do b=${f##*/}; printf '#plan/%s\n' "${b%.md}
 # plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
 # the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
 # "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
-# (notes missing or failing: it exits 1 with "no event in the record matches" only when nothing matched). The
+# (notes missing or failing; with --json, nothing matched is an empty stream and exit 0, ingest.rs trace()). The
 # last three come from the chain event log of the tag the approval put on it (`notes log --trace '#plan/<slug>'`,
 # plan-approved.sh), which only the machine that ran inbox-triage holds. Nothing for a plan with no `epic: new` line.
 plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
@@ -340,11 +340,8 @@ plan_epic_verdicts() {
   done
   [ "${#rest[@]}" -gt 0 ] || return 0
   if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
-  log=$(notes log --trace "$trace" --json 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
-    for f in "${rest[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
+  if ! log=$(notes log --trace "$trace" --json 2>/dev/null); then
+    for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
     return 0
   fi
   # shellcheck disable=SC2016  # literal jq
