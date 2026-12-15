@@ -62,26 +62,32 @@ pub struct Day {
     pub ok: u64,
     pub fail: u64,
     /// `100%`, `99.5%` or `no data`.
-    pub text: String,
+    pub text: Shown,
 }
 
 /// A stretch a check was down: from its first failed result until 2 good ones in a row.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Incident {
-    pub check: String,
+    /// The Gatus check's name, a key.
+    #[serde(rename = "check")]
+    pub check_name: String,
     pub from: i64,
     /// None while it is still down.
     pub to: Option<i64>,
     pub fails: u64,
     /// `11-03 14:02  down 6m` or `11-03 14:02  down, ongoing`.
-    pub text: String,
+    pub text: Shown,
 }
 
 /// One Gatus check of the app.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Check {
-    pub name: String,
-    pub group: String,
+    /// The check's name in Gatus, a key.
+    #[serde(rename = "name")]
+    pub check_name: String,
+    /// Its Gatus group, a key.
+    #[serde(rename = "group")]
+    pub gatus_group: String,
     /// `Operational`, `Failing` (one failed result, not yet down), `Down` or `no data`.
     pub state: String,
     pub level: Level,
@@ -92,7 +98,7 @@ pub struct Check {
     /// The last 24h of response times: (unix seconds, milliseconds).
     pub latency: Vec<(i64, f64)>,
     /// `p50 180ms, p95 420ms`, or `no data`.
-    pub latency_text: String,
+    pub latency_text: Shown,
 }
 
 /// The app's page.
@@ -105,7 +111,7 @@ pub struct AppStatus {
     pub unchecked: Vec<String>,
     /// `Operational`, `Failing check: <names>`, `Partial outage: <names>`, `Down`, `Waiting for
     /// every check to report`, `Monitor stopped reporting at <t>` or `not read: <why>`.
-    pub banner: String,
+    pub banner: Shown,
     pub level: Level,
     /// The newest result of any check, unix seconds.
     pub newest: Option<i64>,
@@ -194,7 +200,7 @@ pub fn days(ok: &BTreeMap<i64, u64>, fail: &BTreeMap<i64, u64>, end: i64) -> Vec
                 at,
                 ok: o,
                 fail: f,
-                text: uptime(o, f),
+                text: Shown::chip(&uptime(o, f)),
             }
         })
         .collect()
@@ -290,7 +296,7 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     let down: Vec<&str> = checks
         .iter()
         .filter(|c| c.state == "Down")
-        .map(|c| c.name.as_str())
+        .map(|c| c.check_name.as_str())
         .collect();
     if down.len() == checks.len() {
         return ("Down".into(), Level::Bad);
@@ -301,7 +307,7 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     let failing: Vec<&str> = checks
         .iter()
         .filter(|c| c.state == "Failing")
-        .map(|c| c.name.as_str())
+        .map(|c| c.check_name.as_str())
         .collect();
     if !failing.is_empty() {
         return (
@@ -421,18 +427,18 @@ pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now:
         let (state, runs) = state(&results(steps.get(&key)));
         for (from, to, fails) in runs {
             incidents_all.push(Incident {
-                check: key.1.clone(),
+                check_name: key.1.clone(),
                 from,
                 to,
                 fails,
-                text: match to {
+                text: Shown::note(&match to {
                     Some(to) => format!(
                         "{}  down {}",
                         hm(from),
                         agent_core::fmt::dur_secs((to - from) as f64)
                     ),
                     None => format!("{}  down, ongoing", hm(from)),
-                },
+                }),
             });
         }
         let mine = |s: &&Series| s.label("group") == key.0 && s.label("name") == key.1;
@@ -461,12 +467,12 @@ pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now:
                 _ => Level::Warn,
             },
             state: state.into(),
-            name: key.1,
-            group: key.0,
+            check_name: key.1,
+            gatus_group: key.0,
             uptime,
             days: days(dok, dfail, end),
             latency: lat,
-            latency_text,
+            latency_text: Shown::note(&latency_text),
         });
     }
     incidents_all.sort_by_key(|i| std::cmp::Reverse(i.from));
@@ -480,14 +486,14 @@ pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now:
     };
     let unchecked = groups
         .iter()
-        .filter(|g| !checks.iter().any(|c| &c.group == *g))
+        .filter(|g| !checks.iter().any(|c| &c.gatus_group == *g))
         .cloned()
         .collect();
     AppStatus {
         app: app.into(),
         groups,
         unchecked,
-        banner,
+        banner: Shown::note(&banner),
         level,
         newest,
         context: context(app, watches),
@@ -638,8 +644,8 @@ pub fn verdicts(
                 .iter()
                 .filter(|((g, _), _)| groups.contains(g))
                 .map(|((g, name), c)| Check {
-                    name: name.clone(),
-                    group: g.clone(),
+                    check_name: name.clone(),
+                    gatus_group: g.clone(),
                     state: state(&results(Some(c))).0.into(),
                     ..Check::default()
                 })
@@ -833,7 +839,7 @@ mod tests {
     fn a_silent_monitor_says_so_before_its_last_results() {
         let p = page(answers(100.0, 0.0, NOW - STALE_SECS - 1));
         assert!(
-            p.banner.starts_with("Monitor stopped reporting at "),
+            p.banner.text().starts_with("Monitor stopped reporting at "),
             "{}",
             p.banner
         );
@@ -897,7 +903,7 @@ mod tests {
         let p = page(a);
         assert_eq!(p.banner, "Partial outage: api");
         assert_eq!(p.incidents.len(), 1);
-        assert!(p.incidents[0].text.ends_with("down, ongoing"));
+        assert!(p.incidents[0].text.text().ends_with("down, ongoing"));
     }
 
     #[test]

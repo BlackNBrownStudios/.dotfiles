@@ -929,7 +929,7 @@ fn store_artifacts(
     Ok(listed
         .into_iter()
         .map(|l| Artifact {
-            name: l.name,
+            name: l.artifact,
             size: l.size,
             expires: l.expires,
             place: "store".into(),
