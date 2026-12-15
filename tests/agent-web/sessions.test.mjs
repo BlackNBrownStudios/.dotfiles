@@ -764,7 +764,7 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   setup();
   ctx.CSS = { escape: (x) => x };
   try {
-    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: { role: "note", text: "up" } };
       api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: { role: "note", text: "down since 10:00" } } : __d2; }`, ACT_ROWS);
     ctx.__d2 = CAP;
     run("sst.render()");
