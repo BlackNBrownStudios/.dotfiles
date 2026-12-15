@@ -144,7 +144,7 @@ STUB
   assert_output "fleet-bench: canary: could not queue canary-greet-$week-codex-sol"
   CQ_SET_FAIL=1 run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
   assert_failure 1
-  assert_output "fleet-bench: canary: could not set the model and canary id of canary-greet-$week-codex-sol, so it is cancelled and not queued again in its week"
+  assert_output "fleet-bench: canary: could not set the model, context and canary id of canary-greet-$week-codex-sol, so it is cancelled and not queued again in its week"
   assert_equal "$(cat "$CQ/cancel.log")" "$(printf '%s\n' cancel "canary-greet-$week-codex-sol" --why 'canary: its model and canary id could not be set')"
   # Negative control: with set working, the same lane queues.
   rm "$CQ"/*.json
