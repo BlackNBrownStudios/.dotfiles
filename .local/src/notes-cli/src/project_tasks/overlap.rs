@@ -100,6 +100,19 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
     hits
 }
 
+/// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
+/// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
+pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
+    let out = std::process::Command::new(bin).args(args).output()?;
+    match out.status.code().filter(|c| ok.contains(c)) {
+        Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
+        None => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", err.trim().lines().last().unwrap_or("no output"))
+        }
+    }
+}
+
 /// `<bin> overlaps [--self <item>] <id>...`: each `<id><TAB><slug>` a live item other than the
 /// writer's own (and its plan's) holds.
 pub(super) fn holders(
@@ -107,17 +120,13 @@ pub(super) fn holders(
     own: Option<&str>,
     ids: &[String],
 ) -> Result<Vec<(String, String)>> {
-    let mut cmd = std::process::Command::new(bin);
-    cmd.arg("overlaps");
+    let mut args = vec!["overlaps".to_string()];
     if let Some(o) = own {
-        cmd.args(["--self", o]);
+        args.extend(["--self".to_string(), o.to_string()]);
     }
-    let out = cmd.args(ids).output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("{}", err.trim().lines().last().unwrap_or("no output"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    args.extend(ids.iter().cloned());
+    let (_, said) = ask_queue(bin, &args, &[0])?;
+    Ok(said
         .lines()
         .filter_map(|l| {
             let mut f = l.split('\t');

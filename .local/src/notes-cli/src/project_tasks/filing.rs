@@ -292,16 +292,7 @@ impl Writer {
             return Ok(self);
         };
         let pr = raw.trim();
-        let ok = pr.split_once('#').is_some_and(|(repo, n)| {
-            repo.split_once('/').is_some_and(|(o, r)| {
-                [o, r]
-                    .iter()
-                    .all(|w| !w.is_empty() && !w.contains(char::is_whitespace))
-                    && !r.contains('/')
-            }) && !n.is_empty()
-                && n.bytes().all(|b| b.is_ascii_digit())
-        });
-        if !ok {
+        if !md::is_pr_ref(pr) {
             bail!("--pr '{raw}' is not <owner>/<repo>#<N>, so nothing was added");
         }
         Ok(Writer {

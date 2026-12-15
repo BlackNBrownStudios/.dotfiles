@@ -39,31 +39,16 @@ pub(super) fn owned_elsewhere(name: &str, content: &str, writer: &Writer) -> boo
     else {
         return false;
     };
-    let out = match std::process::Command::new(bin).args(&args).output() {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("could not ask {bin} whether a live item owns this row's cause or PR ({e}), so it was not checked");
-            return false;
-        }
-    };
-    match out.status.code() {
-        Some(0) => false,
-        Some(3) => {
-            let said = String::from_utf8_lossy(&out.stdout);
+    match ask_queue(bin, &args, &[0, 3]) {
+        Ok((0, _)) => false,
+        Ok((_, said)) => {
             let mut f = said.lines().next().unwrap_or("").split('\t');
             let (what, slug) = (f.next().unwrap_or("?"), f.next().unwrap_or("?"));
             eprintln!("owned by live item {slug} ({what}), so nothing was added");
             true
         }
-        _ => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let why = err
-                .lines()
-                .last()
-                .unwrap_or("no reason given")
-                .trim()
-                .to_string();
-            eprintln!("could not ask {bin} whether a live item owns this row's cause or PR ({why}), so it was not checked");
+        Err(e) => {
+            eprintln!("could not ask {bin} whether a live item owns this row's cause or PR ({e}), so it was not checked");
             false
         }
     }
