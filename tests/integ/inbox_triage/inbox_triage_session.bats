@@ -279,6 +279,24 @@ propose() {
   grep -q 'improvements 2' "$HOME/.local/state/agentctl/inbox-triage/activity.log" || fail "no improvements count in the activity log"
 }
 
+@test "outbox: an idea verdict moves the person's note to self to its project's ideas.md word for word; a session line given one stays" {
+  printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
+  sheet '' ''
+  outbox '- [ ] pauper to king, evil iron man #c1209\n- [ ] chore(x): could also colour the log lines #from/ab12cd34\n'
+  answer '{"n": 1, "action": "idea", "project": "scratch", "why": "a note to self"}' \
+    '{"n": 2, "action": "idea", "project": "other", "why": "a thought"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  run cat "$PROJ/scratch/ideas.md"
+  assert_output "$(printf '# scratch - ideas\n\nmine, by hand\n- [ ] pauper to king, evil iron man #c1209')"
+  grep -q 'pauper to king' "$HOME/.notes/outbox.md" && fail "the idea is still in the outbox"
+  grep -q 'could also colour' "$HOME/.notes/outbox.md" || fail "a session line left the outbox on an idea verdict"
+  [ ! -e "$PROJ/other/ideas.md" ] || fail "a session line reached an ideas.md"
+  run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'moved: scratch ideas.md'
+}
+
 @test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
   sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #high #why/runtime-fault #size/s"], "lane": "agent"}'
@@ -367,6 +385,45 @@ propose() {
   run agent-queue gate --json outbox/ar-2
   assert_failure 3
   assert_output --partial '"state":"pending"'
+}
+
+# ar-9166: a session returned its row behind #outbox/ar-1 and filed two lines from ar-1, the blocker
+# (marked #why/blocks-work) and a nice-to-have. The row waits on the blocker's row alone, whichever
+# line triage reads first; before, blocker_row filed the nice-to-have as a blocker too and the row
+# took #after/ onto it. Unmarked, the nice-to-have meets the intake gate as written and is kept as an
+# improvement (both lines filed is outbox_regate's case, board.rs tests).
+# blocker_and_nice <blocker first: yes|no>: one sweep reads both lines in that order.
+blocker_and_nice() {
+  local blk='- [ ] #agent #p:scratch #from/ar-1 ci(ci): restart the proof chain #high #why/blocks-work\n'
+  local nice='- [ ] #agent #p:scratch #from/ar-1 chore(ci): tidy the proof chain log #low\n'
+  local ab='{"action": "file", "rows": ["ci(ci): restart the proof chain #high #why/blocks-work #size/s"]}'
+  local an='{"action": "file", "rows": ["chore(ci): tidy the proof chain log #low #size/s"]}'
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox calls it by name
+  agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n'
+  if [ "$1" = yes ]; then
+    outbox "$blk$nice"; answer "$(jq -c '. + {n: 1}' <<<"$ab")" "$(jq -c '. + {n: 2}' <<<"$an")"
+  else
+    outbox "$nice$blk"; answer "$(jq -c '. + {n: 1}' <<<"$an")" "$(jq -c '. + {n: 2}' <<<"$ab")"
+  fi
+  run "$TRIAGE"
+  assert_success
+  agent="$PROJ/scratch/agent/README.md"
+  b="$(sed -n 's/.*restart the proof chain.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
+  [ -n "$b" ] || fail "the blocker was not filed: $(cat "$agent")"
+  ! grep -q 'tidy the proof chain log' "$agent" || fail "the nice-to-have was filed: $(cat "$agent")"
+  grep -q 'tidy the proof chain log' "$PROJ/scratch/improvements.md" || fail "the nice-to-have is not an improvement"
+  gated="$(grep 'id:sc-5' "$agent")"
+  [[ "$gated" == *"#after/$b "* ]] || fail "sc-5 does not wait on the blocker $b: $gated"
+  [ "$(grep -o '#after/' <<<"$gated" | wc -l)" = 1 ] || fail "sc-5 waits on more than the blocker: $gated"
+  [[ "$gated" != *'#outbox/'* ]] || fail "sc-5 kept its outbox gate: $gated"
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the blocker filed first (ar-9166)" {
+  blocker_and_nice yes
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the nice-to-have filed first (ar-9166)" {
+  blocker_and_nice no
 }
 
 # ar-5824, the 2026-11-25 02:23 sweep: one session (sc-9, a row a plan filed) split its phase into

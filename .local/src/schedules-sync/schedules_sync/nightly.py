@@ -34,6 +34,7 @@ from .config import (
     NIGHT_TITLE,
     NOW_PASSES,
     QUARANTINE,
+    QUARANTINE_CLOSURE,
     QUARANTINE_DIRS,
     QUARANTINE_FILES,
     QUARANTINE_RECHECK,
@@ -341,7 +342,8 @@ def quarantine_report(repo, base, old, t):
     listing per QUARANTINE_DIRS entry, so a pass where every listing is unchanged (a 304, free)
     asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
-    etags = dict(old.get("etags") or {})
+    # Etags taken under another closure rule answer 304 to a listing that holds a file this rule adds: list again.
+    etags = dict(old.get("etags") or {}) if old.get("closure") == QUARANTINE_CLOSURE else {}
     cached = dict(old.get("files") or {})  # {repo path: the sha its cache file holds}
     # a lane from before the repo paths kept bare names: drop them
     files = {p: s for p, s in cached.items() if os.path.dirname(p) in QUARANTINE_DIRS}
@@ -402,8 +404,9 @@ def cached_blob(repo, root, cached, path, sha):
 def import_closure(start, listing, read):
     """`start` and the modules beside it that it imports at any depth: each `import x` or
     `from x import ...`, at top level or in a function, naming an x.py in its directory's `listing`
-    ({repo path: sha}). Read by ast, never run; a module that does not parse imports nothing here,
-    and running it names its fault."""
+    ({repo path: sha}), plus each non-.py file of `listing` one of them names by a bare string literal (the
+    playground's playmode_dirs.py opens playmode-dirs.txt beside itself, ar-9503). Read by ast,
+    never run; a module that does not parse imports nothing here, and running it names its fault."""
     d = os.path.dirname(start)
     todo, seen = [start], set()
     while todo:
@@ -416,6 +419,10 @@ def import_closure(start, listing, read):
         except (SyntaxError, ValueError, RecursionError):
             continue
         for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and f"{d}/{node.value}" in listing:
+                if not node.value.endswith(".py"):
+                    seen.add(f"{d}/{node.value}")
+                continue
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -553,7 +560,7 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
             if report is None:
                 gone[repo] = iso(t)
                 continue
-            lane.update(report=report, etags=etags, files=files)
+            lane.update(report=report, etags=etags, files=files, closure=QUARANTINE_CLOSURE)
             lane["nightly"], lane["no_summary"] = last_nightly(repo, base, runs_last, old)
             lane.update(synced_at=iso(t), error=None)
         except Exception as e:  # any failure stays on its lane: the run facts above are written

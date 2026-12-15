@@ -5,8 +5,10 @@
 # between deploys (plan how-are-we-at-merry-bengio, P10).
 #
 # Two readings, one line each, then a verdict line Sentinel reads (~/.config/agentctl/SENTINEL.md):
-#   tabs      agent-web-shot --login --time --every-tab --budget WARM_MS, the warm budget in
-#             deploy-check.conf beside this file, so the deploy check and this watch hold one number
+#   tabs      agent-web-shot --login --kept --time --every-tab --budget WARM_MS, the warm budget in
+#             deploy-check.conf beside this file, so the deploy check and this watch hold one number.
+#             --kept starts no refresh behind each read; a page gets a stale kept read at once
+#             either way (cache.rs), so the time is the seat's and the hourly run rereads no cache
 #   commands  the operator audit log (hub_core::audit, actions.jsonl in the audit store): entries made
 #             from the web (`via: web`) in the last SEAT_HOURS with an outcome other than ok, which
 #             counts a write refused for its origin (`write.refused`) too

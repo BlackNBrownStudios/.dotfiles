@@ -34,7 +34,7 @@ STUB
   assert_line 'tabs: 2 under 300 ms, slowest agents.example #infra 210 ms'
   assert_line 'commands: 0 web commands failed or refused in 24h'
   run cat "$S/calls"
-  assert_output 'shot --login --time --every-tab --budget 300'
+  assert_output 'shot --login --kept --time --every-tab --budget 300'
 }
 
 @test "seat-check trips with a reason naming each tab over budget and each failed or refused web command" {

@@ -135,3 +135,46 @@ lint() {
   assert_success
   assert_output --partial "in the baseline"
 }
+
+# start FILE TEXT -> the lint over one file holding TEXT on the start path (fleet-dispatch), empty baselines
+start() {
+  mkdir -p "$D/.local/src/fleet-dispatch"
+  local f="$D/.local/src/fleet-dispatch/$1"
+  printf '%s\n' "$2" >"$f"
+  python3 "$LINT" --registry "$REG" --baseline "$D/empty" --start-baseline "$D/empty" "$f"
+}
+
+@test "start path: #5454's guessed deadline under a mechanism: marker fails, naming its line" {
+  run start fd $'WORKER_PULL_SECS=60   # measured: a full sync, p99 16s\nSSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries'
+  assert_failure 1
+  assert_output --partial "fd:2: SSH_DEADLINE"
+  assert_output --partial "no measured: marker"
+}
+
+@test "start path: a measured: marker with its p99 passes a limit, on its line or in the comment block above" {
+  run start same ': "${START_S:=300}"   # measured: 452 starts, p99 67s'
+  assert_success
+  run start above $'# measured: 452 starts, p99 67s\n: "${START_S:=300}"'
+  assert_success
+  run start arith $'# measured: worker calls, p99 16s\nSSH_DEADLINE=$((WORKER_PULL_SECS + 30))\nWORKER_PULL_SECS=60   # measured: a full sync, p99 16s'
+  assert_success
+  run start block $'# measured: 452 starts, p99 67s\n# the tail is censored at 90 s\n: "${START_S:=300}"'
+  assert_success
+}
+
+@test "start path: a limit under twice its measured p99, a literal timeout and a bare setting row fail; 0 is no limit" {
+  run start short ': "${START_S:=90}"   # measured: 452 starts, p99 67s'
+  assert_failure 1
+  assert_output --partial "under twice its measured p99 67s"
+  run start lit 'timeout 20 ssh host true'
+  assert_failure 1
+  assert_output --partial "lit:1: timeout"
+  run start zero 'd=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline'
+  assert_success
+  # Off the start path the old rule stands: a mechanism: marker passes a time default.
+  run lint off 'w="${SOME_WAIT_S:-20}" # mechanism: poll'
+  assert_success
+  # Off the start path nothing checks a p99, so measured: is no marker there.
+  run lint offm 'n="${SOME_CAP:-50}" # measured: guess'
+  assert_failure 1
+}
