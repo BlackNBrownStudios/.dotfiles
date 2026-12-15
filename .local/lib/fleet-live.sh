@@ -30,12 +30,12 @@ LIVE_JQ='(.vocab.finished // []) as $done
     | '"$WAITS_JQ"'
     [.sessions[] | select(.bucket != "PARKED" and (.bucket | IN($done[]) | not) and ((.labels // []) | index("shepherd") | not)
         and ((.account // "") | IN("codex", "opencode") | not))]
-    | (map(select(frees | not))) as $live
+    | (map(select(frees | not))) as $live | ($live | map(select(.by == "dispatch"))) as $dispatch
     | {live: ($live | length),
        needs: map(select(.open_job != "queue" and waits)) | length,
        working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length),
-       dispatch: ($live | map(select(.by == "dispatch")) | length),
-       stalled: ($live | map(select(.by == "dispatch" and .bucket == "STALLED")) | length)}'
+       dispatch: ($dispatch | length),
+       stalled: ($dispatch | map(select(.bucket == "STALLED")) | length)}'
 
 # fleet_live_count <state document> -- the live count, or nothing when the document is missing or unreadable (jq's
 # error is dropped; the caller names a count it cannot read).

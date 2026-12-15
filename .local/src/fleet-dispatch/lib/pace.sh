@@ -82,6 +82,14 @@ holder_takes() {
   [ "$2" -le "$free" ]
 }
 
+# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
+# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+live_counts() {
+  # bounded: an epoch second or a count
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+}
+
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
 # Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
 # the caller already read it: the working Opus sessions more that keeps holds on top of the measured
@@ -107,14 +115,6 @@ holder_takes() {
 # TOTAL_LIVE are busy (WORKING, or NEEDS carrying on: headroom `working`). TARGET_BY says what set
 # TARGET: spare or unread. It is empty when the document is missing or older than state_stale_secs, and
 # an unknown count holds every start.
-# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
-# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
-live_counts() {
-  # bounded: an epoch second or a count
-  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
-}
-
 pace_target() {
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
