@@ -106,6 +106,13 @@ LF_TTL_DAYS=90    # Langfuse keeps traces 90 days; a score on a session older th
 SO_VERDICTS="${SO_VERDICTS:-$(store_dir dispatch)/verdicts.jsonl}" || exit 2  # the dispatch judge's
 NAME=session-outcomes
 
+# Rows one push sends at most, whole runs oldest first; the rest go next run, so a push fits its step
+# and moves the mark. 4000 is above the largest run measured (3,629 rows, 2026-12-08); a backlog drains
+# about 2,000 rows a night. Unbounded, a lost mark sent 90 days (278k events, about 50 min) and ran past
+# STEP_TIMEOUT before moving the mark, every night (ar-4272). A hand `langfuse --all` stays uncapped.
+# mechanism: a page size that keeps one push inside its step, not a policy an operator picks; tests lower it
+LF_MAX_ROWS="${SO_LF_MAX_ROWS:-4000}"
+
 LIB_DIR="${SO_LIB_DIR:-$HOME/.local/lib}"
 SCHEDULES="${SCHEDULES_SYNC:-$LIB_DIR/../bin/schedules-sync}"
 
@@ -981,73 +988,6 @@ gateway_push() {
     if "$QUEUE" set "$slug" "gateway_cost_usd=$v" >/dev/null 2>&1; then n=$((n + 1)); else bad=$((bad + 1)); fi
   done <<<"$items"
   if [ "$bad" -eq 0 ]; then echo "gateway $n item(s) updated"; else echo "gateway $n item(s) updated, $bad failed"; fi
-}
-
-# lf_push [--all] WORKDIR - send every session's newest row observed after the mark (all
-# of them with --all) to Langfuse, then move the mark; then the same for the judge lanes'
-# verdicts (lf_push_judge). Prints one status phrase for the run's report. Never fails the
-# run: the outcome rows are already written and are the record; a push that failed says so on
-# stderr and in the report, and is retried next run.
-lf_push() {
-  local all="$1" work="$2" key mark since
-  local mark_file
-  mark_file="$LF_MARK_DIR/mark"
-  if [ -z "$LF_URL" ]; then
-    printf 'langfuse: no URL (SO_LF_URL)'
-    return 0
-  fi
-  key="$({ tr -d '[:space:]' <"${LF_KEY_FILE:-/dev/null}"; } 2>/dev/null)" || key=""
-  if [ -z "$key" ]; then
-    printf 'langfuse: no key (%s)' "${LF_KEY_FILE:-no SO_LF_KEY_FILE}"
-    return 0
-  fi
-  mark=""
-  [ "$all" = --all ] || mark="$(cat "$mark_file" 2>/dev/null)"
-  since=$((NOW - LF_TTL_DAYS * 86400))
-  # bounded: a number, flag or timestamp
-  so_latest "$OUT" | jq -c --arg m "$mark" --argjson since "$since" \
-    'select(.observed > $m and .updated_epoch >= $since)' > "$work/lf.rows" || {
-    echo "$NAME: langfuse: could not read $OUT" >&2
-    printf 'langfuse: FAILED reading outcomes'
-    return 0
-  }
-  if [ ! -s "$work/lf.rows" ]; then
-    printf 'langfuse: nothing new'
-  elif ! so_langfuse_events < "$work/lf.rows" > "$work/lf.events" \
-    || ! so_langfuse_deletes < "$work/lf.rows" > "$work/lf.deletes"; then
-    echo "$NAME: langfuse: could not build score events" >&2
-    printf 'langfuse: FAILED building events'
-  elif { [ -s "$work/lf.events" ] && ! lf_ingest "$CURL" "$LF_URL" "$key" "$work/lf.events" "$work"; } \
-    || { [ -s "$work/lf.deletes" ] && ! lf_delete "$CURL" "$LF_URL" "$key" "$work/lf.deletes" "$work"; }; then
-    printf 'langfuse: FAILED (HTTP %s) after %s score(s), retried next run' "$LF_STATUS" "${LF_SENT:-0}"
-  else
-    mkdir -p "${mark_file%/*}" && jq -rs 'map(.observed) | max' "$work/lf.rows" > "$mark_file"
-    printf 'langfuse: %s score(s) for %s session(s)%s' "${LF_SENT:-0}" "$(wc -l < "$work/lf.rows")" \
-      "$([ "${LF_DELETED:-0}" -gt 0 ] && printf ', %s deleted' "$LF_DELETED")"
-  fi
-  lf_push_judge "$all" "$work" "$key" "$since"
-}
-
-# lf_push_judge ALL WORKDIR KEY SINCE - each judge verdict judged after its own mark, as a score
-# on the session its call ran as (judge_langfuse_events). Appends "; judge: ..." to the report,
-# and nothing when there was no verdict to send.
-lf_push_judge() {
-  local all="$1" work="$2" key="$3" since="$4" mark_file mark=0
-  mark_file="$LF_MARK_DIR/judge-mark"
-  [ "$all" = --all ] || mark="$(cat "$mark_file" 2>/dev/null || echo 0)"
-  judge_verdicts "$SO_ASKS" "$SO_VERDICTS" |
-    judge_langfuse_events "$AGENTCTL_CALLS" "$since" "${mark:-0}" > "$work/jv.events" 2>/dev/null || {
-    printf '; judge: FAILED building events'
-    return 0
-  }
-  [ -s "$work/jv.events" ] || return 0
-  jq -c 'del(.epoch)' "$work/jv.events" > "$work/jv.send"
-  if lf_ingest "$CURL" "$LF_URL" "$key" "$work/jv.send" "$work"; then
-    mkdir -p "${mark_file%/*}" && jq -s 'map(.epoch) | max' "$work/jv.events" > "$mark_file"
-    printf '; judge: %s score(s)' "$LF_SENT"
-  else
-    printf '; judge: FAILED (HTTP %s) after %s score(s), retried next run' "$LF_STATUS" "$LF_SENT"
-  fi
 }
 
 cmd_langfuse() {
