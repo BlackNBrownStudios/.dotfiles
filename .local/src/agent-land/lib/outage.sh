@@ -164,13 +164,15 @@ outage_recall() {
 
 # outage_record: a merge with an Outage-land line (outage_line) had no CI judge it, so one item, held
 # OUTAGE_RECHECK s, runs tests.yml on <base> once Actions is back, and a red there becomes a red item.
-# merge_step_add says a failed add with the command to run by hand; the merge stands.
+# merge_step_add says a failed add with the command to run by hand; the merge stands. Its kind is check, whose
+# kinds.json exit is report, so a green run closed with no PR reads unrated, not no-pr (OUTCOME_JQ; ar-8942,
+# as ar-8836 did for after-deploy items).
 outage_record() {
   local slug at repo=${pr_ref%#*} project
   project=$(jq -r '.project // empty' <<<"$it")
   slug="outage-ci-$pr-${repo##*/}"
   at=$(date -d "+$OUTAGE_RECHECK seconds" +%Y-%m-%dT%H:%M)
   merge_step_add outage "$slug" "at:$at" "tests.yml on $base once Actions is back (held to $at)" \
-    "ci($base): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage" \
+    "check(ci): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage" \
     "$pr_ref merged at ${merged:0:12} by agent-land --outage ($outage_line). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop."
 }

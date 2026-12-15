@@ -6,19 +6,17 @@
 # shellcheck source=board-keys.sh
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
-: "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"   # triage: where each red goes; the format is in the file
-
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
 # watch on any route but a human's, so every tripped watch has an owner (TRIAGE_WATCH_AFTER): an
 # alert or owned watch's session files the decision or chases the owner.
 triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != human:* ]]; }; }
 
 # triage_queued_rows: of the board row texts on stdin, one a line, those triage_queues by the route their
-# text reads: the first TRIAGE_ROUTES line whose ERE matches (fleet-bench's triage-routed). With
-# TRIAGE_ROUTES unreadable no line routes, so only a watch red is printed.
+# text reads: the first TRIAGE_ROUTES line whose ERE matches (fleet-bench's triage-routed; unset, the
+# binary's default). With TRIAGE_ROUTES unreadable no line routes, so only a watch red is printed.
 triage_queued_rows() {
   local l
-  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench" store triage-routed --routes "$TRIAGE_ROUTES" --unrouted - |
+  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench" store triage-routed ${TRIAGE_ROUTES:+--routes "$TRIAGE_ROUTES"} --unrouted - |
     while IFS= read -r l; do
       ! triage_queues "${l#*$'\t'}" "${l%%$'\t'*}" || printf '%s\n' "${l#*$'\t'}"
     done

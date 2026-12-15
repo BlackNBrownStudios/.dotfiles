@@ -369,19 +369,21 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     let has_unread = claude.iter().any(unread);
     let within = within_text(&claude, c, now);
     let (name, dir, line) = match p {
-        Some(p) => (
-            p.at("name").text(),
-            p.at("dir").text(),
-            format!(
-                "{} ({}% of its week, {}% gone)",
+        Some(p) => {
+            let unknown = Value::Str("?".into());
+            let v = p.or("week_gone", &unknown);
+            let gone = v.as_f64().map_or_else(|| v.text(), |n| num(n.floor()));
+            (
                 p.at("name").text(),
-                or_q(p.at("week_used")),
-                match p.or("week_gone", &Value::Str("?".into())) {
-                    Value::Num(n) => num(n.floor()),
-                    v => v.text(),
-                }
-            ),
-        ),
+                p.at("dir").text(),
+                format!(
+                    "{} ({}% of its week, {}% gone)",
+                    p.at("name").text(),
+                    or_q(p.at("week_used")),
+                    gone
+                ),
+            )
+        }
         None => (String::new(), String::new(), String::new()),
     };
     let closest = c.map(|c| c.at("name").text()).unwrap_or_default();
@@ -730,8 +732,7 @@ pub fn cost(answer: &str) -> Option<Value> {
         }
         let dollars = match r.at("value").items().get(1)? {
             Value::Str(s) => s.trim().parse::<f64>().ok()?,
-            Value::Num(n) => *n,
-            _ => return None,
+            v => v.as_f64()?,
         };
         // an increase() over no data is NaN: no cost for that session, as no sample
         if !dollars.is_finite() {

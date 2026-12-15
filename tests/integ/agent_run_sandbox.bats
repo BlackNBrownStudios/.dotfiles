@@ -39,6 +39,9 @@ if [ "\$1 \$2" = "mcp list" ]; then echo '[]'; exit 0; fi
 if [ "\$1" = "--version" ]; then case $h in codex) echo "codex-cli \${FAKE_CODEX_VERSION:-0.168.0}" ;; *) echo "\${FAKE_CLAUDE_VERSION:-2.1.319} (Claude Code)" ;; esac; exit 0; fi
 printf '%s\n' "\$@" > "$SANDBOX/$h-argv.txt"
 printf '%s\n' "\${GH_TOKEN:-<unset>}" "\${GITHUB_TOKEN:-<unset>}" "\${GH_TOKEN_FILE:-<unset>}" > "$SANDBOX/$h-token.txt"
+cat .git/commondir > "$SANDBOX/$h-commondir.txt" 2>/dev/null || rm -f "$SANDBOX/$h-commondir.txt"
+[ -z "\${STUB_STARTED:-}" ] || echo > "\$STUB_STARTED"
+[ -z "\${STUB_BLOCK:-}" ] || cat "\$STUB_BLOCK" >/dev/null
 cat >/dev/null
 echo '{"result":"ok","session_id":"s-1"}'
 EOF
@@ -121,42 +124,78 @@ settings() { awk 'f { print; exit } $0 == "--settings" { f = 1 }' "$SANDBOX/clau
   refute_line "Edit(/$common/worktrees/wt/**)"
 }
 
-@test "run from a plain clone, the git dir is the common dir: writable, minus its code paths, worktrees/ whole and commondir, each made first when missing" {
+# lane_to_end <args...> -- a lane run that returns once sandbox-hold's watcher is gone too. The watcher
+# inherits fd 9, a pipe whose reader sees EOF only when every holder has exited, so the wait is that
+# event, never a timer.
+lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@" 9>&1 >/dev/null 2>&1 | cat; }
+
+@test "run from a plain clone, the git dir is the common dir: writable, minus its code paths, worktrees/ whole and commondir; worktrees/ is made first when missing, commondir never by the settings" {
   git init -q "$SANDBOX/repo"
   git -C "$SANDBOX/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   cd "$SANDBOX/repo"
   common="$(cd "$SANDBOX/repo/.git" && pwd -P)"
   [ ! -e "$common/worktrees" ]
   [ ! -e "$common/commondir" ]
+  # --explain builds the settings and runs nothing, so it holds nothing: no commondir appears.
+  SANDBOX_PROFILE=lane lane --explain
+  assert_success
+  [ ! -e "$common/commondir" ]
   SANDBOX_PROFILE=lane lane -p x
   assert_success
   # A missing deny path is an empty placeholder to srt: at worktrees/ it would break a git worktree
-  # add outside, at commondir every git run (git dies on an empty one).
+  # add outside.
   [ -d "$common/worktrees" ]
-  run cat "$common/commondir"
-  assert_output .
   run jq -r '.sandbox.filesystem.allowWrite[]' <<<"$(settings)"
   assert_output "$(printf '%s\n' '~/.agent' "$common")"
   run jq -r '.sandbox.filesystem.denyWrite[]' <<<"$(settings)"
   assert_output "$(printf '%s\n' "$common/hooks" "$common/config" "$common/config.worktree" "$common/info" "$common/worktrees" "$common/commondir")"
   run jq -r '.permissions.deny[]' <<<"$(settings)"
   assert_line "Edit(/$common/commondir)"
-  # git reads `.` as the git dir itself: the clone is still a plain clone, and a worktree added from it
-  # points back here.
-  run git rev-parse --path-format=absolute --git-dir --git-common-dir
-  assert_output "$(printf '%s\n' "$common" "$common")"
-  git worktree add -q "$SANDBOX/wt" -b wt
-  run git -C "$SANDBOX/wt" rev-parse --path-format=absolute --git-common-dir
-  assert_output "$common"
 }
 
-@test "a plain clone's commondir that is already there is kept, never rewritten, and still denied" {
+@test "a sandboxed claude lane in a plain clone runs with commondir holding . and leaves none behind, so git honours core.bare there again (ar-8869)" {
+  git init -q "$SANDBOX/repo"
+  cd "$SANDBOX/repo"
+  common="$(cd .git && pwd -P)"
+  git config core.bare true
+  lane_to_end -p x
+  # During the lane: `.`, which git resolves to the git dir itself, so srt's deny has a file to hold
+  # and no empty placeholder for git to die on.
+  run cat "$SANDBOX/claude-commondir.txt"
+  assert_output .
+  [ ! -e "$common/commondir" ] || fail "the lane left $common/commondir behind"
+  run git rev-parse --is-bare-repository
+  assert_output true
+  # Unsandboxed, nothing is held or made.
+  lane -p x
+  [ ! -e "$SANDBOX/claude-commondir.txt" ]
+}
+
+@test "a plain clone's commondir stays while another lane there still runs, and goes with the last one" {
+  git init -q "$SANDBOX/repo"
+  cd "$SANDBOX/repo"
+  common="$(cd .git && pwd -P)"
+  mkfifo "$SANDBOX/started" "$SANDBOX/go"
+  # The first lane runs until the test writes to the fifo; the pipe reaches EOF once its watcher is gone.
+  ( STUB_STARTED="$SANDBOX/started" STUB_BLOCK="$SANDBOX/go" lane_to_end -p x ) &
+  first=$!
+  read -r < "$SANDBOX/started"
+  # A second lane comes and goes while the first runs: its watcher waits on the first, so the file stays.
+  SANDBOX_PROFILE=lane lane -p x
+  assert_success
+  run cat "$common/commondir"
+  assert_output .
+  echo > "$SANDBOX/go"
+  wait "$first"
+  [ ! -e "$common/commondir" ] || fail "the last lane out left $common/commondir behind"
+}
+
+@test "a plain clone's commondir that is already there and not the hold's is kept, never rewritten or removed, and still denied" {
   git init -q "$SANDBOX/repo"
   cd "$SANDBOX/repo"
   common="$(cd .git && pwd -P)"
   printf '%s\n' "$common" > "$common/commondir"
-  SANDBOX_PROFILE=lane lane -p x
-  assert_success
+  lane_to_end -p x
   run cat "$common/commondir"
   assert_output "$common"
   run jq -r '.sandbox.filesystem.denyWrite[]' <<<"$(settings)"
@@ -172,6 +211,7 @@ settings() { awk 'f { print; exit } $0 == "--settings" { f = 1 }' "$SANDBOX/clau
   source "$REPO_ROOT/.local/src/agent-run/lib/sandbox.sh"
   sandbox_git_self_commondir "$common"
   [ ! -e "$SANDBOX/clobbered" ] || fail "the launcher wrote through a planted symlink"
+  sandbox_commondir_release "$common" "$SANDBOX/lock"
   [ -L "$common/commondir" ]
 }
 

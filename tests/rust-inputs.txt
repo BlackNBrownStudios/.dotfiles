@@ -12,6 +12,7 @@
 .local/src/agent-panel .local/src/tmux/
 .local/src/agent-web   .local/src/web-kit/
 .local/src/agent-web   tests/agent-web/phone/
+.local/src/agent-web   .local/bin/agent-web-shot
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/hub-core    .local/lib/agent-proof.sh
@@ -45,6 +46,7 @@
 .local/src/fleet       .local/src/claude-acct/
 .local/src/fleet       .local/src/agent-ask/
 .local/src/fleet       .local/src/fleet-bench/
+.local/src/fleet       .local/lib/board-keys.sh
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv

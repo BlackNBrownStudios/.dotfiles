@@ -188,12 +188,8 @@ pub fn rpd_count(out: &str) -> Option<u64> {
     };
     let n = match val {
         Value::Null | Value::Bool(false) => 0.0,
-        Value::Num(n) => *n,
-        Value::Str(s) => match json::parse(s)? {
-            Value::Num(n) => n,
-            _ => return None,
-        },
-        _ => return None,
+        Value::Str(s) => json::parse(s)?.as_f64()?,
+        v => v.as_f64()?,
     };
     let f = n.floor();
     (0.0..1e17).contains(&f).then_some(f as u64)
@@ -655,6 +651,14 @@ impl Probe {
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+
+    #[test]
+    fn rpd_count_reads_a_count_written_with_a_fraction() {
+        let out = r#"{"data":{"result":[{"value":[1,5.0]}]}}"#;
+        assert_eq!(rpd_count(out), Some(5));
+        let out = r#"{"data":{"result":[{"value":[1,"5.0"]}]}}"#;
+        assert_eq!(rpd_count(out), Some(5));
+    }
 
     #[test]
     fn source_host_names_the_first_other_host_a_row_names() {

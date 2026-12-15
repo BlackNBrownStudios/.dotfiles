@@ -9,11 +9,12 @@
 //!   unique and sorted, one a line: what red_titles hands `notes row parse` and routed_titles
 //!   hands `triage-routed`.
 //! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
-//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
-//!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
-//!   `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each title, in
-//!   reds-titles' order; `--routed` `<route> TAB <title>` lines and `--quarantined` `<epoch> TAB
-//!   <watch>` lines; each watch's last trip is read from its `.since` in DIR.
+//!   --quarantined FILE --rowed FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows,
+//!   one compact row a line, from the queue items' array on stdin. `--live` is a file of keys, one
+//!   a line; `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each
+//!   title, in reds-titles' order; `--routed` `<route> TAB <title>` lines, `--quarantined` `<epoch>
+//!   TAB <watch>` lines and `--rowed` `<id> TAB <lowercased text>` lines of the open or started agent-board
+//!   rows; each watch's last trip is read from its `.since` in DIR.
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
 //!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
 //!   (naming each red queued again after B or more closes).
@@ -35,8 +36,11 @@
 //! - `triage-log-lines --state-dir DIR --since EPOCH --err-re ERE`: log_lines' lines from the proof
 //!   runs in DIR (each run's range, then each line ERE matches, case folded, with its log_norm);
 //!   exits 1 when DIR/runs.jsonl cannot be read.
-//! - `triage-routed --routes FILE [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
-//!   a line, the first FILE line whose ERE matches routes, else R, else none.
+//! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
+//!   a line, the first FILE line whose ERE matches routes, else R, else none; no FILE is the
+//!   TRIAGE_ROUTES setting.
+//! - `triage-settings`: `: "${NAME:=default}"` for each triage setting (routes::SETTINGS), the
+//!   defaults fleet-bench evals.
 //! - The watch half of the reds, each taking the routes settings plus `--quarantine DIR --prio
 //!   WORDS --after S --high-after S --alerts FILE [--off LIST]` (no `--off`: the off projects could
 //!   not be read): `triage-watch-rows --now EPOCH` (triage_rows' watch rows), `triage-watch-keys
@@ -86,9 +90,8 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         op if op.starts_with("asks-") => asks_op(c)?,
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
         "triage-log-rows" | "triage-log-recent" | "triage-unit-rows" | "triage-unit-gone"
-        | "triage-red-rows" | "triage-watch-since" | "triage-log-lines" | "triage-routed" => {
-            triage_op(c)?
-        }
+        | "triage-red-rows" | "triage-watch-since" | "triage-log-lines" | "triage-routed"
+        | "triage-settings" => triage_op(c)?,
         "triage-watch-rows" | "triage-watch-keys" | "triage-watch-tripped" => watch_reds_op(c)?,
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined"
         | "watch-paused" => watch_op(c)?,
@@ -239,6 +242,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
             "--parsed",
             "--routed",
             "--quarantined",
+            "--rowed",
             "--now",
             "--hold-s",
             "--samples",
@@ -256,6 +260,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     let live = lines_flag(c, "--live")?;
     let holds = board::values(Path::new(need(c, "--holds")?)).map_err(Fail::Read)?;
     let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
+    let rowed = reds::rowed(&lines_flag(c, "--rowed")?);
     let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
     let items = stdin_value()?;
     let titles = reds::titles(&items).map_err(Fail::Read)?;
@@ -266,6 +271,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&routed),
         quarantined: reds::quarantined(&quarantined),
+        rowed,
         now: now as f64,
         hold_s,
         samples,
@@ -396,8 +402,12 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
         }
         "triage-routed" => {
             flags_only(c, &["--routes", "--unrouted"])?;
-            let table = routes::table_of(need(c, "--routes")?);
+            let table = routes::table_at(c.flag("--routes"))?;
             routes::routed(&table, &text_of(None)?, c.flag("--unrouted"))
+        }
+        "triage-settings" => {
+            flags_only(c, &[])?;
+            routes::settings_sh()
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };

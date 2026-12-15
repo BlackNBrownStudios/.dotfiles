@@ -37,7 +37,7 @@ UNIT_MSG = (
     "shared-state-guard: `systemctl {verb} {unit}` is undone by the next `agentctl reload` from "
     "any session. Switch a runner off with `agentctl disable <name>` (undo: "
     "`agentctl enable <name>`), end one run with `agentctl stop <name>`, or hold the fleet with "
-    "`agent-hold set runners \"<why>\"`."
+    "`agent-hold set runners --until \"+4 hours\" \"<why>\"` (a session's hold needs --until)."
 )
 
 

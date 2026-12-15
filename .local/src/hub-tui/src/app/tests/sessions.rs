@@ -581,7 +581,7 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
                 true,
             ),
         ],
-        errors: vec!["notes board: exit 1".into()],
+        errors: vec![hub_core::display::Shown::note("notes board: exit 1")],
         ..SessionPage::default()
     };
     a.handle(Msg::SessionPage(Box::new((

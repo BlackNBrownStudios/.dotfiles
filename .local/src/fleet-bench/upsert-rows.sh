@@ -7,12 +7,12 @@
 # (BENCH_PROFILE, else `notes config`) closed in the board feed's window (BENCH_BOARD_CMD,
 # BOARD_SHIP_DAYS), newest first. Nothing when the feed cannot be read, so board_upsert then files a
 # new row as it did before reopening existed. A row's leading #tags (a writer's `#from/fleet-bench`,
-# ar-8344) are cut, as board_key_rows cuts them, so the key is the text's prefix (ar-8618).
+# ar-8344) are cut by BOARD_TAGS_ERE, as board_key_rows cuts them, so the key is the text's prefix (ar-8618).
 upsert_closed() {
   bench_profile
-  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '[(.done // []) | .[]
+  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" --arg tags "$BOARD_TAGS_ERE" '[(.done // []) | .[]
     | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")]
-    | sort_by(.closed // "") | reverse | .[] | [.id, (.text | sub("^(#[^ \t]+[ \t]+)+"; "") | ascii_downcase)] | @tsv' 2>/dev/null
+    | sort_by(.closed // "") | reverse | .[] | [.id, (.text | sub($tags; "") | ascii_downcase)] | @tsv' 2>/dev/null
 }
 
 # upsert_unreasoned -> "id TAB priority" of each open or closed agent row of KPI_BOARD (this profile)

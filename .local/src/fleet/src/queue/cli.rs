@@ -11,7 +11,7 @@
 
 use super::{
     addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store,
-    storyops, tags,
+    storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -417,7 +417,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-pub(crate) const HOLD_WORLD: [&str; 13] = [
+pub(crate) const HOLD_WORLD: [&str; 14] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -431,6 +431,7 @@ pub(crate) const HOLD_WORLD: [&str; 13] = [
     "--now",
     "--add-stacks",
     "--add-project",
+    "--map",
 ];
 
 pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
@@ -458,6 +459,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
         add_stacks: c.flag("--add-stacks").is_some(),
         add_project: c.flag("--add-project").unwrap_or("").into(),
         glue: c.need("--glue")?.into(),
+        map: c.need("--map")?.into(),
     })
 }
 
@@ -466,7 +468,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
 /// evaluation answers them all, so a listing reads each probe once.
 fn op_hold_for(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w);
+    let mut e = hold::Eval::new(&w).cache_rbw();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;
@@ -632,6 +634,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
             .or_else(|| storyops::op(&c))
+            .or_else(|| takesops::op(&c))
             .or_else(|| briefops::op(&c))
         {
             return r;

@@ -218,7 +218,9 @@ write_sentinel() {
 # close --server S --pane %N --sid ID: the teardown for a session that was told to close and did
 # not (fleet-shepherd close_refused). The same fire as the Stop hook's: scrollback saved, the window
 # killed, the worktree reaped only when clean and landed. The sentinel is written straight to .fired,
-# so fleet-dispatch restore skips the conversation, as it does one that closed itself.
+# so fleet-dispatch restore skips the conversation, as it does one that closed itself. The id is a Claude
+# session's or a headless opencode run's (ses_..., fleet-dispatch gateway_launch), which fleet-shepherd's
+# takeover closes since no nudge reaches it (ar-9347); only a Claude id has asks and a scratchpad to settle.
 cmd_close() {
   local server='' pane='' sid=''
   while [ $# -gt 0 ]; do
@@ -229,7 +231,7 @@ cmd_close() {
       *) echo "wind-down close: unknown arg '$1'" >&2; return 2 ;;
     esac
   done
-  [[ "$pane" == %* ]] && is_session_id "$sid" || { echo "wind-down close: needs --pane %N and --sid <session id>" >&2; return 2; }
+  [[ "$pane" == %* ]] && { is_session_id "$sid" || [[ "$sid" =~ ^ses_[A-Za-z0-9]+$ ]]; } || { echo "wind-down close: needs --pane %N and --sid <session id>" >&2; return 2; }
   local TM=(tmux) target session windows label sentinel="$SPIN_DIR/$sid.fired"
   [ -n "$server" ] && TM=(tmux -L "$server")
   mkdir -p "$SPIN_DIR"

@@ -97,12 +97,16 @@ loose_gate() {
 # ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
 # where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
 # exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
-# `open_pr:` is set first, so a phase stacked on this item can start while these checks run.
+# `open_pr:` is set first, so a phase stacked on this item can start while these checks run; the one it
+# replaces stays in prior_open, for a --partial landing to hand open_pr: back to (agent-land, ar-9167).
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
-  [ -n "$done_as" ] || aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 ||
-    echo "item: could not record open_pr:$pr_ref on $item" >&2
+  if [ -z "$done_as" ]; then
+    # Read now, not from $it: another landing may have moved open_pr: since the run began.
+    prior_open=$(aq_retry show "$item" --json 2>/dev/null | jq -r '.open_pr // ""') || prior_open=''
+    aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 || echo "item: could not record open_pr:$pr_ref on $item" >&2
+  fi
   for s in $(jq -r '.after // ""' <<<"$it"); do
     dep=$(aq_retry show "$s" --json 2>/dev/null) || dep=''
     [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
@@ -154,8 +158,8 @@ validate_gate() {
     [ -n "$why" ] || { echo "validate: $lv work, no second agent needed"; return 0; }
   fi
   # This session is the author's unless it is the validate item's: on the item now, so a later
-  # verdict from it reads as the author's (a hand start may not have claimed it yet).
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! { [ "$partial" -eq 1 ] && other_session; }; then
+  # verdict from it reads as the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author (ar-8585).
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
     aq_retry claim "$item" >/dev/null 2>&1 || echo "validate: could not record this session on $item" >&2
     it=$(aq_retry show "$item" --json 2>/dev/null) || fail validate "could not re-read $item"
   fi
@@ -181,8 +185,7 @@ validate_gate() {
   fi
   if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|waiting|review)$ ]]; then
     if [ "$cov" = 1 ]; then
-      printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass\n' "$pr" "$why" "$vslug" >&2
-      exit "$VALIDATE_WAIT"
+      validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
     aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
       echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
@@ -190,7 +193,21 @@ validate_gate() {
   vslug=$(validate_item_slug "$item" "$head")
   out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} ${pa:+--partial} 2>&1) &&
     out=$(aq_retry set "$item" "validate=$vslug" 2>&1) || fail validate "#$pr needs a second agent's review ($why), and its validate item could not be filed: $(lastline "$out")"
-  printf 'agent-land: #%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass\n' "$pr" "$why" "$vslug" >&2
+  validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it merges only on a pass: queued %s, whose session reviews it and lands it on a pass' "$pr" "$why" "$vslug")"
+}
+
+# validate_wait <why>: exit VALIDATE_WAIT with the author's running item parked in review/, where it waits on the
+# validate item's verdict, as wait_handoff parks exit 6's. Left running, it read as worked while its session wound
+# down or sat stopped (ar-9051); in review, reap reads its open_pr: and own_parked_pr leaves the green PR to the
+# validate item's session (live_validate), whose landing takes it from review. A landing that is not the author's
+# (the validate item's session, or a lander or coordinator: other_session) leaves the item as it is.
+validate_wait() {
+  local out
+  # --if running: an item another writer moved during the checks (or a done item taking another PR) stays where it is.
+  if [[ "${AGENT_QUEUE_ITEM:-}" != "$(validate_item_slug "$item")"* ]] && ! other_session; then
+    out=$(aq_retry move "$item" review --if running 2>&1) || echo "validate: $item not parked in review: $(lastline "$out")" >&2
+  fi
+  printf 'agent-land: %s\n' "$1" >&2
   exit "$VALIDATE_WAIT"
 }
 
@@ -361,6 +378,45 @@ shape_gate() {
   esac
 }
 
+# dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
+# the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since
+# ar-6519 was a restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into
+# release-coordinator), and the edit-time warning (context-budget-guard) is advisory and saw one file at a time
+# (ar-9115). skill-drift --dups reads each changed doc of this checkout in place of its stowed twin; a pair
+# stops the landing only when its line on this PR's side is one the PR added, so a pair main already has never
+# blocks an unrelated PR. A checkout skill-drift cannot swap in (a plain clone, not the stowed checkout or a
+# worktree of it) and a scorer that cannot run (no corpus, no homes file) refuse, never pass unchecked: from a
+# plain clone every changed doc reads as outside the corpus, so #5594 would have scored 0 pairs.
+DUPS_REPOS="${AGENT_LAND_DUPS_REPOS:-.dotfiles .dotfiles-private}"
+dups_gate() {
+  local me=${pr_ref%#*} mb top common added out f rc=0 hits files=() errf
+  [[ " $DUPS_REPOS " == *" ${me##*/} "* ]] || return 0
+  mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail dups "git merge-base HEAD $remote/$base: $(lastline "$mb")"
+  top=$(git rev-parse --show-toplevel 2>&1) || fail dups "git rev-parse --show-toplevel: $(lastline "$top")"
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+  [ -n "$common" ] && for f in "$PUB_STOWED" "$PRIV_STOWED"; do [ "$(git -C "$f" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$common" ] && f=ok && break; done
+  [ "$f" = ok ] || fail dups "$top is neither $PUB_STOWED, $PRIV_STOWED nor a worktree of one, so skill-drift cannot read its docs in place of the stowed ones. Nothing merged: land it from such a checkout"
+  # <abs path>:<line> for each line the PR adds to a doc, role or prompt (the kinds the dups corpus reads). A
+  # rename is followed, so a moved doc adds only the lines it changed; quotePath off and the tab git puts after
+  # a name with a space stripped, so the path is the file's own.
+  added=$(git -c core.quotePath=false diff -U0 -M --diff-filter=AMR "$mb" HEAD -- '*.md' '*.role' | awk -v top="$top" '
+    /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f); f = top "/" f; next }
+    /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
+  [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
+  while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
+  errf=$(mktemp)
+  out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>"$errf") || rc=$?
+  f=$(lastline "$(cat "$errf")"); rm -f "$errf"
+  [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): ${f:-$(lastline "$out")}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"
+  hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
+    | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
+    | (if ($new | any(. == $s[0].at)) then $s elif ($new | any(. == $s[1].at)) then [$s[1], $s[0]] else empty end)
+    | "\(.[0].file):\(.[0].line) restates \(.[1].file):\(.[1].line)"' <<<"$out" | sort -u | paste -sd';' | sed 's/;/; /g')
+  # gate: al-dups-gate
+  [ -z "$hits" ] || fail dups "$hits. Nothing merged: keep the fact in its one home and make the added line a link to it (skill-drift --dups names the winner), push and re-run"
+  echo "dups: no added line restates another home"
+}
+
 # watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe
 # still trips. The PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR,
 # which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
@@ -427,7 +483,7 @@ split_gate() {
   local hits open
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+    { pair_held_requeue "the search for open PRs naming $item"; die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"; }
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
     | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
@@ -436,6 +492,68 @@ split_gate() {
   # gate: al-split-gate
   [ -z "$open" ] || split_refuse "$open" "names $item"
   plan_pr_gate "$hits"
+  pair_branch_gate
+}
+
+# pair_branch_gate: a dotfiles item is split across the two repos, and the other half may be pushed with no PR yet,
+# which no open-PR search sees. So before a full landing, a branch named for the item (<item> or <item>-*) on
+# the pair checkout's origin with no PR in any state (so_branch_prs reads the forge live) refuses it: the
+# landing would close the item and its private queue doc turns red until that half lands. Why: ar-8413 closed on
+# public #5420 while its private half sat on ar-8413-compact-bound with no PR, so queue doc stayed red on every
+# private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped; one whose
+# origin or PRs cannot be read refuses, as every split gate does, and --partial is the way out.
+pair_branch_gate() {
+  local pair out ref b prs bare=()
+  case "${pr_ref%#*}" in
+  */.dotfiles) pair=${OVERLAY_PRIVATE:-$PRIV} ;;
+  */.dotfiles-private) pair=$PUB ;;
+  *) return 0 ;;
+  esac
+  is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
+  out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
+    { pair_held_requeue "listing the branches of $pair"; die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"; }
+  while read -r _ ref; do
+    # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
+    [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
+    b=${ref#refs/heads/}
+    prs=$(so_branch_prs "$pair" "$b") || { pair_held_requeue "reading the PRs of $pair's branch $b"; die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"; }
+    [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
+  done <<<"$out"
+  [ "${#bare[@]}" -eq 0 ] && return 0
+  # gate: al-split-gate
+  die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
+}
+
+# PAIR_HOLD: the agent-hold resource set while the private forge cannot be read (agent-hold set forgejo).
+PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
+
+# pair_held_requeue WHAT: a read of a dotfiles landing's forges (WHAT names it) failed. While PAIR_HOLD is in
+# force for the item, that is the outage the hold names and a re-run cannot pass, so a dispatched session's item
+# goes back to the queue behind the hold (agent-queue requeue --hold; dispatch restarts it on release) with this
+# PR in open_pr:, which the next run's brief continues, and agent-land exits 6: end with /wind-down, not auto. A
+# hand session or a dry run is refused with the requeue command. No hold in force (or a requeue that fails)
+# returns, and the caller refuses as before. Why: on 2026-12-13 sessions died here on the private forge's 403 under
+# the forgejo hold with "re-run", held green PRs for hours and tripped fleet-bottleneck each day (ar-9614).
+pair_held_requeue() {
+  local names held rc=0 out
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) ;; *) return 0 ;; esac
+  [ -n "${item:-}" ] || return 0
+  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  held=$("$HOLD_BIN" check "$PAIR_HOLD" --no-caller --for $names 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  held=$(lastline "$held")
+  if [ "$dry" -eq 0 ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ]; then
+    # Requeue first, so a failed requeue leaves the item as it was; open_pr: then names the PR for the next run's brief.
+    if out=$(aq_retry requeue "$item" --hold "$PAIR_HOLD" 2>&1); then
+      out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) || echo "agent-land: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
+      echo "agent-land: $1 failed while ${held#held: }, so no re-run can pass: $item is requeued behind hold $PAIR_HOLD with $pr_ref in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)" >&2
+      exit 6
+    fi
+    echo "agent-land: requeueing $item behind hold $PAIR_HOLD failed: $(lastline "$out")" >&2
+    return 0
+  fi
+  die "$1 failed while ${held#held: }, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
 }
 
 # split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way
@@ -466,7 +584,7 @@ plan_pr_gate() {
   refs=$(plan_pr_refs "${files[@]}")
   [ -n "$refs" ] || return 0
   all=$(pr_open_listed "$1") ||
-    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+    { pair_held_requeue "listing open PRs for the refs ${files[*]} names"; die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"; }
   open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
     | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
     | ($full | sub("^[^/]*/"; "")) as $short

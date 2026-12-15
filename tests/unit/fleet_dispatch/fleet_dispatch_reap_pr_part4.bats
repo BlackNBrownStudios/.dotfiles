@@ -78,6 +78,49 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+# ar-8724: PR 5268 run 48233639630 read FAIL on its ui tier job, whose only failure was the test image the registry
+# did not serve within its 300 s cap, beside a cancelled job, and spent fix-ci tries on a red no fix could clear.
+@test "reap: a PR red only on the test-image pull is rerun once, no fix try; red on it again at that head, fix-ci" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  local reg='registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
+  pr_item OPEN
+  run cmd_reap
+  steps_gh
+  jq -cn '{conclusion: "failure", steps: [{name: "Set up job", conclusion: "success"}, {name: "Run ./.github/actions/test-image", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.148065306566"
+  # pull_rollup <head>: run 48233639630's ui tier job failed in its test-image step, beside a cancelled job
+  pull_rollup() {
+    jq -cn --arg h "$1" '[["ui tier (tmux 3.8, container)", "FAILURE", 148065306566, "05:15:44", "05:21:36"], ["fix tests fail on the base", "CANCELLED", 148065306541, "05:15:45", "05:26:02"]]
+      | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+          startedAt: "2026-12-09T\(.[3])Z", completedAt: "2026-12-09T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/48233639630/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
+  }
+  # NEGATIVE CONTROL: the pull line beside a test failure is the code's: fix-ci, no rerun, the verdict stamped
+  pull_rollup "$h2"
+  ann 148065306566 "$reg" 'not ok 3 a pane keeps its title'
+  fix_ended "$h2" FAIL MERGEABLE 48233639630 148065306566,148065306541
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}, try 1 of 2)"
+  refute_output --partial 'rerun queue item'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .steps_read)" "$h2 148065306566,148065306541"
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  # PR 5268's red: only the pull line
+  pull_rollup "$h1"
+  ann 148065306566 "$reg"
+  fix_ended "$h1" FAIL MERGEABLE 48233639630 148065306566,148065306541
+  run cmd_reap
+  assert_success
+  assert_output --partial "rerun queue item fix-crash (PR o/game#12 red at ${h1:0:12} on runner timeouts, run 48233639630)"
+  refute_output --partial 'fix-ci queue item'
+  assert_called "gh run rerun 48233639630 --failed -R o/game"
+  assert_equal "$(grep -c 'gh run rerun' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .rerun_tries, .fix_tries // "", .pr_owner // ""] | join("|")')" "review|1 $h1||"
+  # NEGATIVE CONTROL: red on the pull again at the same head is fix-ci's, and no second rerun
+  fix_ended "$h1" FAIL MERGEABLE 48233639631 148065306599
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(grep -c 'gh run rerun' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+
 # 2026-11-29: 21 of the last 40 playground heads given a fix-ci try were red only on the merge gate's
 # "re-gate: main changed" line (#3227 spent 7), which the train's next gate clears and no fix can (ar-6427).
 @test "reap: a PR red only on the merge gate's re-gate waits on the gate with no fix try, read once a head; past the wait, fix-ci" {
@@ -148,6 +191,26 @@ load 'fleet_dispatch_reap_pr'
   agent-queue set twin pr=o/game#13 >/dev/null
   run cmd_reap
   assert_output --partial 'fix-ci queue item twin (PR o/game#13'
+}
+
+
+# 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo; the step names the PR
+# in its title only (pr: takes only a PR whose body names the item), so reap read no owner and would start a second lander (ar-9523).
+@test "reap: a live land step naming a parked PR in its title owns it; the parked item stays in review, said once" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item land-fix-crash "" "" "" item:fix-crash queued
+  agent-queue set land-fix-crash 'title=land o/game#12 (fix-crash) once the forge answers' >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .note] | join("|")')" 'review||PR o/game#12 is worked by queue item land-fix-crash'
+  # NEGATIVE CONTROL: a step that lands another PR is no owner of this one, so the lander starts
+  agent-queue set land-fix-crash 'title=land o/game#13 once the forge answers' >/dev/null
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
 

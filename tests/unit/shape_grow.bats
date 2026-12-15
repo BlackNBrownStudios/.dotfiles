@@ -267,6 +267,15 @@ EOF
   assert_output 'b.py:1 copy constant DEFAULT_REMOTE, also a.py:1'
 }
 
+@test "copy: a triple-quoted constant is its whole text, so two different texts are no copy and two equal ones are" {
+  cnf 'block-lines 6'; printf 'UPSERT = """\nINSERT INTO a VALUES (1)\n"""\nQ = text("""\nSELECT 1\n""")\n' >"$R/a.py"; a=$(commit)
+  printf 'UPSERT = """\nINSERT INTO b VALUES (2)\n"""\nQ = text("""\nSELECT 2\n""")\n' >"$R/b.py"
+  printf 'UPSERT = """\nINSERT INTO a VALUES (1)\n"""\n' >"$R/c.py"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'c.py:1 copy constant UPSERT, also a.py:1'
+}
+
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
@@ -673,10 +682,11 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
 
-@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix and conf load are not" {
+@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix, the line after a read loop and conf load are not" {
   real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
   fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
-    'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2'; b=$(commit)
+    'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2' \
+    'while IFS= read -r l; do' 'IFS=: read -r f <<<"$l"' 'done'; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'fleet-dispatch upper 0->5 un-local UPPER writes: make each local, or return the value'
@@ -753,4 +763,33 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
     [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
   done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
   assert_equal "$over" ''
+}
+
+# ar-8985: every read is local; a blob:none clone is never asked for a blob, and a blob it lacks is an error, not a smaller answer.
+partial_clone() {
+  git -C "$R" config uploadpack.allowFilter true
+  C="$BATS_TEST_TMPDIR/c"
+  git clone -q --no-checkout --filter=blob:none "file://$R" "$C"
+  OBJS=$(git -C "$C" count-objects -v | tr '\n' ' ')
+}
+
+@test "a blob:none partial clone is never fetched from: --long exits 2 naming the missing blobs, and reads them once held" {
+  py big.py decide 159; commit >/dev/null
+  partial_clone
+  run --separate-stderr "$SG" --long "$C"
+  assert_failure 2
+  [[ "$stderr" == *'1 blobs at HEAD are not in this clone'* ]]
+  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
+  git -C "$C" checkout -q HEAD
+  run --separate-stderr "$SG" --long "$C"
+  assert_output '160 big.py:1 decide'
+}
+
+@test "a blob:none partial clone: the grow gate fails on a changed file it cannot read, and fetches nothing" {
+  py a.py decide 10; a=$(commit)
+  py a.py decide 20; b=$(commit)
+  partial_clone
+  run --separate-stderr "$SG" -C "$C" "$a" "$b"
+  assert_failure 2
+  assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
 }

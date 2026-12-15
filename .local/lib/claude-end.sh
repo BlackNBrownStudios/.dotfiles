@@ -2,7 +2,7 @@
 # claude-end.sh -- the one parse of how a Claude Code transcript says its session ended, the Claude peer of
 # codex-rollout.jq, opencode-session.jq and agy-result.jq. Its callers: fleet-sessions api_error_stop (a turn
 # that stopped at an idle prompt), session-outcomes.sh so_transcript_metrics (its api_error count) and
-# fleet-dispatch item_claude_end (the item's end_reason), so no one reads `isApiErrorMessage` on its own.
+# fleet-dispatch item_claude_end (the item's end_reason) and fleet-worker-panel wp_row (a worker's `end`, which api_error_stop reads back), so no one reads `isApiErrorMessage` on its own.
 # Claude Code writes its own error line as an assistant entry with isApiErrorMessage: `API Error: <code> ...`
 # is a provider fault (the CLI retried first, so the turn is over); a line with no code that says the weekly or usage limit
 # (fleet-shepherd's LIMIT_RE wording) is the plan's usage limit, and a context or output limit is neither. Structure and the CLI's own wording only, never a model's prose.

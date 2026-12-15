@@ -173,7 +173,7 @@ const stages = {
 };
 const stageReqs = {
   table: table(6, ["stage", "applies", "requirement", "check", "by"], ["all", "test", "human", "not yet"], { stage: STAGES, applies: ["base", "game", "store"], check: ["test", "human", "not yet"] }),
-  rows: rows(6, (i) => ({ stage: STAGES[i % 5], applies: i % 3 ? ["game", "store"] : ["base"], requirement: TEXT[i], check: pick(["`test -f README.md`", "human", "not yet: a store check"], i), kind: pick(["predicate", "human", "not-yet"], i), skills: i % 2 ? ["fix-ci"] : [], says: pick(["test", "human", "not yet"], i) })),
+  rows: rows(6, (i) => ({ stage: STAGES[i % 5], applies: i % 3 ? ["game", "store"] : ["base"], requirement: TEXT[i], check: pick(["`test -f README.md`", "human", "not yet: a store check"], i), kind: pick(["predicate", "human", "not-yet"], i), skills: i % 2 ? ["fix-ci"] : [], check_kind: pick(["test", "human", "not yet"], i) })),
   says: "",
 };
 
@@ -535,7 +535,7 @@ export const STACK_RULE_ROWS = stackAll.rules.rows;
 // Costs: hub_core::costs, the shape costs.test.mjs pins; each section table carries its own summary (costs.rs).
 const LINE_COLS = ["session", "tool", "kind", "project", "harness", "model", "runner", "title", "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const line = (o) => ({ session: null, title: null, tool: null, kind: null, project: null, harness: null, model: null, runner: null, sessions: null, calls: null, tokens: null, cost: 0, share: 0, landed: null, redo: null, reverts: null, per_pr: null, src: null, ...o });
-const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: "room, 4 points spare" }, live, used, used_text: `${used}%`, gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: "", note_level: "ok", is_over: burn > sustain, burn_back: { word: "after reset", at: null }, idle_back: { word: null, at: NOW + 3600 } });
+const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: "room, 4 points spare" }, live, used, used_text: `${used}%`, gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: shown("note", ""), note_level: "ok", is_over: burn > sustain, burn_back: { word: "after reset", at: null }, idle_back: { word: null, at: NOW + 3600 } });
 // costs::columns("model"), which is also all the server keeps of the table's columns.
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const costs = {
@@ -552,7 +552,7 @@ const costs = {
   // hub_core::spend_history: the 30-day chart, and the picked day's sessions (the spend table).
   history: {
     why: null, head: "Nov $1,579/day vs Oct $1,102/day (+43%); 11-12 $1,312 vs 7d median $1,120 (+17%)", older: 0, missing: 1, stale: false,
-    note: "est. is the share priced from tokens",
+    note: shown("note", "est. is the share priced from tokens"),
     rows: [{ kind: "month", period: "2026-11", total: "$14,210", days: 12, per_day: "$1,579", per_session: "$2.50", vs_prev: "+43%", est: "21%" }, { kind: "day", period: "11-12", total: "$1,312", days: 1, per_day: "$1,312", per_session: "$2.50", vs_prev: "+69%", est: "21%" }],
     table: table(2, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"], ["all", "month", "day"]),
     chart: rows(7, (i) => {
@@ -585,7 +585,7 @@ const costs = {
     error: null,
     allowance: {
       key: "BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: NOW - 600,
-      note: "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.",
+      note: shown("note", "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own."),
     },
   },
 };
@@ -603,14 +603,25 @@ const PROJECT_SWITCHES = [
   { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" },
   { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30, prio: "focus", focus_until: "12-01 14:30" },
 ];
+// Fleet's and Bars' keys as settings.rs serves them: each one table of SettingRow rows (an item plus
+// its section), cut to its own view (hub_core::settings_rows).
+const SETTING_COLS = ["setting", "section", "value", "source", "by", "since"];
+const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
+const FLEET_SETTINGS = [
+  setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: "0 to 50", stale: true, section: { role: "title", text: "Pace" } }),
+  setItem("pace.BURN_OVER_PCT", "Burn allowance", "int", 400, 200, "window", { min: 100, max: 1000, range: "100 to 1000", section: { role: "title", text: "Pace" } }),
+  ...rows(10, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
+  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: "A pushed tag cannot be taken back.", file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
+];
+const BARS_SETTINGS = [setItem("kpi.judge_precision_min", "Judge precision", "int", 90, 90, "default", { section: { role: "title", text: "KPI bars" } })];
+const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
 const settings = {
   error: null,
-  tally: { total: 4, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: "Tue 22:00", stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: "Tue 22:00", stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  fleet: settingTable(FLEET_SETTINGS),
+  bars: settingTable(BARS_SETTINGS),
+  // Only Flow's sections ride as groups: Fleet's and Bars' keys are the two tables above.
   groups: [
-    { id: "pace", inner: "fleet", title: shown("title", "Pace"), items: [
-      setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: "0 to 50", stale: true }),
-      setItem("pace.BURN_OVER_PCT", "Burn allowance", "int", 400, 200, "window", { min: 100, max: 1000, range: "100 to 1000" }),
-    ] },
     { id: "dispatch", inner: "dispatch", title: shown("title", "Dispatch"), items: [
       setItem("dispatch.ENABLED", "Dispatch running", "bool", "true", "true", "default"),
       setItem("dispatch.MODE", "Mode", "enum", "open", "open", "default", { values: ["open", "clock", "closed"] }),

@@ -240,27 +240,11 @@ def skips_verify(verb, args):
 def push_dests(top, args, remote):
     """The branch names a `git push <args>` to `remote` writes, None for a dry run, ["*"] for every
     branch."""
-    pos, all_, repo, i = [], False, False, 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            pos.extend(args[i + 1 :])
-            break
-        if a in ("-n", "--dry-run") or (a[:1] == "-" and a[:2] != "--" and "n" in a):
-            return None
-        if a in PUSH_ALL:
-            all_ = True
-        elif a == "--repo" or a.startswith("--repo="):
-            repo = True
-            i += a == "--repo"
-        elif a in FORGE.PUSH_OPT_ARG:
-            i += 1
-        elif not a.startswith("-"):
-            pos.append(a)
-        i += 1
-    if all_:
+    _, specs, flags = FORGE.push_argv(args)
+    if "-n" in flags or "--dry-run" in flags:
+        return None
+    if any(a in PUSH_ALL for a in flags):
         return ["*"]
-    specs = pos if repo else pos[1:]
     branch = FORGE.git(top, "symbolic-ref", "--short", "-q", "HEAD")
     if not specs:
         specs = FORGE.git(top, "config", "--get-all", "remote.%s.push" % remote).split()

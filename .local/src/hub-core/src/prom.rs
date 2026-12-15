@@ -118,13 +118,7 @@ fn env_line(file: &str, key: &str) -> Option<String> {
             let l = l.trim();
             let l = l.strip_prefix("export ").unwrap_or(l);
             let v = l.strip_prefix(key)?.strip_prefix('=')?;
-            let v = v.trim();
-            let v = v
-                .strip_prefix('"')
-                .and_then(|x| x.strip_suffix('"'))
-                .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-                .unwrap_or(v);
-            Some(v.to_string())
+            Some(agent_core::conf::unquote(v).to_string())
         })
         .next_back()
         .filter(|v| !v.is_empty())

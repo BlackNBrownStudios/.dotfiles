@@ -939,7 +939,7 @@ fn paced() -> Costs {
             burn: Some(4.52),
             spare: Some(3),
             as_of: Some(1_000_000 - 120),
-            note: "Loosens only committed.".into(),
+            note: hub_core::display::Shown::note("Loosens only committed."),
         }),
     };
     c

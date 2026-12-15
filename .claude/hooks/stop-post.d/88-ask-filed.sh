@@ -46,9 +46,7 @@ jq -r 'select((.isSidechain // false) | not)
 # chose to answer it later, so a second ask would only repeat it.
 # shellcheck source=../../../.local/lib/ask-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/ask-store.sh" || { echo "88-ask-filed: cannot source ask-store.sh, so the ask check did not run" >&2; exit 0; }
-while IFS= read -r f; do
-  ask_open "$f" && exit 0
-done < <(grep -lx "claude_session: $SID" "$(ask_root)"/*/*.md 2>/dev/null)
+ask_held "$SID" && exit 0
 
 # gate: hook-stop-ask-filed
 jq -n --arg r "ask-filed: Your turn ended waiting on the human, and no ask is filed, so no board shows it and nothing pages them. If you need their answer or their action before you continue, file it now: agent-ask post --options 'a=what a means|b=what b means' --recommend a --context \"<why, what it blocks>\" \"<one question, ending in ?>\" (it prints the question card and pages them), then end the turn on that card's question and numbered options as written, never on 'filed as ask X'. If it is a human-only action you will not wait on, add a human-sheet row instead (notes ptask <project> add \"... #<priority>\"). If nothing is actually waiting on them, say so in one line and stop." \

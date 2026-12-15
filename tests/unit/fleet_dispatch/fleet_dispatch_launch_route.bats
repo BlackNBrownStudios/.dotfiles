@@ -19,9 +19,9 @@ load 'main'
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   # The default is claude-telemetry.sh's, the one list every automated start reads.
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
-  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
+  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
   # A value that is not a list of tool names never reaches the command line.
   agent-queue add --project game --slug bad "fix the header" >/dev/null
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
@@ -46,11 +46,11 @@ load 'main'
   for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
   # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
+  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
 }
 
 
@@ -71,7 +71,7 @@ load 'main'
   cmd_start --item closed >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
   assert_output --partial 'AGENT_QUEUE_ITEM=closed '
-  assert_output --partial 'env -u GH_TOKEN -u GITHUB_TOKEN claude --model opus'
+  assert_output --partial "env -u GH_TOKEN -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
   common="$(cd "$SANDBOX/repos/game/.git" && pwd -P)"
   run jq -c '[.sandbox.enabled, .sandbox.failIfUnavailable, .sandbox.allowUnsandboxedCommands, .sandbox.network.strictAllowlist, .sandbox.filesystem.allowWrite]' <<<"$(launch_settings)"
   assert_output "[true,true,false,true,[\"~/.agent\",\"$common\"]]"
@@ -90,7 +90,7 @@ load 'main'
   agent-queue add --project game --slug tok "fix the menu"
   cmd_start --item tok >/dev/null || fail "start"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN claude --model opus"
+  assert_output --partial "GH_TOKEN=\"\$(tr -d '[:space:]' < ${SANDBOX// /\\ }/lane.token)\" env -u GITHUB_TOKEN $(printf %q "$REPO_ROOT/.local/src/agent-run/sandbox-hold") claude --model opus"
   refute_output --partial 'scoped-token'
   # The pane's shell can read it that way.
   run sh -c "$(grep -om1 'GH_TOKEN=.* env -u GITHUB_TOKEN' "$NOTES_FIXTURE/cmds.log") printenv GH_TOKEN"
@@ -119,6 +119,18 @@ load 'main'
   assert_output --partial 'not a valid profile'
   [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started without the sandbox it asked for"
   [ -n "$(qitem queued nope)" ] || fail "the item left the queue"
+}
+
+
+@test "a sandboxed start where sandbox-hold's lock tool is missing is refused: wt never runs and the item stays queued (ar-8869)" {
+  sandbox_ready
+  agent-queue add --project game --slug nolock "fix the menu"
+  DISPATCH_SANDBOX_PROFILE=lane SANDBOX_HOLD_NEEDS=no-such-flock
+  run cmd_start --item nolock
+  assert_failure
+  assert_output --partial 'needs no-such-flock on PATH (sandbox-hold); nothing started'
+  [ ! -e "$NOTES_FIXTURE/cmds.log" ] || fail "a session started that sandbox-hold would refuse"
+  [ -n "$(qitem queued nolock)" ] || fail "the item left the queue"
 }
 
 
@@ -180,6 +192,8 @@ load 'main'
   assert_output ''
   run pr_line '{"slug": "a", "pr": "o/game#12"}'
   assert_output --partial 'already opened o/game#12'
+  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  assert_output --partial 'already opened o/.dotfiles#7'
 }
 
 

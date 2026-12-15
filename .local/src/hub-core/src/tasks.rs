@@ -651,7 +651,8 @@ pub struct Feed {
     pub focus: Vec<FocusOpen>,
     /// What a board read could not join on (`sheet_view::feed`: the stats, the queue), so a
     /// row with no forecast or queue state says why.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// One line per open release window and per sprint queued behind one (notes-cli
     /// `board::FeedSprint`), in the CLI's words:
     /// `<project> <version> <done>/<committed> cut <day time> build <state>`, so no surface
@@ -842,11 +843,11 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         return (words, summary);
     }
     let t = crate::text::title(text);
-    let title = match t.title.is_empty() {
+    let title = match t.head.is_empty() {
         true => text.trim().to_string(),
-        false => t.title,
+        false => t.head,
     };
-    (title, t.summary)
+    (title, t.rest)
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {

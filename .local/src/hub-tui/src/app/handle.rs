@@ -8,7 +8,7 @@ impl App {
             Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Msg::Input(_) => {}
             Msg::Tick => self.on_tick(),
-            Msg::Files => {
+            Msg::Files | Msg::JobDir(_) => {
                 self.read_jobs();
                 if self.tab == Tab::Sessions && self.sessions_inner == "runners" {
                     self.read_fleet_shown();
@@ -596,6 +596,9 @@ impl App {
             return true;
         }
         if self.tab == Tab::Log && self.log_key(k) {
+            return true;
+        }
+        if self.tab == Tab::Settings && self.settings_key(k) {
             return true;
         }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {

@@ -171,7 +171,7 @@ History cells also say `first tag` for a release with none before it, and `befor
 
 ## Project identity
 
-Every fact above is filed under a project key, and each source spells the project its own way: a checkout basename (`.dotfiles`), a forge slug (`kblack0610-lab/.dotfiles`), a name the project had before a rename. One name index in the registry maps every spelling to its key, and every reader joins through it, so no reader keeps its own alias table.
+Every fact above is filed under a project key, and each source spells the project its own way: a checkout basename (`.dotfiles`), a forge slug (`BlackNBrownStudios/.dotfiles`), a name the project had before a rename. One name index in the registry maps every spelling to its key, and every reader joins through it, so no reader keeps its own alias table.
 
 | Registry field | What it adds to the index |
 |---|---|

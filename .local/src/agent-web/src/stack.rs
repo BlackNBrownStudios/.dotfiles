@@ -86,7 +86,7 @@ struct Shown<'a> {
     drift_day: &'a str,
     use_days: usize,
     strip: &'a std::collections::BTreeMap<String, usize>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
 }
 
 pub struct Cache(ReadCache<Stack, CACHE_SECS>);
@@ -241,7 +241,7 @@ mod tests {
         };
         let q = Query {
             q: "shep".into(),
-            ks: stack::MISSING.into(),
+            ks: hub_core::vocab::MISSING.into(),
             ..Default::default()
         };
         let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();

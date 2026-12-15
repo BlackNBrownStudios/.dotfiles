@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# agent-land: a re-run GitHub took but never started (rerun_stuck), and no "checks: green" while the base's required check is missing (green_held).
+# agent-land: a re-run GitHub took but never started (rerun_stuck), a first run whose job never starts on a workflow the base has since fixed (stale_workflow_run), and no "checks: green" while the base's required check is missing (green_held).
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 8
+# shard-seconds: 11
 
 load 'common'
 
@@ -98,4 +98,68 @@ old_jobs() {
   refute_output --partial 'green so far'
   assert_line 'checks: green'
   assert_line 'landed #42'
+}
+
+# skill_lint_run: run 48000000001 of skill lint on the head, created 20 minutes ago at attempt 1 with its
+# one job still queued, as a PR cut before #5113 waited on it (ar-8382). The rollup lists that job
+# pending; gh run view lists it queued, gh api names its workflow file, and gh run cancel turns the
+# rollup green, as the merged-up head's new run would.
+skill_lint_run() {
+  local made
+  made=$(date -u -d '-20 min' +%FT%TZ)
+  printf '[{"databaseId":48000000001,"status":"queued","workflowName":"skill lint","attempt":1,"createdAt":"%s","startedAt":"%s"}]\n' "$made" "$made" >"$NOTES_FIXTURE/runs.open"
+  printf '{"statusCheckRollup":[{"name":"skill lint","workflowName":"skill lint","status":"QUEUED","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/48000000001/job/1"}]}\n' >"$NOTES_FIXTURE/checks.rollup"
+  printf '{"statusCheckRollup":[{"name":"skill lint","workflowName":"skill lint","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/48000000002/job/2"}]}\n' >"$NOTES_FIXTURE/rollup.after"
+  printf '{"jobs":[{"name":"skill lint","status":"queued","conclusion":null,"startedAt":"%s","completedAt":null}]}\n' "$made" >"$NOTES_FIXTURE/run.jobs"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<'EOF'
+case "$1 $2" in
+'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/run.jobs"; exit 0 ;;
+'run cancel') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cp "$NOTES_FIXTURE/rollup.after" "$NOTES_FIXTURE/checks.rollup"; exit 0 ;;
+'api repos/o/r/actions/runs/48000000001') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; echo .github/workflows/skill-lint.yml; exit 0 ;;
+esac
+. "$NOTES_FIXTURE/gh.main"
+EOF
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+}
+
+@test "a first run whose job sat queued past the budget on a workflow the base fixed since: it is cancelled and the base merged up and pushed, then the new run lands (ar-8382)" {
+  skill_lint_run
+  # git log HEAD..origin/main -- <the workflow>: #5113, committed 5 minutes ago, after the run was created
+  mkdir -p "$NOTES_FIXTURE/msg..github/workflows"
+  printf '9a07c38c69aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa %s fix(ci): skill lint runs on the ubuntu-24.04 label (#5113)\n' "$(date -d '-5 min' +%s)" >"$NOTES_FIXTURE/msg..github/workflows/skill-lint.yml"
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'checks: skill lint run 48000000001 on the head has had its job skill lint queued 20m, past the 9.5m CI budget, and origin/main changed .github/workflows/skill-lint.yml after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#5113)): merging origin/main up for a run on the fixed workflow'
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+  assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
+  assert_line 'landed #42'
+  run grep -c '^gh run cancel 48000000001' "$LOG"
+  assert_output 1
+  run grep -c '^git merge -q --no-edit origin/main' "$LOG"
+  assert_output 1
+  run grep -c '^git push -q origin HEAD:refs/heads/' "$LOG"
+  assert_output 1
+  # the cancel waits for the push, so a merge that conflicts leaves the run standing
+  run grep -nE '^git push -q origin HEAD:refs/heads/|^gh run cancel 48000000001' "$LOG"
+  assert_line --index 0 --regexp ':git push '
+  assert_line --index 1 --regexp ':gh run cancel 48000000001'
+}
+
+@test "a first run whose job sat queued past the budget on a workflow the base has not touched: no cancel, no merge, it waits on (ar-8382, negative control)" {
+  skill_lint_run
+  printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=2 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'the watch timed out with checks still pending; continuing'
+  assert_output --partial 'checks failed: timed out waiting for checks after 2s'
+  refute_output --partial 'merging origin/main up'
+  run grep -c '^git log --format=%H %ct %s HEAD..origin/main -- .github/workflows/skill-lint.yml$' "$LOG"
+  assert_output 1
+  run grep -cE '^gh run cancel|^git merge -q|^git push|^gh pr merge' "$LOG"
+  assert_output 0
 }

@@ -12,6 +12,7 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod bar_card;
 mod cap;
 mod ci_unread;
 mod flow_card;
@@ -19,6 +20,7 @@ mod groups;
 mod health;
 mod need_card;
 mod trader_card;
+pub use bar_card::{bar, with_bar};
 pub use flow_card::flow;
 pub use groups::{groups, Group, GROUPS};
 pub use health::health;
@@ -222,7 +224,7 @@ fn opens(id: &str) -> &str {
         "done" | "queue" => "flow",
         "health" => "infra",
         // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
-        "trader" => "agents",
+        "trader" | "bar" => "agents",
         tab => tab,
     }
 }
@@ -517,12 +519,12 @@ pub fn queue(
     c = c.rows("Flow", flow);
     // A pipeline that could not be read is said, so it never reads as no bottleneck.
     let pipe_err = match read {
-        Some(Err(e)) => Some(format!("pipeline: {e}")),
+        Some(Err(e)) => Some(Shown::note(&format!("pipeline: {e}"))),
         _ => None,
     };
     let errors: Vec<_> = q.errors.iter().cloned().chain(pipe_err).collect();
     if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
+        c.error = Some(Shown::joined(&errors, "; "));
     }
     c
 }
@@ -1015,7 +1017,7 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
     c.unit = "apps tracked".into();
     c.counted = format!("release-state show: {}", r.summary.full());
     if !r.errors.is_empty() {
-        c.error = Some(r.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&r.errors, "; "));
     }
     let hue = |l: R| match l {
         R::Bad => Level::Red,
@@ -1051,10 +1053,10 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
     c.counted = s.summary.full().to_string();
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
-    let (reds, own): (Vec<&String>, Vec<&String>) = s
+    let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
         .errors
         .iter()
-        .partition(|e| e.starts_with(crate::reds::SOURCE));
+        .partition(|e| e.full().starts_with(crate::reds::SOURCE));
     if !reds.is_empty() {
         c = c.part_to(
             "Reds not read",
@@ -1064,12 +1066,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         );
     }
     if !own.is_empty() {
-        c.error = Some(
-            own.iter()
-                .map(|e| e.as_str())
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+        c.error = Some(own.iter().map(|e| e.full()).collect::<Vec<_>>().join("; "));
     }
     // The rows come ranked failing, stale, never, then no purpose (schedules::rank); the last are
     // not listed.
@@ -1124,7 +1121,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     c.big = cards.len().to_string();
     c.unit = "lab projects".into();
     if !p.errors.is_empty() {
-        c.error = Some(p.errors.join("; "));
+        c.error = Some(crate::display::Shown::joined(&p.errors, "; "));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }
@@ -1327,6 +1324,7 @@ pub const ORDER: &[&str] = &[
     "releases",
     "schedules",
     "projects",
+    "bar",
 ];
 
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
@@ -1350,10 +1348,8 @@ pub const SECTION: &[(&str, &str)] = &[
     ("projects", "work"),
 ];
 
-/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
-/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
-/// took the sales and P&L figure off the Overview.
-pub const WIDGET_ONLY: &[&str] = &["trader"];
+/// Cards only the phone widget draws: Bar's status pills and Trader's paper P&L (ar-7320 P4).
+pub const WIDGET_ONLY: &[&str] = &["trader", "bar"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {

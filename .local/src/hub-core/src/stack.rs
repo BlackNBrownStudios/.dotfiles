@@ -23,7 +23,8 @@ use crate::outcomes;
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use crate::vocab::Level;
+use crate::vocab::{Level, ALL, MISSING};
+use agent_core::conf::unquote;
 
 /// The window a skill's uses are counted over: a month of day snapshots.
 pub const USE_DAYS: usize = 30;
@@ -93,7 +94,8 @@ pub struct Stack {
     pub flows: Vec<Flow>,
     /// Each inner tab's count of rows that need a look, by inner id: the strip's pills.
     pub strip: BTreeMap<String, usize>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// One skill.
@@ -163,7 +165,6 @@ pub struct Finding {
     pub detail: String,
 }
 
-pub const ALL: &str = "all";
 pub const DRIFT: &str = "drift";
 pub const SCOPED: &str = "scoped";
 pub const RUN: &str = "runner";
@@ -311,8 +312,6 @@ pub struct Hook {
     /// Those rows' `source` as the ledger spells it, so a link to them filters on exactly that.
     pub source: String,
 }
-
-pub const MISSING: &str = "missing";
 
 impl Row for Hook {
     const COLUMNS: &'static [&'static str] =
@@ -841,7 +840,7 @@ pub fn read(paths: &Paths, runner: &dyn Runner, now: i64) -> Stack {
         rule_files,
         flows,
         strip,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -915,14 +914,6 @@ pub fn frontmatter(md: &str) -> BTreeMap<String, String> {
         out.insert(key, value);
     }
     out
-}
-
-fn unquote(s: &str) -> &str {
-    let s = s.trim();
-    s.strip_prefix('"')
-        .and_then(|x| x.strip_suffix('"'))
-        .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-        .unwrap_or(s)
 }
 
 /// A frontmatter list value: a `- item` block (one per line) or a `[a, b]` flow list.

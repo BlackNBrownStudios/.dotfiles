@@ -28,7 +28,8 @@ pub const NO_MACHINE: &str = "no machine named";
 pub const BOARD: &str = "kb-fleet";
 /// The most recent CI jobs the page lists.
 pub const RECENT: usize = 50;
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+/// Bytes in a GiB, the divisor both machine tables print memory and disk in.
+pub(crate) const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// One fixed runner on the machine, one kind of CI job pod placed on it (`JobPod::kind`, the
 /// scale set or ScaledJob), or one class of the rest of the machine (`workload`: apps, agents,
@@ -186,7 +187,7 @@ pub struct MachinePage {
     pub recent: Vec<RecentJob>,
     pub alerts: Vec<Alert>,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The machine `host` names, as the Machines table has it, through `Infra::aliases`.
@@ -323,7 +324,7 @@ pub fn build(
         live,
         recent: recent_jobs,
         alerts,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -1046,7 +1047,7 @@ mod tests {
             "{}",
             part.text
         );
-        assert!(p.errors.contains(&"pods at boot: 503".to_string()));
+        assert!(p.errors.iter().any(|e| e.full() == "pods at boot: 503"));
         // A machine that did not reboot has no such part.
         assert!(rebooted_part(&page(&infra(), "workstation", &text, &[])).is_none());
     }

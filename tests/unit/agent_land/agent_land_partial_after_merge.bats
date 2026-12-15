@@ -65,6 +65,73 @@ load 'common'
   assert_line 'landed #42'
 }
 
+@test "mirror: a GitHub merge POSTs mirror-sync on the Forgejo pull mirror the project map names, after the merge (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"O/R","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl POST mirror-sync$' "$LOG"
+  assert_output 1
+  [ "$(grep -n 'pr merge 42' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^curl POST mirror-sync$' "$LOG" | cut -d: -f1)" ]
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo O/R --item ship --dry-run
+  assert_line --partial 'mirror: POST forgejo.example/o/r/mirror-sync on Forgejo, then read it for the merge commit, up to 7 times 5s apart'
+}
+
+@test "mirror: the POST only queues the pull, so the mirror is read for the merge commit until it has it, bounded (ar-8672)" {
+  forgejo
+  fake_sleep
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo 2 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r has fedcba98'
+  run grep -c '^curl GET git/commits/fedcba9876543210fedcba9876543210fedcba98$' "$LOG"
+  assert_output 3
+  run grep -c '^sleep 5$' "$LOG"
+  assert_output 2
+  : >"$LOG"
+  echo 99 >"$NOTES_FIXTURE/fj.mirror.lacks"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: asked forgejo.example/o/r to sync, and it still lacks fedcba98 after 30s; a job that reads it may see the old main'
+  assert_line --index -1 'landed #42'
+  run grep -c '^curl GET git/commits/' "$LOG"
+  assert_output 7
+}
+
+@test "mirror: a refused or unsendable mirror-sync is said and never fails the landing (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  echo '{"message":"user should have a permission to write to a repo"}' >"$NOTES_FIXTURE/fj.mirror.refuse"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (user should have a permission to write to a repo); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+  SO_FORGEJO_HOSTS='' SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'mirror: forgejo.example/o/r not synced (forgejo.example is not in SO_FORGEJO_HOSTS, forgejo.example/o/r unread); it pulls on its own interval'
+  assert_line --index -1 'landed #42'
+}
+
+@test "mirror: no POST for a repo the project map names no mirror for, nor for a Forgejo PR (ar-8672)" {
+  forgejo
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r"},"y":{"github":"o/other","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --repo o/r --item ship --dry-run
+  refute_output --partial 'mirror:'
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"github":"o/r","forgejo_mirror":"o/r"}}}\n' >"$SANDBOX/map.json"
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  SO_PROJECT_MAP="$SANDBOX/map.json" run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'mirror:'
+  run grep -c 'mirror-sync' "$LOG"
+  assert_output 0
+}
+
 @test "prs: the agent store is said and filed on no board, a repo beside it still is (ar-7236)" {
   run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/.agent "$SANDBOX/notes.calls"
   assert_success
@@ -120,8 +187,8 @@ EOS
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # ar-7354: hc-1300, an untagged after-deploy apply, ran on razer-laptop, which has no ansible, age key or fleet ssh
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster chore(deploy): notes projects --migrate game (left by o/r#42)"
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster chore(deploy): systemctl --user restart notes-web (left by o/r#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/r#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster check(deploy): systemctl --user restart notes-web (left by o/r#42)"
   # it goes in as agent-land's own pull: a board-only add went to the outbox and never ran (ar-5865)
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
@@ -156,13 +223,13 @@ EOS
   assert_success
   assert_line "deploy: added $s1: agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 chore(deploy): agent-usage burn --since 2026-12-09 (left by o/r#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 check(deploy): agent-usage burn --since 2026-12-09 (left by o/r#42)"
   # NEGATIVE CONTROL: a bare at:, a date with no time and a month agent-queue would refuse are no hold, so each line goes in whole and ungated, never lost
-  assert_line --index 1 --partial "--tags needs:cluster chore(deploy): at:  notes doctor (left by o/r#42)"
-  assert_line --index 2 --partial "--tags needs:cluster chore(deploy): at:2026-12-10 notes check (left by o/r#42)"
-  assert_line --index 3 --partial "--tags needs:cluster chore(deploy): at:2026-13-01T09:00 notes verify (left by o/r#42)"
+  assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/r#42)"
+  assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-12-10 notes check (left by o/r#42)"
+  assert_line --index 3 --partial "--tags needs:cluster check(deploy): at:2026-13-01T09:00 notes verify (left by o/r#42)"
   # a time of day holds as well
-  assert_line --index 4 --partial "--tags needs:cluster at:18:30 chore(deploy): notes sync (left by o/r#42)"
+  assert_line --index 4 --partial "--tags needs:cluster at:18:30 check(deploy): notes sync (left by o/r#42)"
 }
 
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
@@ -180,7 +247,7 @@ EOS
   [ ! -e "$SANDBOX/aq.add" ]
   printf '%s\n' apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/inventory.yml >"$NOTES_FIXTURE/files"
   # another project's queued item for the same step text does not carry this repo's merge
-  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'chore(deploy): theirs' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project other --slug "after-merge-$sha-40-other" 'check(deploy): theirs' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: added $s: $step"
@@ -188,12 +255,15 @@ EOS
   assert_line 'landed #42'
   run cat "$SANDBOX/aq.add"
   # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
-  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster chore(deploy): $step (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
+  # ar-8836: the title's kind ends in no PR (kinds.json exit), so a clean run closed with none reads unrated, not no-pr (OUTCOME_JQ)
+  kind=${output#* --tags needs:cluster }; kind=${kind%%(*}
+  jq -e --arg k "$kind" '.[$k].exit // "pr" | . != "pr"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" >/dev/null || fail "after-merge items are $kind, whose exit is pr"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
   # a step whose item from an earlier merge is still queued is not added again: it applies the base it starts on
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'chore(deploy): earlier' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'check(deploy): earlier' >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
@@ -251,8 +321,8 @@ EOS
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster chore(deploy): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster chore(deploy): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster check(deploy): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster check(deploy): apply ansible role time-sync (left by o/r#42)"
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
@@ -279,7 +349,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   printf '%s\n' ansible/roles/ci-host/handlers/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
@@ -292,7 +362,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_success
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'chore(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-39-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
   # a role it does not name gets its own item naming only that role
   printf '%s\n' ansible/roles/ci-host/tasks/main.yml ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
@@ -310,7 +380,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output 1
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'chore(deploy): by hand' >/dev/null
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'check(deploy): by hand' >/dev/null
   printf '%s\n' ansible/roles/fleet-worker/tasks/main.yml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
@@ -384,6 +454,34 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'done ship it --proof pr:o/p#43'
 }
 
+@test "a final landing keeps the earlier PR's merge it read when another writer drops merged: meanwhile (ar-9003)" {
+  # NEGATIVE CONTROL: before ar-9003 this merged #43, then failed "no merge recorded for o/r#42", and only a
+  # re-run closed the item (ar-8865: .dotfiles#5558 merged --partial, .dotfiles-private#418's first landing).
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  echo OPEN >"$NOTES_FIXTURE/state"
+  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
+  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
+  # A writer lists #43 in pr: as it merges, with no merged=, so agent-queue set drops #42's merge. Appended to
+  # the gh body here, not common.bash: fail-before runs this file against the base's helpers.
+  cat >>"$NOTES_FIXTURE/gh.script" <<'EOF'
+rc=$?
+[ "$1 $2" != 'pr merge' ] || AQ_PR_PROVEN=1 agent-queue set ship 'pr=o/r#42 o/p#43' >/dev/null || exit 1
+return "$rc"
+EOF
+  : >"$LOG"
+  run "$LAND" 43 --item ship
+  assert_success
+  assert_line 'landed #43'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.partial // ""), .pr, .merged] | join("|")' <<<"$output")" \
+    'done||o/r#42 o/p#43|fedcba9876543210fedcba9876543210fedcba98 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  # #42's merge comes from the start's read, never a forge lookup.
+  run grep -c 'state,mergeCommit' "$LOG"
+  assert_output 0
+}
+
 @test "an earlier PR recorded with no merge takes its merge commit from gh, so this PR is recorded beside it" {
   # NEGATIVE CONTROL: before ar-781 this merged #42, then failed "no merge recorded for o/p#1794"
   # and left #42 off the item (private #762, 2026-11-11).
@@ -410,7 +508,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
   printf 'https://forgejo.example/o/hc.git\n' >"$NOTES_FIXTURE/forgejo.url"
   echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
-  agent-queue set ship pr=o/hc#1641 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/hc#1641 >/dev/null
   run "$LAND" 42 --item ship
   assert_success
   run grep -c '^gh pr view 1641' "$LOG"
@@ -431,7 +529,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   printf 'forgejo\norigin\n' >"$NOTES_FIXTURE/remotes"
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/forgejo.url"
   echo '{"number":1641,"state":"closed","merged":true,"merge_commit_sha":"abcdef0123456789abcdef0123456789abcdef01"}' >"$NOTES_FIXTURE/fj.prior.json"
-  agent-queue set ship pr=o/hc#1641 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/hc#1641 >/dev/null
   run "$LAND" 42 --item ship
   assert_failure 2
   assert_output --partial 'queue item ship records o/hc#1641, which is OPEN'
@@ -541,6 +639,99 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'org/.dotfiles#5212 is open and names ship, which a full landing would close'
   run grep -c '^gh search prs --owner org ' "$LOG"
   assert_output 1
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+}
+
+@test "a dotfiles landing refuses while the pair repo holds a branch named for the item with no PR, and it lands once the PR exists (ar-8778)" {
+  # NEGATIVE CONTROL: before ar-8778 the split search saw only open PRs, so ar-8413 closed on public #5420 while its
+  # private half sat pushed on ar-8413-compact-bound with no PR, turning the private queue doc red (2026-12-10).
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  printf 'aaaa\trefs/heads/ship-compact-bound\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'pub has ship-compact-bound pushed with no PR, so ship'"'"'s other half is not open'
+  assert_output --partial 'land #42 --partial'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  run grep -c '^git -C .*/pub ls-remote --heads origin ship ship-\*$' "$LOG"
+  assert_output 1
+  # the branch's PR, in any state, is its half: the landing closes the item
+  printf '%s' '[{"number":385,"url":"https://github.com/org/.dotfiles/pull/385","state":"MERGED","headRefOid":"aaaa"}]' >"$NOTES_FIXTURE/recent.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:me/.dotfiles-private#42'
+}
+
+@test "the unopened-branch gate lets a landing through with no such branch, a partial landing, or another repo (ar-8778)" {
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  # a nested head only tail-matches the pattern: it is no branch of this item
+  printf 'bbbb\trefs/heads/wip/ship-x\n\ncccc\trefs/heads/wip/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship
+  assert_success
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  item ship 'board:dotfiles:ship it' agent
+  printf 'aaaa\trefs/heads/ship\n' >"$NOTES_FIXTURE/heads.of.pub"
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_line 'item: ship partial with pr:me/.dotfiles-private#42, left open for the final landing'
+  # a repo that is no dotfiles half asks the pair nothing
+  rm "$NOTES_FIXTURE/heads.of.pub"
+  : >"$LOG"
+  echo git@github.com:o/r.git >"$NOTES_FIXTURE/origin.url"
+  echo https://github.com/o/r/pull/42 >"$NOTES_FIXTURE/url"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep 'ls-remote --heads' "$LOG"
+  assert_failure
+}
+
+@test "a dotfiles landing that cannot read its pair under the forgejo hold requeues its item behind it and exits 6, else refuses (ar-9614)" {
+  # NEGATIVE CONTROL: before ar-9614 a failed pair read under the forgejo hold died "re-run", so a dispatched session kept
+  # its green PR open for hours and tripped fleet-bottleneck (#5759, #5760, #5770 on 2026-12-13).
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # no hold in force: the refusal says re-run, as before
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: listing the branches of '"$BATS_TEST_TMPDIR"'/pub named for ship failed, nothing touched'
+  "$REPO_ROOT/.local/bin/agent-hold" set forgejo --kind resource --by ar-9017 "the private forge answers 403"
+  # a hand session is told the requeue command, and the item stays as it was
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'failed while forgejo since'
+  assert_output --partial 'put ship behind it (agent-queue requeue ship --hold forgejo)'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  # the split search of both owners takes the same way while the hold is in force
+  rm "$NOTES_FIXTURE/remote.fail"
+  touch "$NOTES_FIXTURE/search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'the search for open PRs naming ship failed while forgejo since'
+  rm "$NOTES_FIXTURE/search.fail"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # the item's own session requeues it behind the hold, the PR in open_pr:, and exits 6
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:forgejo'
+  assert_line 'open_pr: me/.dotfiles-private#42'
   run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure
 }
@@ -737,6 +928,33 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'done ship it --proof pr:o/p#43'
 }
 
+@test "a partial landed, then handed off --await on the final PR, lands that PR with both merges in step (ar-9229)" {
+  # NEGATIVE CONTROL: before ar-9229 the handoff added o/p#43 to pr: beside #42's merged: sha, so the lists
+  # read two refs and one merge and the final landing died "out of step" in settle_prior (ar-9096's #5683).
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.partial, .pr, .merged] | join("|")' <<<"$output")" 'yes|o/r#42|fedcba9876543210fedcba9876543210fedcba98'
+  echo 'final landing waits on its checks' >"$HOME/handoff-note.md"
+  MERGE_PROOF_BRANCH=main run agent-queue handoff ship --note "$HOME/handoff-note.md" --dir "$SANDBOX" --await o/p#43
+  assert_success
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, .partial, .awaiting, .pr, (.merged // "")] | join("|")' <<<"$output")" 'review|yes|o/p#43|o/r#42 o/p#43|'
+  # The lander dispatch starts for the green PR: the final landing reads #42's merge from gh and records both.
+  echo '{"state":"MERGED","mergeCommit":{"oid":"fedcba9876543210fedcba9876543210fedcba98"}}' >"$NOTES_FIXTURE/prior.json"
+  echo OPEN >"$NOTES_FIXTURE/state"
+  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
+  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >"$NOTES_FIXTURE/merge.oid"
+  run "$LAND" 43 --item ship
+  assert_success
+  refute_output --partial 'out of step'
+  assert_line 'landed #43'
+  run agent-queue show ship --json
+  assert_equal "$(jq -r '[.state, (.partial // ""), .pr, .merged, .closing_pr] | join("|")' <<<"$output")" \
+    'done||o/r#42 o/p#43|fedcba9876543210fedcba9876543210fedcba98 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|o/p#43'
+}
+
 @test "an earlier PR closed unmerged, or lists out of step, refuse before the merge with the way out" {
   agent-queue set ship pr=o/p#1794 >/dev/null
   echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
@@ -836,7 +1054,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
 }
 
 @test "--dry-run refuses a second PR in one repo on an open or done item like the real run" {
-  agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set ship pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 >/dev/null
   run "$LAND" 43 --item ship --dry-run
   assert_failure 2
   assert_output --partial 'queue item ship is open and already carries o/r#42, and an item carries one PR per repo'

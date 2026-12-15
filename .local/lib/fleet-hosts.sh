@@ -239,17 +239,36 @@ fleet_ci_only_hosts() {
 # cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
 # both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
 # holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
-# fleet-dispatch places a needs:cluster item there (cluster_login_why), agent-queue reads an rbw gate there (rbw_listing).
-fleet_tools_host() {
+# fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
+fleet_tools_host() { fleet_lease_host tools; }
+
+# fleet_lease_host <lease> -> the machine that holds <lease> (fleet or tools): nothing for this machine, else the
+# other machine's name; rc 1 when no holder is known. Both reads are local, no network.
+fleet_lease_host() {
   local h
-  fleet-lease held --lease tools >/dev/null 2>&1 && return 0
+  fleet-lease held --lease "$1" >/dev/null 2>&1 && return 0
   # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
-  h=$(fleet-lease holder --lease tools 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
+  h=$(fleet-lease holder --lease "$1" 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
   printf '%s' "$h"
 }
 
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
+
+# _fh_wedge_mark <dest> -> the path of the run's marker for that ssh dest (nothing without a wedged dir): the
+# one place its name is built, for _fh_ssh to read and write and fleet_host_wedged to read.
+_fh_wedge_mark() { [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || printf '%s/%s' "$FLEET_SSH_WEDGED_DIR" "$1"; }
+
+# fleet_host_wedged <name> -- rc 0 when this run holds the marker _fh_ssh wrote for that worker's ssh dest:
+# a call to it ran past the deadline, and every later call in the run is skipped. The one reader of the
+# marker for a caller that places work (fleet-dispatch's host_why). Like _fh_ssh, it reads markers only
+# with a positive FLEET_SSH_DEADLINE; rc 1 for a worker not marked, not in the roster, or a run with no wedged dir.
+fleet_host_wedged() {
+  local dest d=${FLEET_SSH_DEADLINE:-0}   # mechanism: 0 is no deadline, as in _fh_ssh
+  [[ $d =~ ^[0-9]+$ ]] && [ "$d" -gt 0 ] || return 1
+  [ -d "${FLEET_SSH_WEDGED_DIR:-}" ] && [ -n "$(ls -A "$FLEET_SSH_WEDGED_DIR" 2>/dev/null)" ] || return 1
+  dest=$(fleet_host "$1" | jq -r '.dest' 2>/dev/null) && [ -n "$dest" ] && [ -e "$(_fh_wedge_mark "$dest")" ]
+}
 
 # fleet_host_run <name> <command> [args...] -- run one command on the worker over ssh, each
 # argument quoted, with ~/.local/bin first on PATH and a UTF-8 LANG when the worker set none (a
@@ -285,7 +304,7 @@ fleet_put() {
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
-# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
+# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, claude-end.sh, for claude_end, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
 # worker's sessions: fleet-sessions (which publishes what it read, fleet_panel_publish) and the walk of
 # the peers when no snapshot is fresh (fleet_panel_row) go through it.
 # Rc is the call's: 255 the host did not answer, 3 a read with a gap (its rows still print), any
@@ -294,7 +313,7 @@ fleet_put() {
 _FH_PANEL_SECS=45
 fleet_host_panel() {
   local out rc=0
-  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\n'"${FLEET_GATE_LOGS:+$(printf 'FLEET_GATE_LOGS=%q' "$FLEET_GATE_LOGS")}"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
+  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/claude-end.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\n'"${FLEET_GATE_LOGS:+$(printf 'FLEET_GATE_LOGS=%q' "$FLEET_GATE_LOGS")}"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   jq -c --arg h "$1" 'select(type == "object") | . + {host: $h, target: ($h + "@" + (.target // ""))}' <<<"$out" 2>/dev/null
   return "$rc"
@@ -400,7 +419,7 @@ _fh_ssh() {
   if [ "$deadline" -gt 0 ]; then
     # --foreground: a FLEET_SSH_STDIN call from a terminal keeps it, and Ctrl-C still reaches ssh.
     lim=(timeout --foreground -k 5 "$deadline")
-    [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || wedged="$FLEET_SSH_WEDGED_DIR/$dest"
+    wedged=$(_fh_wedge_mark "$dest")
     if [ -n "$wedged" ] && [ -e "$wedged" ]; then
       echo "fleet-hosts: $dest skipped: a call to it ran past ${deadline}s earlier in this run" >&2
       return 255

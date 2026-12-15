@@ -18,6 +18,7 @@ use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
 use hub_core::tasks::Feed;
+use hub_core::vocab::ALL;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
@@ -580,7 +581,6 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 }
 
 const LIST: &str = "list";
-const ALL: &str = "all";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
 const DELIVERABLES: &str = "deliverables";
@@ -950,7 +950,7 @@ pub fn open_lines(
             w,
         ));
         for e in &pg.errors {
-            out.extend(wrapped("  ", e, p.warn(), p, w));
+            out.extend(wrapped("  ", e.full(), p.warn(), p, w));
         }
     }
     out.push(Line::raw(""));
@@ -1243,7 +1243,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         w,
     )];
     for e in &pr.errors {
-        out.extend(wrapped("", e, p.warn(), p, w));
+        out.extend(wrapped("", e.full(), p.warn(), p, w));
     }
     out.push(clip_line(Line::from(pv.table.status(&pr.cards, p)), w));
     out.push(Line::raw(""));

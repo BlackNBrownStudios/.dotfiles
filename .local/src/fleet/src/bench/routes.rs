@@ -5,7 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
-use super::watch::red_lines;
+use super::watch::{is_stage_red, red_lines, Sed};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -104,14 +104,27 @@ pub struct Line {
 /// The route table's lines as triage_line reads them: only newline-ended lines (`while read`),
 /// none with an empty or `#` ERE or an empty fix. An unreadable table has none.
 pub fn table_of(path: &str) -> Vec<Line> {
-    let text = std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
+    read_table(path).unwrap_or_default()
+}
+
+/// table_of of the table `routes` names, else TRIAGE_ROUTES (this process's environment, else its
+/// default).
+pub fn table_at(routes: Option<&str>) -> Result<Vec<Line>, String> {
+    match routes {
+        Some(p) => Ok(table_of(p)),
+        None => Ok(table_of(&setting("TRIAGE_ROUTES", &process_env)?)),
+    }
+}
+
+/// table_of, or why the table cannot be read (fleet-triage's `[ -r "$TRIAGE_ROUTES" ]`).
+pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let text = String::from_utf8_lossy(&b);
     let lines: Vec<&str> = match text.rfind('\n') {
         Some(i) => text[..i].split('\n').collect(),
         None => Vec::new(),
     };
-    lines
+    Ok(lines
         .iter()
         .filter_map(|l| {
             let f = tab_read(l, 5);
@@ -127,7 +140,7 @@ pub fn table_of(path: &str) -> Vec<Line> {
                 tags: f[4].clone(),
             })
         })
-        .collect()
+        .collect())
 }
 
 /// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
@@ -145,6 +158,60 @@ pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
         }
     }
     out
+}
+
+/// The triage settings and their defaults, the one home of both: fleet-bench evals them from
+/// `store triage-settings` and hub-core reads them through Ctx::from_env. A default holds no shell
+/// character but a leading `$HOME/`.
+pub const SETTINGS: [(&str, &str); 6] = [
+    ("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes"), // where each red goes; the format is in the file
+    ("TRIAGE_WATCH_STATE", "$HOME/.local/state/watch-companion"), // Sentinel's <watch>.state, .since and .out
+    ("BENCH_SKILLS_DIR", "$HOME/.claude/skills"), // a slash command is a skill when <dir>/<name>/SKILL.md exists
+    ("TRIAGE_SYSTEM_SKILLS", "6"), // skills of a watch's system named in its red item, at most
+    ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
+    ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
+];
+
+/// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
+pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
+pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
+
+/// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
+pub fn settings_sh() -> String {
+    SETTINGS
+        .iter()
+        .map(|(k, v)| format!(": \"${{{k}:={v}}}\"\n"))
+        .collect()
+}
+
+/// This process's environment, as the `var` that setting and Ctx::from_env read.
+pub fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// `var(name)` when set and not empty, as bash's `${NAME:-...}` reads it.
+fn nonempty(var: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    var(name).filter(|v| !v.is_empty())
+}
+
+/// A setting as bash's `${NAME:-default}` reads it: `var(NAME)` when set and not empty, else its
+/// SETTINGS default with `$HOME` from `var`.
+pub fn setting(name: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    if let Some(v) = nonempty(var, name) {
+        return Ok(v);
+    }
+    let d = SETTINGS
+        .iter()
+        .find(|(k, _)| *k == name)
+        .map(|(_, d)| *d)
+        .ok_or_else(|| format!("{name} is no triage setting"))?;
+    match d.strip_prefix("$HOME/") {
+        None => Ok(d.into()),
+        Some(rest) => match nonempty(var, "HOME") {
+            Some(h) => Ok(format!("{h}/{rest}")),
+            None => Err(format!("{name} is unset and HOME is not set")),
+        },
+    }
 }
 
 /// What every routes op reads: the paths and settings the bash took from fleet-bench's globals.
@@ -188,6 +255,35 @@ impl Ctx {
             table: None,
             notes_cache: HashMap::new(),
         }
+    }
+
+    /// The Ctx fleet-bench would build: each setting from `var` else its default, TRIAGE_WATCHES
+    /// else `watches` (the store registry's, which the caller resolves), the built-in EREs.
+    pub fn from_env(var: &dyn Fn(&str) -> Option<String>, watches: &str) -> Result<Ctx, String> {
+        let s = |n| setting(n, var);
+        let skills = s("TRIAGE_SYSTEM_SKILLS")?;
+        let system_skills = skills
+            .parse()
+            .map_err(|_| format!("TRIAGE_SYSTEM_SKILLS is not a whole number: {skills}"))?;
+        let watches = nonempty(var, "TRIAGE_WATCHES").unwrap_or_else(|| watches.into());
+        Ok(Ctx::new(
+            &s("TRIAGE_ROUTES")?,
+            &watches,
+            &s("TRIAGE_WATCH_STATE")?,
+            &s("BENCH_SKILLS_DIR")?,
+            system_skills,
+            &s("TRIAGE_ALERT_WATCH")?,
+            &s("BENCH_NOTES_CMD")?,
+            WATCH_KEY_ERE,
+            WATCH_ROW_RESERVED_ERE,
+        ))
+    }
+
+    /// Reads the route table now, failing on an unreadable one (as `triage --route` does) rather
+    /// than finding no line for any key.
+    pub fn load_table(&mut self) -> Result<(), String> {
+        self.table = Some(read_table(&self.routes)?);
+        Ok(())
     }
 
     fn table(&mut self) -> &[Line] {
@@ -301,6 +397,26 @@ impl Ctx {
             })
             .take(60)
             .collect()
+    }
+
+    /// watch_red_sig: the failing signature of a watch that declares no `fault:`: the first `RED`
+    /// line of its evidence (the line watch_fault and the row's why read) as a quarantine compares
+    /// it (Sed::red_key: a hex id an H, every number an N, so a run id, sha, date, count or age is
+    /// not part of it); empty when it declares a `fault:` (matched or not, its cause is that ERE's)
+    /// or no line is a `RED` line, so a probe that prints none keys its red on its name as before.
+    /// Read off the live evidence, as watch_fault is, so a red that turns into another mid-trip is
+    /// a new cause; the open row its item holds keeps that from queueing a second item at once.
+    /// Why: playground-nightly's stale run, a quarantine and two budget failures were one cause,
+    /// and the loop owner of the first answered the last (ar-9099).
+    pub fn watch_red_sig(&self, watch: &str) -> String {
+        if manifest_value(&self.manifest(watch), "fault").is_some() {
+            return String::new();
+        }
+        red_lines(&format!("{}/{watch}.out", self.state))
+            .iter()
+            .find(|l| is_stage_red(l))
+            .map(|l| Sed::red_key().run(l))
+            .unwrap_or_default()
     }
 
     /// watch_title: its red row's title up to the expected state: with a `row:`,
@@ -446,7 +562,7 @@ impl Ctx {
     /// match, or a route it does not know, is route `-` and cause `-`, or for a watch
     /// `check(watch):<name>` hashed. The cause is that line's ERE hashed, or with a capture group the
     /// row's kind plus the value, so one line names one cause per runner or watch; a watch's
-    /// `fault:` joins it.
+    /// `fault:`, else its failing signature (watch_red_sig), joins it.
     pub fn triage_route(&mut self, rows: &str) -> String {
         rows.strip_suffix('\n')
             .unwrap_or(rows)
@@ -460,14 +576,16 @@ impl Ctx {
         let f = tab_read(row, 3);
         let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
         let watch = self.key_watch(&key);
-        let fault = watch
-            .as_ref()
-            .map(|n| self.watch_fault(n))
-            .unwrap_or_default();
-        let with_fault = |s: String| match fault.as_str() {
-            "" => s,
-            f => format!("{s} fault:{f}"),
+        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
+        let sig = match watch.as_deref() {
+            Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
+                (f, _) if !f.is_empty() => format!(" fault:{f}"),
+                (_, r) if !r.is_empty() => format!(" red:{r}"),
+                _ => String::new(),
+            },
+            None => String::new(),
         };
+        let with_fault = |s: String| s + &sig;
         let hit = self.triage_line(&text).and_then(|i| {
             let fix = self.line(i).fix.replace('#', "no.");
             self.route_note(i, &fix).map(|note| (i, fix, note))
@@ -734,22 +852,85 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    const KEY_ERE: &str = r"^(check\(watch\): ([A-Za-z0-9._-]+)|[^ :()]+\([^ :()]+\): ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})";
-    const RESERVED: &str = r"^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$";
-
+    /// A Ctx from_env reads off a scratch dir: its notes command does not exist, the rest defaults.
     fn ctx(s: &Scratch) -> Ctx {
         let d = s.0.display().to_string();
-        Ctx::new(
-            &format!("{d}/routes"),
-            &format!("{d}/watches"),
-            &format!("{d}/state"),
-            &format!("{d}/skills"),
-            6,
+        let var = |k: &str| match k {
+            "TRIAGE_ROUTES" => Some(format!("{d}/routes")),
+            "TRIAGE_WATCH_STATE" => Some(format!("{d}/state")),
+            "BENCH_SKILLS_DIR" => Some(format!("{d}/skills")),
+            "BENCH_NOTES_CMD" => Some("no-such-notes-command".into()),
+            _ => None,
+        };
+        Ctx::from_env(&var, &format!("{d}/watches")).unwrap()
+    }
+
+    #[test]
+    fn settings_default_as_bash_reads_them() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let home = env(&[("HOME", "/h"), ("TRIAGE_ALERT_WATCH", "")]);
+        assert_eq!(
+            setting("TRIAGE_ROUTES", &home).unwrap(),
+            "/h/.config/agentctl/triage-routes"
+        );
+        assert_eq!(
+            setting("TRIAGE_ALERT_WATCH", &home).unwrap(),
             "alertmanager-fleet",
-            "no-such-notes-command",
-            KEY_ERE,
-            RESERVED,
-        )
+            "an empty value takes the default, as bash's := does"
+        );
+        let set = env(&[("TRIAGE_ROUTES", "/r"), ("TRIAGE_WATCHES", "/w")]);
+        assert_eq!(setting("TRIAGE_ROUTES", &set).unwrap(), "/r");
+        assert!(setting("TRIAGE_WATCH_STATE", &set).is_err(), "no HOME");
+        assert!(setting("NOT_ONE", &home).is_err());
+        let c = Ctx::from_env(&home, "/store/watches").unwrap();
+        assert_eq!((c.watches.as_str(), c.system_skills), ("/store/watches", 6));
+        let c = Ctx::from_env(&env(&[("HOME", "/h"), ("TRIAGE_WATCHES", "/w")]), "/s").unwrap();
+        assert_eq!(c.watches, "/w");
+        let bad = env(&[("HOME", "/h"), ("TRIAGE_SYSTEM_SKILLS", "six")]);
+        assert!(Ctx::from_env(&bad, "/s").is_err());
+    }
+
+    #[test]
+    fn settings_sh_is_safe_to_eval() {
+        let sh = settings_sh();
+        assert_eq!(sh.lines().count(), SETTINGS.len());
+        assert!(sh.starts_with(": \"${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}\"\n"));
+        for (k, v) in SETTINGS {
+            assert!(
+                k.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'),
+                "{k}"
+            );
+            let rest = v.strip_prefix("$HOME/").unwrap_or(v);
+            assert!(
+                !rest.contains(['$', '"', '`', '\\', '}', '\n']),
+                "{k}'s default holds a shell character: {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_built_in_eres_read_board_keys() {
+        let c = Ctx::from_env(&|k: &str| (k == "HOME").then(|| "/h".to_string()), "/s").unwrap();
+        assert_eq!(
+            c.key_watch("check(watch): spend tripped").as_deref(),
+            Some("spend")
+        );
+        assert_eq!(
+            c.key_watch("fix(x): deploy flipped red 2026-01-01")
+                .as_deref(),
+            Some("deploy")
+        );
+        assert_eq!(c.key_watch("fix(x): deploy failed"), None);
+        assert!(c.reserved_ere.is_match("check(watch)"));
+        assert!(c.reserved_ere.is_match("fix(hold)"));
+        assert!(!c.reserved_ere.is_match("fix(spend)"));
     }
 
     fn routes(s: &Scratch, lines: &[&str]) {
@@ -872,6 +1053,66 @@ mod tests {
             "'' is a quote; a space is an underscore"
         );
         assert_eq!(c.watch_fault("none"), "");
+        let out = c.triage_route("check(watch): q tripped since d\tt\t-");
+        assert!(
+            out.contains(&short_sha("check(watch):q fault:a_b")),
+            "a declared fault: wins over the RED line: {out}"
+        );
+    }
+
+    #[test]
+    fn a_watch_red_is_keyed_on_its_red_lines_less_their_numbers() {
+        let s = Scratch::new("routes-red-sig");
+        write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
+        routes(&s, &[]);
+        let mut c = ctx(&s);
+        let row = "check(watch): nightly tripped since d\tt\t-";
+        let cause = |c: &mut Ctx, out: &str| {
+            write(&s.0.join("state/nightly.out"), out);
+            tab_read(c.triage_route(row).trim_end_matches('\n'), 6)[4].clone()
+        };
+        let url = "https://github.com/o/r/actions/runs";
+        let failed = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 1 red since) {url}/48724962381\nOK  Soak (all) on main: green 9 h ago {url}/1\n"));
+        assert_eq!(
+            failed,
+            short_sha(&format!("check(watch):nightly red:RED Tests (all) on main: failure (last green N-N-N, N red since) {url}/H"))
+        );
+        let again = cause(&mut c, &format!("TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 2 red since) {url}/48799999999\nOK  Soak (all) on main: green 1 h ago {url}/2\n"));
+        assert_eq!(failed, again, "a new run id, count or age is the same red");
+        let stale = cause(
+            &mut c,
+            &format!(
+                "TRIP exit 1 (want 0)\nRED Tests (all) on main: green 31 h ago {url}/46231564823\n"
+            ),
+        );
+        assert_ne!(failed, stale, "another RED line is another red");
+        let both = cause(&mut c, &format!("RED Tests (all) on main: green 31 h ago {url}/46239999999\nRED Soak (all) on main: cancelled (3 red, no green in view) {url}/5\n"));
+        assert_eq!(
+            both, stale,
+            "the first RED line keys it, as it does the row's why"
+        );
+        let sha = |c: &mut Ctx, id: &str| cause(c, &format!("RED soak failed on {id}\n"));
+        assert_eq!(
+            sha(&mut c, "a1b2c3d"),
+            sha(&mut c, "e4f5a6b"),
+            "a hex id is not part of it"
+        );
+        write(
+            &s.0.join("watches/nightly.yaml"),
+            "name: nightly\nfault: '^NOPE ([a-z]+)'\n",
+        );
+        assert_eq!(
+            sha(&mut c, "a1b2c3d"),
+            short_sha("check(watch):nightly"),
+            "a declared fault: that does not match keys on the name, as before"
+        );
+        write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
+        let none = cause(&mut c, "TRIP exit 1 (want 0)\nprobe timed out\n");
+        assert_eq!(
+            none,
+            short_sha("check(watch):nightly"),
+            "evidence with no RED line keys on the name, as before"
+        );
     }
 
     #[test]

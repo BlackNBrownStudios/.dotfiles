@@ -22,6 +22,16 @@ fn key(v: &Value) -> Result<String, String> {
     }
 }
 
+/// A PR row's key under one canonical slug: `key` lowercased, its repo mapped by `moved`
+/// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
+/// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
+fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
+    key(v)?;
+    let repo = v.at("repo").text().to_lowercase();
+    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
+    Ok(format!("{repo}#{}", v.at("number").text()))
+}
+
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
 fn claimed(v: &Value) -> bool {
     let s = v.at("session_id");
@@ -29,10 +39,8 @@ fn claimed(v: &Value) -> bool {
 }
 
 fn number(v: &Value) -> Result<f64, String> {
-    match v {
-        Value::Num(x) => Ok(*x),
-        v => Err(format!("{} is no number", v.to_json())),
-    }
+    v.as_f64()
+        .ok_or_else(|| format!("{} is no number", v.to_json()))
 }
 
 /// `fromdateiso8601`.
@@ -141,26 +149,31 @@ fn merged_candidates(
 /// counts, by key. `stores` holds each sections repo's merged PRs from the PR store, `cfg` the
 /// sections config by repo, `ci` the pr-ci.jsonl rows. A PR is counted once: a row from before
 /// its repo had sections, or one no session claimed that a session claims now, counts again (and
-/// keep_newest drops the old one); a recount keeps the session an older row had.
+/// keep_newest drops the old one); a recount keeps the session an older row had. So does a row
+/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879). PRs
+/// meet under `canon_key` by `moved`, so a moved repo's PR is one PR under either slug.
 pub fn merged(
     since: i64,
     cfg: &Value,
     stores: &[(String, Value)],
     outcomes: &[Value],
     ci: &[Value],
+    moved: &Value,
 ) -> Result<String, String> {
     let (mut old, mut have) = (HashMap::new(), HashMap::new());
     for row in ci {
-        let k = key(row)?;
+        let k = canon_key(row, moved)?;
         let repo = row.at("repo").as_str().ok_or("a pr-ci row with no repo")?;
-        if *cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null {
+        let no_red = row.at("ci_red").as_f64().unwrap_or(0.0) == 0.0;
+        let pending_read = no_red || *row.at("ci_pending") != Value::Null;
+        if pending_read && (*cfg.at(repo) == Value::Null || *row.at("sections") != Value::Null) {
             have.insert(k.clone(), row);
         }
         old.insert(k, row);
     }
     let mut rows = merged_candidates(since, stores, outcomes)?
         .into_iter()
-        .map(|r| key(&r).map(|k| (k, r)))
+        .map(|r| canon_key(&r, moved).map(|k| (k, r)))
         .collect::<Result<Vec<_>, _>>()?;
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     rows.dedup_by(|a, b| a.0 == b.0);
@@ -181,9 +194,10 @@ pub fn merged(
     Ok(out)
 }
 
-/// ci_keep_newest: the newest line per PR stays (the last one written), ordered by merge epoch,
-/// each as it was written; the file is replaced by rename. An empty or missing file is left be.
-pub fn keep_newest(f: &Path) -> Result<(), String> {
+/// ci_keep_newest: the newest line per PR (by `canon_key` under `moved`) stays (the last one
+/// written), ordered by merge epoch, each as it was written; the file is replaced by rename. An
+/// empty or missing file is left be.
+pub fn keep_newest(f: &Path, moved: &Value) -> Result<(), String> {
     let text = match std::fs::read(f) {
         Ok(b) if b.is_empty() => return Ok(()),
         Ok(b) => String::from_utf8(b)
@@ -194,7 +208,7 @@ pub fn keep_newest(f: &Path) -> Result<(), String> {
     let mut rows = Vec::new();
     for r in json::stream(&text) {
         let (v, span) = r.map_err(|_| format!("{}: not JSON", f.display()))?;
-        rows.push((key(&v)?, v, span));
+        rows.push((canon_key(&v, moved)?, v, span));
     }
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut kept: Vec<(String, Value, std::ops::Range<usize>)> = Vec::new();
@@ -237,11 +251,17 @@ fn run_updated(r: &Value) -> &Value {
     r.or("ended_at", run_started(r))
 }
 
-fn red(r: &Value) -> bool {
+fn failed(r: &Value) -> bool {
     matches!(
         r.at("conclusion").as_str(),
         Some("failure" | "timed_out" | "startup_failure")
     )
+}
+
+/// A red run: failed, and not one the ledger stamps `pending_only`, red only on a step that waits
+/// for another run (run-classes.toml [pending], the list ci-failures.py's pending bucket reads).
+fn red(r: &Value) -> bool {
+    failed(r) && *r.at("pending_only") != Value::Bool(true)
 }
 
 /// pr_ci's `section`: the first root whose parts (`*` any) prefix the path's, cut to that root's
@@ -323,6 +343,12 @@ pub fn row(pr: &Value, runs: &Value, id: &RowIn) -> Result<Value, String> {
         ("ci_runs", n(r.len() as f64)),
         ("ci_red", n(r.iter().filter(|x| red(x)).count() as f64)),
     ];
+    // ci_pending only once every failed run carries pending_only: a row without it is recounted (merged)
+    let f: Vec<&&Value> = r.iter().filter(|x| failed(x)).collect();
+    if f.iter().all(|x| *x.at("pending_only") != Value::Null) {
+        let p = f.iter().filter(|x| !red(x)).count();
+        kv.push(("ci_pending", n(p as f64)));
+    }
     let s = id.cfg.at(id.repo);
     if *s != Value::Null {
         kv.extend(gate_part(s, &r, id.paths)?);
@@ -353,10 +379,7 @@ fn total(rows: &[&Value], k: &str) -> Result<f64, String> {
 fn mean(rows: &[&Value], k: &str) -> Value {
     let v: Vec<f64> = rows
         .iter()
-        .filter_map(|r| match r.at("share").at(k) {
-            Value::Num(x) => Some(*x),
-            _ => None,
-        })
+        .filter_map(|r| r.at("share").at(k).as_f64())
         .collect();
     ratio(v.iter().sum(), v.len() as f64)
 }
@@ -371,10 +394,8 @@ fn stats(rows: &[&Value]) -> Result<Vec<(&'static str, Value)>, String> {
     let gl = g.len() as f64;
     let first = g.iter().filter(|r| *r.at("gate_red") == n(0.0)).count();
     let gate_min = total(&g, "gate_min")?;
-    let tokens = match mean(rows, "tokens") {
-        Value::Num(x) => n(x.round()),
-        v => v,
-    };
+    let tokens = mean(rows, "tokens");
+    let tokens = tokens.as_f64().map_or(tokens, |x| n(x.round()));
     Ok(vec![
         ("prs", n(rows.len() as f64)),
         ("gated", n(gl)),
@@ -473,8 +494,7 @@ pub fn sections(outcomes: &[Value], ci: &[Value], t: i64, days: i64) -> Result<V
 fn cell(v: &Value, f: fn(f64) -> String) -> String {
     match v {
         Value::Null => "-".into(),
-        Value::Num(x) => f(*x),
-        v => v.text(),
+        v => v.as_f64().map_or_else(|| v.text(), f),
     }
 }
 
@@ -549,19 +569,41 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`) and the repos of projects off.
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off and
+/// the Forgejo repos as `host/owner/repo`.
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,
     pub branches: Vec<Value>,
     pub lim: Value,
     pub off: Vec<String>,
+    pub forgejo: Vec<String>,
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`), the one furthest along:
-/// running, queued, waiting, then any other; the first of equals. An item with a ref whose state
-/// is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
+/// The ref an item's PR ref names among the open PRs: a Forgejo PR's ref keeps its host
+/// (`host/owner/repo#N`), while agent-land and the queue record every PR as `owner/repo#N`, so a
+/// bare ref of a Forgejo repo names its Forgejo PR, never the GitHub mirror's PR of that number
+/// (ar-9023). Any other ref is itself.
+fn canon_ref(r: &str, forgejo: &[String]) -> String {
+    let Some((repo, n)) = r.split_once('#') else {
+        return r.to_owned();
+    };
+    if repo.matches('/').count() != 1 {
+        return r.to_owned();
+    }
+    forgejo
+        .iter()
+        .find(|f| {
+            f.split_once('/')
+                .is_some_and(|(_, fr)| fr.eq_ignore_ascii_case(repo))
+        })
+        .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
+}
+
+/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, by `canon_ref`), the one
+/// furthest along: running, queued, waiting, then any other; the first of equals. An item with a
+/// ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
+fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     let empty = Value::Str(String::new());
     for i in items
@@ -585,8 +627,9 @@ fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
             let refs = i.or(f, &empty).text();
             for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
                 let rank = rank.clone()?;
-                if own.get(r).is_none_or(|(k, _)| rank < *k) {
-                    own.insert(r.to_owned(), (rank, who.clone()));
+                let r = canon_ref(r, forgejo);
+                if own.get(&r).is_none_or(|(k, _)| rank < *k) {
+                    own.insert(r, (rank, who.clone()));
                 }
             }
         }
@@ -598,18 +641,24 @@ fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
     Ok(n(((t - epoch(at)?) as f64 / 3600.0).floor()))
 }
 
-/// One open PR with its idle hours, owner and class: off, aged, stranded, blocked or none.
+/// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
+/// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
+/// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
+/// blocked, and adopt-prs never takes it.
 fn class_pr(
     pr: &Value,
     t: i64,
     b: &Value,
     own: &HashMap<String, (u8, Value)>,
-    off: &[String],
+    r: &PrsIn,
 ) -> Result<Value, String> {
     let mut p = pr.clone();
     p.put("idle_h", idle_h(t, pr.or("commit", pr.at("updated")))?);
-    let r = pr.at("ref").as_str().ok_or("a PR with no ref")?;
-    p.put("owner", own.get(r).map_or(Value::Null, |(_, w)| w.clone()));
+    let r_ref = pr.at("ref").as_str().ok_or("a PR with no ref")?;
+    p.put(
+        "owner",
+        own.get(r_ref).map_or(Value::Null, |(_, w)| w.clone()),
+    );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let orphan = *p.at("owner") == Value::Null || state == "review";
     let worked = matches!(state, "running" | "queued");
@@ -622,7 +671,9 @@ fn class_pr(
     let old = p.at("draft").truthy()
         || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
     let past = |k: &str| json::cmp(p.at("idle_h"), b.at(k)) != Ordering::Less;
-    let class = if repo_name(pr)?.is_some_and(|r| off.iter().any(|o| o == r)) {
+    let class = if canon_ref(r_ref, &r.forgejo) != r_ref {
+        "mirror"
+    } else if repo_name(pr)?.is_some_and(|n| r.off.iter().any(|o| o == n)) {
         "off"
     } else if old {
         if worked {
@@ -649,11 +700,11 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
     ]);
-    let own = owners(&r.items)?;
+    let own = owners(&r.items, &r.forgejo)?;
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(p, t, &b, &own, &r.off))
+        .map(|p| class_pr(p, t, &b, &own, r))
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {
@@ -684,6 +735,12 @@ mod tests {
         json::parse(s).unwrap()
     }
 
+    #[test]
+    fn a_number_written_with_a_fraction_is_a_number_to_number_and_cell() {
+        assert_eq!(number(&one("12.0")), Ok(12.0));
+        assert_eq!(cell(&one("12.0"), json::num), "12");
+    }
+
     // Each expected output below is what lib/review.sh's jq printed for the same input.
     const OUTCOMES: &str = r#"{"session_id":"s\t2","cost_usd":null,"tokens_total":1000000,"prs":[{"repo":"o/x","number":8,"state":"MERGED","merged_at":"2026-12-05T00:00:00Z"},{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}
 {"session_id":"s1","cost_usd":3,"tokens_total":3000000,"time_use":{"work_min":9},"prs":[{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"o/x","number":9,"state":"OPEN","merged_at":null},{"repo":"o/x","number":7,"state":"MERGED","merged_at":"2026-12-04T00:00:00Z"},{"repo":"o/s","number":6,"state":"MERGED","merged_at":"2026-12-04T12:00:00Z"}]}"#;
@@ -707,6 +764,7 @@ mod tests {
             &[("o/s".into(), store)],
             &vals(OUTCOMES),
             &vals(CI),
+            &Value::Null,
         );
         // #1: a row from before sections, its old session kept; #4: claimed now; #5 and #7: counted
         assert_eq!(
@@ -714,33 +772,110 @@ mod tests {
             "o/s\t1\t1796083200\told\no/s\t4\t1796169600\ts\\t2\no/x\t8\t1796428800\ts\\t2\n"
         );
         let bad = one(r#"[{"number":1,"merged_at":"2026-12-01"}]"#);
-        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[]).is_err());
-        assert!(merged(0, &one(CFG), &[("o/s".into(), Value::Null)], &[], &[]).is_err());
+        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[], &Value::Null).is_err());
+        assert!(merged(
+            0,
+            &one(CFG),
+            &[("o/s".into(), Value::Null)],
+            &[],
+            &[],
+            &Value::Null
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn merged_recounts_a_red_row_counted_before_pending_only() {
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":2}
+{"repo":"o/x","number":8,"session_id":"s\t2","merged_epoch":1764892800,"ci_red":1,"ci_pending":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
+        let x: Vec<&str> = out.lines().filter(|l| l.starts_with("o/x")).collect();
+        assert_eq!(
+            x,
+            ["o/x\t7\t1796342400\ts1"],
+            "#7 has a red and no ci_pending; #8 has both"
+        );
+        let ci = vals(
+            r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":0}"#,
+        );
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
+        assert!(
+            !out.contains("o/x\t7"),
+            "negative control: no red, nothing to recount: {out}"
+        );
     }
 
     #[test]
     fn keep_newest_keeps_the_last_line_per_pr_by_merge_time() {
         let s = Scratch::new("review-keep");
         let f = s.0.join("pr-ci.jsonl");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert!(!f.exists(), "a missing file stays missing");
         write(&f, "");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         write(
             &f,
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":9, \"v\":1}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n",
         );
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n"
         );
         write(&f, "{\"repo\":\"o/s\"\n");
-        assert!(keep_newest(&f).is_err());
+        assert!(keep_newest(&f, &Value::Null).is_err());
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\"\n",
             "left as it was"
+        );
+    }
+
+    // BlackNBrownStudios/.dotfiles#4974 had a row under each slug of the moved repo (ar-9451)
+    const MOVED: &str = r#"{"kblack0610/.dotfiles":"BlackNBrownStudios/.dotfiles"}"#;
+
+    #[test]
+    fn keep_newest_keeps_one_line_per_pr_across_the_slugs_of_a_moved_repo() {
+        let s = Scratch::new("review-keep-moved");
+        let f = s.0.join("pr-ci.jsonl");
+        let both = "{\"repo\":\"BlackNBrownStudios/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"a\"}\n{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n";
+        write(&f, both);
+        keep_newest(&f, &Value::Null).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            both,
+            "negative control: no move known, two PRs"
+        );
+        keep_newest(&f, &one(MOVED)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n",
+            "the last line written stays, under the slug it was written with"
+        );
+    }
+
+    #[test]
+    fn merged_counts_a_pr_once_across_the_slugs_of_a_moved_repo() {
+        let outcomes = vals(
+            r#"{"session_id":"b","prs":[{"repo":"Kblack0610/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}"#,
+        );
+        let ci = vals(
+            r#"{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"session_id":"a","merged_epoch":1764633600,"ci_red":4,"ci_pending":0}"#,
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &one(MOVED)).unwrap();
+        assert_eq!(out, "", "counted under the slug it moved to");
+        let out = merged(0, &Value::Null, &[], &outcomes, &[], &one(MOVED)).unwrap();
+        assert_eq!(
+            out.lines().count(),
+            1,
+            "one candidate across both slugs: {out}"
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &Value::Null).unwrap();
+        assert!(
+            out.starts_with("Kblack0610/.dotfiles\t4974\t"),
+            "negative control: no move known, the old slug counts again: {out}"
         );
     }
 
@@ -782,6 +917,41 @@ mod tests {
         assert!(
             row(&one(PR), &Value::Null, &id).is_err(),
             "no ledger rows is a failed read"
+        );
+    }
+
+    #[test]
+    fn a_run_red_only_on_a_pending_step_is_not_a_red() {
+        let plain = one("{}");
+        let id = RowIn {
+            repo: "o/r",
+            number: n(3.0),
+            session: "s1",
+            cfg: &plain,
+            paths: "",
+        };
+        let runs = r#"[{"conclusion":"failure","pending_only":true,"workflow":"Checks","path":"checks.yml","sha":"a1","created_at":"2026-12-01T09:10:00Z"},
+ {"conclusion":"failure","pending_only":false,"workflow":"Tests","path":"g.yml","sha":"a1","created_at":"2026-12-01T09:20:00Z"},
+ {"conclusion":"success","pending_only":false,"workflow":"Checks","path":"checks.yml","sha":"a2","created_at":"2026-12-01T11:10:00Z"}]"#;
+        let r = row(&one(PR), &one(runs), &id).unwrap();
+        // the Merge gate line wait counts 0, the PlayMode shard red 1
+        assert_eq!(
+            (r.at("ci_runs"), r.at("ci_red"), r.at("ci_pending")),
+            (&n(3.0), &n(1.0), &n(1.0))
+        );
+        let unstamped = runs.replacen(r#""pending_only":false,"#, "", 1);
+        let r = row(&one(PR), &one(&unstamped), &id).unwrap();
+        assert_eq!(*r.at("ci_red"), n(1.0));
+        assert_eq!(
+            *r.at("ci_pending"),
+            Value::Null,
+            "a failed run the ledger has not stamped: no ci_pending, so merged recounts it"
+        );
+        let r = row(&one(PR), &one(&runs.replace("true", "false")), &id).unwrap();
+        assert_eq!(
+            (r.at("ci_red"), r.at("ci_pending")),
+            (&n(2.0), &n(0.0)),
+            "negative control: the same run unstamped by [pending] is a red"
         );
     }
 
@@ -838,6 +1008,7 @@ mod tests {
             branches: vals(BRANCHES),
             lim: one("{}"),
             off: vec!["off".into()],
+            forgejo: Vec::new(),
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
@@ -846,8 +1017,8 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#)).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#))
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
             .unwrap()
             .is_empty());
         // a draft never reads the window, so a window that is no number still classes it aged
@@ -859,6 +1030,7 @@ mod tests {
             branches: Vec::new(),
             lim: one(r#"{"pr_window_d":"x"}"#),
             off: Vec::new(),
+            forgejo: Vec::new(),
         };
         let j = prs(1_796_688_000, &draft).unwrap();
         let Value::Arr(ps) = j.at("prs") else {
@@ -874,6 +1046,51 @@ mod tests {
             r#"{"idle_h":72,"blocked_h":4,"window_d":30}"#
         );
         assert_eq!(j.at("branches").to_json(), "[]");
+    }
+
+    #[test]
+    fn a_bare_ref_of_a_forgejo_repo_owns_its_forgejo_pr_and_not_the_github_mirrors() {
+        // o/a#4 open on Forgejo (host h) and on its GitHub mirror; the item recorded it bare, as
+        // agent-land does
+        let pr = |r: &str| {
+            format!(
+                r#"{{"ref":"{r}","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}}"#
+            )
+        };
+        let r = PrsIn {
+            prs: vals(&[pr("h/o/a#4"), pr("o/a#4"), pr("o/b#4")].join("\n")),
+            items: vals(r#"{"slug":"i","state":"running","pr":"o/a#4"}"#),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: vec!["h/o/a".into()],
+        };
+        let classes = |j: &Value| -> Vec<String> {
+            let Value::Arr(ps) = j.at("prs") else {
+                panic!("prs is no array")
+            };
+            ps.iter()
+                .map(|p| format!("{} {}", p.at("ref").text(), p.at("class").text()))
+                .collect()
+        };
+        let j = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            classes(&j),
+            ["h/o/a#4 none", "o/a#4 mirror", "o/b#4 stranded"]
+        );
+        assert_eq!(canon_ref("O/A#4", &r.forgejo), "h/o/a#4");
+        assert_eq!(canon_ref("h/o/a#4", &r.forgejo), "h/o/a#4");
+        assert_eq!(canon_ref("o/b#4", &r.forgejo), "o/b#4");
+        // NEGATIVE CONTROL: with o/a not a Forgejo repo, the bare ref owns the GitHub PR again
+        let r = PrsIn {
+            forgejo: Vec::new(),
+            ..r
+        };
+        let j = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            classes(&j),
+            ["h/o/a#4 stranded", "o/a#4 none", "o/b#4 stranded"]
+        );
     }
 
     #[test]

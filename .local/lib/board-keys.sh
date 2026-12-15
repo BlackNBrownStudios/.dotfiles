@@ -50,6 +50,11 @@ WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 BOARD_KEY_ERE='^(check\(watch\): [^ ]+ tripped since|'"$WATCH_ROW_ERE"': [^ ]+ flipped red [0-9]{4}-[0-9]{2}-[0-9]{2}|check\(alert\): [^ ]+ [^ ]+ firing|check\(red\): [^ ]+( [^ ]+)? is red|check\(lesson\): guard [0-9a-f]{8}:|fix\(hold\): [^ ]+ went red|fix\(logs\): [^ ]+ error [0-9a-f]{8}:|fix\(unit\): [^ ]+\.[a-z]+ failed|fix\(runner\): [^ ]+ is )'
+# BOARD_TAGS_ERE: the leading #tags of a row's text (no checkbox), as a writer's `#from/fleet-bench` on a keyed row
+# filed as written (ar-8344). Every reader of a row's key cuts them first, so board_upsert, the fill and triage agree on
+# which row is a key's (ar-8618, ar-8987). Any leading tag counts, a person's `#high` as much as a writer's. POSIX
+# classes, so bash =~, awk and jq's test() and sub() all read it.
+BOARD_TAGS_ERE='^(#[^[:space:]]+[[:space:]]+)+'
 WATCH_KEY_ERE='^(check\(watch\): ([A-Za-z0-9._-]+)|'"$WATCH_ROW_ERE"': ([A-Za-z0-9._-]+) flipped red [0-9]{4}-[0-9]{2}-[0-9]{2})'
 
 watch_row_ok() {
@@ -70,5 +75,5 @@ board_key_rows() {
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" --agent list --all) || return
   # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):
   # the leading #tags are cut from the text column, so a row is found by its key (ar-8618: 11 twins).
-  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' '{ sub(/^(#[^ \t]+[ \t]+)+/, "", $3); print }'
+  cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '{ sub(tags, "", $3); print }'
 }

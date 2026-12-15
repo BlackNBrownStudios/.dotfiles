@@ -2,7 +2,9 @@
 //! answer to an ask only the human answers going back to them (`return`), and the sessions waiting
 //! on an ask (`sessions`).
 
-use super::answer::{agent_refused, first, named_option, record, review, session_sets};
+use super::answer::{
+    agent_refused, first, named_option, pending_set, record, review, session_sets,
+};
 use super::due::Out;
 use super::reply::{agrees, not_an_answer, oneline, picked_option};
 use super::set::{self, locked, pair};
@@ -36,11 +38,12 @@ fn typed_by_fleet(text: &str) -> i32 {
 /// recommend; any other message cancels it, recording no answer, and prints one line per ask
 /// cancelled (ask-settle.sh returns it to the session) telling the session to answer the human in
 /// chat and post again only when a later step changes the question (ar-7267). An ask a queue item
-/// waits on is not cancelled. A prompt the fleet typed (fleet_typed: a board's "Answer to ask
-/// <id>: ...", the shepherd's /wind-down, a restore, a dispatch brief, a park or wake resume) or a
-/// notice the harness submits (harness_text: a task notification, a peer's message, an idle
-/// notice) is not the human typing, so every ask stays as it was (2026-11-16, 2026-11-18). With no
-/// table to tell, it settles nothing and fails, the side that loses no ask.
+/// waits on, or one whose options set a setting only the human applies, is not cancelled (ar-8743).
+/// A prompt the fleet typed (fleet_typed: a board's "Answer to ask <id>: ...", the shepherd's
+/// /wind-down, a restore, a dispatch brief, a park or wake resume) or a notice the harness submits
+/// (harness_text: a task notification, a peer's message, an idle notice) is not the human typing,
+/// so every ask stays as it was (2026-11-16, 2026-11-18). With no table to tell, it settles nothing
+/// and fails, the side that loses no ask.
 pub fn settle_session(env: &Env, args: &[String]) -> Out {
     let (owner, to) = (
         args.first().map_or("", String::as_str),
@@ -139,8 +142,8 @@ fn settle_one(
 }
 
 /// A reply that settles nothing in this pending ask: a shared ask lets only this session go, one
-/// that names an option stays for the session to settle in chat, and any other is cancelled. The
-/// line it tells the session.
+/// that names an option stays for the session to settle in chat, one whose options set a setting
+/// stays for the human's click, and any other is cancelled. The line it tells the session.
 fn unsettled(
     env: &Env,
     f: &Path,
@@ -166,6 +169,12 @@ fn unsettled(
         // A mention is no pick, and no cancel either: the message is about the ask, so it stays for
         // the session to settle with the human in chat.
         return Some(format!("agent-ask: ask {id} (\"{q}\") stays pending: the message just sent names its option '{pick}' but does not pick it (a question, or the word inside a sentence about something else). Answer the human in chat; if they pick an option there, relay it with: agent-ask answer --by human --quote '<their words>' {id} <option>"));
+    }
+    // An option that sets a setting only the human applies: their click on agent-web answers it, so
+    // talk in the session does not cancel it, after a shared ask detaches and a named
+    // option is relayed (ar-8743).
+    if let Some(l) = pending_set(ask) {
+        return Some(l);
     }
     // What this prints is what ask-settle.sh hands the session: without it the session keeps saying
     // "this is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).

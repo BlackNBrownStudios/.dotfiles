@@ -1081,6 +1081,35 @@ validated_item() {
   [ "$(jq -r .reason <<<"$output")" = 'PR #2166 closed without merging' ]
 }
 
+@test "end to end: a green PR in GitHub's merge queue is WORKING waiting on it, not STALLED green, not merged (ar-9157)" {
+  # 2026-12-11 #5635 and #5632 sat in the dotfiles merge queue reading STALLED green, not merged, and drew nudges.
+  landed_fixture
+  local oid
+  oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  # store <ci> <mq>: the session's PR #9, in the merge queue when <mq> is set
+  store() { printf 'feat/x\t9\tOPEN\t%s\t%s\t-\t\tmine\t\t\t%s\n' "$1" "$oid" "${2:-}" > "$LEDGER_DIR/prs.tsv"; }
+  gh_script 'exit 1'
+  store PASS queued
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+  [ "$(jq -r .reason <<<"$output")" = "PR #9 waiting on GitHub's merge queue" ]
+  # not the label landing queue: no depth on the row
+  [ "$(jq -c .landing_queue <<<"$output")" = null ]
+  # negative control: the same green PR out of the queue is STALLED
+  store PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # a red PR in the queue (its merge_group run failed and GitHub dropped it late) still reads red
+  store FAIL queued
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+}
+
 @test "end to end: a PR in the landing queue is WORKING waiting on the landing queue, not CI red or green-not-merged (ar-1285)" {
   # 2026-11-10 agent-2 #2149, 4th of 9 in the unity-core-playground landing queue, read STALLED CI red: its red
   # Checks was the landing slot refusing it, and gate-line.py had labelled it landing-queue.
@@ -1221,10 +1250,10 @@ GH
   landed_fixture
   local oid
   oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
-  # store <labels of #2149> [<labels of #2140>] [<labels of #2160>]: the session's PR and two others queued beside it.
+  # store <labels of #2149> [<labels of #2140>] [<labels of #2160>] [<Item: slugs of #2149>]: the session's PR and two others queued beside it.
   store() {
     printf 'feat/y\t2160\tOPEN\tPASS\t1111111111111111111111111111111111111111\t-\t\tother\t%s\n' "${3:-landing-queue}" > "$LEDGER_DIR/prs.tsv"
-    printf 'feat/x\t2149\tOPEN\tPASS\t%s\t-\t\tmine\t%s\n' "$oid" "$1" >> "$LEDGER_DIR/prs.tsv"
+    printf 'feat/x\t2149\tOPEN\tPASS\t%s\t-\t\tmine\t%s\t%s\n' "$oid" "$1" "${4:-}" >> "$LEDGER_DIR/prs.tsv"
     printf 'feat/z\t2140\tOPEN\tPASS\t2222222222222222222222222222222222222222\t-\t\tolder\t%s\n' "${2:-landing-queue}" >> "$LEDGER_DIR/prs.tsv"
   }
   mkdir -p "$HOME/.agent/queue/running"
@@ -1244,6 +1273,13 @@ GH
   assert_success
   [ "$(jq -r .reason <<<"$output")" = 'PR #2149 waiting on the landing queue' ]
   [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue"}' ]
+  # the PR body's `Item:` slug is the one gate-line.py seats it by, and it can differ from the session's own item
+  # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844); the first line wins even when a later slug sorts before it
+  store landing-queue landing-queue landing-queue ucp-9999,ucp-4607
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .critical.item <<<"$output")" = ucp-9999 ]
+  [ "$(jq -r .item.slug <<<"$output")" = ucp-2709-p1 ]
+  store landing-queue
   # an urgent waiter seats first, and the slot holder says so
   store landing-queue landing-queue 'landing-queue,landing-urgent'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

@@ -14,7 +14,7 @@
 #
 # Run it after cloning the public dotfiles:
 #   pkg install -y git \
-#     && git clone --depth 1 https://github.com/kblack0610-lab/.dotfiles ~/.dotfiles \
+#     && git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles \
 #     && ~/.dotfiles/.local/bin/notes-phone-setup
 #
 # Non-interactive override (skips prompts):

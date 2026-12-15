@@ -38,7 +38,7 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         Err(e) => Err(e.clone()),
     };
     let queue_read = if queue.stats.is_none() && !queue.errors.is_empty() {
-        Err(queue.errors.join("; "))
+        Err(hub_core::display::Shown::joined(&queue.errors, "; "))
     } else {
         Ok(&queue)
     };

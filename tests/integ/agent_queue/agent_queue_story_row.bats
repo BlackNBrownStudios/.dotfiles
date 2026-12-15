@@ -329,6 +329,35 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item running late)" row)" = level:lv-7 ]
 }
 
+@test "an item closed ok leaves its row open once the row moved to the human lane, and closes it while it is on the agent lane (ar-8755)" {
+  story_notes
+  "$AQ" add --project game --from board:game:gm-7 --running --slug handed "fix(x): y" >/dev/null
+  printf '{"rows":[{"project":"game","lane":"human","id":"gm-7","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move handed done --status ok
+  assert_success
+  assert_line 'handed: board row gm-7 left open, it moved to the human lane'
+  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: the same row still on the agent lane closes on the item
+  "$AQ" add --project game --from board:game:gm-8 --running --slug kept "fix(x): z" >/dev/null
+  printf '{"rows":[{"project":"game","lane":"agent","id":"gm-8","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" move kept done --status ok
+  assert_success
+  assert_line 'kept: board row gm-8 closed'
+  grep -q -- '--agent done gm-8 --proof item:kept' "$NOTES_FIXTURE/calls.log"
+  # the row's own profile is the one read: a human-lane row on profile bnb stays open too
+  "$AQ" add --project level --epic lv-3 --running --slug bnbrow "feat(menu): d" >/dev/null
+  printf '{"rows":[{"project":"level","profile":"bnb","lane":"human","id":"lv-9","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move bnbrow done --status ok
+  assert_success
+  assert_line 'bnbrow: board row lv-9 left open, it moved to the human lane'
+  grep -q -- '--profile bnb board --json' "$NOTES_FIXTURE/calls.log" || fail "the feed was not read on the row's profile"
+  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null

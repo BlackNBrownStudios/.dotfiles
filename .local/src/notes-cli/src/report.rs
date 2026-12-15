@@ -21,6 +21,7 @@ use crate::config::{Profile, INBOX_DIR};
 use crate::knowledge_gate::body;
 use crate::md;
 use agent_core::cli::Logger;
+use agent_core::paths::subdirs;
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use serde_json::{json, Value};
@@ -284,17 +285,6 @@ fn dated(dir: &Path) -> Vec<(NaiveDate, PathBuf)> {
             let name = e.file_name().to_string_lossy().into_owned();
             Some((NaiveDate::parse_from_str(&name, "%Y-%m-%d").ok()?, e.path()))
         })
-        .collect()
-}
-
-/// The subfolders of `dir`, any name (an archive's `YYYY` and `YYYY-MM` levels).
-fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
         .collect()
 }
 

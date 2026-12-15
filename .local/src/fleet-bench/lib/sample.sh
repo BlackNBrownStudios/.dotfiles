@@ -6,21 +6,57 @@
 # A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
-# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878).
+# (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
+# paged the human about after a failed takeover (`takeover_paged`) is sampled paged: true: it waits on the
+# human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560). A STALLED row
+# parked on an active hold (session_holds) is sampled held: true, hold: <resource>: it waits on the hold, not
+# on itself (ar-9602).
 # Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
 sample_rows() {
-  local t="$1" kept doc rc=0
+  local t="$1" kept doc holds rc=0
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
   doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
+  holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
   # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
-  jq -c --argjson t "$t" "$JQ_LIB$kept"'
+  jq -c --argjson t "$t" --argjson holds "$holds" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
+    | $holds[.session_id] as $hold
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
        phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: kept} + (if .blind == true then {blind: true} else {} end)' <<<"$doc" || return 1
+       context_tokens, nudged, escalated, pr, plan_file, held: (kept or $hold != null)}
+       + (if $hold then {hold: $hold} else {} end) + (if .blind == true then {blind: true} else {} end)
+       + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
+}
+
+# session_holds <state document> -> {session_id: resource}, one entry per STALLED session parked on an active hold:
+# its own running item (.item.slug; an `also` item is not the work it stalls on) carries hold:<resource> in its queue tags (agent-queue requeue
+# --hold's tag, or one a session sets on its running item while it waits out the hold: start strips the queued tag) and agent-hold check --no-caller --for the item's grant names
+# says held, so the hold is in force and grants it none. Only STALLED rows are asked, so a pass with none reads
+# no queue. A row, queue or check that cannot be read adds nothing: a failed read leaves the stall
+# counted, never hides one. Why: on 2026-12-13 fleet-bottleneck tripped on a session waiting out the forgejo
+# hold (the forge answered 403), which only the hold's end could move (ar-9602).
+session_holds() {
+  local pairs items sid slug res names rc out='{}'
+  pairs=$(jq -r 'select(type == "object" and .bucket == "STALLED" and (.session_id // "") != "" and .item.is? == "own")
+    | "\(.session_id)\t\(.item.slug)"' <<<"$1" 2>/dev/null) || { echo '{}'; return 0; }
+  [ -n "$pairs" ] || { echo '{}'; return 0; }
+  items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
+  while IFS=$'\t' read -r sid slug; do
+    for res in $(jq -r --arg s "$slug" 'select(.slug? == $s) | (.tags // "") | split(" ")[] | select(startswith("hold:")) | ltrimstr("hold:")' <<<"$items" 2>/dev/null); do
+      names=$($BENCH_GRANT_NAMES_CMD "$slug" 2>/dev/null) && [ -n "$names" ] || names=$slug
+      rc=0
+      # names is the grant-names word list, split on purpose
+      # shellcheck disable=SC2086
+      $BENCH_HOLD_CHECK_CMD "$res" --no-caller --for $names >/dev/null 2>&1 || rc=$?
+      [ "$rc" = 1 ] || continue
+      out=$(jq -c --arg s "$sid" --arg r "$res" '.[$s] = $r' <<<"$out")
+      break
+    done
+  done <<<"$pairs"
+  printf '%s\n' "$out"
 }
 
 # new_estimates <now> -> an estimate for every live, unfinished session with a phase count
@@ -199,7 +235,7 @@ cmd_accuracy() {
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
 # capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
-# blind: true, BLIND, never stalled_min),
+# blind: true, BLIND, never stalled_min), the unbroken stall up to its newest sample (stalled_now_min),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}

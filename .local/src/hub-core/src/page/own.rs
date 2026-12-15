@@ -114,7 +114,8 @@ fn next_read(
 
 fn releases_read(runner: &dyn Runner, name: &str, now: i64) -> OwnReleases {
     let mut rel = crate::releases::read(runner, &[]);
-    rel.errors.retain(|e| !crate::releases::unrefreshed(e));
+    rel.errors
+        .retain(|e| !crate::releases::unrefreshed(e.full()));
     let channels: Vec<_> = rel
         .rows
         .iter()

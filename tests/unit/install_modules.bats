@@ -98,6 +98,12 @@ setup() {
   grep -qx 'brew "kustomize"' "$REPO_ROOT/.config/brewfile/Brewfile"
 }
 
+# An Arch base install has no hostname binary, so scripts and a pinned canary tree failed on hp-victus (hc-2004).
+@test "the Arch base set provides the hostname binary (inetutils)" {
+  load_config
+  [[ " $PACKAGES_BASIC_ARCH " == *" inetutils "* ]] || { echo "PACKAGES_BASIC_ARCH: $PACKAGES_BASIC_ARCH"; return 1; }
+}
+
 # A pre-commit secret scan refuses a commit without gitleaks 8.19+ (kbp-72). Arch and Mac carry a new
 # enough package; Debian's predates it, so Debian and WSL run the upstream-release step instead.
 @test "every installer provides gitleaks: Arch and Mac by package and the Brewfile, Debian and WSL by release" {

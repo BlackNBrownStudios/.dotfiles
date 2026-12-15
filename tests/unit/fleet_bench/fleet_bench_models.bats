@@ -80,6 +80,7 @@ bats_require_minimum_version 1.5.0
   red_item s done 'plan Q, the phase with the tag' -7200 -3600 o/r#19 sha19 ok night
   red_item t done 'filed by item m' -7200 -3600 o/r#20 sha20 ok night
   red_item u done 'from a row item q works' -7200 -3600 o/r#21 sha21 ok night
+  red_item v done 'filed by triage, tagged on the board line' -7200 -3600 o/r#22 sha22 ok night
   jq -c '. + {project: "agent-runtime"} + ({
       a: {type: "fix", row: "agent-runtime:ar-10", cost_usd: "3"},
       b: {type: "feat", row: "agent-runtime:ar-11", cost_usd: "2"},
@@ -99,6 +100,7 @@ bats_require_minimum_version 1.5.0
       s: {type: "revert", plan: "/q.md", row: "agent-runtime:ar-19", from: "session"},
       t: {type: "docs", row: "agent-runtime:ar-20", from: "item:m"},
       u: {type: "bench", row: "agent-runtime:ar-21", from: "board:agent-runtime:ar-17"},
+      v: {type: "deploy", row: "agent-runtime:ar-22", from: "session"},
       j: {task: "waybar: a word before a colon is no type"}}[.slug] // {})' "$ITEMS" > "$ITEMS.new"
   mv "$ITEMS.new" "$ITEMS"
   # a from the dream by triage, b from a plan, c by a hand session whose reason is retagged, d by the human
@@ -117,6 +119,11 @@ bats_require_minimum_version 1.5.0
   ev tagged ar-12 inbox-triage '+#why/fault' 'fix(x): a reverted fix'
   ev added ar-13 human '' 'a phase #requested'
   ev added ar-19 human '' 'a phase #requested'
+  # triage filed ar-22 with the line as the outbox wrote it, no #why/; the board line it then carried does (ar-8777), and
+  # a later event's text with no tag does not take it back
+  ev filed ar-22 inbox-triage 'model: a fault' '#agent #from/ar-5 fix(x): a triage-filed fix #size/s'
+  ev started ar-22 fleet-dispatch '' 'fix(x): a triage-filed fix #size/s #why/runtime-fault'
+  ev running ar-22 fleet-dispatch '' 'fix(x): a triage-filed fix #size/s'
   # a triage file under this board can carry the id of another: it sets no first id for ar-
   ev filed tr-1 inbox-triage '' 'a row of another board'
   claim ar-11 board_open 600 max 60 1
@@ -124,7 +131,7 @@ bats_require_minimum_version 1.5.0
   out_row game '{session_id: "s3", updated_epoch: ($t - 3600), prs: [{repo: "o/r", number: 3, reverted: true}]}'
   run "$SUBJECT" landed --json
   assert_success
-  assert_equal "$(jq -c '[.landed, .cost_usd, .priced, .reds_read]' <<<"$output")" '[17,7.5,5,true]'
+  assert_equal "$(jq -c '[.landed, .cost_usd, .priced, .reds_read]' <<<"$output")" '[18,7.5,5,true]'
   run jq -c '.rows[] | [.slug, .kind, .source, .target, .cost_usd, .reverted, .red]' <<<"$output"
   assert_output "$(printf '%s\n' '["a","fix","from: dream","red",3,false,"fixed"]' '["b","feat","plan","kpi",2,false,null]' \
     '["c","fix","self-check","why/fault",0.5,true,null]' '["d","plan phase","human","requested",1,false,null]' \
@@ -134,15 +141,15 @@ bats_require_minimum_version 1.5.0
     '["n","refactor","unrecorded","session",null,false,null]' '["o","perf","self-check","why/fault",null,false,null]' \
     '["p","ci","no row","none",null,false,null]' '["q","style","unrecorded","requested",null,false,null]' \
     '["r","build","unrecorded","requested",null,false,null]' '["s","revert","human","requested",null,false,null]' \
-    '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]')"
+    '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]' '["v","deploy","from: item or session","why/runtime-fault",null,false,null]')"
   run "$SUBJECT" landed --json
-  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.118,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.111,3.5,0.467,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
   run "$SUBJECT" landed
   assert_success
-  assert_line '| fix | 2 | 0.118 | $3.5 | 0.467 | 1/2 | - | 1 (1 fixed, 0 red again) |'
-  assert_line '| plan | 1 | 0.059 | $2 | 0.267 | 1/1 | 1 (0 improved, 0 regressed, 1 pending) | - |'
+  assert_line '| fix | 2 | 0.111 | $3.5 | 0.467 | 1/2 | - | 1 (1 fixed, 0 red again) |'
+  assert_line '| plan | 1 | 0.056 | $2 | 0.267 | 1/1 | 1 (0 improved, 0 regressed, 1 pending) | - |'
   # another project is its own: home-config holds only i, whose row id has no number and still counts
   run "$SUBJECT" landed --project home-config --json
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
@@ -342,6 +349,49 @@ esac'
   run "$SUBJECT" models
   # these sessions have no cost_usd: an unpriced PR reads -, never $0 at a list price
   assert_line '| opus | claude | 3 | 0 | 0 | 3 | 0 | 0 | 1 (0.44-1, n 3) | 0 | 0 | - | - | $0 | - | - | 1.5 (n 2) | 1 (0.21-1, n 1) | 14 | 4.67 |'
+}
+
+@test "models: a PR recorded under both slugs of a moved repo counts once in ci_red_per_pr, under the slug it moved to" {
+  sources_fixture
+  # BlackNBrownStudios/.dotfiles#4974 was claimed by s2 under its new slug and by s3 under the old one, and
+  # the review wrote a row under each (ar-9451); repo_moved's kept answer says the old slug moved
+  {
+    echo '{"slug":"a","model":"opus","status":"ok","pr":"BlackNBrownStudios/.dotfiles#4974","sessions":"s2","outcome":"landed"}'
+    echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}'
+  } > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  ci_row '{repo: "Kblack0610/.dotfiles", number: 4974, session_id: "1856efd4", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: with no move known the two slugs are two PRs
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,2,4]'
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,1,4]'
+  # the rows keep the slug each was written with; only the join reads them as one PR
+  assert_equal "$(jq -r .repo "$FLEET_BENCH_DIR/pr-ci.jsonl" | sort | paste -sd' ')" 'BlackNBrownStudios/.dotfiles Kblack0610/.dotfiles'
+}
+
+@test "models: an item citing a moved repo's old slug joins the one row left under the new slug, by its outcome's slug" {
+  sources_fixture
+  # the review kept one row for BlackNBrownStudios/.dotfiles#4974, under its new slug; the item and its session's
+  # outcome cite the old one, and pr-ci no longer does (ar-9451)
+  echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}' > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: no record names the old slug but the item, so no move is looked up and the item joins nothing
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs]' <<<"$output")" '["opus",1,0]'
+  out_row game '{session_id: "s3", account: "claude", updated_epoch: ($t - 60), tokens_total: 100, prs: [{repo: "Kblack0610/.dotfiles", number: 4974, state: "MERGED"}]}'
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",1,1,4]'
 }
 
 @test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
@@ -632,6 +682,24 @@ esac'
   assert_failure 2
 }
 
+@test "models --by role: an item finished before the window still names its role to a run in it, though models cuts such an item when no role is asked (ar-9434)" {
+  # NEGATIVE CONTROL: cut like the default view, the old item would be gone and its run would read the role it logged, ci.
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  echo '{"session_id":"s1","cost_usd":4,"system":"deploy"}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  echo "{\"slug\":\"old\",\"model\":\"sonnet\",\"status\":\"failed\",\"sessions\":\"s1\",\"outcome\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 20 * 86400))" +%FT%TZ)\"}" > "$ITEMS"
+  echo "{\"id\":\"r1\",\"ts\":\"$(date -u -d "@$T0" +%FT%T+00:00)\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"item\":\"old\",\"role\":\"ci\",\"outcome\":\"redo\"}" > "$BENCH_LANE_LOG"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .done, .rated, .redo]]' <<<"$output")" '[["deploy",0,1,1]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
+}
+
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -689,7 +757,7 @@ esac'
 @test "models: landed rate, redo rate and cost per PR by the model an item started on" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   {

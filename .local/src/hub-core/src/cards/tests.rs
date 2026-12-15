@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod bar;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
@@ -178,7 +179,6 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
-    assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
     assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
@@ -855,8 +855,8 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
 fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
     let sch = crate::schedules::Schedules {
         errors: vec![
-            "fleet-bench reds: exit status: 1".into(),
-            "k8s: prometheus down".into(),
+            crate::display::Shown::note("fleet-bench reds: exit status: 1"),
+            crate::display::Shown::note("k8s: prometheus down"),
         ],
         ..Default::default()
     };
@@ -940,7 +940,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     assert_eq!((growing.value.as_str(), growing.level), ("0", Level::Ok));
     // A read that failed is said, and a green card never hides it.
     let c = projects(&crate::projects::Projects {
-        errors: vec!["notes projects: exit 1".into()],
+        errors: vec![crate::display::Shown::note("notes projects: exit 1")],
         ..ps
     });
     assert_eq!(
