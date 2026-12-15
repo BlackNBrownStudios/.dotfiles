@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-usage - what a Claude session actually cost: tokens, models, wall time, USD.
 #
-#   agent-usage session <id> [--json]        one session's rollup
+#   agent-usage session <id> [--json]        one session's rollup, with its first request's loaded parts
 #   agent-usage rows <project> [--since E]   TSV for the cockpit (registry, no recompute)
 #   agent-usage rollup [--project P] [--since E] [--until E]   per-project totals + TOTAL
 #   agent-usage changelog <project> --since E [--until E]   markdown for a version note
@@ -200,6 +200,16 @@ _from_prom() { # $1=session id
   printf '%s %s %s %s %s %s %s\n' "$i" "$o" "$cc" "$cr" "${cost:-0}" "${models:--}" "${by_model:--}"
 }
 
+# first_request_of <transcript> [text] -> the first request the session recorded, its parts in chars and its tool count
+# (agent_usage_requests.py): what the launch loaded. JSON, null with none; with text, the session view's `first req` line,
+# nothing with none.
+first_request_of() {
+  local j=null
+  [ -z "$1" ] || j=$(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent_usage_requests.py" "$1" 2>/dev/null) || j=null
+  [ -n "${2:-}" ] || { printf '%s\n' "$j"; return 0; }
+  [ "$j" = null ] || printf 'first req %s\n' "$(jq -r '"\([.parts | to_entries[] | "\(.key) \(.value)"] | join(", ")) chars; \(.tools) tools"' <<<"$j")"
+}
+
 cmd_session() {
   local id="" json=0
   while [ $# -gt 0 ]; do
@@ -239,23 +249,23 @@ cmd_session() {
       --arg cost "${cost:-}" --argjson partial "$partial" \
       --arg by_model "$by_model" \
       --argjson i "$in" --slurpfile o <(printf '%s\n' "$out") --argjson cw "$cw" --slurpfile cr <(printf '%s\n' "$cr") \
-      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" \
+      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" --argjson first "$(first_request_of "$t")" \
       '{session_id:$id,
         cost_usd:(if $cost == "" then null else ($cost | tonumber) end),
         usage_source:$src, usage_partial:$partial, duration_s:$d, requests:$n,
         models:($models | split(",") | map(select(. != "-"))),
         cost_by_model:(if $by_model == "-" then null
                        else $by_model | split(",") | map(split("=") | {key: .[0], value: (.[1] | tonumber * 10000 | round / 10000)}) | from_entries end),
-        tokens:{input:$i, output:$o[0], cacheCreation:$cw, cacheRead:$cr[0], total:$total}}'
+        tokens:{input:$i, output:$o[0], cacheCreation:$cw, cacheRead:$cr[0], total:$total}, first_request:$first}'
     return 0
   fi
 
   printf 'session   %s\n' "$id"
   printf 'models    %s\n' "$models"
-  printf 'tokens    in %s  out %s  cacheWrite %s  cacheRead %s  (total %s)\n' \
-    "$(human "$in")" "$(human "$out")" "$(human "$cw")" "$(human "$cr")" "$(human "$total")"
+  printf 'tokens    in %s  out %s  cacheWrite %s  cacheRead %s  (total %s)\n' "$(human "$in")" "$(human "$out")" "$(human "$cw")" "$(human "$cr")" "$(human "$total")"
   printf 'requests  %s\n' "$nreq"
   printf 'duration  %s\n' "$(dur "$duration")"
+  first_request_of "$t" text
   if [ "$partial" = true ]; then
     printf 'cost      -  (no telemetry for this session; tokens above are main thread only)\n'
   else

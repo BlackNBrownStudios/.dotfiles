@@ -527,7 +527,9 @@ asker_map() {
 # when the record does not reach the row.
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
-# queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
+# area_holders -> "<slug><TAB><project>/<area>" for every active queue item that holds its area (a "-" area, what agent-queue stores for none, is none), and queue_areas
+# -> "<project>/<area>" alone, for every active queue item that names an area; area_holders fails on an unread
+# queue, so runnable never reads a failed read as no area held. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
 # item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
 # hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
@@ -535,22 +537,23 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
 # for days, and db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
-queue_areas() {
-  local f gone=()
+area_holders() {
+  local f gone=() q
   for f in "$DIR"/stuck/*; do
     [ -e "$f" ] && watch_wait "${f##*/}" && gone+=("${f##*/}" "$(stat -c %Y "$f")")
   done
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  q=$(agent-queue list --json --state active 2>/dev/null) || return 1
+  jq -r '
     def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
-    | select((.area // "") != "" and (.state != "queued" or in_flight))
+    | select((.area // "" | IN("", "-") | not) and (.state != "queued" or in_flight))
     | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
-    | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
-  return 0
+    | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
+queue_areas() { area_holders | cut -f2; return 0; }
 
 # busy_areas -> queue_areas as the JSON array, lowercased, that ROW_JQ area_held reads as $busy.
 busy_areas() { queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)'; }

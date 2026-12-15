@@ -836,7 +836,6 @@ open settings_live.rs error 3
 open settings_live.rs name 5
 open settings_live.rs reason 1
 open settings_live.rs why 1
-open settings_page.rs budget 1
 open settings_page.rs default_text 1
 open settings_page.rs description 1
 open settings_page.rs error 2

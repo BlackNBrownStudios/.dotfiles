@@ -705,6 +705,7 @@ pub fn done(
         name,
         matched.as_deref().and_then(crate::epics::parent_of),
         day,
+        None,
     )?;
     Ok(code)
 }
@@ -1211,7 +1212,8 @@ pub fn drop(
         _ => Vec::new(),
     };
     // A dup's children carry on under the row it duplicates, unless --children says otherwise.
-    let onto = dup.map(|d| Children::Onto(d.trim().to_lowercase()));
+    let onto_id = dup.map(|d| d.trim().to_lowercase());
+    let onto = onto_id.clone().map(Children::Onto);
     let close = |l: &str| md::add_marker(&closed(l), &stamp);
     let check = |_: &str| Ok(());
     let how = children.or(onto.as_ref());
@@ -1239,6 +1241,7 @@ pub fn drop(
         name,
         matched.as_deref().and_then(crate::epics::parent_of),
         day,
+        onto_id.as_deref(),
     )?;
     Ok(code)
 }
