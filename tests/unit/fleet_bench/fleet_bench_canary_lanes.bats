@@ -795,3 +795,78 @@ echo "$2: room"; exit 0
   assert_failure 2
   assert_output --partial '--context takes full, domain or minimal'
 }
+
+@test "canary ablate: queues each task under full, domain and minimal, a rep a cell, as claude lanes at low priority; a second pass queues nothing, a bad set is refused" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_failure 2
+  assert_output --partial 'no task set'
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT_TRIAGE" canary ablate --dry-run
+  assert_success
+  assert_output --partial 'would queue 6 runs: greet x full domain minimal x 2'
+  assert_equal "$(ls "$CQ" | grep -c '^canary-')" 0
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 6 queued for $week (the rest already queued)"
+  assert_equal "$(jq -c '[.context, .priority]' "$CQ/canary-greet-$week-claude-ful.json")" '["full","low"]'
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-dom.json")" '"domain"'
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-min-r2.json")" '"minimal"'
+  assert_equal "$(jq -r '.title' "$CQ/canary-greet-$week-claude-ful-r2.json")" "check(canary): greet $week claude#full~2"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 0 queued for $week (the rest already queued)"
+  run "$SUBJECT_TRIAGE" canary ablate --bogus
+  assert_failure 2
+  echo '{"tasks":["a b"],"reps":2}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_failure 2
+  assert_output --partial 'needs tasks (ids) and reps'
+}
+
+# ablate_rows <condition> <passes> <runs> <epoch0>: score rows of the task greet under a context condition
+ablate_rows() {
+  local i
+  for ((i = 0; i < $3; i++)); do
+    jq -cn --arg c "$1" --argjson p "$([ "$i" -lt "$2" ] && echo true || echo false)" --argjson e "$(($4 + i))" \
+      '{epoch: $e, run: "r\($c)\($e)", id: "greet", harness: "claude", pass: $p, rc: 0, context: $c, opened: ["docs/a.md"]}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  done
+}
+
+@test "canary ablate: the registered rule walks up from minimal, a larger condition needs the registered gain, ties go to less text, a short condition leaves the verdict pending" {
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":50}' > "$BENCH_CANARY_ABLATION"
+  mkdir -p "$FLEET_BENCH_DIR"
+  # Full beats domain by 50 points, domain ties minimal: the walk keeps minimal until full, which is 50 above it.
+  ablate_rows minimal 1 2 100; ablate_rows domain 1 2 200; ablate_rows full 2 2 300
+  jq -cn '{epoch: 1, run: "base", id: "greet", harness: "claude", pass: false, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"   # a plain weekly run is in no condition
+  run "$SUBJECT" canary ablate --json
+  assert_success
+  assert_equal "$(jq -c '[.verdict, .complete, (.conditions | map(.runs))]' <<<"$output")" '["full",true,[2,2,2]]'
+  run "$SUBJECT" canary ablate
+  assert_output --partial 'full	2/2 of 2 runs	pass 100%'
+  assert_output --partial 'verdict: keep full'
+  # A gain just under the registered one keeps the smaller condition.
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":51}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -r '.verdict' <<<"$output")" minimal
+  # Runs past the registered reps are not counted: the first two stand.
+  ablate_rows minimal 2 2 400
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -c '.conditions[0] | [.runs, .passes]' <<<"$output")" '[2,1]'
+  # A condition short of its runs leaves the verdict pending, with the walk's answer so far.
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":50}' > "$BENCH_CANARY_ABLATION"
+  : > "$FLEET_BENCH_DIR/canary.jsonl"; ablate_rows minimal 1 2 100; ablate_rows domain 2 1 200
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -c '[.verdict, .complete, .provisional]' <<<"$output")" '["pending",false,"domain"]'
+  run "$SUBJECT" canary ablate
+  assert_output --partial 'verdict: pending (provisional domain)'
+  run "$SUBJECT" canary ablate --bogus
+  assert_failure 2
+  rm "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT" canary ablate
+  assert_failure 2
+  assert_output --partial 'no task set'
+}

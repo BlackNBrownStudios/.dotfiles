@@ -632,6 +632,43 @@ canary_shepherd() {
     fi
 }
 
+# canary ablate [--json]: the context ablation's score (plan pasted-content-id-454e-post-lauren-memoized-sky P4), by the prune rule
+# registered in BENCH_CANARY_ABLATION before any run: the first `reps` graded runs of each task under each condition (full,
+# domain, minimal: the rows `fleet-triage canary ablate` queued, which carry a context), a pass rate a condition, and the verdict
+# by walking up from minimal: a larger condition replaces the smaller one kept so far only when its pass rate is at least
+# `min_gain_pts` points higher; a tie goes to less text. A run not run or an instrument fault is no run. The verdict is `pending`
+# until every condition has all its runs. `opened` is each condition's leak audit: the paths its runs read, with the runs that did.
+canary_ablate() {
+  local json=''
+  case "${1:-}" in '') ;; --json) json=1 ;; *) say "usage: fleet-bench canary ablate [--json]"; return 2 ;; esac
+  [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
+  jq -e '(.tasks | type == "array" and length > 0) and (.reps | type == "number" and . >= 1) and (.min_gain_pts | type == "number")' "$BENCH_CANARY_ABLATION" >/dev/null 2>&1 ||
+    { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks, reps and min_gain_pts"; return 2; }
+  jq -n --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'
+    $a[0] as $cfg | ($cfg.tasks | length) * $cfg.reps as $want
+    | ["minimal", "domain", "full"] as $order
+    | ($k | canary_graded | map(select((.harness // "claude") == "claude" and (.id | IN($cfg.tasks[])) and (.context // "" | IN($order[]))))) as $rows
+    | [$order[] as $c | ($rows | map(select(.context == $c))) as $cr
+       | ([$cr[] | select(canary_ran)] | group_by(.id) | map(sort_by(.epoch) | .[:$cfg.reps]) | add // []) as $ran
+       | {condition: $c, runs: ($ran | length), passes: ($ran | map(select(.pass == true)) | length), want: $want,
+          not_run: ($cr | map(select(canary_ran | not)) | length),
+          rate: (if ($ran | length) == 0 then null else (($ran | map(select(.pass == true)) | length) / ($ran | length) * 100 | round) end),
+          opened: ([$ran[] | .opened // [] | .[]] | group_by(.) | map({key: .[0], value: length}) | from_entries)}] as $cells
+    | ($cells | map(select(.runs < .want)) | length == 0) as $complete
+    | (reduce $cells[1:][] as $c ($cells[0] | {kept: .condition, p: .passes, n: .runs, steps: []};
+        if .n > 0 and $c.runs > 0 and ($c.passes * .n - .p * $c.runs) * 100 >= $cfg.min_gain_pts * .n * $c.runs
+        then {kept: $c.condition, p: $c.passes, n: $c.runs, steps: (.steps + [$c.condition])}
+        else . end)) as $w
+    | {rule: "a larger condition is kept over the smaller one kept so far only at \($cfg.min_gain_pts) points or more; ties go to less text",
+       tasks: ($cfg.tasks | length), reps: $cfg.reps, conditions: $cells, complete: $complete,
+       verdict: (if $complete then $w.kept else "pending" end), provisional: $w.kept}' |
+    if [ -n "$json" ]; then cat; else
+      jq -r '"canary ablate: \(.tasks) tasks x \(.reps) reps a condition; \(.rule)",
+        (.conditions[] | "\(.condition)\t\(.passes)/\(.runs) of \(.want) runs\tpass \(.rate // "-")%\t\(.not_run) not run\t\(.opened | length) paths opened"),
+        (if .complete then "verdict: keep \(.verdict)" else "verdict: pending (provisional \(.provisional))" end)'
+    fi
+}
+
 cmd_canary() {
   case "${1:-}" in
     list) shift; canary_list "$@" ;;
@@ -643,7 +680,8 @@ cmd_canary() {
     score) shift; canary_score "$@" ;;
     verdict) shift; canary_verdict "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
+    ablate) shift; canary_ablate "$@" ;;
     harvest) shift; canary_harvest "$@" ;;
-    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
+    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
   esac
 }

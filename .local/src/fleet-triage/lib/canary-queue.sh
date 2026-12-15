@@ -52,14 +52,15 @@ canary_brief() {
 # is named by the model alone, as the baseline lane names no harness. Retro refuses a lane whose slug
 # repeats one before it.
 # A lane with a context condition (claude only) ends in its first three letters (dom, min).
-# canary_lane_name <harness> [model] [effort] [context] -> the lane part of the slug, as canary_slug keeps it whole
+# A second or later replicate of a lane (the ablation's two runs a cell) ends in -r<N>, so its slug and title are its own.
+# canary_lane_name <harness> [model] [effort] [context] [rep] -> the lane part of the slug, as canary_slug keeps it whole
 canary_lane_name() {
   local h=$1; [ "$h" != claude ] || [ -z "$2" ] || h=''
-  printf '%s' "$h${2:+${h:+-}$2}${3:+-${3:0:2}}${4:+-${4:0:3}}"
+  printf '%s' "$h${2:+${h:+-}$2}${3:+-${3:0:2}}${4:+-${4:0:3}}${5:+-r$5}"
 }
 
-# canary_lane_label <harness> [model] [effort] [context] -> the lane as titles and summaries name it: harness/model@effort#context
-canary_lane_label() { [ -z "$1" ] || printf '%s' "$1${2:+/$2}${3:+@$3}${4:+#$4}"; }
+# canary_lane_label <harness> [model] [effort] [context] [rep] -> the lane as titles and summaries name it: harness/model@effort#context~rep
+canary_lane_label() { [ -z "$1" ] || printf '%s' "$1${2:+/$2}${3:+@$3}${4:+#$4}${5:+~$5}"; }
 
 canary_slug() {
   local id tail room
@@ -78,11 +79,11 @@ canary_slug() {
 
 # canary_lane_why <harness> <model> <effort> [context] -> says what is wrong with the lane and returns 1, or nothing and 0.
 # A context condition is a claude launch's (fleet-dispatch claude_context), so it needs --harness claude; full is no
-# condition (canary_queue drops it), so the baseline lane keeps its slug.
+# condition for canary_queue (it drops it), so the baseline lane keeps its slug; only the ablation names it (canary_ablate).
 canary_lane_why() {
   case "${4:-}" in
     '') ;;
-    domain | minimal) [ "$1" = claude ] || { echo "--context needs --harness claude (the other launchers have no flag for it)"; return 1; } ;;
+    full | domain | minimal) [ "$1" = claude ] || { echo "--context needs --harness claude (the other launchers have no flag for it)"; return 1; } ;;
     *) echo "--context takes full, domain or minimal"; return 1 ;;
   esac
   [ -z "$2" ] || [ -n "$1" ] || { echo "--model needs --harness"; return 1; }
@@ -157,14 +158,14 @@ canary_lane_tasks() {
     | if $h == "" then sort_by(. as $t | {model: "opus"} | canary_control($t) | not) else . end | .[]' <<<"$1"
 }
 
-# canary_lane_queue <harness> <model> <effort> <max> [context] -> queues the lane's missing tasks, at most <max> (0: all),
+# canary_lane_queue <harness> <model> <effort> <max> [context] [rep] -> queues the lane's missing tasks, at most <max> (0: all),
 # and leaves the count in CANARY_ADDED. Says its one summary line unless CANARY_QUIET is set (canary_queue_top_up
 # says its own).
 canary_lane_queue() {
-  local tasks t id tproject slug title week why lane="" label="" harness=$1 model=$2 effort=$3 max=$4 ctx=${5:-} added=0 had=0 off=0
+  local tasks t id tproject slug title week why lane="" label="" harness=$1 model=$2 effort=$3 max=$4 ctx=${5:-} rep=${6:-} added=0 had=0 off=0
   local -A seen=()
   CANARY_ADDED=0
-  [ -z "$harness" ] || { lane=$(canary_lane_name "$harness" "$model" "$effort" "$ctx"); label=$(canary_lane_label "$harness" "$model" "$effort" "$ctx"); }
+  [ -z "$harness" ] || { lane=$(canary_lane_name "$harness" "$model" "$effort" "$ctx" "$rep"); label=$(canary_lane_label "$harness" "$model" "$effort" "$ctx" "$rep"); }
   if [ -n "${only_ids:-}" ]; then
     local -a ids; IFS=, read -ra ids <<<"$only_ids"
     tasks=$(canary_tasks "${ids[@]}") || return $?
@@ -267,4 +268,27 @@ canary_queue_top_up() {
   done
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   return "$rc"
+}
+
+# canary_ablate [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
+# of BENCH_CANARY_ABLATION under each condition (full, domain, minimal), `reps` runs a cell, as claude lanes at low priority (the
+# lane queue's own). A cell already queued is kept (canary_known), so a second pass queues only what is missing. The scorer is
+# `fleet-bench canary ablate`; the file holds the task set, the reps and the pre-registered gain, which it also reads.
+canary_ablate() {
+  local dry='' reps rep ctx n=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
+  case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-triage canary ablate [--dry-run]"; return 2 ;; esac
+  [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
+  only_ids=$(jq -r '.tasks | join(",")' "$BENCH_CANARY_ABLATION") reps=$(jq -r '.reps' "$BENCH_CANARY_ABLATION") || return 2
+  [[ "$reps" =~ ^[1-9][0-9]*$ ]] && [[ "$only_ids" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(,[A-Za-z0-9][A-Za-z0-9_-]*)*$ ]] ||
+    { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)"; return 2; }
+  if [ -n "$dry" ]; then
+    say "canary ablate: would queue $(( $(tr ',' '\n' <<<"$only_ids" | wc -l) * 3 * reps )) runs: ${only_ids//,/ } x full domain minimal x $reps"; return 0
+  fi
+  for rep in $(seq 1 "$reps"); do
+    for ctx in full domain minimal; do
+      CANARY_QUIET=1 canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || return 1
+      n=$((n + CANARY_ADDED))
+    done
+  done
+  say "canary ablate: $n queued for $(canary_week) (the rest already queued)"
 }
