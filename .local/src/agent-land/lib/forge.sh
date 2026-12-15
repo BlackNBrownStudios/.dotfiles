@@ -100,7 +100,7 @@ pr_merge() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red; with no such event and no merge_group run since SINCE it says the PR never entered the queue.
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in.
 # That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
 # removal reason if any, never "never entered".
 # A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
@@ -126,7 +126,8 @@ pr_queue_wait() {
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
         jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
-        if ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
+        if [ "$why" = merge_conflict ]; then :
+        elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
           ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
           readerr=$(lastline "$runs")
         elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
@@ -147,14 +148,7 @@ pr_queue_wait() {
             jobs="run $run, failed: ${jobs:-none listed}"
           fi
         fi
-        # A failed read says nothing about whether a merge_group run exists, so it never reads as "never entered".
-        [ -z "$readerr" ] || { echo "#$pr is out of $base's merge queue unmerged (${why:-no removal event since the enqueue}), and its merge_group runs could not be read ($readerr): read them (gh run list --event merge_group); a red run is fixed on the PR, no run since the enqueue means merge $base in; push, then re-run" >&2; return 1; }
-        [ -z "$hand" ] || { echo "#$pr was removed from $base's merge queue by hand (manual${who:+, by $who}; $hand): no red to fix; re-run agent-land once $base's queue should take it again" >&2; return 1; }
-        # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
-        # the PR ever entered the queue (a conflict with the base, an unmet requirement).
-        [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run" >&2; return 1; }
-        why=${why:-no removal event since the enqueue}
-        echo "#$pr left $base's merge queue unmerged ($why; $jobs): fix the red on the PR (fix-ci), push, then re-run" >&2
+        queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
         return 1 ;;
       *) net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; } ;;
       esac
@@ -165,6 +159,23 @@ pr_queue_wait() {
   done
   echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
   return 1
+}
+
+# queue_removed WHY WHO RUN HAND READERR JOBS: what the lander does about a PR the queue removed unmerged, one line
+# on stdout (pr_queue_wait). WHY is the removal event's reason ('' with none since the enqueue), RUN the newest
+# merge_group run since the enqueue, HAND queue_by_hand's no-red state, READERR a failed run read, JOBS the run's failed jobs.
+queue_removed() {
+  local why=$1 who=$2 run=$3 hand=$4 readerr=$5 jobs=$6
+  # merge_conflict (GitHub's lowercase reason, seen on #5743): the head no longer merges onto the base or an
+  # entry ahead of it, so there is no red, and no run is read.
+  [ "$why" != merge_conflict ] || { echo "#$pr left $base's merge queue unmerged (merge_conflict): its head conflicts with $base or an entry ahead of it in the queue, no red to fix; merge origin/$base in (once that entry lands), resolve, push, then re-run agent-land"; return; }
+  # A failed read says nothing about whether a merge_group run exists, so it never reads as "never entered".
+  [ -z "$readerr" ] || { echo "#$pr is out of $base's merge queue unmerged (${why:-no removal event since the enqueue}), and its merge_group runs could not be read ($readerr): read them (gh run list --event merge_group); a red run is fixed on the PR, no run since the enqueue means merge $base in; push, then re-run"; return; }
+  [ -z "$hand" ] || { echo "#$pr was removed from $base's merge queue by hand (manual${who:+, by $who}; $hand): no red to fix; re-run agent-land once $base's queue should take it again"; return; }
+  # No removal event and no merge_group run since the enqueue: GitHub cleared the auto-merge before
+  # the PR ever entered the queue (a conflict with the base, an unmet requirement).
+  [ -n "$why" ] || [ -n "$run" ] || { echo "#$pr never entered $base's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with $base or an unmet requirement); merge $base in, push, then re-run"; return; }
+  echo "#$pr left $base's merge queue unmerged (${why:-no removal event since the enqueue}; $jobs): fix the red on the PR (fix-ci), push, then re-run"
 }
 
 # queue_by_hand RUN STATUS CONCLUSION: whether a removal by hand (reason manual) left no red. A person emptied
