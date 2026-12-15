@@ -37,7 +37,8 @@ pub fn lister(reg: &Registry, repo: &str) -> Option<Result<PathBuf, String>> {
 /// One live artifact of a run, as `ls` prints it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
-    pub name: String,
+    /// The artifact's name in the store, a key.
+    pub artifact: String,
     pub expires: String,
     pub size: u64,
 }
@@ -74,7 +75,7 @@ pub fn ls(
         let f: Vec<&str> = l.split_whitespace().collect();
         match f[..] {
             [name, _run, expires, size] if size.parse::<u64>().is_ok() => items.push(Listed {
-                name: name.into(),
+                artifact: name.into(),
                 size: size.parse().unwrap_or_default(),
                 expires: expires.into(),
             }),

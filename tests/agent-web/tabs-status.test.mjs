@@ -44,7 +44,7 @@ const CASES = [
   { tab: "settings", arg: "watches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
     reads: ["/api/sessions/table", "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"],
-    fresh: { "/api/sessions/capacity": cap, "/api/sessions/snapshot": { down: false, text: "up" }, "/api/watch": watch("") } },
+    fresh: { "/api/sessions/capacity": cap, "/api/sessions/snapshot": { down: false, text: { role: "note", text: "up" } }, "/api/watch": watch("") } },
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
   { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },

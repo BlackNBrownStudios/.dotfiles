@@ -43,7 +43,7 @@ dispatch_wake_note() { printf '%s %s\n' "${INVOCATION_ID:--}" "$2" > "$1/.wake-r
 # only when that note is the run [id]'s. No note is no unread wake.
 dispatch_wake_unread() {
   local id seen
-  read -r id seen < "$1/.wake-read" 2>/dev/null || return 1
+  read -r id seen 2>/dev/null < "$1/.wake-read" || return 1   # 2> first: bash reports a failed < before a later 2> applies
   [ -z "${2:-}" ] || [ "$id" = "$2" ] || return 1
   [ "$(dispatch_wake_mtime "$1")" != "$seen" ]
 }
@@ -70,7 +70,7 @@ dispatch_rewake() {
 # stderr. It writes no .wake, so the words stay the writer's and the kick's lines still join its close.
 dispatch_kick_start() {
   local w=''
-  IFS= read -r w < "$1/.wake" 2>/dev/null || true
+  IFS= read -r w 2>/dev/null < "$1/.wake" || true
   printf 'dispatch_kick_start: %s (%s); starting a kick\n' "$2" "${w:0:160}" >&2
   agentctl start fleet-dispatch-kick --no-block >/dev/null 2>&1 || true
 }
