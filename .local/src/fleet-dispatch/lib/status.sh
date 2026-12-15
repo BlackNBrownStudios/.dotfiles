@@ -558,8 +558,8 @@ stall_reads() {
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
-  local linked board items facts stalled now n out='' max_h=72 project key h listed tags why g gates gw p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
-  local -a rows=() unl_p=()
+  local linked board items facts stalled now n out='' max_h=72 project key h listed tags why w p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  local -a rows=()
   local -A unl=()
   if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
@@ -582,10 +582,7 @@ cmd_requested_stalled() {
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   # Each held area as "<project>/<area>" to its holders, "<slug> (<state>)", the holder's state from the queue read.
-  held_areas "$facts/cands.jsonl" > "$facts/held.json" && area_holders > "$facts/holders.tsv" &&
-    jq -Rn --slurpfile st <(jq -sc 'map({key: .slug, value: .state}) | from_entries' <<<"$items") '
-      [inputs | select(. != "") | split("\t") | {a: (.[1] | ascii_downcase), h: "\(.[0]) (\($st[0][.[0]] // "active"))"}]
-      | group_by(.a) | map({key: .[0].a, value: (map(.h) | join(", "))}) | from_entries' "$facts/holders.tsv" > "$facts/holders.json" ||
+  held_areas "$facts/cands.jsonl" > "$facts/held.json" && area_holder_map "$items" > "$facts/holders.json" ||
     { echo "unreadable: the queue items holding an area could not be read"; return 2; }
   jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
@@ -600,31 +597,48 @@ cmd_requested_stalled() {
            elif $a != null then ("\(.project | ascii_downcase)/\($a)" as $pa | "waits on area \($pa), which \($ho[0][$pa] // "a queue item") holds")
            else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
-  # Why dispatch does not list each project a row of which candidates left out, read once for them all.
-  for r in "${rows[@]}"; do IFS=$'\x1f' read -r p _ _ listed _ <<<"$r"; [ "$listed" = 1 ] || unl_p+=("$p"); done
-  if [ "${#unl_p[@]}" -gt 0 ]; then
-    readarray -t unl_p < <(printf '%s\n' "${unl_p[@]}" | sort -u)
-    r=$(unlisted_projects "${unl_p[@]}") || { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
-    while IFS=$'\t' read -r p why; do [ -z "$p" ] || unl[$p]=$why; done <<<"$r"
-  fi
+  r=$(unlisted_reasons "${rows[@]}") || { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
+  while IFS=$'\t' read -r p why; do [ -z "$p" ] || unl[$p]=$why; done <<<"$r"
   for r in "${rows[@]}"; do
     IFS=$'\x1f' read -r project key h listed tags why <<<"$r"
     grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
     [ -z "$(off_project "$project")" ] || continue
-    if [ "$listed" = 0 ]; then
-      # Its gates as candidates reads them (load_extras: the row's tags that are gates): one not clear, or a #hold/, is on purpose.
-      gates=''; for g in $tags; do [ -z "${GATE_ST[$g]+x}" ] || gates+="${gates:+ }$g"; done
-      gw=''; [ -z "$gates" ] || gw=$(gate_wait "$gates" "$key")
-      [ -z "$gw" ] && [[ " $gates" != *" hold/"* ]] || continue
-      if [ -n "${unl[$project]:-}" ]; then why="dispatch does not list project $project: ${unl[$project]}$why"
-      else why="dispatch does not list it, though it lists its project$why"; fi
-    fi
+    if [ "$listed" = 0 ]; then w=$(unlisted_row_why "$tags" "$key" "$project" "${unl[$project]:-}") || continue; why=$w$why; fi
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
   done
   [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
+}
+
+# area_holder_map <queue items, one JSON a line> -> {"<project>/<area>": "<slug> (<state>), ..."}, the area lower-cased
+# as held_areas names it, each holder's state from the queue read.
+area_holder_map() {
+  local h; h=$(area_holders) || return 1
+  jq -Rn --slurpfile st <(jq -sc 'map({key: .slug, value: .state}) | from_entries' <<<"$1") '
+    [inputs | select(. != "") | split("\t") | {a: (.[1] | ascii_downcase), h: "\(.[0]) (\($st[0][.[0]] // "active"))"}]
+    | group_by(.a) | map({key: .[0].a, value: (map(.h) | join(", "))}) | from_entries' <<<"$h"
+}
+
+# unlisted_reasons <row lines> -> "<project>\t<why dispatch does not list it>" for each project with a row candidates
+# left out (field 4 is 0), read once for them all; nothing when there is none.
+unlisted_reasons() {
+  local r p listed; local -a ps=()
+  for r in "$@"; do IFS=$'\x1f' read -r p _ _ listed _ <<<"$r"; [ "$listed" = 1 ] || ps+=("$p"); done
+  [ "${#ps[@]}" -gt 0 ] || return 0
+  readarray -t ps < <(printf '%s\n' "${ps[@]}" | sort -u)
+  unlisted_projects "${ps[@]}"
+}
+
+# unlisted_row_why <tags> <key> <project> <its unlisted reason> -> why dispatch does not list the row, or rc 1 when a gate
+# holds it on purpose: its gates as candidates reads them (load_extras: the row's tags that are gates), one not clear or a #hold/.
+unlisted_row_why() {
+  local g gates='' gw=''
+  for g in $1; do [ -z "${GATE_ST[$g]+x}" ] || gates+="${gates:+ }$g"; done
+  [ -z "$gates" ] || gw=$(gate_wait "$gates" "$2")
+  [ -z "$gw" ] && [[ " $gates" != *" hold/"* ]] || return 1
+  if [ -n "$4" ]; then echo "dispatch does not list project $3: $4"; else echo "dispatch does not list it, though it lists its project"; fi
 }
 
 # ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
