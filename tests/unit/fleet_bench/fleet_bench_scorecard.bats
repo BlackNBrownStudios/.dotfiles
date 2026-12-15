@@ -57,6 +57,59 @@ standing_fixture() {
   assert_output '2 sessions stalled now, unmoved past 0.1h: t/a 1h, t/b 0.2h'
 }
 
+# 2026-12-13 (ar-9602): fleet-bottleneck tripped on a session waiting out the forgejo hold, which only the hold's end
+# could move. Its own item's hold:<resource> tag, on a hold in force that grants the item none, samples it held.
+@test "bottleneck --check stalled: a session parked on an active hold is HELD, not stalled; no hold tag, a granted item or a released hold still stalls (ar-9602)" {
+  printf '%s\n' '{"slug":"ar-1","state":"running","tags":"tier3 hold:forgejo"}' \
+    '{"slug":"ar-2","state":"running","tags":"hold:forgejo"}' '{"slug":"ar-3","state":"running","tags":"tier3"}' \
+    '{"slug":"ar-4","state":"running","tags":"hold:forgejo"}' > "$SANDBOX/items.jsonl"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/items.jsonl" > "$SANDBOX/bin/items-stub"
+  printf '#!/usr/bin/env bash\necho "$1 row-$1"\n' > "$SANDBOX/bin/names-stub"
+  # agent-hold check <resource> --no-caller --for <names>: 1 while $SANDBOX/held/<resource> exists and grants no name (its lines)
+  cat > "$SANDBOX/bin/hold-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/hold.args"
+[ -e "$SANDBOX/held/\$1" ] || exit 0
+r=\$1; shift 3
+for n; do grep -qxF -- "\$n" "$SANDBOX/held/\$r" && exit 0; done
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/items-stub" "$SANDBOX/bin/names-stub" "$SANDBOX/bin/hold-stub"
+  export BENCH_ITEMS_CMD=items-stub BENCH_GRANT_NAMES_CMD=names-stub BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
+  mkdir -p "$SANDBOX/held"; echo row-ar-2 > "$SANDBOX/held/forgejo"   # the hold grants ar-2 by its row
+  # h runs ar-1 (held), g runs ar-2 (granted), n runs ar-3 (no hold tag) with ar-4 (held) only as an also item: each STALLED for an hour
+  local i
+  for i in 0 1 2 3 4 5 6; do
+    { rowj 'session_id: "h", target: "t/h", bucket: "STALLED", item: {slug: "ar-1", is: "own", row: null}'
+      rowj 'session_id: "g", target: "t/g", bucket: "STALLED", item: {slug: "ar-2", is: "own", row: null}'
+      rowj 'session_id: "n", target: "t/n", bucket: "STALLED", item: {slug: "ar-3", is: "own", row: null, also: ["ar-4"]}'
+    } > "$SNAP"
+    sample_at $((i * 600))
+  done
+  printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output --partial '2 sessions stalled now, unmoved past 0.5h: '
+  assert_output --partial 't/g 1h'
+  assert_output --partial 't/n 1h'
+  refute_output --partial 't/h'
+  assert_equal "$(jq -c 'select(.session_id == "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[true,"forgejo"]'
+  assert_equal "$(jq -c 'select(.session_id != "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[false,null]'
+  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "select(.target == \"t/h\") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 3600))
+  assert_output "$(printf '60\t0\t0')"
+  # the check asked with the item's grant names, as a caller of no session
+  grep -qxF 'forgejo --no-caller --for ar-1 row-ar-1' "$SANDBOX/hold.args"
+  # NEGATIVE CONTROL: the hold released, the same session's stall counts again from the next sample
+  rm "$SANDBOX/held/forgejo"
+  for i in 7 8 9 10 11 12 13; do
+    { rowj 'session_id: "h", target: "t/h", bucket: "STALLED", item: {slug: "ar-1", is: "own", row: null}'; } > "$SNAP"
+    sample_at $((i * 600))
+  done
+  BENCH_NOW=$((T0 + 7800 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output '1 session stalled now, unmoved past 0.5h: t/h 1h'
+}
+
 # 2026-12-09 (ar-8560): the check summed stalled session-hours over 24h, so a stall a fix ended kept it red
 # for a day and any new stall tripped it again: fleet-bottleneck came back after seven merged fixes.
 @test "bottleneck --check stalled: a fixed stall clears it on the next pass and it stays green pass after pass, whatever the window's sum (ar-8560)" {
