@@ -822,3 +822,46 @@ EOF
   assert_success
   assert_output --partial 'landed #42'
 }
+
+# An idle lander under a hold holds a dispatch slot and its area until someone notices, so the item's own session
+# parks the item behind the refusing hold and exits 6; release wakes dispatch, which starts it again (plan
+# plsea-look-at-all-composed-chipmunk P2, ar-9776).
+@test "the item's own session refused by the land hold or a scoped hold requeues it behind that hold and exits 6; release frees it (ar-9776)" {
+  # NEGATIVE CONTROL: before ar-9776 the hold gate failed exit 1 in the item's own session too, leaving it running.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  "$HOLD" set land --kind resource --by coordinator "release freeze"
+  # a hand session still fails, and the item stays running
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'the hold gate refused #42 while land since'
+  assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:land'
+  assert_line 'open_pr: o/r#42'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  run agent-queue next --json
+  refute_output --partial '"slug":"ship"'
+  "$HOLD" release land
+  run agent-queue next --json
+  assert_output --partial '"slug":"ship"'
+}
+
+@test "the item's own session refused by a hold whose --scope covers its files requeues it behind that hold (ar-9776)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "the human locked the governor"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:lock'
+}
