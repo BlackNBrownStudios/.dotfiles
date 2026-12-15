@@ -168,8 +168,8 @@ STUB
   # full and the first phase can start; the held second phase is not counted.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
   assert_called "ptask level --agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
-  assert_called "--detail=item: orphan-p1 --origin plan -- one (P1, P)"
-  assert_called "--detail=item: orphan-p2 --origin plan -- two (P2, P)"
+  assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
+  assert_called "--detail=item: orphan-p2 --origin plan --why epic-turn -- two (P2, P)"
   assert_not_called "Run the open phases"
   assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.

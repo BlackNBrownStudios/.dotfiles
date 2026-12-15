@@ -144,16 +144,16 @@ case "${1:-}" in
     if [ "$1" = --until ]; then until=1; shift; [ -n "${1:-}" ] || usage; fi
     plan="$1"; shift
     # A ledger with every line ticked tracks nothing, so a watch on it is a 30 minute timer that only wakes
-    # the session: 2026-11-22 a coordinator re-armed one 58 times over 29h waiting on its validation ask.
-    # The validation wait is coordinate step 6 (the ask with reopen-on-answer), not a watch.
+    # the session: 2026-11-22 a coordinator re-armed one 58 times over 29h. A ticked ledger is coordinate
+    # step 6: report and close.
     open="$(ids "$plan")" || exit $?
     mkdir -p "$COORD_WATCH_STATE"
     # The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop check
-    # can tell a ticked ledger from a missing watch. Coordinate step 7 removes it.
+    # can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
     [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] ||
       printf '%s\n' "$(cd "$(dirname "$plan")" && pwd)/$(basename "$plan")" > "$COORD_WATCH_STATE/session-$CLAUDE_CODE_SESSION_ID.plan"
     [ -n "$open" ] || {
-      echo "coord-watch: no open line under '## Follow-through' in $plan, so there is nothing to watch; the validation wait is coordinate step 6" >&2
+      echo "coord-watch: no open line under '## Follow-through' in $plan, so there is nothing to watch; coordinate step 6: report and close" >&2
       exit 3; }
     # A row id or slug (lowercase words joined by '-', one with a digit) that no event ever carried, no
     # board row has and no queue item is named can never match: 2026-11-23 a ledger named a phase by a
