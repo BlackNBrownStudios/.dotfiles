@@ -244,6 +244,8 @@ held_slot() {
     printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
     git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
   done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
   run wt_next_slot repo "$MAIN"
   assert_success
@@ -278,7 +280,7 @@ held_slot() {
 @test "a slot scan and a gc rule out a tree with unmerged work by one walk a scan, no branch read (ar-9795)" {
   # 2026-12-15: on hp-victus each held tree that reached the head pass read the store by branch and
   # walked HEAD against all 16,796 merged heads, 13s of every parallel `wt new` scan. Trees 1 and 2
-  # hold a commit in no merged PR; tree 3 is a merged PR's head plus a clean merge of the trunk.
+  # hold a commit in no merged PR; tree 3 is a two-commit merged PR's head plus a clean merge of the trunk.
   make_repo
   local n
   for n in 1 2 3; do
@@ -286,6 +288,8 @@ held_slot() {
     printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
     git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
   done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
   git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
   trunk_moves

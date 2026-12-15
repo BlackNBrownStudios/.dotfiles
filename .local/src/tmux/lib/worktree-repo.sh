@@ -432,18 +432,21 @@ wt_merged_heads_warm() {
 # holds that is not a clean merge. The branch read only narrows the heads to a subset, so a tree that
 # fails against every head fails against its branch's too. False when the scan walked nothing for <dir>'s
 # repo, HEAD does not resolve, or every such commit is held or a clean merge: the caller then judges the
-# tree the exact way. Why: on hp-victus each held tree that reached the head pass cost a branch read and a
-# walk against all 16,796 merged heads (about 0.65s), 13s of the 24s slot scan every parallel `wt new` in a
-# dispatch round ran, and starts took 85 to 148s (2026-12-15, ar-9795). This walk is 10ms a tree.
+# tree the exact way. A remote ref pruned or a PR merged after the walk can only keep a tree, for that
+# scan. Membership is a string match, never `printf | grep -q`: under pipefail a held list past the pipe
+# buffer makes that read SIGPIPE and call a held commit unheld. Why: on hp-victus each held tree that
+# reached the head pass cost a branch read and a walk against all 16,796 merged heads (about 0.65s), 13s of
+# the 24s slot scan every parallel `wt new` in a dispatch round ran, and starts took 85 to 148s
+# (2026-12-15, ar-9795). This walk is 10ms a tree.
 wt_head_pass_fails() {
   local dir="$1" main out held c parents diff
   [ -n "${WT_MERGED_ONLY_MAINS-}" ] && main=$(wt_main_repo "$dir" 2>/dev/null) &&
-    printf '%s' "$WT_MERGED_ONLY_MAINS" | grep -qxF -- "$main" || return 1
+    [[ $'\n'"$WT_MERGED_ONLY_MAINS" == *$'\n'"$main"$'\n'* ]] || return 1
   out=$(git -C "$dir" rev-list --parents HEAD --not --remotes 2>/dev/null) || return 1
-  held=$(printf '%s\n' "${WT_MERGED_ONLY-}" | grep -xF -f <(printf '%s\n' "$out" | awk -v m="$main" 'NF { print m " " $1 }'))
+  held=$'\n'$(printf '%s\n' "${WT_MERGED_ONLY-}" | grep -xF -f <(printf '%s\n' "$out" | awk -v m="$main" 'NF { print m " " $1 }'))$'\n'
   while read -r c parents; do
     [ -n "$c" ] || continue
-    printf '%s\n' "$held" | grep -qxF -- "$main $c" && continue
+    [[ "$held" == *$'\n'"$main $c"$'\n'* ]] && continue
     [[ "$parents" == *' '* ]] || return 0
     diff=$(git -C "$dir" diff-tree --no-commit-id --cc "$c" 2>/dev/null) || return 0
     [ -z "$diff" ] || return 0
