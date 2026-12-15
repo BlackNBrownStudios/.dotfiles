@@ -248,7 +248,8 @@ function measure({ width, row: selector }) {
     pageOverflowX: document.documentElement.scrollWidth - width,
     firstRowTop: row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null,
     tableOverflowX: widest ? widest.scrollWidth - scrollBox(widest).clientWidth : null,
-    leadVisible: box ? box.left >= 0 && box.right <= width : null,
+    // A lead drawn zero wide (a desktop max-width: 0 left on in the phone layout) is hidden, not visible.
+    leadVisible: box ? box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= width : null,
     leadMethod: marked ? "data-role" : lead ? "widest-text" : null,
     badText: document.body.innerText.match(/.{0,50}(\b(undefined|NaN)\b|\[object ).{0,20}/)?.[0] ?? null,
   };
