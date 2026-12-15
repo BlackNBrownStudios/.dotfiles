@@ -183,7 +183,7 @@ supersedes_mine() {
   *) die "--supersedes $sup: #$sup in ${pr_ref%#*} is ${st:-unreadable}, not closed: close it first (gh pr close $sup --comment \"superseded by #$pr\"), then re-run" ;;
   esac
   merged_at=$(pr_view mergedAt .mergedAt 2>&1) || die "--supersedes $sup: $api pr view $pr: $(lastline "$merged_at")"
-  opened=$(date -d "$opened" +%s 2>/dev/null) && merged_at=$(date -d "$merged_at" +%s 2>/dev/null) ||
+  opened=$(iso_epoch "$opened") && merged_at=$(iso_epoch "$merged_at") ||
     die "--supersedes $sup: cannot read when #$sup opened or #$pr merged"
   [ "$merged_at" -ge "$opened" ] || die "--supersedes $sup: #$pr merged before #$sup was opened, so it did not replace it"
   read -ra refs <<<"$it_pr"

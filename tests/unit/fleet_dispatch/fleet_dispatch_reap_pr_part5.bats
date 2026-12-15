@@ -312,3 +312,46 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   assert_failure
   assert_output ""
 }
+
+
+# 2026-12-12: the dotfiles merge queue stalled (ar-9179), and 12 green PRs each spent 2 land tries waiting
+# at position 59, then got their own "land it or close it" board row for that one cause.
+@test "reap: a land try a stalled merge queue spent waits parked with no try and no row, is given back once per head when the base moves; an expired stamp holds nothing" {
+  local h1=1111111111111111111111111111111111111111 tip
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  # the lander's agent-land timed out in the queue and stamped the base tip it saw
+  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
+  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  refute_output --partial 'agent row for queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries] | join("|")')" "review|1 $h1"
+  # the queue merged something: main moved, so the same try goes out again and the stamp clears
+  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
+  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.queue_stall // ""')" ''
+  # a second stall on the same head is held again, but its try is not given back a second time
+  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
+  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#14)"
+  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
+  # NEGATIVE CONTROL: a stamp older than DISPATCH_REGATE_HOURS holds nothing, so the try counts and escalates
+  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
+  agent-queue set fix-crash "queue_stall=$h1 main $tip 1" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial 'agent row for queue item fix-crash'
+}

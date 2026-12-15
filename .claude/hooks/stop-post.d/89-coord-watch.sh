@@ -9,7 +9,7 @@
 # Fires when the session has a human attached, carries the `coordinator` label in the fleet-sessions
 # labels ledger, and no live coord-watch recorded its own session-<sid>.pid mark (coord-watch writes
 # it while it runs). Blocks once per turn (stop_hook_active guards the loop) with the step to take,
-# the same JSON-on-stdout protocol as 88-ask-filed.sh. Removing the label (skill step 7) ends it.
+# the same JSON-on-stdout protocol as 88-ask-filed.sh. Removing the label (skill step 6) ends it.
 
 set -uo pipefail
 
@@ -29,7 +29,7 @@ shepherd_has_label "$SID" coordinator || exit 0
 MARK="${COORD_WATCH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/coord-watch}/session-$SID.pid"
 PID="" PLAN=""
 [ -f "$MARK" ] && read -r PID PLAN < "$MARK"
-# The mark goes when the watch exits; the plan file stays until coordinate step 7.
+# The mark goes when the watch exits; the plan file stays until coordinate step 6.
 [ -n "$PLAN" ] || { [ -f "${MARK%.pid}.plan" ] && read -r PLAN < "${MARK%.pid}.plan"; }
 # Live means the recorded pid is still coord-watch in follow mode: its program or script argument
 # is coord-watch and the next word is a plan, not `ids` or `filter`. A recycled pid running
@@ -50,14 +50,14 @@ if [[ "$PID" =~ ^[0-9]+$ ]] && following "$PID"; then
   exit 0
 fi
 
-# Every ledger line ticked: there is nothing to watch (coord-watch exits 3), so the wait for the human is
-# coordinate step 6, never a re-armed watch (2026-11-22: 58 empty re-arms over 29h).
+# Every ledger line ticked: there is nothing to watch (coord-watch exits 3), so the window reports and closes
+# (coordinate step 6), never a re-armed watch (2026-11-22: 58 empty re-arms over 29h).
 # Only a clean read of an empty ledger counts: a missing section, plan or command is not "all ticked".
 if [ -f "$PLAN" ] && OPEN=$(coord-watch ids "$PLAN" 2>/dev/null) && [ -z "$OPEN" ]; then
   # gate: hook-stop-coord-watch
   jq -n --arg plan "$PLAN" '{decision: "block", reason: (
     "coord-watch: every line in " + $plan + "'"'"'s ledger is ticked, so there is nothing to watch. Coordinate step 6: "
-    + "fleet-sessions label self -coordinator (keep stay), post the validation ask and run agent-ask reopen-on-answer <id>; do not re-arm.")}'
+    + "fleet-sessions label self -stay -coordinator, write the final report and close the window; no validation ask, and do not re-arm.")}'
   exit 0
 fi
 
@@ -66,5 +66,5 @@ jq -n --arg plan "$PLAN" '{decision: "block", reason: (
   + (if $plan == "" then "Write the `## Follow-through` ledger in the plan (coordinate skill, step 2), then run `coord-watch --until <that plan>`"
      else "Run `coord-watch --until " + $plan + "`" end)
   + " with Bash run_in_background, never Monitor (step 3): it wakes you once, on an event, with no 30 minute expiry. "
-  + "Every line ticked: step 6, not a re-arm. Coordinating is over: step 7 (fleet-sessions label self -stay -coordinator).")}'
+  + "Every line ticked: step 6 (report and close), not a re-arm. Coordinating is over: fleet-sessions label self -stay -coordinator.")}'
 exit 0

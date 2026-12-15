@@ -56,12 +56,12 @@ live_watch() {
   [ "$(jq -r .decision <<<"$output")" = block ]
 }
 
-@test "a coordinator whose plan has every ledger line ticked is told step 6, not to re-arm, with the watch's mark gone" {
+@test "a coordinator whose plan has every ledger line ticked is told step 6 (report and close), not to re-arm, with the watch's mark gone" {
   printf '# p\n## Follow-through\n- [x] ar-1 live\n' > "$SANDBOX/p.md"
   printf '%s\n' "$SANDBOX/p.md" > "$COORD_WATCH_STATE/session-sid-1.plan"
   PATH="$REPO_ROOT/.local/bin:$PATH" run bash "$CHECK" <<<"$(stop_payload)"
   [ "$(jq -r .decision <<<"$output")" = block ]
-  [[ "$(jq -r .reason <<<"$output")" == *"nothing to watch"*"step 6"*"-coordinator"*"reopen-on-answer"*"do not re-arm"* ]]
+  [[ "$(jq -r .reason <<<"$output")" == *"nothing to watch"*"step 6"*"-stay -coordinator"*"no validation ask"*"do not re-arm"* ]]
 }
 
 @test "negative control: an open line, a plan with no ledger, or no coord-watch on PATH is a missing watch, not a ticked ledger" {
