@@ -830,3 +830,60 @@ load 'main'
   assert_success
   jq -e '.starve_twin == 0' "$STARVED_REC"
 }
+
+# ar-9357 (from the ar-5747 review): a row_state_write that failed every pass left stuck_rows and unowned_streak no
+# record younger than DISPATCH_STARVED_MIN, so starved went quiet an hour in and stayed quiet.
+@test "starved: a row-state record that fails to write two passes in a row trips at the pass, under a dispatch hold too; one failure, a stale count or a written record do not (ar-9357)" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  local rec="${ROW_STATE%.json}.fail.json"
+  cmd_row_state() { printf 'row-state: reading the boards\nunreadable: notes ptask failed (exit 3)\n'; return 2; }
+  run row_state_write
+  assert_failure
+  assert_output --partial 'row-state: unreadable: notes ptask failed (exit 3)'
+  # NEGATIVE CONTROL: one failed pass is no page; the next may write.
+  run starved_run
+  assert_success
+  jq -e '.starve_rowstate == 0' "$STARVED_REC"
+  run row_state_write
+  assert_failure
+  assert_equal "$(jq -c '[.n, .why]' "$rec")" '[2,"unreadable: notes ptask failed (exit 3)"]'
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*the row-state record failed to write on every pass, so no stuck row can be named'
+  assert_line --regexp '^row-state: the record failed to write on 2 passes in a row since [0-9-]{10} [0-9:]{5}, the latest: unreadable: notes ptask failed \(exit 3\)$'
+  # The probe alone said nothing starved, so this replaces that body, and its last line reads the same every pass of the run.
+  refute_output --partial 'nothing is starved'
+  assert_equal "${lines[-1]}" 'the pass row-state record fails to write on every pass, so starved cannot name stuck or unowned board rows (fleet-dispatch row-state --dry-run says why)'
+  jq -e '.starve_rowstate == 1' "$STARVED_REC"
+  # The run keeps its first pass's time as more passes fail.
+  local since; since=$(jq .since "$rec")
+  run row_state_write
+  assert_equal "$(jq -c "[.n, .since == $since]" "$rec")" '[3,true]'
+  # A dispatch hold writes no record either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  assert_output --partial 'failed to write on 3 passes in a row'
+  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is stopped_line's), and the next failure starts over.
+  touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$rec"
+  run starved_run
+  refute_output --partial 'failed to write'
+  run row_state_write
+  assert_equal "$(jq .n "$rec")" 1
+  # A file the record cannot be written to fails the pass the same way, and keeps the record before.
+  echo '{"rows":[]}' > "$ROW_STATE"
+  cmd_row_state() { echo '{"rows":[],"board_unowned_rows":0}'; }
+  mkdir "$ROW_STATE.$$"
+  run row_state_write
+  assert_failure
+  assert_output --partial "row-state: could not write $ROW_STATE"
+  assert_equal "$(jq .n "$rec")" 2
+  assert_equal "$(cat "$ROW_STATE")" '{"rows":[]}'
+  rmdir "$ROW_STATE.$$"
+  # A record written ends the run.
+  run row_state_write
+  assert_success
+  [ ! -e "$rec" ] || fail "a written record left the failure count"
+  run starved_run
+  refute_output --partial 'failed to write'
+}

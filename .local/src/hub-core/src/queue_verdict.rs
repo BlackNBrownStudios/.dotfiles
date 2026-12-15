@@ -71,8 +71,11 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
 /// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
 /// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
-/// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy.
-const TRIPS: &[&str] = &["hold", "item", "twin", "rows", "unjudged", "low", "fill"];
+/// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
+/// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed.
+const TRIPS: &[&str] = &[
+    "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
 /// is a trip the feed names no branch for.
@@ -109,6 +112,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
         ),
         "unjudged" => "Board rows sat unjudged, and no pass judged any for an hour".into(),
         "twin" => "A queue item sits in two active files, so no pass can start it".into(),
+        "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
@@ -119,7 +123,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
 fn act(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
-        "rows" => "Run fleet-dispatch row-state --dry-run",
+        "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" | "twin" => "Run fleet-dispatch starved",
@@ -156,7 +160,7 @@ fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
         | "unnamed" | "twin" => UP_NEXT,
-        "rows" | "unjudged" | "low" | "fill" => BACKLOG,
+        "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
         _ => "",
@@ -169,7 +173,7 @@ fn to(key: &str) -> &'static str {
 fn node(key: &str) -> &'static str {
     match key {
         "shepherd" => "running",
-        "rows" | "unjudged" | "low" | "fill" => "promote",
+        "rows" | "rowstate" | "unjudged" | "low" | "fill" => "promote",
         _ => "dispatch",
     }
 }
@@ -925,6 +929,24 @@ pub(crate) mod tests {
             (
                 "The fill held pass after pass on a board behind origin, with rows to pick",
                 "Run store-sync, which says why the store cannot reach origin",
+                "promote"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failing_row_state_write_is_promotes_line_never_unnamed() {
+        // ar-9357: a write that fails every pass leaves starved no record to name rows from.
+        let rs = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_rowstate=1",
+        ]);
+        let l = rs.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (
+                "The row-state record failed to write on every pass, so no stuck row can be named",
+                "Run fleet-dispatch row-state --dry-run",
                 "promote"
             )
         );
