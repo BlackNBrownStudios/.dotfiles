@@ -327,7 +327,8 @@ prs_json() {
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (nobody owns it), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
-# delete. --check prints one line per PR or branch in that class and exits 1 when any is (stranded and
+# delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
+# each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read.
 cmd_prs() {
@@ -342,9 +343,9 @@ cmd_prs() {
     --json) printf '%s\n' "$json" ;;
     --check) out=$(jq -r --arg c "$2" "$PRS_LINE"'
         (if $c == "branches" then .branches | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | branch_line) end
+           | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | "RED \(branch_line)") end
          else [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | line) end end)' <<<"$json") \
+           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end)' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
       [ -z "$out" ] || { printf '%s\n' "$out"; return 1; } ;;
     *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off), mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
