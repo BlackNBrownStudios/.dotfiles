@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::display::Shown;
 use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
-use crate::machine_page::{short, whole};
+use crate::machine_page::{short, whole, GIB};
 use crate::machines::{Machine, DISK_LOW, MEM_HIGH};
 use crate::reading::NO_DATA;
 use crate::table::{Row, Val};
@@ -39,7 +39,6 @@ pub const CLASS_COLUMNS: usize = 8; // mechanism: the table's width, a display l
 pub const OTHER_HIGH: f64 = 0.10; // mechanism: a head tone only; HostOwnerRunaway is the alert
 /// The class column keys, `c1` to `c8`, each headed by the class `Space::columns` puts there.
 const SLOTS: [&str; CLASS_COLUMNS] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// The namespaces the apps note names, busiest first.
 const NAMESPACES: usize = 3;
 /// The series that carry a machine's split, each by host and class.

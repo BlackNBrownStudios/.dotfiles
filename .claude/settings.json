@@ -290,7 +290,7 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/hand_methods.py || true",
-            "timeout": 5
+            "timeout": 10
           }
         ]
       },

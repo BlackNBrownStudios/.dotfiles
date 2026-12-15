@@ -102,6 +102,15 @@ wt_end_orphans() {
   [ -z "$(wt_orphans_inside "$1")" ] || panel_fail "kept $(basename "$1"): an orphan daemon outlived SIGTERM"
 }
 
+# wt_end_leftovers <path> -- clear what dead runs left in <path>, once reap or recycle has
+# judged it free: its orphan processes (wt_end_orphans), then srt placeholders (wt_srt_unmask),
+# which wt_dirty_count does not count as work and git would refuse as untracked files. Never
+# on a tree anyone is in, so a live sandbox's mount point is never touched.
+wt_end_leftovers() {
+  wt_end_orphans "$1" || return 1
+  wt_srt_unmask "$1"
+}
+
 # wt_process_inside <path> -- true when any process but an orphan has its working directory
 # in <path> or below. A build, a test run or a subagent's shell holds no tmux pane, and a tree
 # deleted under one fails it halfway.

@@ -12,6 +12,7 @@ frontmatter, so the process and the forms it retires have one home:
           setting: test-suite                  # instead of mode: the row's mode is hook.test-suite.MODE
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
+          unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
           why: a bare -batchmode skips the hold and the run slots
 
 A row that names a `setting` in place of a `mode` takes its mode from the registry key
@@ -19,6 +20,13 @@ hook.<setting>.MODE (deny, report or off), so the Settings page and `settings se
 that setting at once, with a window, and no skill edit or PR: the shell-test-harness rows are the
 `test-suite` setting. The guard as a whole is hook.hand-methods.MODE. Report logs the denial it
 would have made under the setting's name (hooklib.log_would_deny).
+
+A row's `unless_live` names a check in LIVE_CHECKS below, run when the command carries its marker:
+the guard runs it in full (network calls), matches()'s other reader (claude-recall's replay of past
+calls) only its offline part. dead-queue-ref: `gh run cancel <id> -R <o>/<r>  # dead-queue-ref:
+gh-readonly-queue/<base>/pr-<n>-<sha>` passes when `git ls-remote` shows that ref gone and the run
+is the merge_group run of that ref, since such a run tests nothing GitHub will merge (20 of them
+jammed the dotfiles queue on 2026-12-12, ar-9238).
 
 Readers: this guard (a `deny` row is refused, naming `use` and the skill), claude-recall's
 `bypass` stats kind (every matching call that ran, counted per skill from the commit that gave the
@@ -41,6 +49,7 @@ Fail-open: any error allows the call.
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,6 +57,72 @@ import hooklib
 
 HOOK = "hand-methods"
 MODES = ("deny", "report")
+DEAD_REF = re.compile(r"#\s*dead-queue-ref:\s*(?:refs/heads/)?(gh-readonly-queue/[\w.-]+(?:/[\w.-]+)*/pr-\d+-[0-9a-f]{7,40})(?=\s|$)")
+# One cancel: `gh run cancel <args>` (args up to the comment) or a gh api .../runs/<id>/cancel path.
+CANCEL = re.compile(r"(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+cancel(?![\w-])(?P<args>[^;&|\n#]*)"
+                    r"|api\s[^;&|\n#]*actions/runs/(?P<id>[^/\s]+)/(?:force-)?cancel(?![\w-]))")
+REPO_ARG = re.compile(r"(?:(?:^|\s)(?:-R|--repo)(?:\s+|=)?|(?:^|[\s\"'])GH_REPO=|(?:^|[\s\"'])/?repos/)"
+                      r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?=[\s/;&|)\"']|$)")
+# Each of the two calls; with the interpreter start and a cold row cache they stay under the
+# hook's 10 s timeout in .claude/settings.json.
+LIVE_TIMEOUT = 3
+
+
+def _dead_queue_ref_spec(texts):
+    """(repo, run id, ref) the marker names, or (None, note) when the command does not pin one run."""
+    refs = {m for t in texts for m in DEAD_REF.findall(t)}
+    if len(refs) != 1:
+        return None, ("name one queue ref, # dead-queue-ref: gh-readonly-queue/<base>/pr-<n>-<sha>"
+                      if not refs else "one queue ref per command")
+    ids = set()
+    for t in texts:
+        for m in CANCEL.finditer(t):
+            found = [m["id"]] if m["id"] is not None else re.findall(r"(?:^|\s)(\d+)(?=\s|$)", m["args"])
+            if len(found) != 1 or not found[0].isdigit():
+                return None, "the cancel must name its run id as a literal number"
+            ids.add(found[0])
+    if len(ids) != 1:
+        return None, "one run cancel per command"
+    if any(re.search(r"(?:^|\s)GH_HOST=", t) for t in texts):
+        return None, "github.com only"
+    repos = {m.lower() for t in texts for m in REPO_ARG.findall(t)}
+    if len(repos) != 1:
+        return None, "name the run's repo once, with -R <owner>/<repo>"
+    return (repos.pop(), ids.pop(), refs.pop()), ""
+
+
+def _run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=LIVE_TIMEOUT, **kw)
+
+
+def dead_queue_ref(texts, cwd, live):
+    """(passed, note): the one run the command cancels is a merge_group run on the queue ref its
+    `# dead-queue-ref:` marker names, and that ref is gone from github.com/<repo>.
+
+    Offline (live=False) only the shape is checked: one marker ref, one cancel of a literal run id,
+    one named repo. Live: `git ls-remote --exit-code` must exit 2 (no such ref; 0 is a live ref, 128
+    no access), then the run read through the fleet's paced gh must be event merge_group with that
+    head branch, so a dead ref never excuses cancelling some other run."""
+    spec, note = _dead_queue_ref_spec(texts)
+    if spec is None or not live:
+        return spec is not None, note
+    repo, run_id, ref = spec
+    try:
+        rc = _run(["git", "ls-remote", "--exit-code", f"https://github.com/{repo}", f"refs/heads/{ref}"],
+                  env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode
+        if rc != 2:
+            return False, f"git ls-remote exited {rc}" + (": the ref is live" if rc == 0 else "")
+        got = _run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}", "--jq", '[.event, .head_branch] | @tsv'])
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f"the check did not finish ({type(e).__name__})"
+    if got.returncode != 0:
+        return False, f"gh api could not read run {run_id} (exit {got.returncode})"
+    if got.stdout.strip() != f"merge_group\t{ref}":
+        return False, f"run {run_id} is not the merge_group run of {ref}"
+    return True, ""
+
+
+LIVE_CHECKS = {"dead-queue-ref": dead_queue_ref}
 
 
 def skills_dir():
@@ -87,12 +162,14 @@ def row_problems(row):
                 re.compile(row[key])
             except re.error as e:
                 out.append(f"replaces {key} is not a valid regex: {e}")
+    if "unless_live" in row and (not isinstance(row["unless_live"], str) or row["unless_live"] not in LIVE_CHECKS):
+        out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
     if "setting" in row:
         if "mode" in row:
             out.append("replaces row names a setting or a mode, not both")
         if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
             out.append("replaces setting must be a lowercase name such as test-suite")
-    unknown = set(row) - {"match", "use", "mode", "where", "unless", "why", "setting"}
+    unknown = set(row) - {"match", "use", "mode", "where", "unless", "unless_live", "why", "setting"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -203,8 +280,12 @@ def code_texts(cmd, keep_words=False):
     return texts
 
 
-def matches(cmd, cwd, rules):
-    """The rules one Bash command hits, in rule order."""
+def matches(cmd, cwd, rules, live=False):
+    """The rules one Bash command hits, in rule order.
+
+    A row's unless_live check runs when the command carries its marker: live=False (claude-recall's
+    replay) checks only what the command says, live=True (the guard) the live state too; a failed
+    check keeps the row, with the check's note."""
     if not rules or not cmd:
         return []
     texts = code_texts(cmd, True)
@@ -216,14 +297,21 @@ def matches(cmd, cwd, rules):
             continue
         if r["_unless"] and any(r["_unless"].search(t) for t in texts):
             continue
+        check = r.get("unless_live")
+        if check and any(re.search(rf"#\s*{re.escape(check)}:", t) for t in texts):
+            ok, note = LIVE_CHECKS[check](texts, cwd, live)
+            if ok:
+                continue
+            r = {**r, "_note": f"{check}: {note}"}
         hit.append(r)
     return hit
 
 
 def reason(rule):
     why = f" Why: {rule['why']}" if rule.get("why") else ""
+    note = f" (# {rule['_note']}.)" if rule.get("_note") else ""
     return (f"{HOOK}: this is the hand-typed form of a process skill `{rule['skill']}` owns. "
-            f"Use: {rule['use']}{why} (rule {rule['id']}; the rule lives in that skill's "
+            f"Use: {rule['use']}{why}{note} (rule {rule['id']}; the rule lives in that skill's "
             f"metadata.replaces, fix it there if it is wrong).")
 
 
@@ -231,7 +319,7 @@ def decide(data):
     if data.get("tool_name", "Bash") != "Bash":
         return None
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    for r in matches(cmd, data.get("cwd") or os.getcwd(), load_rules()):
+    for r in matches(cmd, data.get("cwd") or os.getcwd(), load_rules(), live=True):
         name = r.get("setting")
         mode = hooklib.hook_mode(name) if name else r["mode"]
         if mode == "report" and name:

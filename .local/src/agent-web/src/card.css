@@ -1,9 +1,8 @@
-:root { --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1db; --accent: #2f6fde; --err: #d4483b; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root { --bg: #141413; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9a998f; --line: #2e2d2a; --accent: #6f9ef0; color-scheme: dark; } }
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 24px; }
-h1 { font-size: 18px; margin: 0 0 4px; }
-p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
-.btn { display: block; text-align: center; text-decoration: none; color: #fff; background: var(--accent); border-radius: 6px; padding: 10px; }
-.err { color: var(--err); font-size: 13px; margin: 0 0 12px; }
+/* The card the sign-in and widget setup pages share, on top of web-kit's tokens.css (palette, fonts,
+   type scale, page base), which each page links (assets::card_page). */
+body { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+main { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 24px; }
+h1 { font-size: var(--fs-lg); margin: 0 0 4px; }
+p { margin: 0 0 16px; color: var(--muted); font-size: var(--fs-sm); }
+.btn { display: block; text-align: center; text-decoration: none; color: var(--panel); background: var(--accent); border-radius: var(--radius); padding: 12px; font-weight: 550; }
+.err { color: var(--wait); font-size: var(--fs-sm); margin: 0 0 12px; }

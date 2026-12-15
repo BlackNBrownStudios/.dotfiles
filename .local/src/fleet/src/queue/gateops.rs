@@ -205,12 +205,16 @@ fn op_gate_row(c: &Call) -> Result<i32, String> {
 }
 
 fn op_outbox_filed(c: &Call) -> Result<i32, String> {
-    let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]";
+    let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]";
     let (Some(slug), Some(reference)) = (c.words.first(), c.words.get(1)) else {
         return Err(usage.into());
     };
-    let mut prof = "";
+    let (mut prof, mut blocker) = ("", false);
     for a in &c.words[2..] {
+        if a == "blocker=yes" {
+            blocker = true;
+            continue;
+        }
         match a.strip_prefix("profile=").filter(|p| !p.is_empty()) {
             Some(p) => prof = p,
             None => return Err(usage.into()),
@@ -224,7 +228,7 @@ fn op_outbox_filed(c: &Call) -> Result<i32, String> {
     if a.is_empty() || b.is_empty() || !valid {
         return Err(usage.into());
     }
-    let f = writers::outbox_filed(slug, reference, prof)?;
+    let f = writers::outbox_filed(slug, reference, prof, blocker)?;
     for m in &f.moved {
         println!("{m}");
     }

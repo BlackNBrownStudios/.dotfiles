@@ -862,6 +862,80 @@ fn a_board_change_reads_again_because_the_sizes_come_from_it() {
 }
 
 #[test]
+fn a_held_memo_lists_once_per_ttl_however_many_writes_come_in() {
+    let mut r = Rig::new("held", true);
+    r.memo.hold();
+    r.touch("queue/queued/q.md", "x", 0);
+    assert_eq!(list(&r, "active").unwrap().len(), 1);
+    assert_eq!(r.runs(), 1);
+    for n in 1..=5u64 {
+        r.touch("queue/running/q.md", &format!("w{n}"), 10 * n);
+        r.touch(
+            "boards/game/agent/README.md",
+            &format!("- [ ] {n}"),
+            10 * n + 5,
+        );
+        assert_eq!(list(&r, "active").unwrap().len(), 1);
+    }
+    assert_eq!(
+        r.runs(),
+        1,
+        "store and board writes inside the TTL list nothing"
+    );
+    let left = r
+        .memo
+        .lapse_in()
+        .expect("the kept list stands until its TTL");
+    assert!(left > Duration::ZERO && left <= Duration::from_secs(3600));
+    r.memo.ttl = Duration::ZERO;
+    assert_eq!(r.memo.lapse_in(), None, "a lapsed list stands no longer");
+    list(&r, "active").unwrap();
+    assert_eq!(
+        r.runs(),
+        2,
+        "once the TTL lapses the next read lists the writes"
+    );
+}
+
+#[test]
+fn forget_lets_the_next_held_read_list_the_writes_at_once() {
+    let r = Rig::new("forget", true);
+    r.memo.hold();
+    list(&r, "active").unwrap();
+    r.touch("queue/queued/q.md", "x", 10);
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 1);
+    r.memo.forget();
+    assert_eq!(r.memo.lapse_in(), None, "the next read lists");
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2, "the hub's own write shows at once");
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2, "the new list is current and kept");
+    r.touch("queue/queued/q.md", "y", 20);
+    list(&r, "active").unwrap();
+    assert_eq!(
+        r.runs(),
+        2,
+        "forget moves the key once: the memo holds again"
+    );
+    assert!(r.memo.lapse_in().is_some());
+}
+
+#[test]
+fn an_unheld_memo_reports_nothing_held_and_reads_each_write() {
+    let r = Rig::new("unheld", true);
+    list(&r, "active").unwrap();
+    r.touch("queue/queued/q.md", "x", 10);
+    assert_eq!(
+        r.memo.lapse_in(),
+        None,
+        "a caller that never held reads now"
+    );
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2);
+}
+
+#[test]
 fn a_failed_read_is_shown_every_time_and_not_kept() {
     let r = Rig::new("err", true);
     r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -930,18 +1004,19 @@ fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
 }
 
 #[test]
-fn an_active_state_list_reads_today_alone_and_not_the_earlier_days() {
+fn a_list_reads_today_alone_and_not_the_earlier_days() {
     let r = Rig::new("active-today", true);
     let old = days_ago(2);
     std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
     r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
-    for state in ["active", "queued", "running", "waiting", "review"] {
+    for state in ["all", "active", "queued", "running", "waiting", "review"] {
         list(&r, state).unwrap();
     }
     assert_eq!(
         r.runs(),
         1,
-        "today holds every active item, so a cold page waits on no earlier day (ar-8853)"
+        "today holds every active item and today's finished ones, so a cold hub reader runs one \
+         list and waits on no earlier day (ar-8853, ar-9438)"
     );
     list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
     assert_eq!(

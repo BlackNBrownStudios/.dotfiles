@@ -62,7 +62,7 @@ tier3_pick() {
 # A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
 # ones are the source's (claude-acct room --source).
 ladder_counts() {
-  agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
+  shared_read active-queue agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
     and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
 }
 
@@ -229,7 +229,7 @@ cmd_record_end() {
 # item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
 # canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok why
+  local slug=${1:-} it end first cause='' verdict why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   if [ "${2:-}" = --no-start ]; then
@@ -247,8 +247,11 @@ cmd_canary_close() {
     return 0
   fi
   verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
-  [ "$verdict" != fail ] || st=failed
-  agent-queue move "$slug" done --status "$st"
+  if [ "$verdict" = fail ]; then
+    agent-queue move "$slug" done --status failed --why "fleet-bench canary verdict $slug reported fail"
+  else
+    agent-queue move "$slug" done --status ok
+  fi
 }
 
 # cmd_run_log <harness> <session id>... -- the lines of the harness's opencode log (its run dir's, one file
@@ -569,11 +572,15 @@ harness_end_classifier() {
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
 # not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
+# A Codex run in which codex named no thread left no rollout; agent-codex recorded `end_reason: refused` on the
+# item for it (record_thread), which a start clears, so it is this run's end on any host, ahead of an older
+# run's thread still on `sessions:` (ar-9391).
 item_end() {
   local agent f t host classifier
   IFS=$'\t' read -r agent host < <(jq -r --arg me "${FLEET_HOST:-}" '[.agent // "claude", (.host // "" | if . == $me then "" else . end)] | @tsv' <<<"$1")
   classifier=$(harness_end_classifier "$agent")
   [ -n "$classifier" ] || return 0
+  [ "$classifier" != codex ] || [ "$(jq -r '.end_reason // ""' <<<"$1")" != refused ] || { echo refused; return 0; }
   if [ -n "$host" ]; then
     # shellcheck disable=SC2046  # the ids, one word each (cmd_item_end checks them)
     fleet_host_run "$host" fleet-dispatch item-end "$agent" $(jq -r '.sessions // ""' <<<"$1") 2>/dev/null |

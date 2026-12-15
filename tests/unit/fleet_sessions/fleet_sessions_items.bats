@@ -108,6 +108,33 @@ load 'common'
   assert_output 'STALLED clean, nothing on the branch, no plan file, its item ucp-671 is running here'
 }
 
+@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+  # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  local old fresh
+  old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ) fresh=$(date -u -d '-10 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\ne\t5\tOPEN\tPASS\th5\t-\t\t\t\t\tq\t%s\nf\t6\tOPEN\tPASS\th6\t-\t\t\t\t\t\t%s\n' \
+    "$old" "$fresh" "$old" "$old" "${old%Z}.123Z" > "$LEDGER_DIR/prs.tsv"
+  local q='{"slug":"s1","state":"running","pr":"o/r#1"}
+{"slug":"s2","state":"running","pr":"o/r#2"}
+{"slug":"s3","state":"running","pr":"o/r#3"}
+{"slug":"s4","state":"running","pr":"o/r#4"}
+{"slug":"s5","state":"running","pr":"o/r#5"}
+{"slug":"s6","state":"running","pr":"o/r#6"}'
+  # green and idle 5h: no one lands it; fractional seconds in the time read the same
+  for s in s1 s6; do
+    run item_open_prs "$q" "$s"
+    [ "$output" = - ]
+  done
+  # touched 10 min ago, checks still running however old, no time in the store, or in the merge queue: still carried
+  for s in s2:2 s3:3 s4:4 s5:5; do
+    run item_open_prs "$q" "${s%%:*}"
+    assert_output "o/r#${s#*:}"
+  done
+  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
+  assert_output 'o/r#1'
+}
+
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
   local q
   q='{"slug":"ar-4554","state":"running","sessions":"sidA"}
@@ -308,6 +335,54 @@ load 'common'
   assert_output 'review:a pr 9'
   run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
   [ "$output" = - ]
+}
+
+@test "an open PR its item's queued land step names is handed to that step: DONE naming it, close --self now (ar-9523)" {
+  # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo, with ar-9360 waiting
+  # here, and sat keep "land it": the step names the PR only in its title (pr: takes only a PR whose body names the item),
+  # and an own: or here: item was never read as handed
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q h='handed:land-a pr 9' t
+  step() { jq -nc --arg t "$1" --arg st "${2:-queued}" '{slug: "a", state: "waiting", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"},
+    {slug: "land-a", state: $st, after: "hc-2047", from: "item:a", title: $t}'; }
+  q="$(step 'land O/C#9 (a) once the forge answers')"
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item 'here:a' here OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  # `agent-queue add "<task>"` stores no title: the first task line is the headline
+  run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  assert_output 'DONE PR #9 handed to item land-a, which owns it'
+  session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item land-a, which owns it"}' | cut -d: -f1)" = now ]
+  # negative controls: no land step of this PR (another number, a bare #9, a title that is no land word, a done step),
+  # or something here outside the PR (dirt, HEAD past it, a live gate); with own: or here:, a pr: owner alone stays the item's
+  for t in 'land o/c#90 once the forge answers' 'land #9 once the forge answers' 'landing o/c#9' 'fix o/c#9'; do
+    run handed_item 'here:a' here OPEN "$(step "$t")" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+    assert_output 'here:a'
+  done
+  run handed_item 'here:a' here OPEN "$(step 'land o/c#9' done)" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 2 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'here:a' here OPEN "$q" "$SANDBOX/c" - 9 0 0 none sid-9 lab:s1
+  assert_output 'here:a'
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:a'
+  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
+  run handed_item 'here:land-a' here OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:land-a'
+  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:b,land-a'
 }
 
 @test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
