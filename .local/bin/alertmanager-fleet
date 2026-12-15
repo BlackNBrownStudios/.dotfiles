@@ -44,6 +44,6 @@ printf '%s\n' "$l"
 printf '%s\n' "$r" | awk -F'\t' '$2 ~ /^[0-9]+$/ && (!($1 in m) || $2 < m[$1]) { m[$1] = $2 } END { for (k in m) print "since: " m[k] " " k }' | sort
 s=$(printf '%s' "$out" | jq -r '[.[].labels | select((.system // "") != "") | "\(.alertname)=\(.system | gsub("^[[:space:],]+|[[:space:],]+$"; "") | gsub("[[:space:],]+"; ","))"] | unique | join(" ")')
 [ -n "$s" ] && echo "systems: $s"
-echo "page: $(printf '%s' "$out" | jq -r '[.[].labels | if .severity == "critical" then (if .category == "cost" or .category == "capacity" then 3 else 4 end) elif .severity == "info" then 1 else 2 end] | ["low","normal","high","urgent"][max - 1]')"
+echo "page: $(printf '%s' "$out" | jq -r '[.[].labels | if .severity == "critical" then 3 elif .severity == "info" then 1 else 2 end] | ["low","normal","high","urgent"][max - 1]')"
 echo "fleet=fix firing: $(printf '%s\n' "$l" | paste -sd ';' | sed 's/;/; /g')"
 exit 1
