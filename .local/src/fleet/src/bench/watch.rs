@@ -8,12 +8,12 @@
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
 use crate::ere::Ere;
 
-/// A slug in log_norm: a digit in its first part, a digit in a later part, or four parts or more.
-/// Each alternative ends on a word boundary, so a global replace never resumes mid-word.
+/// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
+/// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
+/// ends on a word boundary, so a global replace never resumes mid-word.
 const SLUG: &str = concat!(
-    r"\b([a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)+",
-    r"|[a-z0-9]+(-[a-z0-9]+)*-[a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)*",
-    r"|[a-z0-9]+(-[a-z0-9]+){3,})\b"
+    r"\b([a-z]+(-[a-z0-9]+)*-[a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)*",
+    r"|[a-z]+(-[a-z0-9]+){3,})\b"
 );
 /// A watch whose last poll is older than this many intervals is stale.
 const STALE_FACTOR: i64 = 3; // mechanism: the factor watch-companion-loop polls within
@@ -144,9 +144,10 @@ impl Sed {
 
     /// log_norm: a line with what varies between runs taken out, so one error is one signature: a
     /// leading timestamp, quoted strings, paths, slugs, hex ids and numbers become placeholders. A
-    /// slug is a hyphen-joined lowercase word with a digit in it or of four parts or more (a queue
-    /// item, a row id, a branch: `ar-9180`, `pelsa-lok-at-the-abundant-karp-p2`); a tool or host
-    /// name such as `fleet-dispatch-kick` or `hp-victus` has neither and stays.
+    /// slug is a letter-led hyphenated word with a digit after its first part, or of four parts or
+    /// more (a queue item, a row id, a branch: `ar-9180`, `pelsa-lok-at-the-abundant-karp-p2`); a
+    /// tool or host name such as `fleet-dispatch-kick` or `hp-victus` is neither and stays, and a
+    /// date keeps its `N-N-N`.
     pub fn log_norm() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
@@ -356,7 +357,10 @@ mod tests {
             n.run("row ar-9180 of have-bee-gone-for-snoopy-dewdrop on hp-victus: validate-ar-8622-27e53e17 failed"),
             "row S of S on hp-victus: S failed"
         );
-        assert_eq!(n.run("2026-12-10 a1-b x-2"), "S S S");
+        assert_eq!(
+            n.run("at 2026-12-10T08:13 a1-b x-2 pod web-12"),
+            "at N-N-NTN:N aN-b S pod S"
+        );
         let k = Sed::red_key();
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),

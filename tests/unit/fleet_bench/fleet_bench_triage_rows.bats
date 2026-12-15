@@ -11,7 +11,7 @@ load 'common'
   printf 'TRIP exit 1 (want 0)\nnoise\n\n[2026-10-30T03:00:00] pod web-1234 failed #7 at /var/run/x\n' > "$TRIAGE_WATCH_STATE/nightly.out"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_output --partial 'why: pod web-N failed N at P, evidence: watch-companion-loop list --long nightly #high'
+  assert_output --partial 'why: pod S failed N at P, evidence: watch-companion-loop list --long nightly #high'
   first=$output
   sed -i 's/1234/5678/; s/#7/#9/' "$TRIAGE_WATCH_STATE/nightly.out"
   run "$SUBJECT_TRIAGE" triage --dry-run
