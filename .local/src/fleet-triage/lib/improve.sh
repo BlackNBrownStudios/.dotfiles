@@ -278,6 +278,6 @@ cmd_retro() {
     return 0
   fi
   # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
-  AGENTCTL_NAME=fleet-bench board_upsert "$grows" || return 1
+  AGENTCTL_NAME="fleet-bench" board_upsert "$grows" || return 1
   upsert_report "$grows" "$IMPROVE_LINE"
 }

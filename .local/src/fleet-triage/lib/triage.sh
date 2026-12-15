@@ -124,7 +124,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin fleet-bench --cause "$c" --key "$p") || rc=$?
+      out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" ${why:+--why "$why"} --origin "fleet-bench" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
@@ -603,33 +603,33 @@ triage_ask_held() {
   return 1
 }
 
-# triage_backfill <dry>: each open agent row fleet-bench filed before rows carried a cause (ar-9808) gets the
-# cause board_upsert gives its key, on the board (notes `--agent edit --cause`, which only a fleet-bench
-# process may write: dispatch runs triage under AGENTCTL_NAME=fleet-bench) and on TRIAGE_BOARD, so this
-# pass retires it by that cause. A dry run prints "backfill: <id> cause:<cause> (<key>)" per row and writes
-# nothing. A row whose stamp fails, or whose key is too long for a cause, stays uncaused, so no pass
-# retires it or files over it by title. Delete this once a pass stamps none.
+# triage_backfill <dry> < board -> the board: each open agent row fleet-bench filed before rows carried a
+# cause (ar-9808) gets the cause board_upsert gives its key, on the board (notes `--agent edit --cause`,
+# which only a fleet-bench process may write: dispatch runs triage under AGENTCTL_NAME=fleet-bench) and in
+# the rows it prints, so this pass retires it by that cause. A dry run says "backfill: <id> cause:<cause>
+# (<key>)" per row and writes nothing; every message goes to stderr. A row whose stamp fails, or whose
+# key is too long for a cause, stays uncaused, so no pass retires it or files over it by title. Delete
+# this once a pass stamps none.
 triage_backfill() {
-  local dry=$1 line scope title raw cause key c id board=() marker_id='<!-- id:([^ ]+)'
+  local dry=$1 line scope title raw cause key c id marker_id='<!-- id:([^ ]+)'
   while IFS= read -r line; do
     IFS=$'\t' read -r scope _ _ title raw cause _ <<<"$line"
     if [ "$scope" = --agent ] && [ -z "$cause" ] && [[ $title =~ $BOARD_KEY_ERE ]]; then
       key=${BASH_REMATCH[1]}
       if ! [[ $raw =~ $marker_id ]]; then
-        say "backfill: no id on $key"
+        say "backfill: no id on $key" >&2
       elif id=${BASH_REMATCH[1]} && ! c=$(key_cause "$key"); then
-        say "backfill: $key is too long for a cause"
+        say "backfill: $key is too long for a cause" >&2
       elif [ "$dry" = 1 ]; then
-        echo "backfill: $id cause:$c ($key)"; line=${line%$'\t\t'}$'\t'$c$'\t'fleet-bench
-      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --cause "$c" --origin fleet-bench >/dev/null </dev/null; then
-        line=${line%$'\t\t'}$'\t'$c$'\t'fleet-bench
+        echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
+      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --cause "$c" --origin "fleet-bench" >/dev/null </dev/null; then
+        line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
       else
-        say "backfill: could not stamp $id ($key)"
+        say "backfill: could not stamp $id ($key)" >&2
       fi
     fi
-    board+=("$line")
-  done <<<"$TRIAGE_BOARD"
-  TRIAGE_BOARD=$(printf '%s\n' "${board[@]}")
+    printf '%s\n' "$line"
+  done
 }
 
 # triage_snap <dry> <causes> -> one pass. It reads each source once into its own locals (ar-7459:
@@ -652,7 +652,7 @@ triage_snap() {
     # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
     # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
     sheet=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
-    triage_backfill "$1"
+    TRIAGE_BOARD=$(triage_backfill "$1" <<<"$TRIAGE_BOARD")
   fi
   TRIAGE_T=$(now)
   TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
@@ -742,7 +742,7 @@ triage_retire() {
       [[ $title =~ $BOARD_KEY_ERE ]] || continue
       key=${BASH_REMATCH[1]} row=$key
     else
-      [ "$origin" = fleet-bench ] && key=$(cause_key "$cause") && [[ $raw =~ $marker_id ]] || continue
+      [ "$origin" = "fleet-bench" ] && key=$(cause_key "$cause") && [[ $raw =~ $marker_id ]] || continue
       row=${BASH_REMATCH[1]}
     fi
     # only these kinds close on recovery; a red, runner or lesson row is board_upsert's alone

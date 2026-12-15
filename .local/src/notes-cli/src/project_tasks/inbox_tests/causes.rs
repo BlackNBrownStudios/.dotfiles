@@ -274,21 +274,13 @@ fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() 
     assert_eq!(stamp("sc-2", "e5f6a7b8", me()).unwrap(), 0);
     let after = v.read();
     let row = |w: &str| after.lines().find(|l| l.contains(w)).unwrap().to_string();
-    assert_eq!(
-        md::marker_token(&row("sc-1"), "cause:"),
-        Some("a1b2c3d4"),
-        "{after}"
-    );
-    assert_eq!(
-        md::marker_token(&row("sc-1"), "origin:"),
-        Some("fleet-bench"),
-        "{after}"
-    );
-    assert_eq!(
-        md::marker_token(&row("sc-2"), "cause:"),
-        Some("runner:gc"),
-        "{after}"
-    );
+    for (id, key, want) in [
+        ("sc-1", "cause:", "a1b2c3d4"),
+        ("sc-1", "origin:", "fleet-bench"),
+        ("sc-2", "cause:", "runner:gc"),
+    ] {
+        assert_eq!(md::marker_token(&row(id), key), Some(want), "{after}");
+    }
     // The stamped row is fleet-bench's now: its retire closes it once the cause leaves the set.
     let r = RetireArgs {
         origin: "fleet-bench".into(),
