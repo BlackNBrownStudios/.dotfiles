@@ -332,8 +332,8 @@ fn the_quarantine_rides_the_read_silent_when_absent_and_red_when_unreadable() {
     assert!(bad.quarantine.is_empty());
     assert!(
         bad.quarantine_error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("quarantine.json:")),
+            .as_ref()
+            .is_some_and(|e| e.full().starts_with("quarantine.json:")),
         "{:?}",
         bad.quarantine_error
     );
@@ -891,7 +891,7 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     ];
     let (rows, times) = timed_rows(&lines);
     assert!(
-        rows.iter().all(|r| r.name == "Tests (delta)"),
+        rows.iter().all(|r| r.timed_as == "Tests (delta)"),
         "each row is named as it pools"
     );
     assert_eq!(times.len(), 1);

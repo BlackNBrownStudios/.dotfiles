@@ -139,7 +139,7 @@ struct Held<'a> {
     lanes: Vec<HeldLane<'a>>,
     rows: Vec<&'a Entry>,
     /// Why quarantine.json did not parse: the table's red line.
-    error: Option<&'a str>,
+    error: Option<&'a hub_core::display::Shown>,
     table: Summary,
 }
 
@@ -219,7 +219,7 @@ fn held<'a>(b: &'a Builds, entries: &'a [Entry], q: &Query) -> Held<'a> {
             })
             .collect(),
         rows,
-        error: b.quarantine_error.as_deref(),
+        error: b.quarantine_error.as_ref(),
         table,
     }
 }
@@ -466,7 +466,7 @@ type ShownKey = (
 struct FromBuilds {
     runs: Vec<PickRun>,
     quarantine: Vec<quarantine::Lane>,
-    quarantine_error: Option<String>,
+    quarantine_error: Option<hub_core::display::Shown>,
 }
 
 impl FromBuilds {

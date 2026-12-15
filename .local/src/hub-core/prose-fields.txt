@@ -36,6 +36,7 @@ key audit_of
 key author
 key base
 key before_version
+key body_md
 key branch
 key bucket
 key budget_duration
@@ -45,6 +46,7 @@ key build
 key bundle
 key buzz
 key by
+key call_json
 key called_by
 key caller
 key cancelled_by
@@ -57,16 +59,19 @@ key check_groups
 key check_kind
 key check_name
 key checked
+key choices
 key ci
 key ci_url
 key class
 key claude_session
+key clock_range
 key close
 key closed
 key closed_at
 key command
 key completed_at
 key consumer
+key context_md
 key count
 key created
 key created_at
@@ -134,10 +139,13 @@ key image
 key inbox
 key inner
 key intake
+key item_text
 key items_from
 key job
+key judge_call
 key judge_eval
 key judge_level
+key judge_rule
 key key
 key keys
 key kind
@@ -151,11 +159,13 @@ key last_cut
 key last_day
 key last_result
 key lease_holder
+key ledger_line
 key level
 key lift_bound_from
 key link
 key location
 key locked
+key log_line
 key marker
 key matcher
 key merge_sha
@@ -229,6 +239,7 @@ key reader
 key ready
 key reasons
 key receivers
+key recommended
 key record
 key reference
 key rel
@@ -303,6 +314,7 @@ key test
 key through
 key tier
 key tiers
+key timed_as
 key tmux_session
 key to
 key tool
@@ -341,44 +353,6 @@ key workflow
 key workflows
 key written
 
-open boards.rs answer_note 1
-open boards.rs body 2
-open boards.rs context 1
-open boards.rs eta 1
-open boards.rs judge 1
-open boards.rs judge_line 1
-open boards.rs line 1
-open boards.rs notes 1
-open boards.rs options 1
-open boards.rs question 1
-open boards.rs raw 1
-open boards.rs reason 1
-open boards.rs recommend 1
-open boards.rs rule 1
-open boards.rs span 1
-open boards.rs task 1
-open boards.rs text 1
-open boards.rs why 1
-open briefing.rs mail_stats 1
-open briefing.rs ok_line 1
-open briefing.rs overview 1
-open briefing.rs queued 1
-open briefing.rs since_label 1
-open briefing.rs task 1
-open budget.rs by_lane 1
-open budget.rs cap 1
-open budget.rs caps 1
-open budget.rs foot 1
-open budget.rs group 1
-open budget.rs name 3
-open budget.rs partial 1
-open budget.rs projected 1
-open budget.rs spent 3
-open budget.rs usd 1
-open budget.rs why 1
-open builds.rs conclusion 1
-open builds.rs name 1
-open builds.rs quarantine_error 1
 open burn.rs drip_line 1
 open burn.rs head 2
 open burn.rs held 1
