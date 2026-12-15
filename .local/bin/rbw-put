@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# rbw-put <folder> <name>: create one rbw entry from stdin, with no tty needed.
+# stdin: the secret on line 1, then optionally a blank line and the notes.
+# rbw add opens $EDITOR and keeps what it leaves; piped into rbw add from an agent shell it hung
+# (2026-12-15), so this tool runs rbw add under script(1) and acts as its own editor.
+# Refuses an entry that already exists, and reads the password back after the sync.
+set -euo pipefail
+
+if [[ -n ${RBW_PUT_SRC:-} ]]; then   # the editor rbw add calls: copy the entry onto its file
+  cat -- "$RBW_PUT_SRC" >"$1"
+  exit 0
+fi
+
+usage() { echo "usage: rbw-put <folder> <name> < entry" >&2; exit 2; }
+(( $# == 2 )) || usage
+[[ -t 0 ]] && usage
+folder=$1 name=$2
+
+umask 077
+src=$(mktemp)
+trap 'rm -f -- "$src"' EXIT
+cat >"$src"
+[[ -n $(head -n1 -- "$src") ]] || { echo "rbw-put: line 1 (the secret) is empty" >&2; exit 1; }
+
+if rbw get --folder "$folder" "$name" >/dev/null 2>&1; then
+  echo "rbw-put: $folder/$name already exists; rbw edit it instead" >&2
+  exit 1
+fi
+
+self=$(readlink -f -- "$0")
+RBW_PUT_SRC=$src EDITOR=$self VISUAL=$self \
+  script -qec "rbw add --folder $(printf %q "$folder") $(printf %q "$name")" /dev/null </dev/null >/dev/null
+rbw sync
+
+if ! cmp -s <(rbw get --folder "$folder" "$name") <(head -n1 -- "$src"); then
+  echo "rbw-put: read-back of $folder/$name differs from stdin line 1" >&2
+  exit 1
+fi
+echo "rbw-put: saved $folder/$name"
