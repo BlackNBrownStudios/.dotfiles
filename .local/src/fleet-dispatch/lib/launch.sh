@@ -255,12 +255,20 @@ gateway_runenv() {
 # in the same jail and srt settings, unattended no more (opencode's TUI on its session id, without
 # --auto; agy's on its conversation). AGENT_RUN_RESULT is what the run left (run-result), for
 # agent-core's row. reap closes the session once its item leaves review (reap_replays), so the srt
-# settings go on the shell's exit, a kill too.
+# settings go on the shell's exit, a close or kill too. A close (tmux kill-session) hangs up only the
+# pane's shell, and a shell defers a trapped signal until its foreground child exits, which `timeout`
+# (its own process group) and the viewer never do, so the settings stayed (ar-9572). So the steps run
+# as one job the shell waits on: a hangup or TERM ends the wait at once, the trap hangs up the pane's
+# session (tmux made the shell its leader) and exits. The job keeps the pane's tty (fd 3), its Ctrl-C
+# (a non-interactive shell's job ignores INT and QUIT) and zsh's niceness (bg_nice). The shell ignores
+# Ctrl-C only once the job is forked (bash's job could not undo an ignore it was started with), so a
+# Ctrl-C ends the job and the shell outlives it to run its EXIT trap.
 gateway_replay() {
-  local replay
+  local replay hup='trap "" HUP TERM; pkill -HUP -s $$; exit 129'
   replay="tmux set-option -t \"\$TMUX_PANE\" @headless $(printf '%q' "$5") 2>/dev/null; $3"
   replay="$replay AGENT_RUN_RESULT=\"\$(fleet-dispatch run-result $(printf '%q' "$5") 2>/dev/null)\" $4 $6"
-  printf '%s' "trap $(printf '%q' "rm -f $(printf '%q' "$7")") EXIT; trap 'exit 129' HUP TERM; $1; $2; $replay; }"
+  printf '%s' "trap $(printf '%q' "rm -f $(printf '%q' "$7")") EXIT; trap '$hup' HUP TERM;" \
+    ' [ -z "${ZSH_VERSION:-}" ] || setopt no_bg_nice; exec 3<&0;' " { trap - INT QUIT; $1; $2; $replay; }; } <&3 3<&- & trap '' INT QUIT; wait \$!"
 }
 
 # replay_record <harness> <item> <server> <session> [host] -- for a sandboxed harness, record the session
@@ -383,8 +391,8 @@ gateway_launch() {
       cmd="$cmd ANTHROPIC_CUSTOM_HEADERS=$(printf '%q' "x-litellm-tags: queue:$slug") claude-lazer --model $(printf '%q' "$id") --session-id $sid $flags $(printf '%q' "$brief")"
       ;;
     opencode)
-      # Standalone: the background service would not see this run's env or config. Nothing else
-      # can name the run for the outcome join, so the id is chosen here.
+      # Standalone: the background service would not see this run's env or config. Nothing else can name the run for the
+      # outcome join, so the id is chosen here; fleet-shepherd's GATEWAY_RUN_JQ reads its ses_eval prefix (ar-9347).
       sid="ses_eval$(date +%s%N)"
       cfg=$(jq -r --arg h "$harness" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") OPENCODE_CONFIG=$(printf '%q' "$cfg") env -u LITELLM_MASTER_KEY"

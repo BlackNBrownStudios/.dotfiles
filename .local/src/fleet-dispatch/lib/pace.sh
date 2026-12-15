@@ -775,8 +775,9 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
-# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
+# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
+# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
@@ -855,14 +856,30 @@ bot_read_item() {
   case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
 }
 
-# lease_item <item json> -- rc 0 for an item only the tools lease holder (fleet_tools_host) starts: it needs the cluster
-# login (cluster_login_item) or lands on a repo whose grant refuses the forge bot (bot_read_item).
-lease_item() { cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
+# dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
+# holds no onward ssh key to the holder, so holder_hop ends in 'Permission denied' (verify-ar-8419, ar-8906).
+dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
+
+# lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
+# holder's dispatch state (dispatch_lease_item), needs the cluster login (cluster_login_item) or lands on a repo whose
+# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
+lease_item() { dispatch_lease_item "$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+
+# lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
+# needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
+lease_host() { if dispatch_lease_item "$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
 
 # lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
-# is no lease_item, or the machine holds the tools lease).
+# is no lease_item, or the machine holds each lease the item needs).
 lease_why() {
   local login need tail g
+  if dispatch_lease_item "$1"; then
+    need="its proof reads the fleet lease holder's live dispatch state (needs:lease)" tail='which only %s, the fleet lease holder, answers locally'
+    login=$(fleet_lease_host fleet) || { echo "$need, and no machine is known to hold the fleet lease (fleet-lease status)"; return 0; }
+    # shellcheck disable=SC2059 # tail is the format above
+    [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
+  fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
@@ -873,10 +890,11 @@ lease_why() {
   printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
-# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
+# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its work may change .github/workflows, so
 # its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
 # `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
-# own_parked_pr and adopt-prs stamp it on a requeue whose PR changes a workflow (stamp_workflow_scope).
+# promote stamps it on a row whose words or brief name .github/workflows; own_parked_pr and adopt-prs on a requeue
+# whose PR changes a workflow (stamp_workflow_scope).
 workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
@@ -890,7 +908,7 @@ workflow_scope_why() {
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
   fi
-  echo "its PR changes .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
+  echo "its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
 }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,

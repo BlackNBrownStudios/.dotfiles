@@ -184,9 +184,10 @@
 #                                --check holds the pair count to dup_pairs_max in kpi-thresholds
 #                                (the stored baseline; lower it as pairs are removed): exit 1
 #                                with the pairs listed while the count is over it, 2 when the
-#                                row is missing. --json adds max and over. --file PATH keeps the
-#                                pairs that have a line in that file, exit 1 when there are any
-#                                (the edit-time guard's question). A PATH in a worktree of a repo
+#                                row is missing. --json adds max and over. --file PATH (repeatable)
+#                                keeps the pairs that have a line in one of those files, exit 1 when
+#                                there are any (the edit-time guard's question, and agent-land's
+#                                dups gate over a PR's changed files). A PATH in a worktree of a repo
 #                                whose main checkout holds corpus files is read in place of its
 #                                main-checkout twin; every other file is still read from there.
 #                                Anchor/anchor pairs are not counted: every anchor is
@@ -284,19 +285,19 @@ case "${1:-}" in
   -h|--help) sed -n '2,/^set -uo pipefail/{/^#/p}' "$0" | sed 's/^# \?//'; exit 0 ;;
 esac
 
-DUPS_CHECK=0 DUPS_FILE=""
+DUPS_CHECK=0 DUPS_FILES=()
 if [ "$MODE" = dups ]; then
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --json)  DOCS_JSON=1 ;;
       --check) DUPS_CHECK=1 ;;
-      --file)  DUPS_FILE="${2:-}"; case "$DUPS_FILE" in ""|--*) DUPS_FILE="" ;; esac; [ -n "$DUPS_FILE" ] || { echo "skill-drift --dups --file needs a path" >&2; exit 2; }; shift ;;
+      --file)  case "${2:-}" in ""|--*) echo "skill-drift --dups --file needs a path" >&2; exit 2 ;; esac; DUPS_FILES+=("$2"); shift ;;
       *) echo "skill-drift --dups: unknown argument $1" >&2; exit 2 ;;
     esac
     shift
   done
-  [ "$DUPS_CHECK" = 1 ] && [ -n "$DUPS_FILE" ] && { echo "skill-drift --dups: --check and --file do not combine" >&2; exit 2; }
+  [ "$DUPS_CHECK" = 1 ] && [ ${#DUPS_FILES[@]} -gt 0 ] && { echo "skill-drift --dups: --check and --file do not combine" >&2; exit 2; }
 fi
 
 # The modes that work on one checkout take [DIR] [--profile P]; --ratchet also takes BASE.
@@ -555,18 +556,22 @@ if [ "$MODE" = dups ]; then
   corpus=$(dup_corpus)
   [ -n "$corpus" ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
   dups_global=$(readlink -e "$CLAUDE_MD" 2>/dev/null)
-  dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
-  # --file on a worktree copy, of a repo whose main checkout holds corpus files, reads that copy in place of
+  # Each --file on a worktree copy, of a repo whose main checkout holds corpus files, is read in place of
   # its main-checkout twin (as the global file too when that is the twin), or beside them when it is new.
-  # Any other path outside the corpus is not read, so it has no pairs. Only that one file is swapped.
-  if [ -n "$dups_only" ] && [ -f "$dups_only" ] && ! grep -qxF -- "$dups_only" <<<"$corpus"; then
-    { read -r dups_main; read -r dups_twin; } < <(dup_twin "$dups_only")
-    if [ -n "${dups_main:-}" ] && awk -v p="$dups_main/" 'index($0, p) == 1 { f = 1; exit } END { exit !f }' <<<"$corpus"; then
+  # Any other path outside the corpus is not read, so it has no pairs. Every --file is swapped, so two
+  # copies one branch adds (#5594 wrote one line into five skills) pair with each other (ar-9115).
+  dups_only=""
+  for dups_f in "${DUPS_FILES[@]}"; do
+    dups_f=$(readlink -m -- "$dups_f"); dups_only+="$dups_f"$'\n'
+    [ -f "$dups_f" ] && ! grep -qxF -- "$dups_f" <<<"$corpus" || continue
+    dups_main='' dups_twin=''
+    { read -r dups_main; read -r dups_twin; } < <(dup_twin "$dups_f")
+    if [ -n "$dups_main" ] && awk -v p="$dups_main/" 'index($0, p) == 1 { f = 1; exit } END { exit !f }' <<<"$corpus"; then
       corpus=$(grep -vxF -- "$dups_twin" <<<"$corpus")
-      [ "$dups_twin" = "$dups_global" ] && dups_global="$dups_only"
-      corpus=$(printf '%s\n%s' "$corpus" "$dups_only")
+      [ "$dups_twin" = "$dups_global" ] && dups_global="$dups_f"
+      corpus=$(printf '%s\n%s' "$corpus" "$dups_f")
     fi
-  fi
+  done
   homes="$AGENTCTL_DIR/instruction-homes.json"
   [ -r "$homes" ] || { echo "skill-drift --dups: no $homes - no rank to pick a winner by" >&2; exit 2; }
   dups_max=""
@@ -635,7 +640,7 @@ index = defaultdict(list)
 for n, (_, _, _, sh) in enumerate(lines):
     for g in sh: index[g].append(n)
 
-ONLY, MAX = os.environ.get("DUPS_ONLY", ""), os.environ.get("DUPS_MAX", "")
+ONLY, MAX = set(filter(None, os.environ.get("DUPS_ONLY", "").split("\n"))), os.environ.get("DUPS_MAX", "")
 pairs = []
 for a, (pa, _, _, sa) in enumerate(lines):
     shared = Counter(b for g in sa for b in index[g] if b > a and lines[b][0] != pa)
@@ -655,7 +660,7 @@ for score, a, b in pairs:
     x, y = side(a), side(b)
     win = "pick" if x["rank"] == y["rank"] else (x if x["rank"] > y["rank"] else y)["home"]
     items.append({"score": round(score, 2), "a": x, "b": y, "winner": win})
-if ONLY: items = [i for i in items if ONLY in (os.path.realpath(i[s]["file"].replace("~", HOME, 1)) for s in "ab")]
+if ONLY: items = [i for i in items if ONLY & {os.path.realpath(i[s]["file"].replace("~", HOME, 1)) for s in "ab"}]
 involved = len({(i[s]["file"], i[s]["line"]) for i in items for s in "ab"})
 by_home = Counter("/".join(sorted((i["a"]["home"], i["b"]["home"]))) for i in items)
 

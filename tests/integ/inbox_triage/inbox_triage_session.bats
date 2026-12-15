@@ -371,8 +371,10 @@ propose() {
 
 # ar-9166: a session returned its row behind #outbox/ar-1 and filed two lines from ar-1, the blocker
 # (marked #why/blocks-work) and a nice-to-have. The row waits on the blocker's row alone, whichever
-# line triage files first; before, it took #after/ onto the nice-to-have's row too.
-# blocker_and_nice <blocker first: yes|no>: one sweep files both lines in that order.
+# line triage reads first; before, blocker_row filed the nice-to-have as a blocker too and the row
+# took #after/ onto it. Unmarked, the nice-to-have meets the intake gate as written and is kept as an
+# improvement (both lines filed is outbox_regate's case, board.rs tests).
+# blocker_and_nice <blocker first: yes|no>: one sweep reads both lines in that order.
 blocker_and_nice() {
   local blk='- [ ] #agent #p:scratch #from/ar-1 ci(ci): restart the proof chain #high #why/blocks-work\n'
   local nice='- [ ] #agent #p:scratch #from/ar-1 chore(ci): tidy the proof chain log #low\n'
@@ -389,11 +391,12 @@ blocker_and_nice() {
   assert_success
   agent="$PROJ/scratch/agent/README.md"
   b="$(sed -n 's/.*restart the proof chain.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
-  n="$(sed -n 's/.*tidy the proof chain log.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
-  [ -n "$b" ] && [ -n "$n" ] || fail "both lines were not filed: $(cat "$agent")"
+  [ -n "$b" ] || fail "the blocker was not filed: $(cat "$agent")"
+  ! grep -q 'tidy the proof chain log' "$agent" || fail "the nice-to-have was filed: $(cat "$agent")"
+  grep -q 'tidy the proof chain log' "$PROJ/scratch/improvements.md" || fail "the nice-to-have is not an improvement"
   gated="$(grep 'id:sc-5' "$agent")"
-  [[ "$gated" == *"#after/$b"* ]] || fail "sc-5 does not wait on the blocker $b: $gated"
-  [[ "$gated" != *"#after/$n"* ]] || fail "sc-5 waits on the nice-to-have $n: $gated"
+  [[ "$gated" == *"#after/$b "* ]] || fail "sc-5 does not wait on the blocker $b: $gated"
+  [ "$(grep -o '#after/' <<<"$gated" | wc -l)" = 1 ] || fail "sc-5 waits on more than the blocker: $gated"
   [[ "$gated" != *'#outbox/'* ]] || fail "sc-5 kept its outbox gate: $gated"
 }
 

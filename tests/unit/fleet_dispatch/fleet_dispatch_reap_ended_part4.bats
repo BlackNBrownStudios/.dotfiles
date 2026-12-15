@@ -26,6 +26,48 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+@test "reap: a red watch item in review whose Sentinel reading since its watch hold still trips skips the live recheck; an older reading rechecks (ar-9334)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  stub watch-companion-loop 'echo "$*" >> "$NOTES_FIXTURE/watch.calls"; [ "$1" = quarantined ] && exit 0; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
+  echo 1 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # The loop's own reading, taken after the park, still trips: the pass leaves it in review with no 85 s recheck.
+  local w="$HOME/.local/state/watch-companion"
+  mkdir -p "$w"
+  echo TRIP > "$w/spend.state"
+  echo $(( $(date +%s) + 60 )) > "$w/spend.lastrun"
+  : > "$NOTES_FIXTURE/watch.calls"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  refute grep -q recheck "$NOTES_FIXTURE/watch.calls"
+  # A review item reap does not hold for its watch (parked on its PR before the merge) rechecks live, however new the reading.
+  rm -f "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  grep -q recheck "$NOTES_FIXTURE/watch.calls" || fail "no live recheck without a watch hold: $(cat "$NOTES_FIXTURE/watch.calls")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # NEGATIVE CONTROL: a reading older than the hold decides nothing, so the close rechecks live, and closes on OK.
+  : > "$NOTES_FIXTURE/watch.calls"
+  echo 0 > "$w/spend.lastrun"
+  echo 0 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  grep -q recheck "$NOTES_FIXTURE/watch.calls" || fail "no live recheck: $(cat "$NOTES_FIXTURE/watch.calls")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+}
+
+@test "reap: an active list past the kernel's 128 KB a variable closes its merged item; the pass's snapshot is never exported (ar-9334)" {
+  pr_item MERGED
+  # Three queued items of 60 KB each: one argument each stays under MAX_ARG_STRLEN, their list does not.
+  local pad i
+  pad=$(head -c 61440 /dev/zero | tr '\0' x)
+  for i in 1 2 3; do agent-queue add --project game --slug "pad-$i" "chore(game): pad $i $pad" >/dev/null; done
+  [ "$(agent-queue list --json --state active | wc -c)" -gt 131072 ]
+  run cmd_reap
+  refute_output --partial 'Argument list too long'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+}
+
 @test "reap: a red watch item whose recheck finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not the loop's 600 s, and closes on a later pass (ar-6530)" {
   pr_item MERGED
   agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
@@ -110,7 +152,7 @@ load 'fleet_dispatch_reap_ended'
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
-  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
+  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
 }
 
 

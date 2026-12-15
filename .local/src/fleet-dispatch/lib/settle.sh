@@ -41,7 +41,7 @@ reap_settle() {
   if item_restarted "$1" "$2" "$3" "$4"; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
-  settle_item "$1" "$5" "${6:-}" "$(lost_why "${6:-}")"
+  settle_item "$1" "$5" "${6:-}" "$(lost_why "${6:-}" "$1" "$4")"
   settle_row "$1"
 }
 
@@ -228,9 +228,19 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
 # refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (AQ_EX_VALIDATE_OPEN: its open PR waits on its validate
 # item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
+# An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading since that
+# hold began still trips (watch_close_held): each pass's recheck of one such item cost 85 s of a 165 s reap
+# (2026-12-12, ar-9334), and the loop's next OK reading lets the close through on the pass after it. The hold's start
+# (reap_stuck's first epoch) is a live close refused after the merge, so a red reading taken before the fix merged,
+# as one after a park on the open PR can be, never skips the recheck.
 reap_close_ok() {
-  local rc=0
-  SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
+  local rc=0 w held _f
+  if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && w=$(json_watch "$2") && [ -n "$w" ] \
+    && watch_close_held "$w" "$held"; then
+    rc=6
+  else
+    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
+  fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
@@ -402,7 +412,9 @@ cmd_row_tries() {
 # a lander while ask yaEAMh, which an earlier run of it posted, still held the merge (2026-11-23,
 # ar-4892). The ask's project is not compared: a run files under its cwd's project (yaEAMh is
 # home-config) while a dotfiles item is agent-runtime. The tag names every option the ask offers, since any answer the human gives
-# is the decision the run stopped for. Fails when the asks cannot be read, so the caller moves nothing
+# is the decision the run stopped for, so a waiting item wakes on any of them (hold included, to hear it). The row it goes
+# back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
+# restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
 # on a guess.
 item_ask() {
   local own sids asks
@@ -874,23 +886,23 @@ settle_item() {
       echo "queue item $1 $info ($2 ended)"
       return 0
     fi
-    # Its host is lost (host_lost, or booted_since: the third argument, and the fourth says how): the run went with the machine, so a running or
+    # Its host is lost (host_down: the third argument, and the fourth says how, lost_why): the run went with the machine, or its memory, so a running or
     # waiting item with its work unfinished goes back to queued/, and the next pass starts it on a node
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR.
     if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
-      local br sids
+      local br sids cause said was; IFS=$'\t' read -r cause said was <<<"${4:-}"
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
-      note_add "$1" "$it" "session $2 lost with its host $3, ${4:-unanswered for ${DISPATCH_HOST_DEAD}s}; requeued from ${br:-${pr:-the trunk}}"
-      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "host $3 lost${4:+ to a reboot}" --item "$1" --why "item was $st"
-      logline "reaped $2: host $3 lost${4:+ to a reboot}, queue item $1 requeued from ${br:-${pr:-the trunk}}"
-      echo "requeued queue item $1 (its host $3 is lost${4:+ to a reboot})"
+      note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
+      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --why "item was $st"
+      logline "reaped $2: $cause, queue item $1 requeued from ${br:-${pr:-the trunk}}"
+      echo "requeued queue item $1 ($said)"
       return 0
     fi
   fi
@@ -1333,15 +1345,36 @@ reap_done_rows() {
     done | jq -r "select((.row // \"\") != \"\" and .status != \"ok\") | [.slug, ($BOARD_ROW_JQ)] | join(\"\t\")" 2>/dev/null)
 }
 
-reap_once() {
-  local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
-  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+# reap_reset -- clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each
+# reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
+reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
+
+# reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
+reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
+}
+
+# reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
+# never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
+reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
+
+# reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
+# listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
+# and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
+# ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
+# live. host_down is asked only for an item listed running or waiting, the only ones settle_item reads it for: its
+# journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334).
+reap_once() {
+  local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
+  local REAP_SNAP q key rc; local -A SESSION_SNAP=()
+  reap_reset
+  fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
+  reap_steps
+  ! q=$(agent-queue list --json --state active 2>/dev/null) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -1350,7 +1383,7 @@ reap_once() {
     # (reap_confirm), and until then the item is left as it is: its Claude is not read as live either.
     # A fleet worker that does not answer says nothing on one reap, so its item stays as it is; one
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
-    # item is re-queued to a node that answers (settle_item), as is one a reboot ended (booted_since). A live session on a worker is beyond this agent-panel's
+    # item is re-queued to a node that answers (settle_item), as is one a reboot or an OOM kill ended (host_down). A live session on a worker is beyond this agent-panel's
     # sight: its tmux session is the witness (its pane ends with its claude), else that worker's Claude (host_item_gone).
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
@@ -1358,7 +1391,7 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || { host_session_live "$slug" "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    elif [ "$live" = 1 ]; then gone=1; ! host_down "$host" "$slug" "$started" || lost=$host
+    elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
@@ -1367,7 +1400,7 @@ reap_once() {
     # for its batch review) keeps its replay, as a waiting one does for its ask: settle_item would close it.
     elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; ! host_down "$host" "$slug" "$started" || lost=$host
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
     else reap_seen "$slug"
@@ -1399,7 +1432,7 @@ reap_once() {
     [ "$want:$state" != running:waiting ] || [ -z "$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.review // empty')" ] || want=review
     [ "$state" = "$want" ] && continue
     agent-queue move "$slug" "$want" --if "$state" >/dev/null && logline "reaped $sess: queue item $slug $state -> $want"
-  done < <(item_sessions)
+  done < <(reap_items)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do

@@ -60,7 +60,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           CLOSED), draft, title, author, created_at, updated_at, closed_at,
                           merged_at (UTC), merge_sha, head_sha, url, links (the claude.ai/code
                           session ids its body names), items (the queue items its `Item: <slug>`
-                          lines name, once each in body order: the first is the one gate-line.py seats it by), revert (what it says it reverts, or null).
+                          lines name, once each in body order: the first is the one gate-line.py seats it by), revert (what it says it reverts, or null),
+                          and merge_queue true on an OPEN PR in its repo's GitHub merge queue at the last good read (by GraphQL while the store holds an open PR; an answer past STALE reads as no queue).
                           --since keeps PRs updated at or after T; --checks adds ci (NONE,
                           PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
                           the run ledger and job archive, each read once for every repo asked;
@@ -188,8 +189,8 @@ first, at most SCHEDULES_BACKFILL_CALLS (20) gh calls a pass. A run's failed job
 Each GitHub repo whose base carries scripts/test/quarantine.py and config/ci/quarantine.txt gets a lane in
 SCHEDULES_QUARANTINE (quarantine.json beside the ledger), which the hub's Tests Quarantine draws:
 the base's own `quarantine.py report --json` (entries per owner row, end date, days left, as of
-the local date), run from the two files and the siblings it imports or reads (QUARANTINE_WITH,
-when the base has them), read through the contents API (a conditional listing per directory, a 304 when
+the local date), run from the two files, every module beside the reader that it imports at any depth
+(parsed, never a hand list) and every file beside the list, read through the contents API (a conditional listing per directory, a 304 when
 unchanged; blobs re-read only when a sha moves) into a cache laid out as the repo is, and the newest finished `Tests (all)`
 run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "N known red",
 summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it

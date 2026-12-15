@@ -139,13 +139,15 @@ bats_require_minimum_version 1.5.0
   printf 'FAIL  line 4: an epic belongs on the human sheet\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
-  assert_output 'doctor_fail 1 (max 0)'
+  # each counted doctor FAIL is a RED line, and the sentinel keys the red on the first, so a doctor fault after a
+  # fixed one is a new red, not the old one reopened; the stage-gate line it leaves out is no evidence either (ar-9329)
+  assert_output "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # negative control: a FAIL that only names the tool is still a doctor break
   rm -f "$FLEET_BENCH_DIR/chain.0.counts"
   printf 'FAIL  project-stage-check is missing, so no stage of "shooter" was read\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
-  assert_output 'doctor_fail 2 (max 0)'
+  assert_output "$(printf '%s\n' 'doctor_fail 2 (max 0)' 'RED  line 4: an epic belongs on the human sheet' 'RED  project-stage-check is missing, so no stage of "shooter" was read')"
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
@@ -827,7 +829,7 @@ SH
   restore
   # the doctor failed a check
   printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
-  check 'doctor_fail 1 (max 0)'
+  check "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # an open row whose #of/ parent is no open row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   check 'orphan_request_rows 1 (max 0)'
