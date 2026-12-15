@@ -94,7 +94,7 @@ fn a_session_is_titled_by_its_queue_item() {
         vec![item("w1", "running", "high", "feat(hub): the item words")],
     );
     assert_eq!(bar.sessions[0].task, "the item words");
-    assert_eq!(bar.sessions[0].item, "w1");
+    assert_eq!(bar.sessions[0].queue_item, "w1");
 }
 
 /// A queue item with these extra headers (`agent`, `model`, `trainee`).
@@ -229,7 +229,7 @@ fn machines_bar(slots_age: i64) -> Bar {
 #[test]
 fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
     let bar = machines_bar(60);
-    let names: Vec<&str> = bar.hosts.iter().map(|h| h.name.as_str()).collect();
+    let names: Vec<&str> = bar.hosts.iter().map(|h| h.host.as_str()).collect();
     assert_eq!(
         names,
         ["workstation", "razer-laptop", "hp-victus"],
@@ -244,7 +244,7 @@ fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
     );
     let c = |v: &[Count]| {
         v.iter()
-            .map(|c| format!("{} {}", c.name, c.n))
+            .map(|c| format!("{} {}", c.part, c.n))
             .collect::<Vec<_>>()
     };
     assert_eq!(c(&ws.spaces), ["lab 2", "hub 1"]);
@@ -350,7 +350,7 @@ fn a_hosts_snapshot_that_is_not_an_array_is_an_error_not_an_empty_roster() {
     assert_eq!(
         w.rows,
         vec![Slot {
-            name: "r".into(),
+            host: "r".into(),
             max_live: Some(3),
             ..Slot::default()
         }]
@@ -424,7 +424,7 @@ fn a_holder_rate_since_its_tenure_names_that_age() {
         &reads(),
         now,
     );
-    let h = bar.hosts.iter().find(|h| h.name == "h").unwrap();
+    let h = bar.hosts.iter().find(|h| h.host == "h").unwrap();
     assert_eq!((h.max_live, h.free), (Some(35), Some(11)));
 }
 
@@ -623,7 +623,10 @@ fn the_drain_is_the_flow_rule_over_the_recent_counts() {
         &reads(),
         NOW,
     );
-    assert_eq!(bar.drain.as_deref(), Some("6h +9/-4 growing"));
+    assert_eq!(
+        bar.drain.as_ref().map(Shown::full),
+        Some("6h +9/-4 growing")
+    );
 }
 
 #[test]

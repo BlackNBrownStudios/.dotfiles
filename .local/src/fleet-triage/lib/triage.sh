@@ -783,9 +783,10 @@ cmd_triage() {
 # triage_act <dry> <causes> -> builds the pass's rows from triage_snap's reads, then lists them (dry),
 # prints their causes, or files, queues and retires them.
 triage_act() {
-  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags
+  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags keep=keep
   gone=$(grep -c . <<<"$TRIAGE_GONE")
-  rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
+  [ "$dry" = 1 ] && keep=''
+  rows=$({ triage_rows; triage_log_rows; triage_red_rows $keep; triage_hold_rows; } | grep .)
   keys=$(cut -f1 <<<"$rows")
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
   if grep -q '^fix(hold): liveness-' <<<"$rows"; then

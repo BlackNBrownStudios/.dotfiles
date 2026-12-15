@@ -271,14 +271,21 @@ PROM
   assert_output 1
   run compgen -G "$BENCH_FLEET_COST_FILE.*tmp"
   assert_failure
-  # the failure waits its interval too, so an outage is one attempt per interval
-  BENCH_FLEET_COST_CMD="echo {\"total\":{\"usd\":3}}" sample_at 1500
+  # the failure waits its interval too, so an outage is one attempt per interval, and every sample
+  # inside it says the failure, so triage never reads the red as recovered between attempts (ar-9518)
+  BENCH_FLEET_COST_CMD="echo {\"total\":{\"usd\":3}}" run sample_at 1500
+  assert_output --partial 'fleet-cost: the run failed; the last file stays'
   run jq -c .total.usd "$BENCH_FLEET_COST_FILE"
   assert_output 1
   touch -d '1 hour ago' "$BENCH_FLEET_COST_FILE"
-  BENCH_FLEET_COST_CMD="echo {\"total\":{\"usd\":2}}" sample_at 1800
+  BENCH_FLEET_COST_CMD="echo {\"total\":{\"usd\":2}}" run sample_at 1800
+  refute_output --partial 'fleet-cost: the run failed'
   run jq -c .total.usd "$BENCH_FLEET_COST_FILE"
   assert_output 2
+  # the control: once a run succeeded, a sample inside the wait says nothing
+  run sample_at 2100
+  refute_output --partial 'fleet-cost: the run failed'
+  [ ! -e "$BENCH_FLEET_COST_FILE.failed" ]
 }
 
 @test "chain: estimated_token_share reads the estimate, and an estimate that stopped reads as unknown" {

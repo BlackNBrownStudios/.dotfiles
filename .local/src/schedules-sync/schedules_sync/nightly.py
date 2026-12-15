@@ -575,6 +575,16 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
         print(f"schedules-sync: {QUARANTINE}: {e}", file=sys.stderr)
 
 
+def title_pick(repo, titles):
+    """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles>: each
+    as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
+    these, a superset of the rows it judges: parsing every run of the repo cost each agent-queue list
+    holding a nightly: item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
+    needles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in titles if isinstance(t, str) and t for a in (True, False)}
+    repo_tag = f'"repo":"{repo}"'
+    return lambda line: any(n in line for n in needles) and repo_tag in line.lower()
+
+
 def pending(name, t, day=None):
     """-> what a nightly:<name> hold still waits for, empty when it releases. It waits only on the
     repo's night set (NIGHT_FILE), never on a cron like drop-closed-gates.yml: its `night` (core)
@@ -602,10 +612,10 @@ def pending(name, t, day=None):
         return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
     if not core:
         return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
-    last, _, _ = read_ledger(f'"repo":"{entry["repo"].lower()}"')
+    repo = entry["repo"].lower()
+    last, _, _ = read_ledger(pick=title_pick(repo, {**core, **wide}.values()))
     if last is None:
         return [f"no run ledger at {LEDGER}"]
-    repo = entry["repo"].lower()
     full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
                    and r.get("repo", "").lower() == repo and r.get("branch") == entry.get("base")
                    and r.get("created_at") and parse_iso(r["created_at"]) <= t),

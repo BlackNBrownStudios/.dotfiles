@@ -10,12 +10,12 @@ setup() {
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
 }
 
-# front_inputs <wf>: the weights jobs step's FRONT_INPUTS, then queue-bin's cache key inputs, each sorted on one line
+# front_inputs <wf>: the picks jobs step's FRONT_INPUTS, then queue-bin's cache key inputs, each sorted on one line
 front_inputs() {
   python3 -I - "$1" <<'PY'
 import re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"]
+inputs = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"]
 key = next(s for s in jobs["queue-bin"]["steps"] if s.get("id") == "bin")["with"]["key"]
 globs = re.findall(r"'([^']+)'", key.split("hashFiles(")[-1])
 print(" ".join(sorted(inputs.split())))
@@ -31,7 +31,7 @@ outside_inputs() {
   python3 -I - "$1" "$2" <<'PY'
 import fnmatch, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
+inputs = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
 crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet")
 out = set()
 for line in open(sys.argv[2]):

@@ -258,7 +258,7 @@ cmd_kick() {
   local locked=1
   if ! flock -n 9; then
     # A kick beside a pass holds .beside while it starts, taken before the mark is read: one kick at a time,
-    # and the next pass waits on it (cmd_run), so no two starters read the same room (ar-5773 /code-review high).
+    # and the next pass waits on it before its starts (beside_shut), so no two starters read the same room (ar-5773 /code-review high).
     # Its own fd: the start's record_world opens and closes fd 8.
     local beside_fd
     exec {beside_fd}>"$DIR/.beside"
@@ -500,7 +500,7 @@ kick_serves() {
 }
 
 # kick_serve -- round_wait's read of a wake that landed while its round's launches run: the same reads as a kick
-# round (kick_start: the dispatch hold, PR waits, pace target, room) and the starts that fit, beside the launches
+# round (kick_start: the dispatch hold, PR waits, pace target, room) and one round of the starts that fit (start_items ends a serve after one, ar-9011), beside the launches
 # rather than after the slowest of them (ar-8458). Each pick of the round not finished yet (no rcs: a launch still
 # running, or a later wave's, start_round_run) is counted as a pick of this serve's own round: off the room (LAUNCHING_N, pass_room), its units taken again
 # from the fresh read, on its account (LAUNCHING_ACCT) and to the load gate (start_round_pick, pending_load).
@@ -583,12 +583,10 @@ cmd_run() {
   # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
   # A kick holds it for seconds: the pass waits out KICK_WAIT_S for it, never for another pass.
   flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
-  # A kick that started beside the last pass (cmd_kick) may still be starting: wait for it, as for a kick holding the lock.
-  local beside_fd
-  exec {beside_fd}>"$DIR/.beside"
-  flock -n "$beside_fd" || pass_wait "$beside_fd" || { exec {beside_fd}>&-; flock -u 9; PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside the last pass"; return 0; }
-  exec {beside_fd}>&-
-  # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
+  # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open), one that
+  # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
+  # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
+  # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
   beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
