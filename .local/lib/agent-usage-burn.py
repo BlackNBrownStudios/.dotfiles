@@ -15,11 +15,10 @@ Sources and what each one is trusted for:
                sessions that report it) and the account, read from the transcript path's account dir.
   cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
                sessions keep their bill, the rest are priced at rates fitted to the billed ones.
-               The counters are read from VictoriaMetrics (prom.sh vm_q), never Prometheus: a window
-               ends days back and reaches 7 more for its pre-window totals, past what Prometheus
-               keeps, and a session that ran on a worker host has no transcript here, so its bill
-               is its only cost. The store down means no dollar figure and a cost_error, never the
-               billed-only sum.
+               A window starting inside Prometheus's history (about a week) reads Prometheus; an
+               older one reads VictoriaMetrics (prom.sh vm_q, two years), since a session that ran
+               on a worker host has no transcript here and its bill is its only cost. The store
+               down means no dollar figure and a cost_error, never the billed-only sum.
   outcomes     $OUTCOMES_ROOT/*/*.jsonl. Merged PRs, one per repo#number merged in the window,
                and which session merged them (the zero-merge share is over transcript context).
   dream log    $DREAM_LOG. Dream runs per night (dry runs left out).
@@ -639,18 +638,39 @@ class PromError(Exception):
     pass
 
 
-def prom(query, at):
-    """One instant query of VictoriaMetrics through prom.sh's vm_q, the one owner of the endpoint and its env."""
+_PROM_FROM = []   # Prometheus's oldest sample, read once a run
+
+
+def _query(store, query, at):
+    """One instant query through prom.sh, the one owner of both endpoints and their env."""
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
+    # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$0"; vm_q "$1" "$2"', lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$0"; ' + store + ' "$1" "$2"', lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
             raise ValueError
         return json.loads(r.stdout)["data"]["result"]
     except (ValueError, KeyError) as e:
-        raise PromError(f"VictoriaMetrics did not answer: {query[:60]}") from e
+        name = "Prometheus" if store == "prom_q" else "VictoriaMetrics"
+        raise PromError(f"{name} did not answer: {query[:60]}") from e
+
+
+def prom(query, at, since=None):
+    """One instant query at `at`. A window query names its start in `since`: one starting inside Prometheus's
+    history (about a week) reads Prometheus, which every fleet host reaches; an older one reads VictoriaMetrics
+    (two years), which only a host with CC_KUBE_CONTEXT reaches. Either store down is a PromError, never the other."""
+    if since is not None:
+        if not _PROM_FROM:
+            r = _query("prom_q", "min(prometheus_tsdb_lowest_timestamp_seconds)", dt.datetime.now().timestamp())
+            try:
+                _PROM_FROM.append(float(r[0]["value"][1]))
+            except (IndexError, KeyError, TypeError, ValueError) as e:
+                raise PromError("Prometheus did not answer: its history start") from e
+        if since < _PROM_FROM[0]:
+            return _query("vm_q", query, at)
+    return _query("prom_q", query, at)
 
 
 def clean_model(m):
@@ -738,9 +758,9 @@ def price_samples(at):
     w = f"{FIT_HOURS}h"
     q = "sum by (session_id, model{})(max_over_time({}[" + w + "]))"
     cost = {(r["metric"].get("session_id"), clean_model(r["metric"].get("model"))): float(r["value"][1])
-            for r in prom(q.format("", PROM_COST), at)}
+            for r in prom(q.format("", PROM_COST), at, at - FIT_HOURS * 3600)}
     toks = defaultdict(lambda: [0.0] * len(TOKEN_TYPES))
-    for r in prom(q.format(", type", PROM_TOKENS), at):
+    for r in prom(q.format(", type", PROM_TOKENS), at, at - FIT_HOURS * 3600):
         kind = PROM_TOKEN_TYPES.get(r["metric"].get("type"))
         if kind:
             key = (r["metric"].get("session_id"), clean_model(r["metric"].get("model")))
@@ -756,9 +776,9 @@ def measured_in_window(start, end):
     """{(session, model): (usd spent inside the window, runner label)}. A counter's window maximum less its
     last value before the window: `increase` loses the first sample of a short session."""
     secs = int(end - start)
-    now = prom(f"sum by (session_id, model, agentctl_runner)(max_over_time({PROM_COST}[{secs}s]))", end)
+    now = prom(f"sum by (session_id, model, agentctl_runner)(max_over_time({PROM_COST}[{secs}s]))", end, start)
     before = {(r["metric"].get("session_id"), clean_model(r["metric"].get("model"))): float(r["value"][1])
-              for r in prom(f"sum by (session_id, model)(max_over_time({PROM_COST}[{PROM_LOOKBACK}] offset {secs}s))", end)}
+              for r in prom(f"sum by (session_id, model)(max_over_time({PROM_COST}[{PROM_LOOKBACK}] offset {secs}s))", end, start)}
     out = {}
     for r in now:   # one session can carry several runner labels; what came before comes off once
         key = (r["metric"].get("session_id"), clean_model(r["metric"].get("model")))
@@ -879,7 +899,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     sess = defaultdict(lambda: {"measured": 0.0, "estimated": 0.0, "priced": 0.0, "whole": True, "runner": None,
                                 "models": defaultdict(float), "tokens": 0})
     # a name the direct bills also fit is direct traffic, whatever the gateway calls its own routes
-    gateway_models = {r["metric"].get("model") for r in prom("sum by (model)(litellm_spend_metric_total)", end)} - fitted
+    gateway_models = {r["metric"].get("model") for r in prom("sum by (model)(litellm_spend_metric_total)", end, end)} - fitted
     for (sid, model), (usd, runner) in measured.items():
         if usd > 0 and model not in gateway_models:
             sess[sid]["measured"] += usd
@@ -945,7 +965,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     share = max(0.0, sum(billed.values()) / sum(priced.values()) - 1) if priced else 0.0
     top = max([billed[o] / priced[o] - 1 for o in billed if billed[o] >= HELPER_MIN_BILLED] + [0.0])
 
-    gateway = sum(float(r["value"][1]) for r in prom(f"sum(increase(litellm_spend_metric_total[{int(end - start)}s]))", end))
+    gateway = sum(float(r["value"][1]) for r in prom(f"sum(increase(litellm_spend_metric_total[{int(end - start)}s]))", end, start))
     other, other_rows, other_unpriced = other_harnesses(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
     other = {k: {"usd": round(v["usd"], 2), "sessions": v["sessions"], "priced": v["priced"], "source": ",".join(sorted(v["sources"])) or None}
              for k, v in other.items()}

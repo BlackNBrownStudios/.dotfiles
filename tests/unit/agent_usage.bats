@@ -335,7 +335,7 @@ burn() {
   assert_equal "$(jq -c '.by_account["claude-personal"] | [.cost_usd, .measured, .estimated, .billed_usd, .sessions]' <<<"$out")" '[4.0,4.0,0.0,40.0,1]'
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions, .cache_read]' <<<"$out")" '[5.0,41.0,2,50000]'
   # negative control: with no fleet cost the dollars are null, never the registry's
-  printf 'vm_q() { return 7; }\n' > "$HOME/prom-down.sh"
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   out=$(PROM_LIB="$HOME/prom-down.sh" TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions]' <<<"$out")" '[null,41.0,2]'
 }
@@ -358,20 +358,24 @@ burn() {
 
 @test "burn: with VictoriaMetrics down every dollar figure is unknown and says why, never the billed-only sum" {
   burn_home
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   export PROM_LIB="$HOME/prom-down.sh"
-  printf 'vm_q() { return 7; }\n' > "$PROM_LIB"
   run sh -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost, .per_merged_pr.cost_usd, .by_session.s1.cost_usd, .by_origin.run.cost_usd, .by_origin.run.sessions_unpriced, (.cost_error | test(\"VictoriaMetrics\")), .registry.cost_usd + 0]'"
   assert_success
   assert_output '[null,null,null,null,1,true,5]'
 }
 
-@test "burn: bills are read from VictoriaMetrics, so a window past Prometheus's few days keeps them" {
+@test "burn: a window older than Prometheus's history reads VictoriaMetrics, a newer one Prometheus" {
   burn_home
-  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, .cost_error]')" '[5.0,null]'
-  # negative control: Prometheus answering with the same bills and the long-term store down prices nothing
-  { sed 's/^vm_q()/prom_q()/' "$PROM_LIB"; echo 'vm_q() { return 1; }'; } > "$HOME/prom-only.sh"
-  out=$(PROM_LIB="$HOME/prom-only.sh" TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
-  assert_equal "$(jq -c '[.cost, (.cost_error | test("^VictoriaMetrics did not answer"))]' <<<"$out")" '[null,true]'
+  { cat "$PROM_LIB"; echo 'vm_q() { return 1; }'; } > "$HOME/vm-down.sh"
+  { cat "$PROM_LIB"; echo 'prom_q() { return 1; }'; } > "$HOME/prom-down.sh"
+  w() { TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, (.cost_error // "" | split(":")[0])]'; }
+  # the 2026-01-01 window is past the stub's week of Prometheus history: VictoriaMetrics alone prices it
+  assert_equal "$(PROM_LIB="$HOME/vm-down.sh" w)" '[null,"VictoriaMetrics did not answer"]'
+  # Prometheus holding it (history from 2025), VictoriaMetrics down still prices it
+  assert_equal "$(PROM_FROM=1735689600 PROM_LIB="$HOME/vm-down.sh" w)" '[5.0,""]'
+  # negative control: Prometheus down says so, never a VictoriaMetrics figure in its place
+  assert_equal "$(PROM_LIB="$HOME/prom-down.sh" w)" '[null,"Prometheus did not answer"]'
 }
 
 @test "burn: dream runs count real runs only, by night" {
