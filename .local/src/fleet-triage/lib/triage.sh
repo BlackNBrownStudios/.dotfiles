@@ -84,7 +84,7 @@ say_rowless() {
 # same key twice, then dropped one as a dup (2026-11-25: 45 same-day dup drops of check rows, ar-6078).
 board_upsert() {
   local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=0 failed=() twins=() detail=() split mem=() sym=()
-  UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=
+  upsert_zero
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
@@ -207,6 +207,9 @@ upsert_lock_take() {
 }
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
+
+# upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
+upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=; }
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -931,7 +934,7 @@ triage_act() {
   # A held lock fails this pass's filing (upsert_report says so) but not the human sheet, twins or red fixes after it.
   if [ -n "$filed" ]; then
     board_upsert "$(triage_group "$filed")" || { [ $? = 2 ] || return 1; UPSERT_FAILED="$UPSERT_LOCK_WHY"; }
-  else UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=; fi
+  else upsert_zero; fi
   h=$(triage_human "$rows")
   triage_twins "$rows" "$(cut -f1 <<<"$filed")"
   q=$(triage_promote "$rows")
