@@ -154,17 +154,8 @@ fn propose(
     inbox: bool,
 ) -> Result<i32> {
     let texts = [d.text.to_string()];
-    let marker: Vec<String> = writer.cause.iter().flat_map(Cause::tokens).collect();
-    let block = new_rows(
-        p,
-        d.name,
-        &d.proj_dir,
-        &texts,
-        d.to,
-        d.cur,
-        &marker,
-        &d.details,
-    )?;
+    let mk: Vec<String> = writer.cause.iter().flat_map(Cause::tokens).collect();
+    let block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &mk, &d.details)?;
     let mut block = crate::agent_sheet::stamp_lane(block, d.lane, &d.proj_dir);
     if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
@@ -287,12 +278,8 @@ fn inbox_unready(
     let Some((_, why)) = unready_block(d.lane, block) else {
         return Ok(None);
     };
-    // Its cause rides in the line's marker, so the filing that puts it on the board stamps it.
     let line = md::add_tag(&format!("- [ ] {}", d.text), "#agent");
-    let line = match &writer.cause {
-        Some(c) => c.stamp(&line),
-        None => line,
-    };
+    let line = stamped(writer.cause.as_ref(), line);
     let note = format!(": not ready: {why}");
     let (dir, name) = (&d.proj_dir, d.name);
     let block = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;

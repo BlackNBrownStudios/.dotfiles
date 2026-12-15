@@ -874,20 +874,7 @@ enum PtaskCmd {
     /// row whose marker names `origin:<writer>` and a cause not given to --keep is checked off
     /// with --proof. Only that writer may run it; a started row stays. Call it only after a
     /// complete read of the source: an unreadable source keeps everything, so do not call it then
-    Retire {
-        /// The writer whose rows these are (its runner name, or an --origin it vouches for)
-        #[arg(long, value_name = "NAME")]
-        origin: String,
-        /// The causes still live: their rows stay. Required, so an empty live set is said out loud
-        #[arg(long, value_name = "CAUSE", num_args = 0.., required = true)]
-        keep: Vec<String>,
-        /// The proof stamped on each close (default `run:<origin>-<today>`)
-        #[arg(long, value_name = "REF")]
-        proof: Option<String>,
-        /// Print `would retire <id> (cause <c>)` for each row and close nothing
-        #[arg(long)]
-        dry_run: bool,
-    },
+    Retire(project_tasks::RetireArgs),
     /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
     /// picked by its id and must already be closed with a `done:` day
     Redate {

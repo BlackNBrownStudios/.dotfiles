@@ -146,8 +146,7 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
-    /// The cause this row is about and its writer (`--cause`, [`Writer::caused`]): stamped in the
-    /// row's marker, twinned before the title, and read by `ptask retire`.
+    /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
     pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
     /// a runner name a session inherited never names it.
@@ -593,13 +592,7 @@ pub(super) fn inbox_followup(
         "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
-    // The cause rides in the line's marker through the outbox and the project's Inbox: the filing
-    // that puts it on the board stamps it on the row (`rows_block`, `outbox::waiting`).
-    let line = match &writer.cause {
-        Some(c) => c.stamp(&line),
-        None => line,
-    };
-    let mut block = vec![line];
+    let mut block = vec![stamped(writer.cause.as_ref(), line)];
     block.extend(md::detail_lines("", details));
     match crate::outbox::append(p, log, &block)? {
         crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
@@ -1072,13 +1065,8 @@ pub(super) fn dup_target(
     base: &str,
     line: &sheet::InboxLine,
 ) -> Option<String> {
-    let caused = || {
-        cause_of(&line.raw)
-            .and_then(|c| cause_twin(base, c))
-            .and_then(md::row_id)
-    };
     match how {
-        How::Rows { .. } if !linked && caused().is_some() => caused(),
+        How::Rows { .. } if !linked && caused_row(base, line).is_some() => caused_row(base, line),
         How::Dup(id) => Some(id.clone()),
         How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
         _ => None,
@@ -1140,19 +1128,14 @@ fn build_rows(
     spec: RowSpec,
     pass: &FilePass,
 ) -> Result<Step> {
-    let texts = filing_texts(
-        pass.linked(),
-        spec.as_is,
-        before_marker(&line.text),
-        spec.texts,
-    )?;
+    let text = before_marker(&line.text);
+    let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
     let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
-    // A caused line's cause goes on its first row, the one that carries the fault (`inbox_followup`).
     let block = stamp_first_row(block, Cause::of(&line.raw).as_ref());
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
@@ -1211,14 +1194,6 @@ fn rows_block(
         bail!("{why}, so nothing was filed");
     }
     Ok(block)
-}
-
-/// `block` with `cause` in the marker of its first open row; as it was when there is none.
-pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> Vec<String> {
-    if let (Some(c), Some(row)) = (cause, block.iter_mut().find(|l| md::is_open_task(l))) {
-        *row = c.stamp(row);
-    }
-    block
 }
 
 /// `block` with each open row tagged [`WANT_TAG`] when a human's want files it on the agent board.

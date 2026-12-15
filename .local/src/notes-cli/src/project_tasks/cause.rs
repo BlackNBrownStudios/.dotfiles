@@ -113,12 +113,46 @@ impl Writer {
     }
 }
 
-/// What `ptask retire` closes: `origin`'s open rows whose cause is not in `keep`, with `proof`
-/// stamped on each (`run:<origin>-<day>` when none is given).
-pub struct Retire<'a> {
-    pub origin: &'a str,
-    pub keep: &'a [String],
-    pub proof: Option<&'a str>,
+/// `line` with `cause` in its marker, as it was when there is none. An outbox or Inbox line carries
+/// its cause this way, so the filing that puts it on the board stamps it ([`stamp_first_row`]).
+pub(super) fn stamped(cause: Option<&Cause>, line: String) -> String {
+    match cause {
+        Some(c) => c.stamp(&line),
+        None => line,
+    }
+}
+
+/// `block` with `cause` in the marker of its first open row, the one that carries the fault; as
+/// it was when there is none.
+pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> Vec<String> {
+    if let (Some(c), Some(row)) = (cause, block.iter_mut().find(|l| md::is_open_task(l))) {
+        *row = c.stamp(row);
+    }
+    block
+}
+
+/// The id of the open row of `base` with the cause `line` carries, whatever either title says.
+pub(super) fn caused_row(base: &str, line: &sheet::InboxLine) -> Option<String> {
+    cause_of(&line.raw)
+        .and_then(|c| cause_twin(base, c))
+        .and_then(md::row_id)
+}
+
+/// The arguments of `ptask retire`: `origin`'s open rows whose cause is not in `keep` close, with
+/// `proof` stamped on each (`run:<origin>-<day>` when none is given).
+#[derive(clap::Args)]
+pub struct RetireArgs {
+    /// The writer whose rows these are (its runner name, or an --origin it vouches for)
+    #[arg(long, value_name = "NAME")]
+    pub origin: String,
+    /// The causes still live: their rows stay. Required, so an empty live set is said out loud
+    #[arg(long, value_name = "CAUSE", num_args = 0.., required = true)]
+    pub keep: Vec<String>,
+    /// The proof stamped on each close (default `run:<origin>-<today>`)
+    #[arg(long, value_name = "REF")]
+    pub proof: Option<String>,
+    /// Print `would retire <id> (cause <c>)` for each row and close nothing
+    #[arg(long)]
     pub dry_run: bool,
 }
 
@@ -133,10 +167,10 @@ pub fn retire(
     log: &Logger,
     name: &str,
     lane: Lane,
-    r: &Retire,
+    r: &RetireArgs,
     writer: &Writer,
 ) -> Result<i32> {
-    if writer.name.as_deref() != Some(r.origin) {
+    if writer.name.as_deref() != Some(r.origin.as_str()) {
         bail!(
             "only {} itself retires its rows (this process is {}), so nothing was closed",
             r.origin,
@@ -159,7 +193,8 @@ pub fn retire(
     let day = chrono::Local::now().date_naive();
     let proof = r
         .proof
-        .map_or_else(|| format!("run:{}-{day}", r.origin), str::to_string);
+        .clone()
+        .unwrap_or_else(|| format!("run:{}-{day}", r.origin));
     let mut failed = 0;
     for row in &gone {
         let cause = cause_of(row).unwrap_or_default();

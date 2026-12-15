@@ -162,10 +162,10 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
     let v = vault("cause-retire", "", tasks);
     let me = Writer::of(None, None, s("fleet-bench"), None, &[], false);
     let keep = vec!["runner:disk".to_string()];
-    let r = |dry_run| Retire {
-        origin: "fleet-bench",
-        keep: &keep,
-        proof: Some("run:fleet-bench-test"),
+    let r = |dry_run| RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: keep.clone(),
+        proof: Some("run:fleet-bench-test".into()),
         dry_run,
     };
     let before = v.read();
