@@ -912,11 +912,13 @@ JQ
 # epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
 # item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# A file kept as proof goes in the evidence store, which this brief names for the session that writes it (ar-9787).
 epic_verify_task() {
-  local pf=''
+  local pf='' ev
   [ -z "$1" ] || pf=" --profile $1"
+  ev=$(store_dir evidence --write) || return 1
   echo "Verify epic $3 on $2: \"$4\". Every leaf has landed, so it waits on proof of its outcome, and a PR only proves a leaf landed."
-  echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
+  echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a command and its output, and a file kept as proof (a screenshot, a saved feed) saved in ${ev/#"$HOME"/\~}/ as $3-<what>-<date>.<ext>."
   echo "Count started or unowned board rows with \`fleet-dispatch row-state --dry-run --json\`, never an ad hoc scan of item: lines: select \`rows[]\` on \`.project\` (and \`.key\`, \`.state\`), a row is unowned when \`.live\` is false. \`counts[]\` and \`board_unowned_rows\` cover the whole board. rc 1 above the KPI bar still prints the JSON; rc 2 prints \`unreadable:\`, which is no count."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."

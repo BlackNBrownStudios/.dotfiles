@@ -25,6 +25,7 @@
     "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project, and the retired judge's archive"},
+    "evidence": {"writer": ".local/src/fleet-dispatch/lib/reconcile.sh", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>; its brief (epic_verify_task) names this store, made on use", "lazy": true},
     "event-catalogue": {"writer": ".local/bin/event-catalogue", "holds": "the generated event catalogue"},
     "handoffs": {"writer": ".local/src/agent-land/lib/checks.sh", "holds": "agent-land's land-wait handoff notes"},
     "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold on a shared resource"},
