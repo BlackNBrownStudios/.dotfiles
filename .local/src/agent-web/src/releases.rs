@@ -620,17 +620,17 @@ mod tests {
     fn an_app_status_page_sends_its_incidents_as_a_table_under_ri() {
         use hub_core::app_status::Incident;
         let inc = |check: &str, from: i64, to: Option<i64>| Incident {
-            check: check.into(),
+            check_name: check.into(),
             from,
             to,
             fails: 1,
-            text: String::new(),
+            text: hub_core::display::Shown::default(),
         };
         let p = AppStatus {
             app: "home".into(),
             groups: vec![],
             unchecked: vec![],
-            banner: String::new(),
+            banner: hub_core::display::Shown::default(),
             level: hub_core::releases::Level::Ok,
             newest: None,
             context: vec![],

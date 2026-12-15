@@ -777,16 +777,8 @@ fn capital_v_steps_the_verdict_filter_only_while_judges_shows() {
 fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
-    let at = |i, verb: &str| hub_core::actions::Action {
-        at: i,
-        actor: "shepherd".into(),
-        verb: verb.into(),
-        text: format!("row {verb}"),
-        priority: None,
-        failed: false,
-        reference: None,
-        source: "shepherd".into(),
-        triage: None,
+    let at = |i, verb: &str| {
+        hub_core::actions::Action::new(i, "shepherd", verb, &format!("row {verb}"), "shepherd")
     };
     a.actions = Some(hub_core::actions::Gathered {
         actions: vec![at(2, "nudge"), at(1, "failed")],

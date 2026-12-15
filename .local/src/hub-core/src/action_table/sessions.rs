@@ -301,7 +301,8 @@ fn cwd_in(r: impl BufRead) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SnapshotStatus {
     pub down: bool,
-    pub text: String,
+    /// What the command said, the spin state's tooltip.
+    pub text: crate::display::Shown,
 }
 
 /// Read it: exit 0 is up, 1 is down (the command's own contract), anything else a failure.
@@ -309,7 +310,7 @@ pub fn snapshot_status(runner: &dyn Runner) -> Result<SnapshotStatus, String> {
     match runner.output(&sa::argv(&["session-snapshot", "status"]))? {
         (code @ (0 | 1), out) => Ok(SnapshotStatus {
             down: code == 1,
-            text: out.trim().to_string(),
+            text: crate::display::Shown::note(out.trim()),
         }),
         (code, _) => Err(format!("session-snapshot status: exit {code}")),
     }

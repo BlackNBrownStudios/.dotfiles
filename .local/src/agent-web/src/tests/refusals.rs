@@ -57,11 +57,11 @@ fn a_write_refused_with_no_session_is_recorded_with_its_origin() {
         StatusCode::FORBIDDEN,
     );
     assert_eq!(
-        (e.actor.as_str(), e.action.as_str(), e.target.as_str()),
+        (e.actor.as_str(), e.verb.as_str(), e.target.as_str()),
         ("unsigned", "write.refused", "POST /api/action/item-cancel")
     );
     assert_eq!(e.to, serde_json::json!({"origin": "http://hass.example"}));
-    assert!(e.outcome.starts_with("failed: 403"), "{}", e.outcome);
+    assert!(e.result.starts_with("failed: 403"), "{}", e.result);
 }
 
 #[tokio::test]

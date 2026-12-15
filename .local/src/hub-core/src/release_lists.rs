@@ -179,8 +179,8 @@ impl Row for Flag<'_> {
     fn val(&self, col: &str) -> Val {
         match col {
             "app" => Val::word(self.app),
-            "name" => Val::word(&self.item.name),
-            "value" => Val::word(&self.item.value),
+            "name" => Val::word(&self.item.flag),
+            "value" => Val::word(&self.item.setting),
             "gates" => Val::word(self.item.gates.full()),
             _ => Val::None,
         }
@@ -316,7 +316,7 @@ impl Row for Incident {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "check" => Val::word(&self.check),
+            "check" => Val::word(&self.check_name),
             "from" => Val::Num(self.from as f64),
             "to" => self.to.map(|t| t as f64).into(),
             "fails" => Val::Num(self.fails as f64),
@@ -326,7 +326,7 @@ impl Row for Incident {
 
     /// A bare word searches the check and what the incident says.
     fn text(&self) -> String {
-        format!("{}\n{}", self.check, self.text).to_lowercase()
+        format!("{}\n{}", self.check_name, self.text.full()).to_lowercase()
     }
 
     fn in_state(&self, state: &str) -> bool {
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn flags_list_every_app_and_chip_on_what_a_flip_can_change() {
         let item = |n: &str, on: Option<bool>| Item {
-            name: n.into(),
+            flag: n.into(),
             on,
             ..Default::default()
         };
@@ -511,11 +511,11 @@ mod tests {
     #[test]
     fn incidents_chip_on_ongoing_and_search_what_they_say() {
         let inc = |check: &str, to: Option<i64>| Incident {
-            check: check.into(),
+            check_name: check.into(),
             from: 10,
             to,
             fails: 3,
-            text: "503 from the edge".into(),
+            text: crate::display::Shown::note("503 from the edge"),
         };
         let rows = vec![inc("home", None), inc("api", Some(20))];
         assert_eq!(kept(&rows, "", "ongoing"), 1);

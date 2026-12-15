@@ -45,7 +45,11 @@ pub type RowId = (String, String, String);
 
 /// Source, what and where: one Alertmanager rule fires once per place, under one summary.
 pub fn row_id(a: &Alert) -> RowId {
-    (a.source.clone(), a.what.full().to_string(), a.place.clone())
+    (
+        a.source.clone(),
+        a.what.full().to_string(),
+        a.location.clone(),
+    )
 }
 
 fn status(l: Level) -> Option<f64> {
@@ -327,16 +331,16 @@ pub fn detail(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             ));
         }
     };
-    part("What it checks", &r.about);
-    part("Where", &r.place);
-    part("What to do", &r.action);
+    part("What it checks", r.about.full());
+    part("Where", &r.location);
+    part("What to do", r.action.full());
     if !r.slug.is_empty() {
         part("Its fix", &format!("{}: i opens it on Queue", r.owner));
     }
     if let Some(u) = &r.pr_url {
         part("Fix PR", &format!("{u} (o opens it)"));
     }
-    for e in r.evidence.lines() {
+    for e in r.probe_output.lines() {
         out.push(clip_line(Line::styled(format!("      {e}"), p.dim()), w));
     }
     if out.is_empty() {
@@ -359,12 +363,15 @@ pub fn detail(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
 /// to do that are its own.
 fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    for (label, text) in [("What it checks", &r.about), ("What to do", &r.action)] {
+    for (label, text) in [
+        ("What it checks", r.about.full()),
+        ("What to do", r.action.full()),
+    ] {
         if !text.is_empty() {
             out.push(clip_line(
                 Line::from(vec![
                     Span::styled(format!("    {label:<LABEL$} "), p.dim()),
-                    Span::raw(text.clone()),
+                    Span::raw(text.to_string()),
                 ]),
                 w,
             ));
@@ -378,14 +385,14 @@ fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Line::from(vec![
                 Span::styled(format!("      {:<8} {:>4}  ", x.sev, since), p.dim()),
                 Span::raw(format!("{}  ", x.what.full())),
-                Span::styled(x.place.clone(), p.dim()),
+                Span::styled(x.location.clone(), p.dim()),
             ]),
             w,
         ));
         for (shared, own) in [(&r.about, &x.about), (&r.action, &x.action)] {
             if shared.is_empty() && !own.is_empty() {
                 out.push(clip_line(
-                    Line::styled(format!("                     {own}"), p.dim()),
+                    Line::styled(format!("                     {}", own.full()), p.dim()),
                     w,
                 ));
             }
@@ -527,7 +534,7 @@ fn history(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Line::from(vec![
                 Span::styled(format!("  {:<11} ", clock(x.at, now)), p.dim()),
                 Span::styled(format!("{} ", x.verb), p.dim()),
-                Span::raw(x.text.clone()),
+                Span::raw(x.text.full().to_string()),
             ]),
             w,
         ));
@@ -702,16 +709,18 @@ pub(crate) mod tests {
             sev: sev.into(),
             what: hub_core::display::Shown::note(&format!("CVEs in {place}")),
             source: "alertmanager".into(),
-            place: format!("image={place}"),
+            location: format!("image={place}"),
             since: Some(NOW - 7200),
-            about: format!("HomelabCriticalVulnerability: {place} has 3"),
-            action: "routed to ntfy".into(),
+            about: hub_core::display::Shown::note(&format!(
+                "HomelabCriticalVulnerability: {place} has 3"
+            )),
+            action: hub_core::display::Shown::next("routed to ntfy"),
             ..Default::default()
         };
         let rule = |pages: Vec<Alert>, about: &str| Alert {
             what: hub_core::display::Shown::note("HomelabCriticalVulnerability"),
-            about: about.into(),
-            place: String::new(),
+            about: hub_core::display::Shown::note(about),
+            location: String::new(),
             pages,
             ..am("api", "high")
         };
@@ -966,17 +975,13 @@ pub(crate) mod tests {
     #[test]
     fn history_counts_the_pages_and_sends_the_older_ones_to_log() {
         let mut a = sample();
-        a.history = vec![hub_core::actions::Action {
-            at: NOW - 600,
-            actor: "sentinel".into(),
-            verb: "tripped".into(),
-            text: "Sentinel: playground-nightly".into(),
-            priority: None,
-            failed: false,
-            reference: None,
-            source: "agent-notify".into(),
-            triage: None,
-        }];
+        a.history = vec![hub_core::actions::Action::new(
+            NOW - 600,
+            "sentinel",
+            "tripped",
+            "Sentinel: playground-nightly",
+            "agent-notify",
+        )];
         a.counts.history = 1;
         a.counts.history_older = 3;
         let (s, _) = page(&every(), &a, 160);

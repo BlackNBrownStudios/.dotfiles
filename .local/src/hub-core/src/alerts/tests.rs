@@ -113,8 +113,12 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     assert_eq!(r.hue(), Level::Red);
     assert!(r.unfixed());
     assert_eq!(r.since, Some(NOW - 8 * 86400));
-    assert!(r.place.contains("agent-hold show critical"), "{}", r.place);
-    assert_eq!(r.evidence, "held 8d by human");
+    assert!(
+        r.location.contains("agent-hold show critical"),
+        "{}",
+        r.location
+    );
+    assert_eq!(r.probe_output, "held 8d by human");
     assert_eq!(a.level, Level::Red);
     // Negative control: with no standing hold the watch's own row stays, and a hold read
     // that fails is an error line, never a green tab.
@@ -454,7 +458,7 @@ fn a_red_is_being_fixed_only_while_its_fix_is_in_hand_and_on_time() {
     );
     let by = |w: &str| {
         let r = a.firing.iter().find(|r| r.what == w).unwrap();
-        (r.fixing_by.as_str(), r.unfixed())
+        (r.fixer.as_str(), r.unfixed())
     };
     assert_eq!(by("on-time"), ("dotfiles-agent-7", false));
     assert_eq!(by("queued"), ("ar-8", false));
@@ -641,7 +645,7 @@ fn history_is_the_alert_senders_pages_of_the_window_newest_first_capped() {
 
 fn am(name: &str, sev: &str, summary: &str) -> Firing {
     Firing {
-        name: name.into(),
+        alertname: name.into(),
         severity: sev.into(),
         since: Some(NOW - 120),
         summary: crate::display::Shown::sub(summary),
@@ -726,10 +730,10 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
     );
     let r = &a.firing[1];
     assert_eq!(r.about, "HomelabBackupStale");
-    assert!(r.action.contains("routed to ntfy"), "{}", r.action);
+    assert!(r.action.full().contains("routed to ntfy"), "{}", r.action);
     let page = &r.pages[0];
     assert_eq!(page.what, "Backup stale: freqtrade/lab");
-    assert_eq!(page.place, "namespace=freqtrade");
+    assert_eq!(page.location, "namespace=freqtrade");
     assert_eq!(
         (a.counts.tripped, a.counts.no_owner),
         (1, 1),
@@ -782,13 +786,16 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     );
     let rule = &a.firing[0];
     assert_eq!(rule.since, Some(NOW - 600), "its oldest start");
-    let places: Vec<&str> = rule.pages.iter().map(|p| p.place.as_str()).collect();
+    let places: Vec<&str> = rule.pages.iter().map(|p| p.location.as_str()).collect();
     assert_eq!(places, ["image=postgres", "image=nginx", "image=alpine"]);
     assert!(
         rule.text().contains("image=nginx"),
         "a search finds a place"
     );
-    assert!(rule.action.contains("routed to ntfy"), "shared: on the row");
+    assert!(
+        rule.action.full().contains("routed to ntfy"),
+        "shared: on the row"
+    );
     // The counts are rows, the alerts under them their own count.
     let c = &a.counts;
     assert_eq!((c.firing, c.alertmanager, c.alertmanager_alerts), (2, 2, 4));
@@ -797,7 +804,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     assert_eq!(a.pages().count(), 4, "a machine page matches each alert");
 
     // A rule going from one place to two keeps its row: the same what and place.
-    let key = |a: &Alerts| (a.firing[0].what.clone(), a.firing[0].place.clone());
+    let key = |a: &Alerts| (a.firing[0].what.clone(), a.firing[0].location.clone());
     i.alertmanager = Some(Ok(vec![cve("warning", "alpine", 60)]));
     let one = join(
         &i,
@@ -808,7 +815,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
         NOW,
     );
     let mut other = cve("warning", "nginx", 600);
-    other.description = "nginx has 3".into();
+    other.description = Shown::note("nginx has 3");
     i.alertmanager = Some(Ok(vec![cve("warning", "alpine", 60), other]));
     let two = join(
         &i,
@@ -822,7 +829,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     // Text the alerts do not share is each alert's, never one alert's on the row.
     let rule = &two.firing[0];
     assert_eq!(rule.about, "", "the descriptions differ");
-    let abouts: Vec<&str> = rule.pages.iter().map(|p| p.about.as_str()).collect();
+    let abouts: Vec<&str> = rule.pages.iter().map(|p| p.about.full()).collect();
     assert_eq!(
         abouts,
         [

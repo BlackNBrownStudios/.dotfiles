@@ -451,7 +451,7 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
         Ok(b) => b,
         Err(e) => {
             let mut e2 = entry(&actor, &parts.method, parts.uri.path(), &[]);
-            e2.outcome = audit::failed(&format!("body not read: {e}"));
+            e2.result = audit::failed(&format!("body not read: {e}"));
             record(e2).await;
             return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response();
         }
@@ -470,13 +470,13 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
         .upper()
         .is_some_and(|n| n <= ERROR_BODY_MAX as u64);
     if !small {
-        e.outcome = audit::failed(&status.to_string());
+        e.result = audit::failed(&status.to_string());
         record(e).await;
         return res;
     }
     let (parts, body) = res.into_parts();
     let bytes = to_bytes(body, ERROR_BODY_MAX).await.unwrap_or_default();
-    e.outcome = audit::failed(&format!(
+    e.result = audit::failed(&format!(
         "{status} {}",
         String::from_utf8_lossy(&bytes).trim()
     ));
@@ -521,7 +521,7 @@ pub(crate) fn refused(method: &Method, path: &str, origin: &str, status: StatusC
         "web",
     )
     .to(serde_json::json!({ "origin": origin }));
-    e.outcome = audit::failed(&status.to_string());
+    e.result = audit::failed(&status.to_string());
     e
 }
 
@@ -647,7 +647,7 @@ mod tests {
             "/api/action/gone",
             br#"{"target":"t","hours":"8","confirm":true}"#,
         );
-        assert_eq!(e.action, "action.refused");
+        assert_eq!(e.verb, "action.refused");
         assert_eq!(e.to, serde_json::json!({"hours": "8"}));
         let e = entry(
             "ken",
@@ -667,7 +667,7 @@ mod tests {
             br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("project.sprint-locked", "personal dotfiles")
         );
         assert_eq!(e.to, serde_json::json!({"hours": "8"}));
@@ -682,7 +682,7 @@ mod tests {
             br#"{"target":"hub:agent-4"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str(), &e.to),
+            (e.verb.as_str(), e.target.as_str(), &e.to),
             ("session.plan-approved", "hub:agent-4", &Value::Null)
         );
         let e = entry(
@@ -692,7 +692,7 @@ mod tests {
             br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.moved", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
@@ -703,7 +703,7 @@ mod tests {
             br#"{"slug":"fix-x","priority":"high"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("queue.bumped", "fix-x")
         );
         assert_eq!(e.to, serde_json::json!({"priority": "high"}));
@@ -713,7 +713,7 @@ mod tests {
             "/api/asks/park",
             br#"{"id":"abc","unpark":true}"#,
         );
-        assert_eq!(e.action, "ask.unparked");
+        assert_eq!(e.verb, "ask.unparked");
         let e = entry(
             "ken",
             &Method::PUT,
@@ -721,7 +721,7 @@ mod tests {
             br#"{"t":"status/inbox","base":"x","text":"long"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str(), &e.to),
+            (e.verb.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
     }
@@ -735,7 +735,7 @@ mod tests {
             br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("note.focus-moved", "- [ ] a")
         );
         assert_eq!(e.to, serde_json::json!({"to": "work"}));
@@ -750,7 +750,7 @@ mod tests {
             br#"{"target":"hub:agent-4","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.parked", "hub:agent-4")
         );
         assert_eq!(decoded("a%2"), "a%2", "a cut escape is kept");
@@ -766,7 +766,7 @@ mod tests {
             br#"{"t":"hub:agent-4","text":"hunter2","submit":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.sent", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"submit": true, "chars": 7}));
@@ -782,13 +782,13 @@ mod tests {
             br#"{"verb":"move","profile":"home","project":"demo","lane":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("board.moved", "demo - [ ] tidy")
         );
         assert_eq!(e.to["project"], "garden");
         let bad = entry("ken", &Method::POST, "/api/board", br#"{"verb":"nuke"}"#);
         assert_eq!(
-            bad.action, "POST /api/board",
+            bad.verb, "POST /api/board",
             "a body it cannot read is still recorded"
         );
     }
@@ -797,7 +797,7 @@ mod tests {
     fn an_unnamed_route_is_still_recorded() {
         let e = entry("ken", &Method::DELETE, "/api/nothing", b"");
         assert_eq!(
-            (e.action.as_str(), e.actor.as_str()),
+            (e.verb.as_str(), e.actor.as_str()),
             ("DELETE /api/nothing", "ken")
         );
     }
