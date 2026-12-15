@@ -222,6 +222,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. })
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -275,6 +276,11 @@ fn cmd_ptask(
             project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
         PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
+        // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
+        PtaskCmd::Retire(a) => {
+            let by = project_tasks::Writer::from_env(Some(&a.origin));
+            project_tasks::retire(prof, log, &name, lane, &a, &by)
+        }
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }

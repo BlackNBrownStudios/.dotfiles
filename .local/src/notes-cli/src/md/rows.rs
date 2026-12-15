@@ -224,6 +224,16 @@ pub fn stamp_line(line: &str, today: NaiveDate, origin_if_new: NaiveDate) -> Str
     }
 }
 
+/// `text` cut before its trailing marker comment (`<!-- ... -->` at the end), its tags, stamps and
+/// any comment inside the words kept: the words an outbox or Inbox line files as.
+pub fn before_marker(text: &str) -> &str {
+    let t = text.trim_end();
+    match t.rfind("<!--") {
+        Some(i) if t.ends_with("-->") => t[..i].trim_end(),
+        _ => t,
+    }
+}
+
 /// Core text of a task line AS THE HUMAN TYPED IT: checkbox, HTML markers, created, due, done,
 /// priority and release tags and a legacy trailing day-count stripped, case preserved.
 ///

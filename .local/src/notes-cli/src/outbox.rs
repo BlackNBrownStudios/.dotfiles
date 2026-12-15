@@ -318,6 +318,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_cause(text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
@@ -350,6 +351,15 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
     let content = read(p)?;
     let waiting = sheet::lines_in(&content, HEADING);
     if waiting.iter().any(|l| &l.raw == line) {
+        return Ok(Appended::Waiting);
+    }
+    // A line keyed by a cause already waiting under that cause is the same fault again.
+    let cause = project_tasks::Cause::of(line);
+    if cause.is_some()
+        && waiting
+            .iter()
+            .any(|l| project_tasks::Cause::of(&l.raw) == cause)
+    {
         return Ok(Appended::Waiting);
     }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
@@ -391,6 +401,7 @@ fn waiting_twin<'a>(
     };
     let row = self::waiting(&new)?;
     let from = row.from.as_deref()?;
+    let cause = project_tasks::Cause::of(line);
     // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
     // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
     let mut rows = format!("## {}\n", sheet::TASKS);
@@ -400,6 +411,10 @@ fn waiting_twin<'a>(
         else {
             continue;
         };
+        // A line keyed by another cause is another fault, however alike its words.
+        if project_tasks::Cause::of(&l.raw).is_some_and(|c| Some(&c) != cause.as_ref()) {
+            continue;
+        }
         rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
         for f in md::find_hashtags_cased(&l.text)
             .iter()
@@ -722,7 +737,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
     if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
         return None;
     }
-    let mut text = md::without_agent_tag(&md::without_project_tag(&l.text));
+    let words = md::before_marker(&l.text);
+    let mut text = md::without_agent_tag(&md::without_project_tag(words));
     for t in tags
         .iter()
         .filter(|t| ROUTING.iter().any(|r| t.starts_with(r)))
@@ -773,7 +789,10 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
         let _sheet = p.lock(project_tasks::LOCK)?;
-        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
+        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
+            .asking(queue)
+            // The cause its marker carries (`ptask add --cause`), stamped on the row it files.
+            .with_cause(project_tasks::Cause::of(&l.raw));
         let rc = project_tasks::intake::file(
             p,
             log,

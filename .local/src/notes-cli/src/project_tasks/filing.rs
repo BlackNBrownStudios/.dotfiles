@@ -146,6 +146,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
+    /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
+    pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
     /// a runner name a session inherited never names it.
     pub(super) name: Option<String>,
@@ -260,6 +262,7 @@ impl Writer {
             ingest: false,
             runner: runner_name.is_some(),
             key: None,
+            cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
             triage: Triage::On,
@@ -287,6 +290,7 @@ impl Writer {
             ingest: false,
             runner: false,
             key: None,
+            cause: None,
             person: false,
             session: false,
             triage: Triage::On,
@@ -588,7 +592,7 @@ pub(super) fn inbox_followup(
         "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
-    let mut block = vec![line];
+    let mut block = vec![stamped(writer.cause.as_ref(), line)];
     block.extend(md::detail_lines("", details));
     match crate::outbox::append(p, log, &block)? {
         crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
@@ -1051,22 +1055,6 @@ fn resolve_dest(
     })
 }
 
-/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
-/// `base` a model-written filing (not as written, not a standing link's rows) twins.
-pub(super) fn dup_target(
-    how: &How,
-    as_is: bool,
-    linked: bool,
-    base: &str,
-    line: &sheet::InboxLine,
-) -> Option<String> {
-    match how {
-        How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
-        _ => None,
-    }
-}
-
 /// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
 /// (the filing's own, then `--as`'s), and whether the line is filed as written.
 pub(super) struct RowSpec<'a> {
@@ -1122,13 +1110,15 @@ fn build_rows(
     spec: RowSpec,
     pass: &FilePass,
 ) -> Result<Step> {
-    let texts = filing_texts(pass.linked(), spec.as_is, &line.text, spec.texts)?;
+    let text = md::before_marker(&line.text);
+    let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
     let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    let block = stamp_first_row(block, Cause::of(&line.raw).as_ref());
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
         let row = md::task_text(&row);
@@ -1275,42 +1265,6 @@ fn report_filing(
     for l in &filed.written {
         println!("  {l}");
     }
-}
-
-/// The open row every text of a model-written filing twins ([`twin_id`]), when it is one and the
-/// same row: a mixed line files as the model wrote it, so no row's words are dropped with no row
-/// to hold them. A sibling of the inbox `line`'s own `#from/` item is no twin.
-pub(super) fn joined_twin(base: &str, texts: &[String], line: &sheet::InboxLine) -> Option<String> {
-    let twins: Vec<Option<String>> = texts
-        .iter()
-        .map(|t| twin_id(base, &md::without_agent_tag(t), Some(&line.text)))
-        .collect();
-    twins
-        .first()
-        .cloned()
-        .flatten()
-        .filter(|first| twins.iter().all(|t| t.as_deref() == Some(first.as_str())))
-}
-
-/// `base` with `details` added under the open row `id` (the `--dup` write), and those detail
-/// lines as written. Refuses a bad id or a row that is not open on `dest`, before any write.
-pub(super) fn join_row(
-    base: &str,
-    dest: &Path,
-    id: &str,
-    details: &[String],
-) -> Result<(String, Vec<String>)> {
-    if !md::is_row_id(id) {
-        bail!("--dup takes the id of an open row (like ar-142), not '{id}'");
-    }
-    let hit = Pick::Id(id.to_string());
-    let Some(new) = md::append_details(base, sheet::TASKS, |l| hit.hits(l), details) else {
-        bail!(
-            "no open row {id} on {}, so nothing was filed",
-            dest.display()
-        );
-    };
-    Ok((new, details.iter().map(|d| format!("  {d}")).collect()))
 }
 
 /// What the filing's event names: the row it joined (`dup_id`), else the first id and the words of
