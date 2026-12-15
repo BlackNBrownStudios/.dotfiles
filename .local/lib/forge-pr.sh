@@ -141,27 +141,41 @@ so_map_forgejo() {
   printf '%s\n' "$out"
 }
 
+# so_forgejo_pages <repo> <path?query> <pages> -> the pages of a list, up to <pages>, each a JSON array on its own
+# line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
+# home-config's ten pages of pulls took 27 s of each reap that looked for a review item's PR (ar-9642). After so_forgejo_auth.
+so_forgejo_pages() {
+  local d p got rc=0
+  local -a pids=()
+  got=$(so_forgejo_get "$1" "$2&limit=$SO_FORGEJO_PAGE&page=1" 2>/dev/null) || return 1
+  printf '%s\n' "$got"
+  [ "$3" -gt 1 ] && [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || return 0
+  d=$(mktemp -d "${TMPDIR:-/tmp}/forge-pages.XXXXXX") || return 1
+  for ((p = 2; p <= $3; p++)); do
+    so_forgejo_get "$1" "$2&limit=$SO_FORGEJO_PAGE&page=$p" >"$d/$p" 2>/dev/null &
+    pids[p]=$!
+  done
+  for p in "${!pids[@]}"; do wait "${pids[p]}" || rc=1; done
+  [ "$rc" -ne 0 ] || for p in "${!pids[@]}"; do cat "$d/$p"; echo; done
+  rm -rf "$d"
+  return "$rc"
+}
+
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
 # state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo
 # (so_forgejo_repo) from its forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
-# a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
-# pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
+# a recorded pr: names it. Forgejo has no head filter, so its list is read newest first (SO_BRANCH_PR_PAGES
+# pages, so_forgejo_pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
 # It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
 # fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
 so_branch_prs() {
-  local repo prs page=1 got all='' rc=0
+  local repo prs all='' rc=0
   repo=$(so_forgejo_repo "$1") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
-    so_forgejo_auth "$repo" || return 1
-    while [ "$page" -le "$SO_BRANCH_PR_PAGES" ]; do
-      got=$(so_forgejo_get "$repo" "pulls?state=all&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
-      all+="$got"$'\n'
-      [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || break
-      page=$((page + 1))
-    done
+    so_forgejo_auth "$repo" && all=$(so_forgejo_pages "$repo" "pulls?state=all" "$SO_BRANCH_PR_PAGES") || return 1
     jq -cse --arg b "$2" --arg sha "${3:-}" 'add // [] | [.[]
       | select(.head.ref == $b or ($sha != "" and (.head.ref | startswith("refs/pull/")) and .head.sha == $sha))
       | {number, state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),

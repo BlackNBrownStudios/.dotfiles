@@ -608,7 +608,7 @@ item_pr_state() {
     [ "$state" != MERGED ] || { read -r _ _ line <<<"$pick"; pick="MERGED $oids $line"; }
     echo "$pick"; return
   fi
-  if [[ "$pr" == */*#* ]]; then so_pr_view "$pr" "$(so_pr_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
+  if [[ "$pr" == */*#* ]]; then pr_snap_line "$pr" || so_pr_view "$pr" "$(so_pr_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
   so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
     "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\")) | $PR_STATE_JQ"
 }
@@ -1358,6 +1358,17 @@ reap_steps() {
   settle_landed; pass_mark "reap landed"
 }
 
+# reap_sweep -- drop the reap's markers past their life.
+reap_sweep() {
+  # A stuck marker no pass has rewritten in a day is an item that settled (reap_stuck).
+  [ ! -d "$DIR/stuck" ] || find "$DIR/stuck" -type f -mmin +1440 -delete 2>/dev/null
+  # A preempt marker past the rest window no longer spares its session (preempted_lately).
+  [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
+  # A re-post's record outlives any pass that could still find a row on its cancelled ask.
+  [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
+  return 0
+}
+
 # reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
 # never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
@@ -1367,14 +1378,16 @@ reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_ses
 # and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running or waiting, the only ones settle_item reads it for: its
-# journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334).
+# journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334). The review items'
+# PRs are read at once before the loop (reap_prs, PR_SNAP): one at a time, 53 reads took 41 s a pass (ar-9642).
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host want waits='' seen='' gone live lost active=()
-  local REAP_SNAP q key rc; local -A SESSION_SNAP=()
+  local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=()
   reap_reset
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_steps
   ! q=$(agent-queue list --json --state active 2>/dev/null) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
+  [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do PR_SNAP[$key]=$rc; done < <(reap_prs "$REAP_SNAP")
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -1439,12 +1452,7 @@ reap_once() {
     [ -e "$s" ] || continue
     [[ " ${active[*]} " == *" ${s##*/} "* ]] || rm -f "$s"
   done
-  # A stuck marker no pass has rewritten in a day is an item that settled (reap_stuck).
-  [ ! -d "$DIR/stuck" ] || find "$DIR/stuck" -type f -mmin +1440 -delete 2>/dev/null
-  # A preempt marker past the rest window no longer spares its session (preempted_lately).
-  [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
-  # A re-post's record outlives any pass that could still find a row on its cancelled ask.
-  [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
+  reap_sweep
   pass_mark "reap sessions"
   reap_reconcile
 }
