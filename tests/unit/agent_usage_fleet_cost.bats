@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-usage fleet-cost: billed sessions keep their bill, the rest are priced at rates fitted to the
-# billed ones, and a model the fit cannot price is named and never $0. Prometheus is a stub.
+# billed ones, and a model the fit cannot price is named and never $0. VictoriaMetrics (vm_q) is a stub.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -14,7 +14,7 @@ setup() {
   NOW=$(date +%s); export NOW
   printf 'pass1\n' | sed 's/^/1\t/' > "$FLEET_SHEPHERD_DIR/passes.tsv"
   cat > "$PROM_LIB" <<'STUB'
-prom_q() {
+vm_q() {
   local f
   case "$1" in
     *"by (model)"*litellm_spend_metric_total*) f=gw-models ;;
@@ -177,7 +177,7 @@ PY
   assert_output '[0,"no billed cache_write tokens to fit"]'
 }
 
-@test "Codex is tagged by its price source and a Prometheus failure writes nothing" {
+@test "Codex is tagged by its price source and a metrics store failure writes nothing" {
   printf '{"session_id":"x","harness":"codex","updated_epoch":%s,"cost_usd":3.5,"cost_src":"price"}\n{"session_id":"y","harness":"codex","updated_epoch":%s,"cost_usd":null}\n' "$NOW" "$NOW" > "$OUTCOMES_ROOT/p/2026-11.jsonl"
   run cost '.other_harness.codex'
   assert_output '{"usd":3.5,"sessions":2,"priced":1,"source":"price"}'
@@ -189,7 +189,7 @@ PY
   assert_output '[true,true,3.5,true]'
   run "$AU" fleet-cost
   assert_output --regexp 'about \$[0-9]+ \(API cash \$[0-9]+, subscription burn \$[0-9]+; \$18 measured, \$4 estimated\)'
-  echo 'prom_q() { return 1; }' > "$PROM_LIB"
+  echo 'vm_q() { return 1; }' > "$PROM_LIB"
   run "$AU" fleet-cost --json
   assert_failure
   refute_output --partial '"total"'

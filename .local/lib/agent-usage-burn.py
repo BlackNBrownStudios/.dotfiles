@@ -15,7 +15,11 @@ Sources and what each one is trusted for:
                sessions that report it) and the account, read from the transcript path's account dir.
   cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
                sessions keep their bill, the rest are priced at rates fitted to the billed ones.
-               Prometheus down means no dollar figure and a cost_error, never the billed-only sum.
+               The counters are read from VictoriaMetrics (prom.sh vm_q), never Prometheus: a window
+               ends days back and reaches 7 more for its pre-window totals, past what Prometheus
+               keeps, and a session that ran on a worker host has no transcript here, so its bill
+               is its only cost. The store down means no dollar figure and a cost_error, never the
+               billed-only sum.
   outcomes     $OUTCOMES_ROOT/*/*.jsonl. Merged PRs, one per repo#number merged in the window,
                and which session merged them (the zero-merge share is over transcript context).
   dream log    $DREAM_LOG. Dream runs per night (dry runs left out).
@@ -636,17 +640,17 @@ class PromError(Exception):
 
 
 def prom(query, at):
-    """One instant query through prom.sh, the one owner of the URL and its env."""
+    """One instant query of VictoriaMetrics through prom.sh's vm_q, the one owner of the endpoint and its env."""
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$0"; prom_q "$1" "$2"', lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$0"; vm_q "$1" "$2"', lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
             raise ValueError
         return json.loads(r.stdout)["data"]["result"]
     except (ValueError, KeyError) as e:
-        raise PromError(f"Prometheus did not answer: {query[:60]}") from e
+        raise PromError(f"VictoriaMetrics did not answer: {query[:60]}") from e
 
 
 def clean_model(m):
@@ -713,8 +717,8 @@ def fit_rates(samples):
 
 def carried_rates(tokens_dir):
     """{model: rate row plus `from`, the day it was fitted} from the newest token snapshot that fitted each model.
-    A per-token price belongs to the model, not the day, so a window Prometheus no longer covers (it keeps
-    7 days) is priced at the last fitted rate instead of not at all."""
+    A per-token price belongs to the model, not the day, so a window with too few billed sessions to fit
+    is priced at the last fitted rate instead of not at all."""
     out = {}
     for f in sorted(glob.glob(os.path.join(tokens_dir, "????-??-??.json")), reverse=True)[:CARRY_SNAPSHOTS]:
         try:
