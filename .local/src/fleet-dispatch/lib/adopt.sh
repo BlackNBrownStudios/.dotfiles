@@ -130,8 +130,10 @@ regate_wait() {
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
-# reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
+# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
+# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
+# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
 # Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
 # found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
 pr_twin_owner() {
@@ -148,10 +150,10 @@ pr_twin_owner() {
 
 # pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
 pr_twin_pick() {
-  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" '
+  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "${LAND_STEP_JQ:?land-step.jq not loaded}"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
+      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
