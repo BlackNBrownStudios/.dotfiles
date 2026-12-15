@@ -712,7 +712,8 @@ jobs:
       # The job's clock, as in the weights job: timeout-minutes counts from the job's start and the
       # shard step's deadline from this step, second only to the queue check (about 1 s). A hosted
       # job reaches it about 2 s after the start, a pool pod once its container is up (10 s after
-      # the start at p50, 115 s at p99, 2026-12-13 to 12-15, ar-9045).
+      # the start at p50, 115 s at p99 over 4,722 pool shards, 2026-12-12 23:58Z to 12-15 00:25Z,
+      # ar-9045), and the deadline does not yet cover that lag.
       - name: Start the job's clock
         run: echo "SHARD_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
