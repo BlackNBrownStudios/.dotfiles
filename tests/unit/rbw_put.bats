@@ -12,7 +12,10 @@ setup() {
 #!/usr/bin/env bash
 case $1 in
   get) [[ -f $STORE/$3_$4 ]] && head -n1 "$STORE/$3_$4" | sed "s/${MANGLE:-^$}/Z/" ;;
-  add) f=$(mktemp); "$EDITOR" "$f"; mv "$f" "$STORE/$3_$4" ;;
+  list) [[ -z ${LIST_FAIL:-} ]] || exit 1
+        for f in "$STORE"/*; do [[ -e $f ]] && b=${f##*/} && printf '%s\t%s\n' "${b%%_*}" "${b#*_}"; done; true ;;
+  add) [[ -z ${ADD_FAIL:-} ]] || { echo "agent locked"; exit 1; }
+       f=$(mktemp); "$EDITOR" "$f"; mv "$f" "$STORE/$3_$4" ;;
   sync) ;;
   *) exit 9 ;;
 esac
@@ -55,4 +58,31 @@ STUB
   run bash -c "printf 'x\n' | '$PUT' infra"
   assert_failure 2
   assert_output --partial "usage"
+}
+
+@test "a secret with no trailing newline reads back equal" {
+  run bash -c "printf 'a%%b\$c' | '$PUT' infra demo"
+  assert_success
+  run cat "$STORE/infra_demo"
+  assert_output 'a%b$c'
+}
+
+@test "a failed rbw list stops before any add" {
+  run bash -c "printf 's\n' | LIST_FAIL=1 '$PUT' infra demo"
+  assert_failure
+  assert_output --partial "rbw list failed"
+  [[ ! -e $STORE/infra_demo ]]
+}
+
+@test "a failed rbw add says so with rbw's output" {
+  run bash -c "printf 's\n' | ADD_FAIL=1 '$PUT' infra demo"
+  assert_failure
+  assert_output --partial "rbw add failed"
+  assert_output --partial "agent locked"
+}
+
+@test "editor mode refuses a stray RBW_PUT_SRC" {
+  run env RBW_PUT_SRC=/dev/null "$PUT" infra demo
+  assert_failure 2
+  [[ ! -e infra ]]
 }

@@ -3,11 +3,12 @@
 # stdin: the secret on line 1, then optionally a blank line and the notes. rbw keeps line 1 as the
 # password, so a multi-line key file does not fit: store it as notes some other way.
 # rbw add opens $EDITOR and keeps what it leaves; piped into rbw add from an agent shell it hung
-# (2026-12-15), so this tool runs rbw add under script(1) and acts as its own editor.
+# (2026-12-15 UTC), so this tool runs rbw add under util-linux script(1) and acts as its own editor.
 # Refuses an entry that already exists, and reads the password back after the sync.
 set -euo pipefail
 
-if [[ -n ${RBW_PUT_SRC:-} ]]; then   # the editor rbw add calls: copy the entry onto its file
+if [[ -n ${RBW_PUT_SRC:-} ]]; then   # the editor rbw add calls, with the one file it edits
+  (( $# == 1 )) && [[ -f $1 ]] || { echo "rbw-put: RBW_PUT_SRC is set outside rbw add" >&2; exit 2; }
   cat -- "$RBW_PUT_SRC" >"$1"
   exit 0
 fi
@@ -21,19 +22,24 @@ umask 077
 src=$(mktemp)
 trap 'rm -f -- "$src"' EXIT
 cat >"$src"
-[[ -n $(head -n1 -- "$src") ]] || { echo "rbw-put: line 1 (the secret) is empty" >&2; exit 1; }
+secret=$(head -n1 -- "$src")
+[[ -n $secret ]] || { echo "rbw-put: line 1 (the secret) is empty" >&2; exit 1; }
 
-if rbw get --folder "$folder" "$name" >/dev/null 2>&1; then
+listing=$(rbw list --fields folder,name) || { echo "rbw-put: rbw list failed; is the vault unlocked?" >&2; exit 1; }
+if grep -qxF -- "$folder"$'\t'"$name" <<<"$listing"; then
   echo "rbw-put: $folder/$name already exists; rbw edit it instead" >&2
   exit 1
 fi
 
 self=$(readlink -f -- "$0")
-RBW_PUT_SRC=$src EDITOR=$self VISUAL=$self \
-  script -qec "rbw add --folder $(printf %q "$folder") $(printf %q "$name")" /dev/null </dev/null >/dev/null
-rbw sync
+if ! out=$(RBW_PUT_SRC=$src EDITOR=$self VISUAL=$self \
+    script -qec "rbw add --folder $(printf %q "$folder") $(printf %q "$name")" /dev/null </dev/null 2>&1); then
+  echo "rbw-put: rbw add failed: $out" >&2
+  exit 1
+fi
+rbw sync || { echo "rbw-put: $folder/$name added but rbw sync failed; run rbw sync" >&2; exit 1; }
 
-if ! cmp -s <(rbw get --folder "$folder" "$name") <(head -n1 -- "$src"); then
+if [[ $(rbw get --folder "$folder" "$name") != "$secret" ]]; then
   echo "rbw-put: read-back of $folder/$name differs from stdin line 1" >&2
   exit 1
 fi
