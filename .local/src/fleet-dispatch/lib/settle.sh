@@ -441,11 +441,8 @@ settle_held() { stage_held land >/dev/null; }
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
 # merged: commit in the checkout of the repo its PR names, with proof "pr:<N> commit:<sha12>"; with no proof the
-# row is left started and the reason logged once (reap_stuck), so a false close never happens. A close notes refuses
-# for open child rows un-starts the row (row_parent_unstart, as agent-land and agent-queue do): notes closes it with the
-# last child. Left started, no item owned it and it read as board_orphan_started (ar-9698: ar-9091 and ar-9136 sat two
-# days under ar-9193 and ar-9360). Any other refusal goes the same way as no proof: its first error line is logged, keyed on
-# the row so a changing error is one fact.
+# row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
+# for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
@@ -501,10 +498,8 @@ close_row() {
   echo "closed $project: $key (queue item $1, PR $pr merged)"
 }
 
-# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when the close notes
-# refused was a started parent's, for open child rows: un-started (row_parent_unstart), it closes with the last child,
-# said once. Only a started row: notes' unstart is a no-op that exits 0 on an open one (land_row's `open`), which would
-# read as un-started on every pass while the refusal went unlogged. rc 1 leaves the refusal to close_row's reap_stuck.
+# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
+# board_orphan_started (ar-9698). An open row (land_row's `open`) is rc 1, for reap_stuck: notes' unstart is a no-op that exits 0 there.
 parent_wait() {
   local r
   [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
