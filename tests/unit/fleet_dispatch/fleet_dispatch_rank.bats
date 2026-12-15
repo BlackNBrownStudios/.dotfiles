@@ -132,6 +132,26 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_output ''
 }
 
+@test "runnable: an item with no work in flight waits while another holds its area, one an area of the rest; a red and one with a PR never wait (plan plsea-look-at-all-composed-chipmunk P4)" {
+  started_item live '' '' dispatch '' running agent-runtime
+  started_item fresh '' '' dispatch '' queued agent-runtime
+  started_item views1 '' '' views '' queued agent-runtime
+  started_item views2 '' '' views '' queued agent-runtime
+  started_item fix '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  started_item withpr '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  started_item noarea '' '' '' '' queued agent-runtime
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'fix,noarea,withpr'
+  assert_equal "$(jq -r .slug <<<"$output" | grep -c '^views')" 1
+  # The live one done and the one with a PR gone, the area is free and the waiting one is listed.
+  rm "$AGENT_QUEUE_DIR"/running/*-live.md "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'fix,fresh,noarea'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"

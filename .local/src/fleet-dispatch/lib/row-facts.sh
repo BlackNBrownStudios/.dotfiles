@@ -527,7 +527,8 @@ asker_map() {
 # when the record does not reach the row.
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
-# queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
+# area_holders -> "<slug><TAB><project>/<area>" for every active queue item that holds its area, and queue_areas
+# -> "<project>/<area>" alone, for every active queue item that names an area. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
 # item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
 # hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
@@ -535,7 +536,7 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
 # for days, and db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
-queue_areas() {
+area_holders() {
   local f gone=()
   for f in "$DIR"/stuck/*; do
     [ -e "$f" ] && watch_wait "${f##*/}" && gone+=("${f##*/}" "$(stat -c %Y "$f")")
@@ -548,9 +549,10 @@ queue_areas() {
     ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
     | select((.area // "") != "" and (.state != "queued" or in_flight))
     | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
-    | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
+    | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
   return 0
 }
+queue_areas() { area_holders | cut -f2; }
 
 # busy_areas -> queue_areas as the JSON array, lowercased, that ROW_JQ area_held reads as $busy.
 busy_areas() { queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)'; }
