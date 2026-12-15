@@ -798,7 +798,7 @@ load 'main'
   done
   # A refused login is named as one (fleet_ssh_why), after ssh's own line.
   printf '#!/usr/bin/env bash\necho "kb@razer-laptop: Permission denied (publickey)." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
-  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
   assert_failure 2
   assert_line --index 0 'kb@razer-laptop: Permission denied (publickey).'
   assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
