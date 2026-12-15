@@ -78,12 +78,12 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
-/// It runs `cache::warming`, so a kept read is answered as it is and left for a page to refresh.
+/// It runs `cache::kept_only`, so a kept read is answered as it is and left for a page to refresh.
 macro_rules! step {
     ($s:ident, $name:literal, $read:expr) => {{
         #[allow(unused_variables)]
         let $s = $s.clone();
-        let read = tokio::spawn(crate::cache::warming(async move {
+        let read = tokio::spawn(crate::cache::kept_only(async move {
             let _ = $read.await;
         }));
         bounded($name, STEP_MAX, read).await;
