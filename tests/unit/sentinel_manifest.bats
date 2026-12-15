@@ -253,6 +253,32 @@ listprobe() {
   printf 'probe: command\nexpect_cmd: >-\n  %s\n' "$1" >> "$M"
 }
 
+# -- --strict: a ledger read names no literal repo slug (ar-9839) -------------
+
+@test "--strict rejects a literal repo slug passed to a schedules-sync ledger read" {
+  # The dotfiles-pool-queue shape: the slug went stale when the repo moved, and the watch tripped as capacity.
+  local c
+  for c in "v=\$(schedules-sync work kblack0610-lab/.dotfiles | jq -r .) || exit 1" \
+    "bash -c 'r=kblack0610-lab/.dotfiles; runs=\$(schedules-sync runs \"\$r\" --since x) || exit 1'" \
+    "schedules-sync jobs \"\${r}\" --run 5; r=O/r" "schedules-sync sync-prs --wait forgejo:o/r"; do
+    listprobe "$c"
+    run "$SM" validate "$M"
+    assert_success
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial 'to schedules-sync as a literal'
+  done
+}
+
+@test "--strict accepts a ledger read whose repo comes from the project map" {
+  listprobe "r=\$(jq -er .trackers.dotfiles.github \"\$HOME/.config/shared-hooks/project-map.json\") || exit 1; schedules-sync work \"\$r\" | jq -r ."
+  run "$SM" validate --strict "$M"
+  assert_success
+  listprobe "schedules-sync prs all --state open | jq length"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 @test "--strict rejects a gh api list read without --paginate" {
   # The unity-runners-online shape: page 1 of 54 runners held only offline slots.
   listprobe "n=\$(gh api orgs/O/actions/runners -q '.runners | length'); [ \"\$n\" -ge 1 ]"

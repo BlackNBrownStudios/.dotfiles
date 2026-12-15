@@ -34,7 +34,9 @@ Verbs
                  the above, plus the four legibility fields (what/why/where/
                  action), an explicit expiry (`null` for a standing
                  watch), --paginate on a `gh api` read of a list
-                 endpoint in expect_cmd, and an aggregation on a Prometheus
+                 endpoint in expect_cmd, no literal repo slug passed to a
+                 `schedules-sync` ledger read (it comes from the project
+                 map), and an aggregation on a Prometheus
                  query it reads by `.result[0]`, and for a standing watch
                  its own triage-routes line (the `fleet-triage triage
                  --coverage` answer; skipped on a host with no routes file),
@@ -238,6 +240,17 @@ PROM_AGGREGATION = re.compile(
     r"\b(?:sum|min|max|avg|count|group|stddev|stdvar|topk|bottomk|quantile|count_values)"
     r"\s*(?:(?:by|without)\s*\([^)]*\)\s*)?\("
 )
+
+# The run ledger keys a repo by its current slug, so a probe that names a repo as a literal
+# goes blind when the repo moves: the dotfiles watches read kblack0610-lab/.dotfiles for a week
+# after the repo moved back to its old owner, and one tripped as a pool-capacity red (ar-9839).
+# A repo argument of a ledger verb, written out or assigned to the variable it passes, is an
+# error; the probe reads the slug from the project map instead.
+LEDGER_CALL = re.compile(
+    r"\bschedules-sync\s+(?:prs|sync-prs|job-log|jobs|pending|runs|work|run-tags)\s+(?:--wait\s+)?(\S+)"
+)
+LEDGER_VAR = re.compile(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+REPO_SLUG = re.compile(r"^(?:[a-z]+:)?[\w.-]+/[\w.-]+$")
 
 PROBES = ("http", "metric", "kubectl", "command", "agent")
 METRIC_OPS = ("<", "<=", ">", ">=", "==", "!=")
@@ -783,6 +796,27 @@ def route_errors(path):
     ]
 
 
+def ledger_slug_errors(doc):
+    """--strict only: a ledger read takes its repo from the project map, never a literal slug."""
+    cmd = scalar(doc.get("expect_cmd"))
+    errors = []
+    for call in LEDGER_CALL.finditer(cmd):
+        arg = call.group(1).strip("\"'\\);")
+        var = LEDGER_VAR.match(arg)
+        if var:
+            assigned = re.search(
+                rf"(?:^|[\s;('\"]){re.escape(var.group(1))}=[\"']?([^\s\"';)]+)", cmd
+            )
+            arg = assigned.group(1) if assigned else ""
+        if REPO_SLUG.match(arg):
+            errors.append(
+                f"expect_cmd passes the repo {arg!r} to schedules-sync as a literal; a repo move "
+                "drops it from the run ledger and blinds the probe. Read it from the project map: "
+                'r=$(jq -er .trackers.<project>.github "$HOME/.config/shared-hooks/project-map.json")'
+            )
+    return errors
+
+
 def pagination_errors(doc):
     """--strict only: a `gh api` read of a list endpoint must pass --paginate."""
     errors = []
@@ -942,7 +976,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors):
+        for check in (row_errors, pagination_errors, ledger_slug_errors, prom_series_errors, flows_name_errors, lease_errors, loopback_errors, where_host_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
