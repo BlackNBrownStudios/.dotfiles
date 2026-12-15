@@ -986,7 +986,7 @@ enum PtaskCmd {
         #[arg(
             long,
             conflicts_with = "append",
-            required_unless_present_any = ["append", "detail", "brief"]
+            required_unless_present_any = ["append", "detail", "brief", "cause"]
         )]
         text: Option<String>,
         /// Words to add to the end of the task's text
@@ -1008,6 +1008,13 @@ enum PtaskCmd {
         /// other leaf with no `#of/` is refused and nothing is edited
         #[arg(long, requires = "text")]
         link: bool,
+        /// Stamp this cause on a row filed before causes were (a one-time backfill): only the
+        /// writer named by --origin may, and a row that names a cause keeps it
+        #[arg(long, value_name = "ID", requires = "origin", conflicts_with_all = ["text", "append", "detail", "brief"])]
+        cause: Option<String>,
+        /// The writer the stamped cause belongs to (its runner name, or an --origin it vouches for)
+        #[arg(long, value_name = "NAME", requires = "cause")]
+        origin: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },

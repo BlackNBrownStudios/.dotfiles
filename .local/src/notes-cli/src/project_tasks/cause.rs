@@ -216,3 +216,41 @@ pub fn retire(
     }
     Ok(i32::from(failed > 0))
 }
+
+/// `notes ptask <name> edit <row> --cause <id> --origin <writer>`: stamp `origin`'s cause `id` on
+/// an open row filed before its writer stamped causes, so that writer matches and retires it by
+/// marker from then on (the one-time backfill of a writer that moves to `--cause`). Only that
+/// writer may, as only it retires ([`retire`]); a row that names a cause keeps it, unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_cause(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    lane: Lane,
+    id: &str,
+    origin: &str,
+    writer: Writer,
+) -> Result<i32> {
+    if writer.name.as_deref() != Some(origin) {
+        bail!(
+            "only {origin} itself stamps its causes (this process is {}), so nothing was edited",
+            writer.name.as_deref().unwrap_or("no named writer")
+        );
+    }
+    let Some(c) = writer.caused(Some(id))?.cause else {
+        unreachable!("caused(Some) stamps a cause or bails")
+    };
+    let stamp = |l: &str| {
+        let had = md::marker_token(l, CAUSE);
+        if had.is_some() && Cause::of(l).as_ref() != Some(&c) {
+            eprintln!(
+                "the row keeps its cause {}, so --cause {} was not stamped",
+                had.unwrap_or_default(),
+                c.id
+            );
+        }
+        had.is_none().then(|| c.stamp(l))
+    };
+    Ok(edit(p, log, name, pick, "edited", None, lane, stamp)?.0)
+}
