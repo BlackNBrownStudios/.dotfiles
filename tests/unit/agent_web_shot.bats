@@ -280,6 +280,8 @@ import agent_web_walk as w
 active, lists = {}, []
 def run(argv):
     print("run: " + " ".join(argv))
+    if argv[:3] == ["env", "-u", "CLAUDE_CODE_SESSION_ID"]:
+        argv = argv[3:]
     if argv[:2] == ["agent-panel", "caller"]:
         return 0, json.dumps({"kind": os.environ.get("WALK_CALLER", "human")}), ""
     if argv[:2] == ["tmux", "display-message"]:
@@ -343,7 +345,7 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
   WALK_AUDIT=$ALL_AUDITED run walk
   assert_success
   assert_line --index 0 --partial "run: agent-panel caller --json"
-  assert_line --partial "run: agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --tags at:2099-01-01T00:00 --slug aw-walk-t"
   assert_line "$(printf 'ok return-no-why\t/out/walk-return-no-why.png')"
   assert_line "$(printf 'ok action-load\t/out/walk-action-load.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
@@ -381,7 +383,8 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
 
 @test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, skips tag with no row, and removes it" {
   TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_AUDIT=$ALL_AUDITED run walk
-  assert_line --partial "run: agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
+  # with no Claude session id, so session outcomes never join the caller to the throwaway item
   # agent-web draws Return to board on a queued item only, and the move drops the session
   assert_line "run: agent-queue move aw-walk-t queued --if running"
   # its row is in intake, so tag is skipped and the other four run on the item alone
@@ -404,11 +407,11 @@ ALL_AUDITED='{"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"
 @test "agent-web-shot --walk from a session outside tmux, or a caller the queue does not pull, writes nothing" {
   TMUX= WALK_CALLER=session run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: this session is not in tmux"
-  refute_line --partial "run: agent-queue add"
+  refute_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add"
   refute_line --partial "run: notes"
   WALK_CALLER=dispatch run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: the caller is dispatch"
-  refute_line --partial "run: agent-queue add"
+  refute_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add"
   refute_line --partial "run: notes"
 }
 

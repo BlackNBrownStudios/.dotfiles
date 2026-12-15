@@ -10,11 +10,12 @@ draws Return to board (flow.json's actions) and the hold keeps it. With the sess
 records no window (add.sh add_resolve), and the move to queued drops the session, so neither the walk's cancel nor
 agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any other caller is
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
-cancelled if still active and its row dropped.
+cancelled if still active and its row, when it has one, dropped.
 
 A session's add files its story row through notes' one intake path (ar-7422, notes-cli intake.rs):
 the line waits in the outbox for inbox-triage, so the item has no row while the walk runs. The tag
-control then prints `skip`, and the other four run on the item alone.
+control then prints `skip`, and the other four run on the item alone. The walk cannot take that line
+back: inbox-triage reads it after the item closed and drops it (ask EGQ53u: file it at once instead).
 
 The controls, in the order they run (return with a why closes the item, so it runs last):
   return-no-why  arm Return to board with no why: ok when Yes stays disabled and the input reads (required)
@@ -140,7 +141,10 @@ class Record:
         title = f"agent-web walk {self.slug}: an item agent-web-shot --walk drives and removes"
         # Set before the add, so a signal during it still runs undo, which looks for the item.
         self.added = True
-        rc, out, err = self.run(["agent-queue", "add", "--project", WALK_PROJECT, "--priority", WALK_FROM, *how,
+        # With no Claude session id the item records no `sessions:`, so session outcomes never join the caller's
+        # session (its cost, its items) to this throwaway, as settle.sh and plan.sh add for another's work.
+        rc, out, err = self.run(["env", "-u", "CLAUDE_CODE_SESSION_ID", "agent-queue", "add", "--project", WALK_PROJECT,
+                                 "--priority", WALK_FROM, *how,
                                  "--slug", self.slug, "--title", title,
                                  "Never run: agent-web-shot --walk made this item to drive agent-web's controls on, and removes it."])
         if rc != 0:
