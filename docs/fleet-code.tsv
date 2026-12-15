@@ -97,7 +97,6 @@ agent-queue	job_admit	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_keep_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_door	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_guard	.local/src/agent-queue/lib/holds.sh
-agent-queue	stack_same_checkout	.local/src/agent-queue/lib/glue.sh
 agent-queue	pr_listed_open	.local/src/agent-queue/lib/glue.sh
 agent-queue	cmd_glue	.local/src/agent-queue/lib/glue.sh
 agent-queue	rbw_listing	.local/src/agent-queue/lib/glue.sh
