@@ -68,6 +68,18 @@ fn interrupt_tag(tags: &str) -> bool {
     t.contains(" interrupt ") || t.contains(" #interrupt ")
 }
 
+/// The row hashtag of each `needs:<x>` item tag, ` #needs/<x>` each: a needs tag routes the item, it is no
+/// gate, so it rides on the row's words. A row that goes to the outbox is filed by triage and promoted as a
+/// new item whose tags come from the row (fleet-dispatch `row_item_tags`), so without it the tag is lost
+/// (ar-9651: a needs:workflow-scope row could start on a host whose gh token cannot push workflows).
+fn needs_tags(tags: &str) -> String {
+    tags.split_whitespace()
+        .filter_map(|t| t.strip_prefix("needs:"))
+        .filter(|x| hashtag(x))
+        .map(|x| format!(" #needs/{x}"))
+        .collect()
+}
+
 /// A gate or tag a hashtag can carry: `^[A-Za-z0-9][A-Za-z0-9_/-]*$`.
 fn hashtag(s: &str) -> bool {
     let mut cs = s.chars();
@@ -323,7 +335,11 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
         format!(" #{}", f.priority)
     };
     let gt: String = t.gate_tags.iter().map(|g| format!(" #{g}")).collect();
-    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{gt}"));
+    let args = add_args(
+        t,
+        &brief,
+        &format!("{row}{prio_tag}{of}{gt}{}", needs_tags(f.tags)),
+    );
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let (rc, out) = t.n.call(
         &t.lab,
@@ -748,6 +764,30 @@ mod tests {
             ["agent-queue: story row on ar has no id, not linked: last line"]
         );
         assert!(s.out.is_empty());
+    }
+
+    #[test]
+    fn an_inboxed_add_keeps_its_needs_tags_on_the_line_triage_files() {
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--agent add", 4, "inboxed"),
+        ]);
+        let said = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                tags: "validate needs:workflow-scope needs:cluster",
+                ..filing()
+            },
+        );
+        assert_eq!(said.out, ["intake"]);
+        assert!(
+            n.saw("-- Fix the thing #high #needs/workflow-scope #needs/cluster"),
+            "{:?}",
+            n.calls
+        );
+        assert_eq!(needs_tags("validate size/s"), "");
     }
 
     #[test]
