@@ -452,7 +452,7 @@ settle_held() { stage_held land >/dev/null; }
 # row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
 # for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
-  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
@@ -478,8 +478,7 @@ close_row() {
     if [ "$state" = MERGED ] && [ -n "$info" ] && { ! own_record "$1" "$it" || agent-queue set "$1" "merged=$info" >/dev/null; }; then oid=$info; fi
   fi
   # Proven on the forge's remote, as agent-land proves it: home-config's only remote is forgejo.
-  local frc=1
-  if [ -n "$dir" ]; then r=$(so_forge_remote "$dir"); frc=$?; [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; fi
+  proof_remote "$dir"; frc=$?
   if [ -z "$oid" ]; then out='no merged commit'
   elif [ -z "$dir" ]; then out="no checkout of the repo $pr names"
   elif [ "$frc" = 2 ]; then out="$dir is Forgejo-canonical with no remote on a listed Forgejo host"
@@ -1124,7 +1123,7 @@ item_with_branch_pr() {
 # as before, for a branch with nothing to land (its head on the trunk), one the checkout cannot fetch, or
 # spent tries.
 takeover_branch() {
-  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv MERGE_PROOF_REMOTE='' frc=0
+  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv MERGE_PROOF_REMOTE=''
   shift 4
   IFS=$'\x1f' read -r br tries project sv < <(jq -r '[.branch // "", .takeover_tries // "", .project // "", .salvage // ""] | join("\u001f")' <<<"$it")
   [[ "$br" == ?*@?* ]] || return 1
@@ -1134,10 +1133,7 @@ takeover_branch() {
   dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   # The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item pushes it.
-  # A forge it cannot read (rc past 2: an unbuilt fleet-forge) hands nothing over, never judges on origin.
-  r=$(so_forge_remote "$dir") || frc=$?
-  [ "$frc" -le 2 ] || return 1
-  [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}
+  proof_remote "$dir" || [ $? -le 2 ] || return 1   # a forge it cannot read hands nothing over, never judges on origin
   ref=$(merge_proof_ref "$dir") || return 1
   # Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
   git -C "$dir" fetch -q "${ref%%/*}" "+refs/heads/${ref#*/}:refs/remotes/$ref" 2>/dev/null

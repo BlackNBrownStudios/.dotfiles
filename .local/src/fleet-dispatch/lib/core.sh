@@ -684,6 +684,11 @@ runnable() {
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
 
+# proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
+# merge, and returns so_forge_remote's rc: 1 GitHub or no dir, 2 Forgejo-canonical with no listed host, past 2
+# a forge it cannot read (an unbuilt fleet-forge). close_row, takeover_branch and the stranded-PR promote share it.
+proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
+
 # The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
 # checkout line, a merge's proof remote), so past the lease an unbuilt fleet-forge stops them (forge_ready, its
 # message on stderr) rather than reading every Forgejo repo as GitHub.

@@ -469,7 +469,7 @@ stranded_merged() {
     { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
   read -r state oid _ <<<"$info"; oid=${oid#-}
   [ "$state" = MERGED ] || return 1
-  if [ -n "$dir" ]; then r=$(so_forge_remote "$dir"); frc=$?; [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; fi
+  proof_remote "$dir"; frc=$?
   if [ -z "$oid" ]; then out='no merge commit'
   elif [ -z "$dir" ] || [ "${frc:-1}" = 2 ]; then out="no checkout of $ref to prove it on"
   elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
