@@ -10,7 +10,8 @@
 //! The kernel's oom_kill count comes from `memory.events` of the cgroup `/proc/self/cgroup` names.
 //! With `OOMPolicy=continue` a reader child killed at `MemoryMax` leaves agent-web up, so that kill
 //! is never a stop in the record; this count is its only trace. The cgroup lives as long as this
-//! start of the unit, so the count is since this start. Nothing in the body comes from a request.
+//! start of the unit, so the count is since this start. Nothing in the body comes from a request,
+//! and no path: `last_stop` carries the host and the planner's reason as the record holds them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -97,7 +98,7 @@ impl Line {
 /// `skipped_lines`, never dropped unseen.
 fn summarize(text: &str, now: DateTime<Utc>) -> Value {
     let mut skipped = 0u64;
-    let mut lines: Vec<(DateTime<Utc>, Line)> = text
+    let lines: Vec<(DateTime<Utc>, Line)> = text
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| {
@@ -113,9 +114,9 @@ fn summarize(text: &str, now: DateTime<Utc>) -> Value {
             parsed
         })
         .collect();
-    // store-sync merges each host's lines as a union, so file order is not time order.
-    lines.sort_by_key(|(at, _)| *at);
-
+    // store-sync merges each host's lines as a union, which keeps one host's lines in the order it
+    // wrote them but may interleave hosts, so each host is read in file order, never re-sorted
+    // by `at`: a restart's stop and start often share one second.
     let since = now - chrono::TimeDelta::days(WINDOW_DAYS);
     let (mut stops, mut unplanned, mut unrecorded) = (0u64, 0u64, 0u64);
     let mut before: HashMap<&str, &str> = HashMap::new();
@@ -133,7 +134,11 @@ fn summarize(text: &str, now: DateTime<Utc>) -> Value {
             _ => unrecorded += u64::from(prev == Some("start")),
         }
     }
-    let last_stop = lines.iter().rev().find(|(_, l)| l.event == "stop");
+    // The latest by `at`; on a tie, the later in the file.
+    let last_stop = lines
+        .iter()
+        .filter(|(_, l)| l.event == "stop")
+        .max_by_key(|(at, _)| *at);
     json!({
         "stops_7d": stops,
         "unplanned_7d": unplanned,
@@ -159,16 +164,15 @@ fn oom_kills(cgroup: &Path, root: &Path) -> Option<u64> {
 
 /// The `/healthz/restarts` document, read now.
 fn report(s: &Sources) -> Value {
-    let (recorded, mut body) = match std::fs::read_to_string(&s.exits) {
-        Ok(text) => (true, summarize(&text, Utc::now())),
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("agent-web: cannot read the restart record: {e}");
-            }
-            (false, summarize("", Utc::now()))
-        }
+    let read = std::fs::read_to_string(&s.exits);
+    let mut body = summarize(read.as_deref().unwrap_or(""), Utc::now());
+    body["recorded"] = read.is_ok().into();
+    // A record that is there but unreadable says why (the error's kind, never its path), so a watch
+    // tells it from no record without a journal line per poll.
+    body["record_error"] = match &read {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => e.kind().to_string().into(),
+        _ => Value::Null,
     };
-    body["recorded"] = recorded.into();
     body["up_secs"] = s.started.elapsed().as_secs().into();
     body["oom_kill"] = oom_kills(&s.cgroup, &s.cgroup_root).into();
     body

@@ -326,7 +326,7 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
-/// The probe and the keyless health documents: counts and times only, so a watch needs no Secret.
+/// The probe and the keyless health documents: no credential and nothing from a request, so a watch needs no Secret.
 fn health_routes() -> Router<Shared> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))

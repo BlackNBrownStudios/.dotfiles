@@ -110,10 +110,9 @@ async fn a_request_with_no_bearer_or_a_session_counts_nothing() {
 /// `/healthz/restarts` over a fixture record (`None`: no file) and a cgroup whose
 /// `memory.events` holds `events` (`None`: the file is not there).
 fn restarts_app(record: Option<&str>, events: Option<&str>) -> Router {
-    let dir = std::env::temp_dir().join(format!(
-        "agent-web-restarts-{}",
-        auth::random_hex(6).unwrap()
-    ));
+    // Under the phone tests' one scratch dir, not a dir of its own per call.
+    let dir =
+        super::phone_routes::stubs().join(format!("restarts-{}", auth::random_hex(6).unwrap()));
     let unit = dir.join("cg/user.slice/agent-web.service");
     std::fs::create_dir_all(&unit).unwrap();
     let exits = dir.join("agent-web.service.jsonl");
@@ -168,14 +167,15 @@ const EVENTS: &str = "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\noom_group_kill 0\
 #[tokio::test]
 async fn the_restart_route_needs_no_key_and_tells_a_planned_stop_from_an_unplanned_one() {
     let autopull = Some("autopull: new agent-web");
-    // Out of time order and two hosts interleaved, as store-sync's union merge leaves it.
+    // Two hosts interleaved, as store-sync's union merge leaves them; each host's own lines in
+    // the order it wrote them, and a restart's stop and start in the same second.
     let record = [
+        line(310, "razer", "start", "", None),
         line(300, "razer", "stop", "signal", None), // older than the window
         line(48, "razer", "stop", "success", autopull),
-        line(310, "razer", "start", "", None),
-        line(47, "razer", "start", "", None),
-        line(20, "razer", "stop", "signal", None),
+        line(48, "razer", "start", "", None),
         line(40, "hp-victus", "start", "", None), // its host's first line: no missed stop
+        line(20, "razer", "stop", "signal", None),
         line(19, "razer", "start", "", None),
         line(10, "razer", "stop", "oom-kill", None),
         line(9, "razer", "start", "", None),
@@ -225,6 +225,7 @@ async fn the_restart_route_needs_no_key_and_tells_a_planned_stop_from_an_unplann
 async fn a_missing_record_is_unrecorded_and_an_unreadable_cgroup_has_no_oom_count() {
     let h = restarts(&restarts_app(None, None)).await;
     assert_eq!(h["recorded"], false, "{h}");
+    assert!(h["record_error"].is_null(), "no record is no error: {h}");
     for k in ["stops_7d", "unplanned_7d", "unrecorded_7d", "skipped_lines"] {
         assert_eq!(h[k], 0, "{k}: {h}");
     }
