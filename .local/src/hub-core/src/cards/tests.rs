@@ -747,7 +747,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
         what: crate::display::Shown::note(what),
-        sev: "high".into(),
+        sev: "urgent".into(),
         source: "sentinel".into(),
         owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
         state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
