@@ -170,13 +170,7 @@ impl Red {
     /// row (the ticket), its queue item (the run), its session, then each PR and its CI runs.
     pub fn links(&self) -> Vec<ItemLink> {
         let mut out = vec![];
-        let mut add = |what, text: &str, link| {
-            out.push(ItemLink {
-                what,
-                text: text.to_string(),
-                link,
-            })
-        };
+        let mut add = |what, text: &str, link| out.push(ItemLink::new(what, text, link));
         if let Some(id) = self.row.as_deref().filter(|r| !r.is_empty()) {
             add("row", id, Link::to(Kind::Row, id));
         }

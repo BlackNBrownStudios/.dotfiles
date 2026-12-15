@@ -327,7 +327,7 @@ fn file_item(env: &Env, ask: &Ask, slug: &str) -> Option<String> {
     let from = format!("ask:{id}");
     let title = format!("chore(asks): carry out the answer to ask {id}");
     let body = format!(
-        "Carry out the answer to ask {id}: {}. Build, validate and land what it needs under this item (agent-land --item). When it needs no change, close it with agent-queue move $AGENT_QUEUE_ITEM done --status ok and say why. The whole ask: agent-ask card {id}.",
+        "Carry out the answer to ask {id}: {}. Build, validate and land what it needs under this item (agent-land --item). When it needs no change, close it with agent-queue move $AGENT_QUEUE_ITEM done --status ok --why \"<why it needs no change>\". The whole ask: agent-ask card {id}.",
         ask.decision_line(&said)
     );
     let more = [
@@ -502,7 +502,7 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     let said = answer_said(ask, ask.get("answer"), ask.get("answered_by"));
     let mut prompt = format!("Answer to ask {id}: {said}");
     if !item.is_empty() {
-        prompt.push_str(&format!(". Queue item {item} holds the work this answer decides: land what it needs under it, or close it with agent-queue move {item} done --status ok when it needs no change"));
+        prompt.push_str(&format!(". Queue item {item} holds the work this answer decides: land what it needs under it, or close it with agent-queue move {item} done --status ok --why \"<why it needs no change>\" when it needs no change"));
     }
     match reopen_session(ask, sid, &prompt, &item) {
         Ok(to) => return Ok(Some(to)),

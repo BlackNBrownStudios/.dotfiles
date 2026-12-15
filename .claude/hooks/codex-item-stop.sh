@@ -33,4 +33,4 @@ jq -n --arg i "$item" '{decision: "block", reason: ("Queue item \($i) is still r
   + " A PR that is not merging, its body carrying the line Item: \($i): agent-queue set \($i) pr=<owner>/<repo>#<N>; agent-queue move \($i) review."
   + " Blocked on the human: agent-ask post --task \($i) with your options and --recommend, then stop: reap puts the item back on its board row behind the ask, and the answer starts it again."
   + " Done another way your brief names (proof, a doc and an ask): close it that way."
-  + " Not doable: agent-queue set \($i) note=<why>; agent-queue move \($i) done --status failed.")}'
+  + " Not doable: agent-queue move \($i) done --status failed --why \"<why>\".")}'

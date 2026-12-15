@@ -243,6 +243,14 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
+/// [`as_text`] for an optional one: its whole text, or `null` (the bar's `drain`).
+pub fn as_text_opt<S: serde::Serializer>(s: &Option<Shown>, ser: S) -> Result<S::Ok, S::Error> {
+    match s {
+        Some(s) => ser.serialize_some(s.full()),
+        None => ser.serialize_none(),
+    }
+}
+
 /// A page's `errors`: `note` pushes one line as a [`Shown::note`].
 pub trait Notes {
     fn note(&mut self, raw: impl AsRef<str>);
@@ -416,7 +424,7 @@ impl Count {
 
 /// A time, exact: a clock time beside a row (`14:05`), or how long ago (`5m ago`), with the
 /// epoch for the ISO time a hover shows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct When {
     epoch: i64,
     text: String,
@@ -425,11 +433,20 @@ pub struct When {
 impl When {
     /// The local clock time of `epoch`.
     pub fn clock(epoch: i64) -> When {
+        When::local(epoch, "%H:%M")
+    }
+
+    /// The local weekday and clock time of `epoch` (`Thu 18:00`), for a time up to a week off.
+    pub fn day_clock(epoch: i64) -> When {
+        When::local(epoch, "%a %H:%M")
+    }
+
+    fn local(epoch: i64, format: &str) -> When {
         use chrono::{Local, TimeZone};
         let text = Local
             .timestamp_opt(epoch, 0)
             .single()
-            .map_or_else(String::new, |t| t.format("%H:%M").to_string());
+            .map_or_else(String::new, |t| t.format(format).to_string());
         When { epoch, text }
     }
 
@@ -548,11 +565,13 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
                 .and_then(Role::of_key)
                 .zip(m.get("text").and_then(Value::as_str));
             if let Some((role, text)) = shown {
-                out.push(Text {
-                    path: path.to_string(),
-                    role,
-                    text: text.to_string(),
-                });
+                if !text.trim().is_empty() {
+                    out.push(Text {
+                        path: path.to_string(),
+                        role,
+                        text: text.to_string(),
+                    });
+                }
                 return;
             }
             for (k, v) in m {
@@ -821,7 +840,7 @@ mod tests {
     fn walk_reads_shown_objects_and_the_prose_fields_of_a_page() {
         let page = json!({
             "needs": [{"title": "Answer the ask", "id": "ar-1", "text": "ignored"}],
-            "running": [{"title": Shown::title("Fix it"), "slug": "x"}],
+            "running": [{"title": Shown::title("Fix it"), "slug": "x", "summary": Shown::default()}],
             "headline": "Two things need you.",
             "money": ["Spent $3"],
             "count": 4,

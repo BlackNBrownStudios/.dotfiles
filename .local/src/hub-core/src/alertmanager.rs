@@ -23,14 +23,18 @@ const FILTER: [(&str, &str); 3] = [
 /// One firing alert.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Firing {
-    pub name: String,
+    /// The rule's `alertname`, the key its alerts are grouped by.
+    #[serde(rename = "name")]
+    pub alertname: String,
     /// The rule's `severity` label: `critical`, `warning` or `info`.
     pub severity: String,
     /// When it started firing, epoch seconds.
     pub since: Option<i64>,
     pub summary: crate::display::Shown,
-    pub description: String,
-    pub runbook: String,
+    pub description: crate::display::Shown,
+    /// The rule's `runbook_url` annotation.
+    #[serde(rename = "runbook")]
+    pub runbook_url: String,
     /// Every label but `alertname`, `severity` and `prometheus` (the stack's own name).
     pub labels: BTreeMap<String, String>,
     /// The receivers it routed to (`ntfy`, `ntfy-digest`).
@@ -57,12 +61,12 @@ pub fn parse(v: &Value) -> Result<Vec<Firing>, String> {
         .iter()
         .filter(|a| a["labels"]["severity"] != "none")
         .map(|a| Firing {
-            name: s(&a["labels"]["alertname"]),
+            alertname: s(&a["labels"]["alertname"]),
             severity: s(&a["labels"]["severity"]),
             since: a["startsAt"].as_str().and_then(crate::fleet::ts),
             summary: crate::display::Shown::sub(&s(&a["annotations"]["summary"])),
-            description: s(&a["annotations"]["description"]),
-            runbook: s(&a["annotations"]["runbook_url"]),
+            description: crate::display::Shown::note(&s(&a["annotations"]["description"])),
+            runbook_url: s(&a["annotations"]["runbook_url"]),
             labels: a["labels"]
                 .as_object()
                 .into_iter()
@@ -99,7 +103,7 @@ mod tests {
         assert_eq!(got.len(), 1, "Watchdog is dropped: {got:?}");
         let a = &got[0];
         assert_eq!(
-            (a.name.as_str(), a.severity.as_str()),
+            (a.alertname.as_str(), a.severity.as_str()),
             ("HomelabBackupStale", "critical")
         );
         assert_eq!(a.since, Some(1_794_403_353));

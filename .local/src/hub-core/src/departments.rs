@@ -23,7 +23,7 @@ use crate::schedules::CiState;
 use crate::session_actions::Runner;
 use crate::stages::{Reqs, Requirement};
 use crate::table::{Row, Val};
-use crate::vocab::Level;
+use crate::vocab::{Level, MISSING, NOT_YET};
 
 pub use crate::stages::Department;
 
@@ -89,13 +89,11 @@ impl Cell {
 
 /// A source's words on this machine.
 const FOUND: &str = "ok";
-const MISSING: &str = "missing";
 const NOT_CLONED: &str = "not cloned";
 
 /// A Legal check's words: met, a gap, or no check exists yet (never a failure, rule 6).
 pub const MET: &str = "ok";
 pub const GAP: &str = "gap";
-pub const NOT_YET: &str = "not yet";
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -120,14 +118,8 @@ impl Paths {
     /// the runner state, as their writers read them.
     pub fn from_env() -> Paths {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        let var = |k: &str| {
-            std::env::var(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
         Paths {
-            catalog: var("DEPARTMENTS_CATALOG")
+            catalog: agent_core::paths::env_path("DEPARTMENTS_CATALOG")
                 .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),
             agents: home.join(".config/agentctl/agents"),
             state: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl"),

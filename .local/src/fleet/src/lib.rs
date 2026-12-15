@@ -11,6 +11,7 @@ pub mod ere;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sha1;
 pub mod sha256;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest

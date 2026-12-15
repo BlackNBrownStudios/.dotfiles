@@ -187,7 +187,7 @@ fn sess(bucket: &str, pr: Option<&str>, ci: &str, task: &str) -> BarSession {
     BarSession {
         bucket: bucket.into(),
         project: "dotfiles".into(),
-        task: task.into(),
+        task: Shown::name(task),
         pr: pr.map(Into::into),
         ci: ci.into(),
         runs_on: "opus".into(),
@@ -280,10 +280,10 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
     // chain_with_sessions sends no machines: no line is made up from the sessions.
     assert!(c.nodes.iter().all(|n| n.summary.is_empty()));
     let host = BarHost {
-        name: "razer-laptop".into(),
+        host: "razer-laptop".into(),
         running: 1,
         models: vec![Count {
-            name: "opus".into(),
+            part: "opus".into(),
             n: 1,
         }],
         free: Some(14),

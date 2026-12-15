@@ -244,6 +244,8 @@ held_slot() {
     printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
     git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
   done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
   ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
   run wt_next_slot repo "$MAIN"
   assert_success
@@ -273,6 +275,47 @@ held_slot() {
   assert_line --regexp $'^held\tkept\trepo-agent-3\t'
   run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
   assert_output 4
+}
+
+@test "a slot scan and a gc rule out a tree with unmerged work by one walk a scan, no branch read (ar-9795)" {
+  # 2026-12-15: on hp-victus each held tree that reached the head pass read the store by branch and
+  # walked HEAD against all 16,796 merged heads, 13s of every parallel `wt new` scan. Trees 1 and 2
+  # hold a commit in no merged PR; tree 3 is a two-commit merged PR's head plus a clean merge of the trunk.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-3" merge --quiet --no-edit origin/main
+  ss_answer prs.me_repo.out '[]'
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  # only tree 3, which the walk could not rule out, read the store by branch
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t.*not merged'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t.*not merged'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: outside a scan nothing was walked, so the tree takes the branch read and the full walk
+  : > "$SS_FIXTURE/calls.log"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
 }
 
 @test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
@@ -592,18 +635,31 @@ held_slot() {
   assert_success
 }
 
-@test "a waiting or review item claims its tree, a bare or padded session name included" {
+@test "a waiting item claims its tree, a bare or padded session name included" {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
   queue_item waiting parked repo-agent-1
-  queue_item review in-review $'hub:repo-agent-2 \r'
+  queue_item waiting padded $'hub:repo-agent-2 \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output 'queue item parked (waiting) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
   assert_failure
-  assert_output 'queue item in-review (review) names its session'
+  assert_output 'queue item padded (waiting) names its session'
+}
+
+@test "a review item frees its tree: gc reaps it once its session is gone" {
+  # Its PR head is pushed and its lander works in gh pr checkout; review items held 13 of
+  # hp-victus's 66 dotfiles trees with no session (2026-12-15).
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  queue_item review in-review "hub:repo-agent-1" task "$WT_HOST"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
 }
 
 @test "an item on another fleet host does not claim this host's tree of the same name (ar-9173)" {
@@ -614,7 +670,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
   queue_item running far lab:repo-agent-1 task far-host
   queue_item running near lab:repo-agent-2 task "$WT_HOST"
-  queue_item review padded lab:repo-agent-3 task "$WT_HOST"$' \r'
+  queue_item waiting padded lab:repo-agent-3 task "$WT_HOST"$' \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_success
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
@@ -622,7 +678,7 @@ held_slot() {
   assert_output 'queue item near (running) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-3"
   assert_failure
-  assert_output 'queue item padded (review) names its session'
+  assert_output 'queue item padded (waiting) names its session'
   # The same name on this host as well as another: this host's item still claims it.
   queue_item waiting here-too lab:repo-agent-1 task "$WT_HOST"
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
