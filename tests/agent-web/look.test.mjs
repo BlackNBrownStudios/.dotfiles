@@ -2,7 +2,7 @@
 // tokens.css, ui.css, shell.css and components.css, then agent-web's app.css, and the sign-in and widget setup
 // pages' card.css and their own <style>), run from tests/unit/agent_web_queue.bats.
 // Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
-// colour (`red`) and inline styles in the JS.
+// colour (`red`) and inline styles in the JS (spacing included).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -54,6 +54,15 @@ test("a radius is a control's, a card's or a pill's; only a chart mark keeps its
   const hits = ALL.filter(([s, , body]) => s !== "web-kit/tokens.css" &&
     [...body.matchAll(/border-radius:\s*([^;]+)/g)].some((m) => !m[1].trim().split(/\s+/).every(ok)));
   assert.equal(hits.length, 0, `use var(--radius), var(--radius-card) or var(--radius-pill):\n${where(hits)}`);
+});
+
+test("every padding, margin and gap is a step of the 4px spacing scale (rule 10)", () => {
+  // scroll-margin, scroll-padding and grid-gap count too. A length in px or rem other than 0 is a literal; em and ch
+  // stay, since they follow the text (a list's indent). A centring offset is a translate, not a margin.
+  const literal = /(?<![\w.-])-?(?!0+(\.0+)?(px|rem)\b)\d*\.?\d+(px|rem)\b/;
+  const hits = ALL.filter(([, , body]) => [...body.matchAll(/(?<![\w-])(?:scroll-)?(?:padding|margin|(?:grid-)?(?:row-|column-)?gap)(?:-[a-z-]+)?\s*:\s*([^;]+)/g)]
+    .some((m) => literal.test(m[1])));
+  assert.equal(hits.length, 0, `use var(--sp-half) to var(--sp-8) from tokens.css, or n * var(--sp-1) past it:\n${where(hits)}`);
 });
 
 test("a selected chip is the accent tint, not a solid fill (rule 3)", () => {
