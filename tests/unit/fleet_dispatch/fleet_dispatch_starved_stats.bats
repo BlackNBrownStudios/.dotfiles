@@ -887,3 +887,24 @@ load 'main'
   run starved_run
   refute_output --partial 'failed to write'
 }
+
+# 2026-12-12 and 13: a guessed 90 s start deadline failed 264 starts while some still went, so no branch tripped
+# (plan plsea-look-at-all-composed-chipmunk P5).
+@test "starved: run passes that failed more starts than they made in the window trip it, run starts or not; as many made, or old failures, do not" {
+  local p now old
+  . "$HOME/.local/lib/agent-proof.sh"
+  p="$(proof_state_dir)/fleet-dispatch/passes.jsonl"; mkdir -p "${p%/*}"
+  now=$(date -Is) old=$(date -Is -d "@$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))")
+  f() { printf '{"ts":"%s","outcome":"FAILED","gate":"a start failed","started":0,"floor":false}\n' "$1"; }
+  w() { printf '{"ts":"%s","outcome":"WORKED","gate":"","started":1,"floor":false}\n' "$1"; }
+  { f "$old"; f "$old"; f "$old"; w "$now"; f "$now"; } > "$p"
+  run starts_failing "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))"
+  assert_output ''
+  { f "$now"; f "$now"; } >> "$p"
+  run starts_failing "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))"
+  assert_output "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial "run passes failed more starts than they made over $DISPATCH_STARVED_MIN min"
+  assert_equal "$(jq -c .starve_failing "$STARVED_REC")" 1
+}
