@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/ci_runs_on'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
   # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots).
@@ -134,21 +135,6 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   sed "s/^          CRATES: /          CLIPPY: \${{ github.event_name == 'pull_request' \&\& '0' || '1' }}\n          CRATES: /" "$WF" >"$BATS_TEST_TMPDIR/skip.yml"
   run rust_job "$BATS_TEST_TMPDIR/skip.yml"
   [[ "$output" == *CLIPPY* ]]
-}
-
-# runs_on <wf>: "<job> <runs-on>" for every job; "-" for a job with none (a reusable workflow call)
-runs_on() {
-  awk '/^jobs:$/ { on = 1; next }
-    on && /^  [A-Za-z0-9_][A-Za-z0-9_-]*:$/ { if (job) print job, (r == "" ? "-" : r); job = substr($1, 1, length($1) - 1); r = ""; next }
-    on && /^    runs-on: / { sub(/^    runs-on: */, ""); r = $0 }
-    END { if (job) print job, (r == "" ? "-" : r) }' "$1"
-}
-
-# off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
-# second definition of an anchor, a pasted expression)
-off_pool() {
-  runs_on "$1" | awk '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
-    $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next } { print $1 }'
 }
 
 @test "every tests.yml job runs where the one &pool or &job-pod anchor says" {

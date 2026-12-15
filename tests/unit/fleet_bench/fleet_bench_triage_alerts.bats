@@ -198,7 +198,8 @@ alert_setup() {
 
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\nboard.md\t2\tcheck(alert): convergencedrift razer-laptop firing, x\t- [ ] check(alert): ConvergenceDrift razer-laptop firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
@@ -217,7 +218,7 @@ alert_setup() {
 
 @test "triage: an open alert row stays when the alert watch is unreadable (ERROR or paused), and closes when it is OK" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
   run "$SUBJECT_TRIAGE" triage --dry-run
