@@ -218,7 +218,7 @@ load 'fleet_dispatch_reap_pr'
   local h1=1111111111111111111111111111111111111111 real id
   pr_item OPEN
   run cmd_reap
-  real=$(command -v agent-ask)
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
   stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
   touch "$NOTES_FIXTURE/ask.refuse"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done

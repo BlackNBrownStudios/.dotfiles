@@ -88,7 +88,7 @@ load 'fleet_dispatch_reap_ended'
 @test "reap: a stuck item whose ask agent-ask refuses says so on stderr, pages nobody, and asks once agent-ask takes it (ar-9811)" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/pr.state"
-  local real id; real=$(command -v agent-ask)
+  local id real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
   stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
   touch "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap

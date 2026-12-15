@@ -841,8 +841,9 @@ settle_item() {
   fi
   # A run that filed a question for its item and stopped (4 of 24 Codex runs that asked, 2026-11-10, failed
   # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished
-  # (no report, no PR or an open one). A report or a merge is the work done, ask or not.
-  if [ -z "$report" ] && { [ -z "$pr" ] || [ "$state" = OPEN ]; }; then
+  # (no report, no PR, an open one, or one its forge cannot read: parked on the ask reap_stuck posted, it
+  # waits there, never stuck again, ar-9811). A report or a merge is the work done, ask or not.
+  if [ -z "$report" ] && { [ -z "$pr" ] || [ "$state" = OPEN ] || [ -z "$state" ]; }; then
     ask=$(item_ask "$1" "$it") || {
       reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
         "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"

@@ -30,7 +30,7 @@ load 'fleet_dispatch_reap_ended'
 # item sat a week, its note still reading "requeued". A parked partial with no ask (agent-ask refuses its post
 # here) stays in review on the rest of its PRs.
 @test "reap: a parked partial says so in its note, and goes back once the rest of its PRs merged after it parked" {
-  local real; real=$(command -v agent-ask)
+  local real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
   stub agent-ask "[ \"\$1\" != post ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
