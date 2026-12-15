@@ -49,7 +49,7 @@
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
 #       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
 #       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
-#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
+#   next [--json] | show <slug> [--json [--points]] [--sid <id>] (the board join list --points does; --sid: see cmd_show, exit 3 when the run dispatch started for the item has not reached this clone) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       cancel --as done (other work did it), --as duplicate or --as moot (no longer needed) records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
 #       from a session or script, cancel of an item with a board row needs --as, --ask or --quote: a plain one would hand the row back to run again, so it is refused and points at return --gate (ar-8161)
@@ -303,6 +303,8 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one line to AQ_LOCK_MISS_LOG naming the holders (lock-miss reads it).
 LOCK_BUSY=$EX_TEMPFAIL
+# show --sid: the run fleet-dispatch started for the item is on no copy here or on origin yet (cmd_show).
+SHOW_UNSEEN=3
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
@@ -694,7 +696,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # store-sync runs in 20 s on 2026-12-05 (ar-7705). The one write a read verb makes, show rewriting an
 # active plan item's phases:, arms the hook itself (phases_resolve). A read sees the store as of this
 # host's last write or store-sync.timer pass; a transition reads origin's copy first (store-sync fresh,
-# below), and so does a show that finds no item here (cmd_show). A verb not in the list syncs, so a new
+# below), and so does a show that finds no item here or, with --sid, a copy not naming that session (cmd_show). A verb not in the list syncs, so a new
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
