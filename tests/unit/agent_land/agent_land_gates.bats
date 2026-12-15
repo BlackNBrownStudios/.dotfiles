@@ -865,3 +865,24 @@ EOF
   run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
   assert_line 'tags: hold:lock'
 }
+
+@test "the item's own session is refused, not parked, under human.in_loop or a hold granted to it (ar-9776)" {
+  # NEGATIVE CONTROL: human.in_loop has no hold file, so a requeue behind it would never be released.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'human.in_loop parked the item'
+  # a scoped hold granted to the item lets it land in its own session
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "locked"
+  "$HOLD" grant lock "$(agent-queue grant-names ship | cut -d' ' -f1)"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}

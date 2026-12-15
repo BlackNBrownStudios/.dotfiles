@@ -64,8 +64,10 @@ hold_gate() {
 # hold_park OUT NAMES: hold_gate refused on OUT, its `held: <resource> since ...` lines, for the item's grant NAMES. No re-run in this session passes
 # while a hold stands, and an idle lander holds a dispatch slot and its area (plan plsea-look-at-all-composed-chipmunk
 # P2), so the item's own session parks the item behind the first hold OUT names that stands for it (hold_requeue: exit
-# 6). Otherwise it returns 0 and hold_gate fails as before: a hand session or a dry run, human.in_loop (no hold file, so
-# no release would restart it), or a hold that is free for the item or cannot be read.
+# 6). A scoped hold parks it until release, even if a later push drops the covered files. Otherwise it returns 0 and
+# hold_gate fails as before: a session not started on the item (AGENT_QUEUE_ITEM) or a dry run, a PR not named
+# owner/repo#N (open_pr: could not name it), human.in_loop (no hold file, so no release would restart it), or a hold
+# that is free for the item or cannot be read.
 hold_park() {
   local line res
   own_run || return 0
