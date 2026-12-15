@@ -452,6 +452,43 @@ row_item_tags() {
   printf '%s\n' "$tags"
 }
 
+# stranded_merged <profile> <project> <lane> <key> <line> -- a row adopt-prs filed, titled (`notes row parse`, the
+# grammar's home) "land or close stranded PR <owner>/<repo>#<N>", whose PR the forge reads MERGED, and whose merge
+# commit is proven on the default branch as reap proves an item's (merge_proof), is closed done with that commit as
+# proof, and succeeds, so promote starts nothing: ar-9348 was promoted 3.5h after its PR merged and a session started
+# only to record it (ar-9574). Any other state, a read or proof that fails, or a close the board refuses, fails with a
+# log line, so the row promotes as before.
+stranded_merged() {
+  local MERGE_PROOF_REMOTE=origin prof="$1" project="$2" lane="$3" key="$4" ref dir info state oid flag=() out r frc
+  local ere='^land or close stranded PR ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)[[:space:]]*$' title ok
+  [[ "$5" == *"land or close stranded PR "* ]] || return 1
+  IFS=$'\t' read -r _ _ title ok < <(r=${5%%<!--*} && printf '%s\n' "${r//$'\n'/ }" | notes row parse 2>/dev/null)
+  [ "$ok" = 1 ] && [[ "$title" =~ $ere ]] || return 1
+  ref=${BASH_REMATCH[1]} dir=$(so_pr_dir "$ref" "$project")
+  info=$(so_pr_view "$ref" "$dir" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) && [ -n "$info" ] ||
+    { logline "promote $project $key: its stranded PR $ref could not be read, so it promotes"; return 1; }
+  read -r state oid _ <<<"$info"; oid=${oid#-}
+  [ "$state" = MERGED ] || return 1
+  if [ -n "$dir" ]; then r=$(so_forge_remote "$dir"); frc=$?; [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; fi
+  if [ -z "$oid" ]; then out='no merge commit'
+  elif [ -z "$dir" ] || [ "${frc:-1}" = 2 ]; then out="no checkout of $ref to prove it on"
+  elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
+  elif ! out=$(merge_proof "$dir" "${ref##*#}" "$r" "$oid" 2>&1); then :
+  else
+    [ "$lane" = agent ] && flag=(--agent)
+    out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref commit:${oid:0:12}" 2>&1) && {
+      candidates_drop "$project" "$lane" "$key"
+      logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
+      settle_event "$project" "row closed: stranded PR already merged" --id "$key" --pr "$ref" --sha "$oid"
+      # stderr, which every caller shows: cmd_start drops promote's stdout, pull-after logs its stderr.
+      printf 'closed %s: %s (PR %s already merged, nothing to promote)\n' "$project" "$key" "$ref" >&2
+      return 0
+    }
+  fi
+  logline "promote $project $key: its stranded PR $ref reads merged, but its row did not close ($out), so it promotes"
+  return 1
+}
+
 # bake_wait <details> <after/<row>>... -> the #at/ tag (`at/YYYY-MM-DD/HHMM`, local time) a row waits on when a
 # needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
 # sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
@@ -510,7 +547,7 @@ promote_wait() {
 # row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
 # from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
 promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=()
+  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=() restart='' closed=''
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
@@ -518,12 +555,12 @@ promote() {
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or
   # failed, before reap's settle_row hands it back, files a fresh item for it (ar-5932).
-  local restart='' closed=''
   if [[ "$line" != '- [ ]'* ]]; then
     [ -n "${PROMOTE_RESTART:-}" ] && [[ "$line" == '- [/]'* ]] && restart=$(row_restart "$project" "$line" "$repeat") ||
       { say "skip $project: ${restart:-row no longer open: $key}"; return 1; }
     read -r restart closed <<<"$restart"
   fi
+  stranded_merged "$prof" "$project" "$lane" "$key" "$line" && return 1
   mapfile -t htags < <(grep -oE '(^|[[:space:]])#[A-Za-z0-9_./-]+' <<<"${line%%<!--*}" | sed 's/^[[:space:]]*#//')
   gates_reread "${htags[@]}" || { say "skip $project: $GATE_ERR, so its gates cannot be read: $key"; return 1; }
   for g in "${htags[@]}"; do
