@@ -469,7 +469,15 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_MIX_CMD:=agent-queue mix --json}"   # each class of service: share, runnable, started, starved
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold
-: "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done}"   # given --since <day>
+: "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
+# The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
+# a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
+# comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_json's and lead_time_json's
+# (one list, so the two share one read), models_json's and canary_matrix's (MATRIX_JQ's), with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match.
+DONE_KEYS_CANARY=agent,area,end_reason,finished,from,mode,project,salvage,sessions,slug,stack,status,tags,type
+DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
+DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
+DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${BENCH_LANE_VOIDS:=${BENCH_LANE_LOG%/*}/voids.jsonl}"   # model-lane's voids beside it: runs to rate no more (`model-lane void`)
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
