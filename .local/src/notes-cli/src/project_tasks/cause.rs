@@ -12,7 +12,7 @@ pub(crate) const CAUSE: &str = "cause:";
 pub(crate) const ORIGIN: &str = "origin:";
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
-const MAX_LEN: usize = 128;
+const MAX_LEN: usize = 128; // mechanism: a marker-format bound, no operator choice
 
 /// A row's cause and the writer that keyed it.
 #[derive(Clone, Debug, PartialEq)]
