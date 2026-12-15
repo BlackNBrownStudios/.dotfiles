@@ -144,22 +144,22 @@ so_map_forgejo() {
   printf '%s\n' "$out"
 }
 
-# so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
+# so_branch_prs <checkout> <branch> [sha] [since] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
 # state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo
 # (so_forgejo_repo) from its forge's API (gh sees only the GitHub mirror, which has none), else gh from the checkout. repo is owner/repo as
 # a recorded pr: names it. Forgejo has no head filter, so its list is paged newest first (SO_BRANCH_PR_PAGES
-# pages) to the end; its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
+# pages) to the end, or bounded by since (below); its head.ref reads refs/pull/N/head once the branch is deleted (so_forgejo_pr), so a
 # PR whose head is <sha> also counts then. Fails when the forge cannot be read: [] is "no such PR".
 # It reads the forge live, never the PR store: dispatch asks it about a PR opened seconds ago (pr-state row).
-# [since], an epoch (the item's run start), bounds a Forgejo read: the list comes most recently updated first and
-# paging stops after the first page that reaches a PR last updated before since less SO_BRANCH_PR_SKEW. A PR
-# whose head is the run's sha was opened, pushed or merged after the run started, so it is on a page read, and
-# one opened seconds ago is on page 1. Read to the end, home-config's ten pages took 27 s of every reap that
+# [since], an epoch (the committer date of <sha>), bounds a Forgejo read: the list comes most recently updated first
+# and paging stops after the first page that reaches a PR last updated before since less SO_BRANCH_PR_SKEW. A PR
+# whose head is <sha> was opened or pushed after that commit existed, so it is on a page read, and one opened
+# seconds ago is on page 1. The run's start is no bound: a restarted run that pushes nothing new leaves its PR older. Read to the end, home-config's ten pages took 27 s of every reap that
 # looked for a review item's PR (ar-9665). fleet-dispatch branch_pr reads its item's PR through it.
 SO_BRANCH_PR_PAGES=10
-SO_BRANCH_PR_SKEW=3600   # covers clock skew between host and forge, and a restart that pushed no new commit
+SO_BRANCH_PR_SKEW=3600   # covers clock skew between the committing host and the forge
 so_branch_prs() {
-  local repo prs page=1 got all='' rc=0 q='pulls?state=all' since=-1 more
+  local repo prs page=1 got all='' rc=0 q='pulls?state=all' since=null more
   repo=$(so_forgejo_repo "$1") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
@@ -169,9 +169,9 @@ so_branch_prs() {
       got=$(so_forgejo_get "$repo" "$q&limit=$SO_FORGEJO_PAGE&page=$page" 2>/dev/null) || return 1
       all+="$got"$'\n'
       # A full page reads on, unless since is set and the page reaches it (a PR with no readable updated_at never does).
-      # bounded: two integers
+      # bounded: a number and a number or null
       more=$(jq -r --argjson n "$SO_FORGEJO_PAGE" --argjson s "$since" "$SO_FJ_EPOCH"'
-        length >= $n and ($s < 0 or ([.[].updated_at | epoch? // empty] | min // $s) >= $s)' <<<"$got" 2>/dev/null)
+        length >= $n and ($s == null or ([.[].updated_at | epoch? // empty] | min // $s) >= $s)' <<<"$got" 2>/dev/null) || return 1
       [ "$more" = true ] || break
       page=$((page + 1))
     done
