@@ -2,7 +2,8 @@
 # agentctl-inbox-triage link_item: a row `ptask file` wrote with the detail `item: <slug>` (agent-queue's story
 # row for an item that ran with none, filed from the outbox) becomes that item's row through `agent-queue link`;
 # a twin, a row with no item line and a failed link never fail the filing (ar-7103); a second story row of an
-# item that already works a row is dropped, never left open for dispatch to promote (ar-8401). Sourced with
+# item that already works a row is dropped, never left open for dispatch to promote (ar-8401); the link names the
+# board the row was filed on, never the inbox it came from (ar-9700). Sourced with
 # agent-queue and notes stubbed; the link's own marking is tests/integ/agent_queue/agent_queue_story_row.bats.
 
 setup() {
@@ -122,4 +123,44 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   assert_success
   run cat "$LOG/said"
   assert_output --partial 'not moved to #after/lv-9'
+}
+
+# ar-9700: agent-land added after-deploy-2431-36100b9-home-config on agent-runtime (the landed item ar-9669's
+# project); its story row went to the outbox, and triage filed it from agent-runtime's inbox onto home-config as
+# hc-2138, then linked it as agent-runtime:hc-2138. The item's close missed the row and dispatch promoted it again.
+@test "a row filed on another board (--project) is linked and regated on that board, so the item's close reaches it (ar-9700)" {
+  BOARD='{"projects":[{"project":"agent-runtime","profile":"personal"},{"project":"home-config","profile":"personal"}]}'
+  notes() {
+    printf '%s\n' "$*" >>"$LOG/notes"
+    case " $* " in *" file "*) printf 'filed check(deploy): recheck\n  - [ ] check(deploy): recheck #high <!-- id:hc-2138 -->\n    item: after-deploy-2431-36100b9-home-config\n' ;; esac
+  }
+  file_line agent-runtime '- [ ] #agent #from/ar-9669 #origin/agent-queue check(deploy): recheck #high' 'check(deploy): recheck' \
+    --lane agent --project home-config --why 'model: an ops recheck'
+  [ "$FILED_ID" = hc-2138 ] || fail "FILED_ID=$FILED_ID"
+  run cat "$LOG/notes"
+  assert_output --partial 'ptask agent-runtime --exact file --lane agent --project home-config'
+  run cat "$LOG/aq"
+  assert_output $'link after-deploy-2431-36100b9-home-config home-config:hc-2138 profile=personal\noutbox-filed ar-9669 home-config:hc-2138 profile=personal'
+  # NEGATIVE CONTROL: with no --project the row is filed on the inbox's own board, and linked there.
+  : >"$LOG/aq"
+  notes() { case " $* " in *" file "*) printf 'filed check(deploy): recheck\n  - [ ] check(deploy): recheck <!-- id:ar-9701 -->\n    item: after-deploy-2431-36100b9-home-config\n' ;; esac; }
+  file_line agent-runtime '- [ ] #agent #from/ar-9669 check(deploy): recheck' 'check(deploy): recheck' --lane agent
+  run cat "$LOG/aq"
+  assert_output $'link after-deploy-2431-36100b9-home-config agent-runtime:ar-9701 profile=personal\noutbox-filed ar-9669 agent-runtime:ar-9701 profile=personal'
+}
+
+@test "a second story row filed on another board is dropped on that board, and a free-text value naming a flag is not read as it (ar-9700)" {
+  ROW=home-config:hc-1
+  BOARD='{"projects":[{"project":"home-config","profile":"personal"}]}'
+  notes() {
+    printf '%s\n' "$*" >>"$LOG/notes"
+    case " $* " in *" file "*) printf 'filed x\n  - [ ] check(deploy): recheck <!-- id:hc-2138 -->\n    item: menus\n' ;; esac
+  }
+  file_line agent-runtime '- [ ] #agent #from/menus check(deploy): recheck' 'check(deploy): recheck' \
+    --as --project --project home-config --why --dup
+  [ "$FILED_ID" = hc-1 ] || fail "FILED_ID=$FILED_ID"
+  run grep -- ' drop ' "$LOG/notes"
+  assert_output 'ptask home-config --agent drop --why a second story row of item menus, which works home-config:hc-1 -- hc-2138'
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus home-config:hc-1 profile=personal'
 }
