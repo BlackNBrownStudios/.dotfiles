@@ -22,7 +22,16 @@ operator tunes them), and every other shape (a Duration const, a Python or TOML 
 The baseline only shrinks. A baseline line that no default needs any more fails (delete it), and with
 --base REV a line the baseline at REV did not have fails too: a new default gets a row or a marker,
 never a baseline line. --write-baseline prints the baseline the tree needs now, for the PR that
-shrinks it. Exit 0 clean, 1 on a finding, 2 on a usage or read error. Usage: settings.md, "Hard-coded
+shrinks it.
+
+The start-path rule (plan plsea-look-at-all-composed-chipmunk): in the files a dispatch start runs through
+(START_PATH), a time limit is one more shape: a ${NAME:-<n>} or ${NAME:=<n>} default, a NAME=$((...)) assignment,
+a NAME=<n> assignment, or a literal `timeout <n>`, where NAME reads as a time (TIME_NAME) and <n> is not 0 (0 is no limit). Each one
+carries `# measured: <evidence> p99 <N>s` on its line or the comment line above, and a literal limit is at least
+twice that p99. A mechanism: marker or a settings row does not pass it: #5454 set an assumed 90 s on `wt new
+--host` under a mechanism: marker, and starts that took 81 to 90 s failed 264 times (2026-12-11..13). The ones in
+the tree when the rule landed are in tests/start-path-limits.baseline, which only shrinks the same way. Exit 0
+clean, 1 on a finding, 2 on a usage or read error. Usage: settings.md, "Hard-coded
 policy lint". Why: a number an operator would tune, hidden in code, is a switch no page shows and no
 `who` guards (the plan's Context).
 """
@@ -40,8 +49,16 @@ RUST_CONST = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z_][A-Z0-9_]
 # The variable a shell default is assigned to, which a row may name instead of the env var behind it
 # (land.CHECKS_WAIT_TIMEOUT is CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}").
 SHELL_ASSIGN = re.compile(r"^\s*(?:(?:local|export|readonly|declare(?:\s+-[a-zA-Z]+)?)\s+)?([A-Z_][A-Z0-9_]*)=")
-MARKER = re.compile(r"(?:#|//)\s*mechanism:\s*\S")
+MARKER = re.compile(r"(?:#|//)\s*(?:mechanism|measured):\s*\S")
 RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
+# The start-path rule's files: fleet-dispatch, the ssh layer under it, and wt, which a start runs on a worker.
+START_PATH = ("/.local/src/fleet-dispatch/", "/.local/lib/fleet-hosts.sh", "/.local/src/tmux/worktree.sh", "/.local/src/tmux/lib/worktree-")
+TIME_NAME = re.compile(r"SECS|_S$|TIMEOUT|DEADLINE|WAIT")
+SHELL_DEFAULT_VALUE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):[-=]([0-9]+(?:\.[0-9]+)?)\}")
+SHELL_LITERAL = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=([0-9]+(?:\.[0-9]+)?)(?![\w.])")
+SHELL_ARITH = re.compile(r"^\s*(?:(?:local|export|readonly)\s+)?([A-Z_][A-Z0-9_]*)=\$\(\(")
+LITERAL_TIMEOUT = re.compile(r"(?<![\w-])timeout\s+(?:-[a-zA-Z]+\s+(?:[0-9]+[smh]?\s+)?)*([0-9]+(?:\.[0-9]+)?)(?![\w.])")
+MEASURED = re.compile(r"(?:#|//)\s*measured:\s*\S.*?\bp99\s+([0-9]+(?:\.[0-9]+)?)s\b")
 
 
 def git_stdout(root, *args):
@@ -178,6 +195,53 @@ def grown_since(root, base, baseline_path, baseline):
     return baseline - before
 
 
+def on_start_path(path):
+    return any(p in "/" + path for p in START_PATH)
+
+
+def start_limits(text):
+    """(NAME, line number, value or None, measured p99 or None) for each time limit in one start-path file's
+    text. NAME is `timeout` for a literal one; a $((...)) assignment has no value to compare."""
+    prev = ""
+    for n, line in enumerate(text.splitlines(), 1):
+        code = line.split(" #", 1)[0] if not line.lstrip().startswith("#") else ""
+        found = [(name, float(v)) for name, v in SHELL_DEFAULT_VALUE.findall(code) if TIME_NAME.search(name)]
+        m = SHELL_LITERAL.match(code)
+        if m and TIME_NAME.search(m.group(1)):
+            found.append((m.group(1), float(m.group(2))))
+        m = SHELL_ARITH.match(code)
+        if m and TIME_NAME.search(m.group(1)):
+            found.append((m.group(1), None))
+        found += [("timeout", float(v)) for v in LITERAL_TIMEOUT.findall(code)]
+        mm = MEASURED.search(line) or (MEASURED.search(prev) if prev.lstrip().startswith("#") else None)
+        for name, value in found:
+            if value != 0:
+                yield name, n, value, (float(mm.group(1)) if mm else None)
+        prev = line
+
+
+def scan_start_path(root, files, whole):
+    """(open, first line, short): open counts each (file, NAME) start-path limit with no measured: marker, short
+    lists each one below twice its measured p99."""
+    open_hits, first, short = collections.Counter(), {}, []
+    for path in files:
+        full = os.path.join(root, path) if whole else path
+        if not on_start_path(path) or path.endswith(".md") or os.path.islink(full):
+            continue
+        try:
+            with open(full, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for name, n, value, p99 in start_limits(text):
+            if p99 is None:
+                open_hits[(path, name)] += 1
+                first.setdefault((path, name), n)
+            elif value is not None and value < 2 * p99:
+                short.append(f"{path}:{n}: {name} is {value:g}s, under twice its measured p99 {p99:g}s")
+    return open_hits, first, short
+
+
 def report_failure(head, items):
     print(f"policy-defaults: FAILED - {head}:", file=sys.stderr)
     for item in items:
@@ -190,6 +254,8 @@ def main():
     ap.add_argument("--baseline")
     ap.add_argument("--base")
     ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument("--start-baseline")
+    ap.add_argument("--write-start-baseline", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -205,9 +271,25 @@ def main():
             raise ValueError(f"no file listed under {', '.join(SCOPE)}")
         open_hits, first, counts = scan_defaults(root, files, whole, rows)
         grown = grown_since(root, a.base, baseline_path, baseline) if a.base else None
+        start_path = a.start_baseline or os.path.join(root, "tests/start-path-limits.baseline")
+        # No start baseline is an empty one: every start-path limit then needs its measured: marker.
+        start_base = collections.Counter()
+        if os.path.exists(start_path):
+            with open(start_path, encoding="utf-8") as f:
+                start_base = parse_baseline(f.read())
+        s_open, s_first, s_short = scan_start_path(root, files, whole)
+        s_grown = grown_since(root, a.base, start_path, start_base) if a.base else None
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         print(f"policy-defaults: refusing to pass - cannot read the inputs: {e}", file=sys.stderr)
         return 2
+
+    if a.write_start_baseline:
+        print("# The start-path time limits with no measured: marker when that rule landed (tests/lint-policy-defaults.py),")
+        print("# one '<file> <NAME>' line each. It only shrinks: measure each, mark it '# measured: <evidence> p99 <N>s',")
+        print("# then delete its line. A new limit never gets a line here.")
+        for (f, name), k in sorted(s_open.items()):
+            print(f"{f} {name}\n" * k, end="")
+        return 0
 
     if a.write_baseline:
         print("# The hard-coded policy defaults that were in the tree when tests/lint-policy-defaults.py landed,")
@@ -228,7 +310,19 @@ def main():
         report_failure("a baseline line no default needs any more (the baseline only shrinks, delete it)", [f"{f} {name}" for (f, name) in sorted(stale.elements())])
     if grown:
         report_failure(f"the baseline grew against {a.base} (a new default gets a row or a mechanism: marker)", [f"{f} {name}" for (f, name) in sorted(grown.elements())])
-    if new or stale or grown:
+    s_new = s_open - start_base
+    s_stale = collections.Counter({k: v for k, v in (start_base - s_open).items() if whole or k[0] in scanned})
+    if s_new:
+        report_failure("a time limit on the start path with no measured: marker (a mechanism: marker or a settings row does not pass it)",
+             [f"{f}:{s_first[(f, name)]}: {name}" for (f, name) in sorted(s_new)])
+        print("  Measure the call it bounds and mark it '# measured: <where the numbers are> p99 <N>s'; the limit is at least twice that.", file=sys.stderr)
+    if s_short:
+        report_failure("a start-path time limit under twice its measured p99", s_short)
+    if s_stale:
+        report_failure("a start-path baseline line no limit needs any more (delete it)", [f"{f} {name}" for (f, name) in sorted(s_stale.elements())])
+    if s_grown:
+        report_failure(f"the start-path baseline grew against {a.base} (a new limit is measured instead)", [f"{f} {name}" for (f, name) in sorted(s_grown.elements())])
+    if new or stale or grown or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
           f"{sum(open_hits.values())} in the baseline" + ("" if a.base else "; no base, so the no-growth check did not run"))

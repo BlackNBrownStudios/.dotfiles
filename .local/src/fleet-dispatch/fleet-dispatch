@@ -738,10 +738,18 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
 # its write to that one and exits at once, so the worker pulled before the running move reached
 # origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
-WORKER_PULL_SECS=60
+WORKER_PULL_SECS=60   # measured: a full sync 8 to 16 s on the busy fleet home (2026-12-02), p99 16s
 # A pass's worker calls are bounded on the worker by 60 s at most (WORKER_PULL_SECS, claude-acct trust's poll), so
-# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound).
-SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived from the longest bound a worker call carries
+# a call still open past that and the connect is a wedged worker, ended here (fleet_ssh_bound). A start's wt new is
+# not one of these calls: it carries DISPATCH_START_SSH_S.
+# measured: worker calls other than a start, a full sync 8 to 16 s, panel reads under 1 s (#5423), p99 16s
+SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
+# A start's `wt new --host` runs under its own deadline, never SSH_DEADLINE: #5454 handed it the 90 s above, which
+# no one had measured against wt new, and on 2026-12-11..13 it failed 264 starts that took 81 to 90 s (ar-9172). Past
+# this deadline the worker is wedged (an OOM host that keeps its ssh link, ar-646), not slow: the host is skipped for
+# the rest of the run and the item stays queued.
+# measured: 452 starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation, razer-laptop and hp-victus, 2026-12-07..14: p50 5 s, p90 34 s, max 84 s (starts past 90 s were cut, so the tail is longer), p99 67s
+: "${DISPATCH_START_SSH_S:=300}"
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
