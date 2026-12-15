@@ -592,18 +592,31 @@ held_slot() {
   assert_success
 }
 
-@test "a waiting or review item claims its tree, a bare or padded session name included" {
+@test "a waiting item claims its tree, a bare or padded session name included" {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
   queue_item waiting parked repo-agent-1
-  queue_item review in-review $'hub:repo-agent-2 \r'
+  queue_item waiting padded $'hub:repo-agent-2 \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output 'queue item parked (waiting) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
   assert_failure
-  assert_output 'queue item in-review (review) names its session'
+  assert_output 'queue item padded (waiting) names its session'
+}
+
+@test "a review item frees its tree: gc reaps it once its session is gone" {
+  # Its PR head is pushed and its lander works in gh pr checkout; review items held 13 of
+  # hp-victus's 66 dotfiles trees with no session (2026-12-15).
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  queue_item review in-review "hub:repo-agent-1" task "$WT_HOST"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
 }
 
 @test "an item on another fleet host does not claim this host's tree of the same name (ar-9173)" {
@@ -614,7 +627,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
   queue_item running far lab:repo-agent-1 task far-host
   queue_item running near lab:repo-agent-2 task "$WT_HOST"
-  queue_item review padded lab:repo-agent-3 task "$WT_HOST"$' \r'
+  queue_item waiting padded lab:repo-agent-3 task "$WT_HOST"$' \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_success
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
@@ -622,7 +635,7 @@ held_slot() {
   assert_output 'queue item near (running) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-3"
   assert_failure
-  assert_output 'queue item padded (review) names its session'
+  assert_output 'queue item padded (waiting) names its session'
   # The same name on this host as well as another: this host's item still claims it.
   queue_item waiting here-too lab:repo-agent-1 task "$WT_HOST"
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
