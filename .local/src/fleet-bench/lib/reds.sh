@@ -359,15 +359,19 @@ routed_titles() {
 
 # quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
 # <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
-# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts;
-# reds-json keeps only an all-digit one.
+# quarantine names. The taken epoch is when its covers were last taken (<watch>.quarantine.taken, which
+# watch-companion-loop writes with them), else its AT field, the first start a renewal keeps for the cap: a
+# fix that merged before the owner retook the covers on the red after it is the owner's, one that merged
+# after still counts (ar-9156). reds-json keeps only an all-digit one.
 quarantined_watches() {
-  local f n at
+  local f n at t
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
+    t=; [ -r "$f.taken" ] && read -r t _ < "$f.taken"
+    [[ "$t" =~ ^[0-9]+$ ]] && at=$t
     printf '%s\t%s\n' "$at" "$n"
   done
   return 0

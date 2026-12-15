@@ -268,6 +268,19 @@ load 'common'
   printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 7000)) > "$SENTINEL_QUARANTINE/waits.quarantine"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
+  # 2026-12-15 (ar-9156): pr-blocked's quarantine started before #5870 merged and its owner retook the covers
+  # after it; the retake (<watch>.quarantine.taken) dates it, not the start a renewal keeps for the cap
+  printf '%s\n' $((T0 - 60)) > "$SENTINEL_QUARANTINE/waits.quarantine.taken"
+  run "$SUBJECT" reds --json
+  assert_equal "$(jq -r 'select(.slug == "b") | .outcome' <<<"$output")" owned
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
+  # covers taken before the merge, or an emptied (ended) taken file, read as the start again
+  for taken in $((T0 - 6000)) ''; do
+    printf '%s\n' "$taken" > "$SENTINEL_QUARANTINE/waits.quarantine.taken"
+    run "$SUBJECT" chain --json
+    assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
+  done
   printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$SENTINEL_QUARANTINE/waits.quarantine"
   # NEGATIVE CONTROL: a red line the quarantine was not taken on, and no owned: line, count again
   printf 'TRIP exit 1\nRED soak has no runner\nRED tests failed\n' > "$TRIAGE_WATCH_STATE/waits.out"
