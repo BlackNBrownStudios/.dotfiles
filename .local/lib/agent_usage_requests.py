@@ -187,8 +187,8 @@ def first_request(path):
                 continue
             if d.get("type") in ("api-request-shape", "api-request-blob", "api-request"):
                 reqs.line(d)
-                if first is None and d.get("type") == "api-request" and d.get("id"):
-                    first = d["id"]
+                if first is None and d.get("type") == "api-request" and d.get("id") in reqs.reqs:
+                    first = d["id"]  # the first one whose parts are known: a resume's first builds on the file before
     got = reqs.parts(first) if first else None
     if got is None:
         return None

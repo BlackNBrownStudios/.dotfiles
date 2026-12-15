@@ -88,7 +88,7 @@ canary_lane() {
 
 # canary_opened <lane json> -> a JSON array of the instruction text a claude run opened, from its transcript
 # so far (score runs inside the session): each .md path a Read named or a Bash command line named (no glob or regex), and `skill:<name>`
-# for each Skill call, sorted and unique; null for another harness or a transcript not found. The leak audit of the
+# for each Skill call, sorted and unique; null for another harness or a transcript not found. A line still being written is skipped, not the audit. The leak audit of the
 # context conditions (plan pasted-content-id-454e-post-lauren-memoized-sky P3): a domain or minimal run that opened a
 # skill or the global CLAUDE.md read text its condition left out, and across full runs it names the text never opened.
 # The main thread only: a subagent's reads are in its own file.
@@ -96,10 +96,10 @@ canary_opened() {
   local h sid tr
   IFS=$'\t' read -r h sid < <(jq -r '[.harness, .session_id // ""] | @tsv' <<<"$1")
   [ "$h" = claude ] && [ -n "$sid" ] && tr=$(session_transcript "$sid") && [ -n "$tr" ] || { echo null; return 0; }
-  jq -cn '[inputs | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
+  jq -Rcn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
       | if .name == "Read" then (.input.file_path // "" | select(endswith(".md")))
         elif .name == "Skill" then "skill:\(.input.skill // "?")"
-        elif .name == "Bash" then (.input.command // "" | scan("[^\\s\"\u0027`;|&()<>=]+\\.md\\b"))
+        elif .name == "Bash" then (.input.command // "" | scan("[^\\s\"\u0027`;|&()<>=]+\\.md(?![\\w.])"))
         else empty end | select(test("[*\\\\]") | not)] | unique' "$tr" 2>/dev/null || echo null
 }
 
@@ -438,7 +438,7 @@ canary_lanes() {
            cost_per_run: ($rs | mean(.o.cost_usd) | if . then round1 else . end),
            tokens_per_run: ($rs | mean(.o.tokens_total) | if . then round else . end)}) | .[]' |
     if [ -n "$1" ]; then cat; else
-      jq -r "$JQ_LIB"'"\(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end)\(if .context then "#\(.context)" else "" end)\(if has("pts") then "\t\(.pts // "-") pts" else "" end)\t\(.runs) runs\(if .not_run > 0 then " (+\(.not_run) not run)" else "" end)\(if .instrument > 0 then " (+\(.instrument) instrument)" else "" end)\t\(.tasks) tasks\tpass \(ci_cell(.pass_rate; .pass_ci; .runs))\(if .same_tasks == null then "" else "\tsame \(.same_tasks): pass \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) vs claude \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks))\(if .vs_claude then ", \(.vs_claude)" else "" end)" end)\t\(.joined) joined\t\(.min_per_run // "-") min\t\(.turns_per_run // "-") turns\t$\(.cost_per_run // "-")\t\(.tokens_per_run // "-") tokens"'
+      jq -r "$JQ_LIB"'"\(lane_label)\(if has("pts") then "\t\(.pts // "-") pts" else "" end)\t\(.runs) runs\(if .not_run > 0 then " (+\(.not_run) not run)" else "" end)\(if .instrument > 0 then " (+\(.instrument) instrument)" else "" end)\t\(.tasks) tasks\tpass \(ci_cell(.pass_rate; .pass_ci; .runs))\(if .same_tasks == null then "" else "\tsame \(.same_tasks): pass \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) vs claude \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks))\(if .vs_claude then ", \(.vs_claude)" else "" end)" end)\t\(.joined) joined\t\(.min_per_run // "-") min\t\(.turns_per_run // "-") turns\t$\(.cost_per_run // "-")\t\(.tokens_per_run // "-") tokens"'
     fi
 }
 
@@ -454,7 +454,7 @@ canary_lanes_section() {
   echo "| Lane | Runs | Not run | Instrument | Tasks | Pass | Same | Pass on same | Claude on same | Vs claude | Min | Turns | Cost | Tokens |"
   echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
   jq -r "$JQ_LIB"'def d: if . == null then "-" else tostring end;
-    "| \(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
+    "| \(lane_label) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
 }
 
 canary_matrix() {

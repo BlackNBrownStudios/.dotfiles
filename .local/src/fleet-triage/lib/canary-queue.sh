@@ -142,7 +142,7 @@ canary_known() { grep -qxF -e "$1" -e "$2" <<<"$CANARY_KNOWN"; }
 
 # canary_lane_tasks <tasks> <harness> <model> <effort> <context> [all] -> the lane's tasks, in the order it queues them. A harvested
 # task (`harvested`, canary harvest) runs once a lane: it is left out on a lane that already has a scored run of it
-# (graded, ran; the baseline lane is canary_base, any other its harness, model, effort and context exactly), so the harvest
+# (graded, ran; the baseline lane is canary_base, any other its harness, model, effort and context exactly, except a context lane with no --model, which runs claude's default and matches any model), so the harvest
 # grows each lane's like-for-like set without growing every week's replay; [all] (a --task list) keeps every one. The baseline lane queues its positive
 # control tasks first, so each week's control runs before the scores it vouches for (canary_graded); the top-up
 # takes one task a lane a round, in this order.
@@ -151,7 +151,7 @@ canary_lane_tasks() {
   [[ "$1" == *'"harvested":'* ]] || k=/dev/null   # no harvested task: no score to read, so no regrade a lane a round
   jq -sc --slurpfile k "$k" --arg h "$2" --arg m "$3" --arg e "$4" --arg c "$5" --arg all "${6:-}" "$JQ_LIB"'
     def mine: if $h == "" then canary_base
-      else (.harness // "claude") == $h and (.model // "") == $m and (.effort // "") == $e and (.context // "") == $c end;
+      else (.harness // "claude") == $h and ($m == "" and $c != "" or (.model // "") == $m) and (.effort // "") == $e and (.context // "") == $c end;
     ([$k | canary_graded | .[] | select(canary_ran and mine) | .id] | unique) as $ran
     | map(select($all != "" or .harvested == null or (.id | IN($ran[]) | not)))
     | if $h == "" then sort_by(. as $t | {model: "opus"} | canary_control($t) | not) else . end | .[]' <<<"$1"

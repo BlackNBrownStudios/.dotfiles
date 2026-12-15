@@ -590,6 +590,7 @@ def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
 # A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
 # nor is a run under a context condition (canary queue --context: less text loaded than a dispatched start).
 def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "" and (.context // "full") == "full";
+def lane_label: "\(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end)\(if .context then "#\(.context)" else "" end)";   # a canary lane, as list and scorecard print it
 # canary_control($t): a lane (score row) running task $t is the positive control: the claude baseline on opus
 # doing a 1-point known-answer task, which the instrument must see pass. A row with no model is not one: its
 # harness record was lost (a free lane run has scored as bare claude), so it vouches for nothing.
