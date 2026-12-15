@@ -85,7 +85,7 @@ You run no timed stall check. A stalled item session is the shepherd's to find: 
 
 In sprint mode the version roll ends the follow-through (when the human asks where the sprint is, re-read the project's non-queued `.version` from the board: a version other than the plan's is the roll): rows still open then carry to the next window (`sprint` step 6), so strike them as `carried to <next version>` and put the window score in the final report.
 
-Every ledger line is ticked (merged and live, or dropped with a reason the human accepted): the coordination is done. Never file an ask only to have the human validate it: an ask is for a decision the work is blocked on, and nothing is blocked here (the human, 2026-12-15). Stop the background `coord-watch` (TaskStop), drop both labels and the watch's state:
+Every ledger line is ticked (merged and live, or dropped with its reason, which the final report names): the coordination is done. Never file an ask only to have the human validate it: an ask is for a decision the work is blocked on, and nothing is blocked here (the human, 2026-12-15). Stop the background `coord-watch` (TaskStop), drop both labels and the watch's state:
 
 ```bash
 fleet-sessions label self -stay -coordinator
@@ -93,7 +93,7 @@ rm -f ~/.local/state/coord-watch/<plan basename>.ts   # the watch's cursor; skil
 rm -f ~/.local/state/coord-watch/session-"$CLAUDE_CODE_SESSION_ID".plan   # the plan the Stop check reads; skill-drift: ignore (coord-watch makes its state dir on first run)
 ```
 
-Write the final report (what landed and how to check each piece, what was not verified, what was dropped and why, what you took over), then close the window (`wind-down`). Something the human later finds wrong is new work, filed from whichever window they say it in. A re-armed watch on a ticked ledger is only a timer: 2026-11-22 one woke 58 times over 29h.
+Write the final report (what landed and how to check each piece, what was not verified, what was dropped and why, what you took over), then close the window (`wind-down`). If the human answers the report in this window with something wrong before it closes, it joins the ledger: `fleet-sessions label self +stay +coordinator` and arm the watch again (step 3). Found later, it is new work, filed from whichever window they say it in. A re-armed watch on a ticked ledger is only a timer: 2026-11-22 one woke 58 times over 29h.
 
 ## Talking to it
 
