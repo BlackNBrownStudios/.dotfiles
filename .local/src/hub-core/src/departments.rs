@@ -787,11 +787,6 @@ fn dept(
         (None, true) => Cell::Ok,
         (None, false) => Cell::Off,
     };
-    let numbers_says = match &numbers {
-        None => Shown::note(reading::NOT_READ),
-        Some(n) if n.is_empty() => Shown::note(reading::NO_DATA),
-        Some(_) => Shown::default(),
-    };
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
@@ -800,13 +795,22 @@ fn dept(
         due_at: due.map(|i| LADDER[i].to_string()),
         required,
         needs,
+        numbers_says: numbers_says(numbers.as_deref()),
         numbers: numbers.unwrap_or_default(),
-        numbers_says,
         pipes,
         checks,
         grafana,
         outbound: outbound::shown(&items, now),
         outbound_says,
+    }
+}
+
+/// What NUMBERS says when it has no rows: not read, or read with no series; nothing beside rows.
+fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
+    match numbers {
+        None => Shown::note(reading::NOT_READ),
+        Some([]) => Shown::note(reading::NO_DATA),
+        Some(_) => Shown::default(),
     }
 }
 
