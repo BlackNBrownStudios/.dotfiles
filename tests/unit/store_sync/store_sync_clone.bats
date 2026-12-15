@@ -1042,6 +1042,34 @@ EOF
   [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
+@test "a backup that cannot take a file in history it lacks is not pushed, and origin still syncs" {
+  notes_clone n
+  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  assert_equal "$(wc -l < "$R/backup-tries")" 1
+  head -c 2048 /dev/zero > "$SANDBOX/n/big file.bin"
+  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "backup failed: 1 file(s) in history it lacks are over its"
+  assert_output --partial "first big file.bin (0 MB); not pushed"
+  assert_equal "$(show "$ORIGIN" today.md)" "1"
+  git -C "$ORIGIN" cat-file -e "master:big file.bin"
+  assert_equal "$(wc -l < "$R/backup-tries")" 1
+}
+
+@test "a clone that never fetched backup checks what backup lacks before its first push there" {
+  notes_clone n
+  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  ! git -C "$SANDBOX/n" rev-parse -q --verify refs/remotes/backup/master
+  head -c 2048 /dev/zero > "$SANDBOX/n/big.bin"
+  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "first big.bin (0 MB); not pushed"
+  [ ! -e "$R/backup-tries" ]
+}
+
 @test "a backup conflict pages once while origin keeps syncing" {
   notes_clone a; notes_clone b
   mv "$ORIGIN" "$R/origin.down"
