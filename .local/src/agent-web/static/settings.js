@@ -117,10 +117,7 @@ const SETTING_COLS = { setting: ["setting"], section: ["section"], value: ["valu
 const settingsRegBody = (v, none) => (v.rows.length
   ? tblPanel(tblHead(v.table, SETTING_COLS), v.rows.map((it) => setRow(it, { ...settingsRowOpts(), section: true })), "setrows")
   : tblEmpty(v.table, none, "panel muted"));
-const settingsTable = (id, pre, part, hint, none) => tblTab({
-  tab: "settings", id, el: "settings", pre, hint, refresh: () => settingsRefresh(), table: () => sset.data?.[part]?.table,
-  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => settingsRegBody(sset.data[part], none), render: () => settingsRender(),
-});
+const settingsTable = (id, pre, part, hint, none) => settingsTbl(id, pre, hint, () => sset.data?.[part], () => settingsRefresh(), (v) => settingsRegBody(v, none));
 const fleetT = settingsTable("set-fleet", FLEET_PRE, "fleet", "search, or section:Hooks", "No setting is in the registry.");
 const barsT = settingsTable("set-bars", BARS_PRE, "bars", "search, or changed", "No KPI bar is in the registry.");
 const settingsBody = (d) => settingsTally(d) + fleetT.html() + settingsRecent();

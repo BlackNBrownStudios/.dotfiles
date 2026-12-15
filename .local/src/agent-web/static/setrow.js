@@ -111,7 +111,7 @@ function setRow(it, o) {
     return `<td><div class="set-row">${setrowInput(it, f, k)}${setrowFor(f, k)}` +
       `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div></td>`;
   })();
-  const muted = (v) => `<td class="muted">${esc(v && v !== "-" ? v : "-")}</td>`;
+  const muted = (v) => `<td class="muted">${esc(v || "-")}</td>`;
   const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${section}${value}<td>${setrowSource(it)}</td>${muted(it.by)}${muted(it.since)}</tr>`;
   const detail = open ? `<tr class="wdet"><td colspan="${span}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "";
   const msg = o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${span}">${errPanel(o.msg[it.key], { id: `set-msg-${k}` })}</td></tr>` : "";

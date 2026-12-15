@@ -135,28 +135,26 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
 /// The registry page as Settings and Flow draw it: Fleet's and Bars' keys each one table cut to its
 /// view (`f` and `k` keys), and `groups` only the sections Flow's link panels draw, so no key rides
 /// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
-fn page_shown(p: &Page, q: &HashMap<String, String>) -> Result<Value, String> {
-    let mut v = serde_json::to_value(p).map_err(|e| e.to_string())?;
-    let fleet = cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet");
-    let bars = cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars");
-    if let Some(o) = v.as_object_mut() {
-        o.remove("projects");
-        if let Some(Value::Array(gs)) = o.get_mut("groups") {
-            gs.retain(|g| matches!(g["inner"].as_str(), Some("intake" | "dispatch")));
-        }
-        o.insert("fleet".into(), fleet);
-        o.insert("bars".into(), bars);
-    }
-    Ok(v)
+fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
+    let flow: Vec<_> = p
+        .groups
+        .iter()
+        .filter(|g| matches!(&*g.inner, "intake" | "dispatch"))
+        .collect();
+    json!({
+        "error": p.error,
+        "tally": p.tally,
+        "groups": flow,
+        "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
+        "bars": cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars"),
+    })
 }
 
 pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let p = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    page_shown(&p, &q)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
+    Ok(Json(page_shown(&p, &q)))
 }
 
 /// Flow's intake and dispatch tables, each cut to the view the query's keys ask for.
@@ -495,7 +493,7 @@ mod tests {
             ],
             ..Page::default()
         };
-        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")])).unwrap();
+        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
         assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
         assert_eq!(v["fleet"]["table"]["total"], 3);
         assert_eq!(v["fleet"]["rows"][0]["section"], "Hooks");
