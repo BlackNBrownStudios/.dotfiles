@@ -606,6 +606,9 @@ key_of() {
   refute_output --partial -- '--'
   run key_cause "check(watch): $(printf 'x%.0s' {1..130}) tripped since"
   assert_failure
+  # one key is one cause in every locale: a UTF-8 process lowercases no byte the C locale keeps
+  k=$(printf '%b' 'check(alert): \xc3\x89t\xc3\xa9 x firing')
+  assert_equal "$(LC_ALL=en_US.UTF-8 key_cause "$k")" "$(LC_ALL=C key_cause "$k")"
 }
 
 @test "watch-item: item_watch names a red item's watch by either title shape, a short check(watch) title too" {
