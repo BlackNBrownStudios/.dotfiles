@@ -272,7 +272,8 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 }
 
 fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
-    use hub_core::departments::{GAP, MET, NOT_YET};
+    use hub_core::departments::{GAP, MET};
+    use hub_core::vocab::NOT_YET;
     let met = d.checks.iter().filter(|c| c.state == MET).count();
     out.push(sec_head(
         "CHECKLIST",
@@ -390,11 +391,12 @@ fn pipes(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use hub_core::departments::{Check, Need, Number, Pipe, GAP, NOT_YET};
+    use hub_core::departments::{Check, Need, Number, Pipe, GAP};
     use hub_core::display::Shown;
     use hub_core::outbound::Item;
     use hub_core::stages::Department;
     use hub_core::vocab::Level;
+    use hub_core::vocab::NOT_YET;
 
     /// The nine departments, as stages.md's Departments table gives them (titles and questions
     /// here are stand-ins; the TUI draws whatever the read carries).

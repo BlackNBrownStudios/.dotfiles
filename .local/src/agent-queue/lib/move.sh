@@ -128,10 +128,11 @@ close_flags() {
   esac
 }
 
-# ok_close_check <file> <slug> <end> <why> -- a close ok passes pr_close_check, and one as landed_by_other has its
+# ok_close_check <file> <slug> <end> <why> -- a close ok passes pr_close_check and phase_close_check, and one as landed_by_other has its
 # proof: pr: (settle_landed records the phases' PR first) or a --why landed_pr read as merged.
 ok_close_check() {
   pr_close_check "$1" "$2"
+  phase_close_check "$1" "$2"
   [ "$3" != landed_by_other ] || [ -n "$(fm_get "$1" pr)$4" ] ||
     die "$2 closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
 }
@@ -162,6 +163,37 @@ phase_kind() {
     | [$l[] | select((.n | tostring) == $n)] | length == 1 and .[0].state == "done"
       and (.[0].name | test("\\(no PR\\b|[-,;] no PR\\b|\\bno PR[:)]|\\bboard only\\b"; "i"))] | length > 0 and all' >/dev/null 2>&1 || return 0
   fm_set "$f" type check
+}
+
+# phase_close_check <item file> <slug> -> returns when done ok may close the item as its plan reads, else refuses
+# with AQ_EX_PHASE_OPEN. A phase item (plan: and phases:, else a task carrying add_plan's brief, "Phase N of the plan
+# <path>:", plan_phase_task) closed ok with no pr: and no report: says its phase is done, so that phase's box must be
+# ticked: a legit no-PR phase ticks it "(no PR: <why>)". Closed with the box open, the phase has no item left to run
+# it (ar-8827, P5 of ucp-readmit-extended: its second run found the same reds and closed ok, ar-9064). An item add
+# --plan filed is judged by its phase_keys: after phases_resolve finds them again, never by a phases: number kept
+# from before its line moved or was reworded; a line not found, or a plan that is gone, is not judged.
+phase_close_check() {
+  local f="$1" slug="$2" plan ph='' keys='' m open
+  [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" report)" ] || return 0
+  plan="$(fm_get "$f" plan)"
+  if [ -n "$plan" ]; then
+    AQ_RESOLVE_QUIET=1 phases_resolve "$f" keep-after
+    ph="$(fm_get "$f" phases)" keys="$(fm_get "$f" phase_keys)"
+  fi
+  if [ -z "$ph" ] && plan_phase_task "$(fm_body "$f")"; then
+    plan="${BASH_REMATCH[3]}" m="${BASH_REMATCH[0]%% of the plan *}" ph="${m#*Phase}" ph="${ph#s}" ph="${ph// and / }"
+  fi
+  [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
+  # bounded: a number, flag or timestamp
+  open="$(plan_phase_list "$plan" | jq -r --arg ph "${ph//,/ }" --argjson k "${keys:-null}" "$PHASE_KEY_JQ"'
+    ($ph | split(" ") | map(select(. != ""))) as $w
+    | [.[] | select(.state == "open")
+       | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
+       | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
+  [ -n "$open" ] || return 0
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-queue move $slug waiting, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  # gate: aq-phase-close
+  exit "$AQ_EX_PHASE_OPEN"
 }
 
 # close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
