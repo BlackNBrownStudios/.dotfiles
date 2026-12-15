@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::log::run;
 use super::{read_or_empty, Got, Job, LogRef, Paths, Source, State};
 
 /// Journald message ids for a unit's job starting, its job finishing, and the unit failing.
@@ -15,21 +16,6 @@ const MSG_FINISHED: &str = "39f53479d3a045ac8e11786248231fbf";
 const MSG_FAILED: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 
 pub(crate) const AGENTCTL_PREFIX: &str = "agentctl@";
-
-fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "{cmd} {}: {}",
-            args.first().unwrap_or(&""),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
 
 /// `cmd args` with each line of its stdout handed to `f` as it is read, so an output of any size
 /// is never held whole: a week of journald's run records is over 100 MB (the Schedules read, 400
