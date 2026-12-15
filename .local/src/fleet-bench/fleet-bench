@@ -102,7 +102,7 @@
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
 #                                --check with no name runs all three, each its line, the worst exit code;
 #                                --check low-water (the queue-low-water watch) says the queue's hours under
-#                                DISPATCH_LOW_WATER over the window on every pass and exits 1 past
+#                                DISPATCH_LOW_WATER over the last 24h on every pass and exits 1 past
 #                                low_water_hours_max, 2 on no bound or no dispatch series;
 #                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
 #                                waited past pool_wait_hours_max job-hours over the last 24h, naming each pool

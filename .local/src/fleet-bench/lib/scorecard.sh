@@ -335,7 +335,9 @@ bottleneck_check_pools() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# bottleneck_check_low_water <now>: the dispatch queue's hours under DISPATCH_LOW_WATER over the window
+LOW_WATER_WINDOW_H=24   # low_water_hours_max is hours a day, so the check reads 24h whatever the scorecard window
+
+# bottleneck_check_low_water <now>: the dispatch queue's hours under DISPATCH_LOW_WATER over the last 24h
 # (the low-water row: fleet-dispatch stats' under_low_water gauge, the most-under dispatch topic) against
 # low_water_hours_max. Its hours line on every pass; exit 1 past the bound, 2 when the bound is unset,
 # Prometheus is unreadable or it gave no dispatch series, so a dead publisher never reads as a full queue
@@ -343,10 +345,10 @@ bottleneck_check_pools() {
 bottleneck_check_low_water() {
   local t="$1" max data out rc
   max=$(bottleneck_bound low_water_hours_max) || { say "bottleneck --check low-water: no low_water_hours_max in $KPI_THRESHOLDS"; return 2; }
-  data=$(bottleneck_data "$t" low-water) || { say "bottleneck --check low-water: its source cannot be read"; return 2; }
+  data=$(BENCH_WINDOW_H=$LOW_WATER_WINDOW_H bottleneck_data "$t" low-water) || { say "bottleneck --check low-water: its source cannot be read"; return 2; }
   # The op's verdict is its exit, its line on stdout; a failure (a stale build's 78, a usage 64, a read
   # error's 1) prints no line, so an exit with no line is the op failing, never a verdict.
-  out=$(bench_store bottleneck-low --data <(printf '%s\n' "$data") --max "$max" --win "$BENCH_WINDOW_H")
+  out=$(bench_store bottleneck-low --data <(printf '%s\n' "$data") --max "$max" --win "$LOW_WATER_WINDOW_H")
   rc=$?
   case "$rc" in 0|1|2) [ -z "$out" ] || { printf '%s\n' "$out"; return "$rc"; } ;; esac
   say "bottleneck --check low-water: fleet-bench store bottleneck-low failed (exit $rc)"; return 2

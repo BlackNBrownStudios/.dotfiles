@@ -631,7 +631,7 @@ impl Bottleneck<'_> {
                 what,
                 Value::Null,
                 "hours",
-                "prometheus unreadable",
+                "prometheus unreadable or no dispatch series",
             )),
             Value::Obj(kv) => {
                 let top = (kv.iter().map(|(_, v)| v))
