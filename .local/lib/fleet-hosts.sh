@@ -253,17 +253,18 @@ fleet_lease_host() {
 }
 
 # fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
-# machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. The one
-# read for a verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch
-# reads_here, fleet-sessions on_worker). FLEET_LEASE names the command (a test's stub).
+# machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
+# verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch reads_here,
+# fleet-sessions on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
+# FLEET_LEASE names the command (a test's stub).
 fleet_lease_here() {
   local rc=0
   "${FLEET_LEASE:-fleet-lease}" held "$@" >/dev/null 2>&1 || rc=$?
   [ "$rc" != 1 ]
 }
 
-# fleet_ssh_why <host> <stderr> -> one line naming why a failed fleet_host_run to <host> failed, read from what it
-# wrote on stderr; rc 0 for a login fault this machine's owner must fix (a refused key, an unknown host key), rc 1
+# fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed, read
+# from what it wrote on stderr (a caller passes only an rc-255 call's); rc 0 for a login fault this machine's owner must fix (a refused key, an unknown host key), rc 1
 # for a host down, slow, not on the roster, or a failure with no ssh line (the command it ran may have exited 255
 # itself). The one reader of ssh's failure text: fleet-node home_logins names
 # only the rc-0 kind, fleet-dispatch holder_hop names any.
@@ -271,7 +272,7 @@ fleet_ssh_why() {
   case "$2" in
     *"Permission denied ("*) echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)" ;;
     *"Host key verification failed"*) echo "$1's ssh host key is not the one this machine knows (home-config docs/host-access.md)" ;;
-    *"did not finish in"* | *"ran past"*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
+    *"fleet-hosts: "*" did not finish in "* | *"fleet-hosts: "*"a call to it ran past "*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
     *"is not in $FLEET_HOSTS_GROUP"*) echo "$1 is not on the fleet roster ($FLEET_HOSTS_GROUP)"; return 1 ;;
     *"Connection timed out"* | *"Connection refused"* | *"No route to host"* | *"Could not resolve"*) echo "$1 did not answer ssh"; return 1 ;;
     *) echo "$1 failed over ssh, and no ssh line says why"; return 1 ;;

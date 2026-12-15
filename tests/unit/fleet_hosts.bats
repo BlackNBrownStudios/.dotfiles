@@ -807,6 +807,10 @@ YAML
   run fleet_ssh_why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
   assert_failure 1
   assert_output --partial 'did not finish within the ssh deadline'
+  # The remote command's own "ran past" or "did not finish in" text is no ssh deadline: only fleet-hosts' line is.
+  run fleet_ssh_why hp-victus 'step 3 ran past its budget; build did not finish in 60s'
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
   run fleet_ssh_why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
   assert_failure 1
   assert_output "nobox is not on the fleet roster ($FLEET_HOSTS_GROUP)"

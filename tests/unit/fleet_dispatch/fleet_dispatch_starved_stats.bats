@@ -5,6 +5,7 @@
 # shard-seconds: 41 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
+bats_require_minimum_version 1.5.0
 
 @test "a queue item runs /one-shot in bypass mode, a tier3 item behind the red-fix gate, a plan item in plan mode" {
   project game beta "$SANDBOX/repos/game"
@@ -824,6 +825,20 @@ load 'main'
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1
   assert_output 'did its own'
+}
+
+# holder_hop keeps the hop's stderr for fleet_ssh_why on fd 3 plumbing: a hop that ssh did not fail keeps its rc,
+# its stdout on stdout and its stderr on stderr, with no unreadable: line (validate-ar-9360).
+@test "a hop that exits 0, 1 or 2 keeps its rc, its stdout on stdout and its stderr on stderr" {
+  sandbox_fleet razer-laptop 0
+  local rc
+  for rc in 0 1 2; do
+    printf '#!/usr/bin/env bash\n[[ "$*" == *192.0.2.40* ]] || exit 255\necho "holder out"\necho "holder err" >&2\nexit %s\n' "$rc" > "$SANDBOX/bin/ssh"
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run --separate-stderr "$REPO_ROOT/.local/bin/fleet-dispatch" stats
+    assert_equal "$status" "$rc"
+    assert_output 'holder out'
+    assert_equal "$stderr" 'holder err'
+  done
 }
 
 # validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
