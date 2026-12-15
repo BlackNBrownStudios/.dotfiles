@@ -54,6 +54,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agent_store import store_dir  # noqa: E402
+from agent_usage_requests import Parts, Requests  # noqa: E402
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -100,160 +101,6 @@ IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
 IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
 CONTINUED = "This session is being continued"  # a compaction summary's opening words
-
-# Where each part of a recorded request's system-role text starts. Text before the first
-# marker is system_other.
-SYS_PARTS = [("preflight", r"SessionStart hook additional context"), ("environment", r"^# Environment\n"),
-             ("deferred_list", r"^The following deferred tools are now available"),
-             ("agent_listing", r"^Available agent types for the Agent tool"),
-             ("mcp_instructions", r"^# MCP Server Instructions"),
-             ("skill_listing", r"^The following skills are available for use with the Skill tool")]
-
-
-def shape_parts(shape):
-    """(parts, tools) of a request shape: the system prompt and each tool's schema, in chars."""
-    parts, tools = Counter(), Counter()
-    parts["system_prompt"] = sum(len(b.get("text", "")) for b in shape.get("system") or [])
-    for t in shape.get("tools") or []:
-        n = t.get("name", "?")
-        tools[n] = len(json.dumps(t))
-        parts["tools_mcp" if n.startswith("mcp__") else "tools_builtin"] += tools[n]
-    return parts, tools
-
-
-def blob_parts(m):
-    """Chars per part of one recorded message: the system-role listings, the CLAUDE.md /
-    MEMORY.md files in a user message's first block, the prompt, and the rest."""
-    parts = Counter()
-    content = m.get("content") or []
-    for j, b in enumerate([content] if isinstance(content, str) else content):
-        if isinstance(b, str):
-            b = {"type": "text", "text": b}
-        elif not isinstance(b, dict):
-            b = {}
-        txt = b.get("text", "")
-        if m.get("role") == "system":
-            pos = sorted((x.start(), n) for n, pat in SYS_PARTS for x in [re.search(pat, txt, re.M)] if x)
-            parts["system_other"] += pos[0][0] if pos else len(txt)
-            for k, (at, n) in enumerate(pos):
-                parts[n] += (pos[k + 1][0] if k + 1 < len(pos) else len(txt)) - at
-        elif j == 0 and "Contents of /" in txt:
-            for seg in re.split(r"(?=Contents of /)", txt):
-                f = re.match(r"Contents of (\S+)", seg)
-                if not f:
-                    parts["instructions_other"] += len(seg)
-                elif f.group(1).endswith("MEMORY.md"):
-                    parts["memory_md"] += len(seg)
-                elif os.path.basename(os.path.dirname(f.group(1))).startswith(".claude"):
-                    parts["global_claude_md"] += len(seg)
-                else:
-                    parts["repo_claude_md"] += len(seg)
-        elif m.get("role") == "user" and b.get("type") == "text":
-            parts["prompt"] += len(txt)
-        else:
-            parts["conversation"] += len(json.dumps(b))
-    return parts
-
-
-class Parts:
-    """Parts of a set of recorded requests: chars per part, and each tool's schema over the
-    requests that carry it (a mean over all requests would shrink a tool few sessions load)."""
-
-    def __init__(self):
-        self.n, self.ctx = 0, 0
-        self.parts, self.tool_chars, self.tool_n = defaultdict(list), Counter(), Counter()
-
-    def add(self, ctx, parts, tools):
-        self.n += 1
-        self.ctx += ctx
-        for k, v in parts.items():
-            if v:
-                self.parts[k].append(v)
-        self.tool_chars.update(tools)
-        self.tool_n.update(tools.keys())
-
-    def chars(self):
-        return sum(sum(v) for v in self.parts.values())
-
-    def cpt(self):
-        """Chars a token over these requests, or None with none recorded."""
-        return self.chars() / self.ctx if self.ctx else None
-
-    def summary(self, cpt=None):
-        """cpt: chars a token, to turn each part into a share of these requests' context."""
-        total, n = self.chars(), self.n
-        keys = sorted(self.parts, key=lambda k: (-sum(self.parts[k]), k))
-        out = {"requests": n, "parts": {}}
-        if not cpt:  # these requests' own ratio, true only when they are nearly all fixed text
-            out["chars_per_token"] = round(self.cpt(), 2) if self.ctx else None
-        for k in keys:
-            v = self.parts[k]
-            out["parts"][k] = {"median_chars": int(statistics.median(v + [0] * (n - len(v)))),
-                               "mean_chars": sum(v) // n, "share": round(sum(v) / total, 3)}
-            if cpt:
-                out["parts"][k]["context_share"] = round(sum(v) / cpt / self.ctx, 4) if self.ctx else None
-        out["tools_mean_chars"] = {k: c // self.tool_n[k] for k, c in self.tool_chars.most_common(12)}
-        out["tool_requests"] = {k: self.tool_n[k] for k, _ in self.tool_chars.most_common(12)}
-        return out
-
-
-class Requests:
-    """One transcript's recorded requests, each resolved to its parts. A request keeps only its
-    own tail: its parts are its base's plus the tail's, so a long session is one pass, and only
-    a request that drops messages (keep under its base's length) walks the chain back. Shapes
-    and blobs are keyed by content hash, so their parts are worked out once for every file."""
-    shapes, blobs = {}, {}
-
-    def __init__(self):
-        self.reqs = {}
-
-    def blob(self, h):
-        return self.blobs.get(h) or Counter()
-
-    def hashes(self, ref):
-        chain = []
-        while ref:
-            chain.append(self.reqs[ref])
-            ref = chain[-1]["base"]
-        h = []
-        for r in reversed(chain):
-            h = h[:r["keep"]] + r["tail"]
-        return h
-
-    def line(self, d):
-        t = d.get("type")
-        if t == "api-request-shape":
-            h = d.get("shapeHash")
-            if h and h not in self.shapes:
-                self.shapes[h] = shape_parts(d.get("shape") or {})
-        elif t == "api-request-blob":
-            h = d.get("hash")
-            if h and h not in self.blobs:
-                self.blobs[h] = blob_parts(d.get("message") or {})
-        elif t == "api-request" and d.get("id"):
-            base, keep, tail = d.get("base"), d.get("keep") or 0, d.get("tail") or []
-            if base and base not in self.reqs:
-                return  # its base is in another file (a resume): its parts are unknown
-            b = self.reqs.get(base) or {"n": 0, "parts": Counter()}
-            if keep < b["n"]:
-                parts = Counter()
-                for h in self.hashes(base)[:keep]:
-                    parts.update(self.blob(h))
-            else:
-                parts = b["parts"].copy()
-            for h in tail:
-                parts.update(self.blob(h))
-            self.reqs[d["id"]] = {"base": base, "keep": keep, "tail": tail, "n": min(keep, b["n"]) + len(tail),
-                                  "parts": parts, "shape": d.get("shapeHash")}
-
-    def parts(self, ref):
-        """(parts, tools) of request `ref`, or None when it was not recorded."""
-        r = self.reqs.get(ref)
-        if r is None or r["shape"] not in self.shapes:  # no hash is never a key, so it is unrecorded
-            return None
-        sp, tools = self.shapes[r["shape"]]
-        return sp + r["parts"], tools
-
 
 def ts(s):
     try:
@@ -658,9 +505,28 @@ def fleet_cut(reg, fc, priced):
     return dict(sorted(out.items(), key=lambda kv: (-(kv[1]["cost_usd"] or 0), -kv[1]["billed_usd"], kv[0])))
 
 
-def merged_prs(start, end, root):
-    prs, last, by_sess = set(), {}, defaultdict(set)
-    for f in glob.glob(os.path.join(root, "*", "*.jsonl")):
+def merge_key(ref):
+    """A "repo#N" ref's dedupe key, (repo name, N) lowercased: one PR is written under a renamed owner (kblack0610-lab/
+    .dotfiles is BlackNBrownStudios/.dotfiles) and a Forgejo PR as host/owner/repo in an outcome but owner/repo in
+    landed_by. Every repo name in the outcomes (2026-12-11) names one repo; two that share one count once."""
+    repo, _, num = ref.rpartition("#")
+    return repo.rsplit("/", 1)[-1].lower(), num
+
+
+def merged_prs(start, end, root, items):
+    """The PRs merged in the window -> (count, {session id: {"repo#N", ...}}), deduped by merge_key: an outcome's
+    PR merged in the window, credited to the session whose transcript opened or merged it, and each landed_by pair
+    of an item that finished in the window (it records no merge time), credited to the session that ran agent-land.
+    An outcome misses a landing after the session's last observation, as when it lands and winds down in one turn
+    (ar-9101). A PR opened by one session and landed by another credits both; each keeps its first ref."""
+    keys, last, by_sess = set(), {}, defaultdict(dict)
+
+    def credit(sid, ref):
+        k = merge_key(ref)
+        keys.add(k)
+        by_sess[sid].setdefault(k, ref)
+
+    for f in sorted(glob.glob(os.path.join(root, "*", "*.jsonl"))):
         for line in open(f, errors="ignore"):
             try:
                 r = json.loads(line)
@@ -674,9 +540,14 @@ def merged_prs(start, end, root):
         for p in r.get("prs") or []:
             m = ts(p.get("merged_at") or "")
             if p.get("state") == "MERGED" and m and start <= m < end:
-                prs.add((p.get("repo"), p.get("number")))
-                by_sess[r["session_id"]].add(f"{p.get('repo')}#{p.get('number')}")
-    return len(prs), by_sess
+                credit(r["session_id"], f"{p.get('repo')}#{p.get('number')}")
+    for it in items:
+        if it["finished"] and start <= it["finished"] < end:
+            for pair in it["landed_by"]:
+                sid, _, ref = pair.partition("=")
+                if sid and "#" in ref:
+                    credit(sid, ref)
+    return len(keys), {sid: set(refs.values()) for sid, refs in by_sess.items()}
 
 
 def dream_runs(start, end, path):
@@ -696,7 +567,7 @@ def dream_runs(start, end, path):
 
 def queue_items(root):
     items = []
-    for f in glob.glob(os.path.join(root, "**", "*.md"), recursive=True):
+    for f in sorted(glob.glob(os.path.join(root, "**", "*.md"), recursive=True)):  # sorted: a stable ref per PR (merged_prs)
         try:
             head = open(f, errors="ignore").read().partition("\n---\n")[0]
         except OSError:
@@ -707,7 +578,8 @@ def queue_items(root):
         items.append({"slug": fm["slug"], "mode": fm.get("mode"), "origin": fm.get("origin"), "project": fm.get("project"),
                       "sessions": fm.get("sessions", "").split(), "tmux": fm.get("session", "").split(":")[-1],
                       "started": ts(fm.get("started", "")), "finished": ts(fm.get("finished", "")),
-                      "size": fm.get("size") or None})  # start's size= stamp (item_size)
+                      "size": fm.get("size") or None,  # start's size= stamp (item_size)
+                      "landed_by": fm.get("landed_by", "").split()})  # agent-land's <session>=<repo#N> pairs
     return items
 
 
@@ -1195,18 +1067,18 @@ def scan_burn(proj_root, start, end):
     return acc
 
 
-def load_sources(start, end, env, home):
+def load_sources(start, end, env, home, items):
     """The registry's billed sessions and the merged PRs of the window, each from its root (env or home default)."""
     n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT") or store_dir("sessions"))
-    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
+    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"), items)
     return SimpleNamespace(n=n, cost=cost, by_acct=by_acct, by_proj=by_proj, reg_last=reg_last,
                            prs=prs, prs_by_sess=prs_by_sess)
 
 
-def queue_index(root):
+def queue_index(items):
     """The queue's items by session id and by tmux session name -> (by_sid, by_tmux)."""
     by_sid, by_tmux = {}, defaultdict(list)
-    for it in queue_items(root):
+    for it in items:
         for x in it["sessions"]:
             by_sid[x] = it
         if it["tmux"]:
@@ -1436,9 +1308,10 @@ def main():
     env = os.environ
     home = os.path.expanduser("~")
     acc = scan_burn(env.get("PROJECTS_ROOT", f"{home}/.claude/projects"), start, end)
-    src = load_sources(start, end, env, home)
+    items = queue_items(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
+    src = load_sources(start, end, env, home, items)
     ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
-    by_sid, by_tmux = queue_index(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
+    by_sid, by_tmux = queue_index(items)
     passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR") or store_dir("shepherd"))
     try:
         d, cost_error = fleet_cost(start, end, acc, src.reg_last, by_sid, by_tmux, passes, env, home), None

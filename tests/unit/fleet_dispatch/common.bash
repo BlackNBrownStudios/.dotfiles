@@ -198,9 +198,9 @@ class_floors() {
 # The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
 stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
-# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
-# can assert the whole command line.
-mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }
+# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
+# AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
+mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g; s/AGENT_QUEUE_SID=[0-9a-f-]{36}/AGENT_QUEUE_SID=SID/g' "$@"; }
 
 # started_item <slug> <session> [origin] [area] [from] [state] [project] -- a started queue item on
 # that session (<server>:<name>): the one record of a running session.
@@ -225,6 +225,7 @@ started_item() {
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
+# `outbox list` prints $F/outbox, the waiting lines as `line<TAB>text`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -235,6 +236,7 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
+  outbox) cat "$F/outbox" 2>/dev/null || true ;;   # an empty outbox lists nothing and succeeds, as notes does
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -1192,6 +1194,12 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

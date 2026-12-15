@@ -344,6 +344,18 @@ burn() {
   assert_equal "$(burn '[.merged_prs, .per_merged_pr.cost_usd]')" '[2,2.5]'
 }
 
+@test "burn: a PR agent-land merged is credited to the session that ran it, once under any owner (ar-9101)" {
+  burn_home
+  q="$HOME/.agent/queue/done"
+  # h1's outcome names only o/r#1; its landing of o/r#3 is on the item, and old/r#1 is o/r#1 before a rename.
+  printf 'slug: land\nproject: demo\nlanded_by: h1=o/r#3 h1=old/r#1\nfinished: 2026-01-01T12:00:00Z\n---\nland it\n' > "$q/land.md"
+  # negative control: an item that landed before the window credits nothing
+  printf 'slug: early\nproject: demo\nlanded_by: h1=o/r#9\nfinished: 2025-12-30T12:00:00Z\n---\nearlier\n' > "$q/early.md"
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  assert_equal "$(jq -c '[.merged_prs, .by_session.h1.merged_prs, .by_session.s1.merged_prs]' <<<"$out")" \
+    '[3,["o/r#1","o/r#3"],["o/r#1","o/r#2"]]'
+}
+
 @test "burn: with Prometheus down every dollar figure is unknown and says why, never the billed-only sum" {
   burn_home
   export PROM_LIB="$HOME/prom-down.sh"
@@ -531,6 +543,21 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   # Negative control: only the worktree session recorded its request, so the headless one,
   # which still counts toward first_turn_context, adds no parts.
   assert_equal "$(burn '[.first_request_parts.requests, .first_turn_context.sessions]')" '[1,2]'
+}
+
+@test "session: the first recorded request is read back in parts and tools; a transcript that recorded none prints no line" {
+  burn_home
+  assert_equal "$("$AU" session s1 --json | jq -c .first_request)" \
+    '{"parts":{"skill_listing":200,"system_prompt":100,"preflight":100,"memory_md":90,"global_claude_md":80,"repo_claude_md":60,"tools_builtin":38,"tools_mcp":21,"instructions_other":18,"prompt":14},"tools":2}'
+  run "$AU" session s1
+  assert_success
+  assert_output --partial 'first req skill_listing 200, system_prompt 100, preflight 100, memory_md 90,'
+  assert_output --partial 'prompt 14 chars; 2 tools'
+  # Negative control: the headless session recorded no request.
+  assert_equal "$("$AU" session h1 --json | jq -c .first_request)" null
+  run "$AU" session h1
+  assert_success
+  refute_output --partial 'first req'
 }
 
 @test "burn: every recorded request is measured, subagents too; a later request carries its base's parts" {
