@@ -137,6 +137,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   started_item fresh '' '' dispatch '' queued agent-runtime
   started_item views1 '' '' views '' queued agent-runtime
   started_item views2 '' '' views '' queued agent-runtime
+  sed -i 's/^priority: high$/priority: normal/' "$AGENT_QUEUE_DIR"/queued/*-views1.md
   started_item fix '' '' dispatch '' queued agent-runtime
   sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-fix.md
   started_item withpr '' '' dispatch '' queued agent-runtime
@@ -145,7 +146,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   run runnable
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'fix,noarea,withpr'
-  assert_equal "$(jq -r .slug <<<"$output" | grep -c '^views')" 1
+  # The first of the free area in agent-queue's order is listed: views2, high, ahead of views1, normal.
+  assert_equal "$(jq -r .slug <<<"$output" | grep '^views')" views2
   # The live one done and the one with a PR gone, the area is free and the waiting one is listed.
   rm "$AGENT_QUEUE_DIR"/running/*-live.md "$AGENT_QUEUE_DIR"/queued/*-withpr.md
   run runnable
