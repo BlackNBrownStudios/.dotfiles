@@ -2,7 +2,7 @@
 # fleet-dispatch, the core-only switch (#dispatch/core, DISPATCH_CORE_PROJECTS): a core project starts a row only when its
 # kind is core in kinds.json and its parent epic is a standing, stage or #core epic (do-we-have-faeture-vivid-goblet P1).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 14 (estimated: four tests, each a candidates walk of a small board, and one of three dry-run passes; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 16 (estimated: seven tests, each a candidates walk of a small board, and one of three dry-run passes; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -73,6 +73,26 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   assert_success
   assert_output --partial 'queue item feat-item waits: core-only: game starts core work only, and a feat row is not core'
   assert_equal "$(grep -o 'would start queue item [a-z-]*' <<<"$output" | sort | paste -sd,)" 'would start queue item core-item,would start queue item hand-item'
+}
+
+# 2026-12-11: four unity-core-playground items the core-only switch parked sat 790m with a ready and tripped queue-age (ar-4554).
+@test "core-only: a queued item whose row the core project parks records it as its outside hold, so it has no ready, and is ready from the lift (ar-4554)" {
+  core_board
+  agent-queue add --project game --slug feat-item "feat(game): a new mode" >/dev/null
+  agent-queue add --project game --slug core-item "fix(game): the story load hangs" >/dev/null
+  agent-queue set feat-item row=game:game-2 >/dev/null
+  agent-queue set core-item row=game:game-1 >/dev/null
+  mark() { agent-queue list --json --state queued 2>/dev/null | jq -c --arg s "$1" 'select(.slug == $s) | [.outside_hold, (.ready != null and .ready == (.outside_cleared // .ready)), .hold]'; }
+  export DISPATCH_CORE_PROJECTS=game
+  outside_mark
+  assert_equal "$(mark feat-item)" '["core-only: game starts core work only, and a feat row is not core",false,null]'
+  # NEGATIVE CONTROL: the core row is not marked and stays ready.
+  assert_equal "$(mark core-item)" '[null,true,null]'
+  # The human lifts the switch: the mark clears, and the item is ready from that clear.
+  export DISPATCH_CORE_PROJECTS=''
+  outside_mark
+  assert_equal "$(mark feat-item)" '["",true,null]'
+  [ -n "$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.slug == "feat-item") | .outside_cleared // empty')" ] || fail "the lift left no outside_cleared stamp"
 }
 
 @test "core-only: the reason names core-only and the row's kind or its epic, and a lifted switch returns every row" {
