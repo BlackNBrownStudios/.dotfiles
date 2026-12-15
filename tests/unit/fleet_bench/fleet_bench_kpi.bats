@@ -496,7 +496,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   # two projects' roadmaps; ar-9 is unsized, ar-4 sits in an older version
   cat > "$SANDBOX/bin/roadmap-stub" <<'STUB'
 #!/usr/bin/env bash
@@ -553,7 +553,7 @@ STUB
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
     "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
@@ -861,7 +861,7 @@ close_fixture() {
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
   jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
-  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
 
 @test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
@@ -897,6 +897,27 @@ close_fixture() {
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+@test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  export FLEET_LEASE=lease-off
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON.
+  run --separate-stderr "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 2
+  assert_output --partial 'unreadable: close_to_start_p90_s counts the room log'
+  assert_output --partial 'run the check on razer-laptop'
+  # NEGATIVE CONTROL: a scope without it is untouched off the holder.
+  run "$SUBJECT" kpi --check '^startup_'
+  refute_output --partial unreadable
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

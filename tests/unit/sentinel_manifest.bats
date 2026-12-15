@@ -777,6 +777,18 @@ kube_watch() {
   assert_success
 }
 
+@test "evidence_lines must be an integer from 1 to 1000, so the loop never cuts the evidence to a word" {
+  base; echo 'evidence_lines: 200' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+  for bad in 0 -3 1001 '"200"' 1.5 true lots; do
+    base; echo "evidence_lines: $bad" >> "$M"
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial 'evidence_lines must be an integer from 1 to 1000'
+  done
+}
+
 @test "labels skips a paused twin of a live manifest and an unreadable file, and keeps going" {
   local d="$BATS_TEST_TMPDIR/watches2"; mkdir -p "$d"
   printf 'name: a\nprobe: http\nbookkeeping: true\nsystem: ci\n' > "$d/a.yaml"

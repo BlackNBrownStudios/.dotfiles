@@ -268,9 +268,12 @@ a.rprob:hover .rpw { text-decoration: underline; }
 /* setrow.js: a setting's row; its label is the button that opens its detail. */
 .setrows .slab { font: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .setrows input[type="number"] { width: 8em; }
-/* The setting column takes the width the other columns leave (the max-width: 0 trick, as table.rrep does fixed), so its line ends in an ellipsis only on a narrow window. */
-.setrows tr.setrow > td:first-child { width: 100%; max-width: 0; }
-.setrows tr.setrow > td:first-child .c1 { max-width: none; }
+/* The setting column takes the width the other columns leave (the max-width: 0 trick, as table.rrep does fixed), so its line ends in an ellipsis only on a narrow window.
+   Table layout only: on a phone the row is a flex box (.tbl.tphone), where max-width: 0 draws the lead zero wide. */
+@media (min-width: 761px) {
+  .setrows tr.setrow > td:first-child { width: 100%; max-width: 0; }
+  .setrows tr.setrow > td:first-child .c1 { max-width: none; }
+}
 .set-row input, .set-row select, .setrows input, .setrows select { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-1) var(--sp-2); }
 .qitem select, .tqbar select, .tqbar input[data-tsearch] { font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--sp-1) var(--sp-2); }
 .board { grid-column: 1 / -1; overflow-y: auto; padding: var(--sp-4); }

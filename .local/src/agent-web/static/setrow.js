@@ -1,9 +1,10 @@
 "use strict";
 // The one setting row (plan wher-is-my-human-tidy-charm): a registry key (hub_core::settings_page
-// Item) as one table row, the same on every surface that sets one (Settings' Fleet groups, Flow's
-// intake gates). Its cells: the label over its description (ui.md rule 9), the typed input, how long
-// it lasts, Set and End, and the value in force with its source, until and who set it. A locked row
-// draws the same cells with a locked pill and no input. A click on the label opens the row's detail
+// Item) as one table row, the same on every surface that sets one (Settings' Fleet and Bars tables,
+// Flow's intake and dispatch panels). Its cells follow hub_core::settings_rows::SettingRow's columns:
+// the label over its description (ui.md rule 9), its section on the Fleet and Bars tables, the value
+// (the typed input, how long it lasts, Set and End), its source, who set it and since when. A locked
+// row draws the same cells with a locked pill and no input. A click on the label opens the row's detail
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
 // with its own End. This file only draws; the writes and the one delegated input and click handler
 // per container, keyed by `data-sk`, are settings.js's.
@@ -17,8 +18,9 @@ const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "" };
 // Who may set a key, as its registry row says (settings.md, "Who may set a key").
 const SETTINGS_WHO = { human: "the human, here: the CLI refuses an agent session", any: "anyone: this page, the CLI or an agent session" };
+// A panel's fixed head over setRow's cells with no section (Flow's panels): SettingRow's columns, roles and labels.
 const SETROW_COLS = 5;
-const SETROW_HEAD = `<tr><th data-role="lead">setting</th><th data-named>value</th><th data-named>for</th><th></th><th data-role="glance">in force</th></tr>`;
+const SETROW_HEAD = `<tr><th data-role="lead">setting</th><th data-role="glance" data-named>value</th><th data-role="glance">source</th><th data-named>by</th><th data-named>since</th></tr>`;
 
 const setrowZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
 
@@ -54,12 +56,11 @@ function setrowEnd(it) {
   return ` <button type="button" class="btn sm" data-end="${esc(it.key)}"${r?.start != null ? ` data-from="${r.start}"` : ""}${setPend(it.key, `end:${r?.start ?? ""}`)}>End</button>`;
 }
 
-// The value in force over its source, until and who set it.
-function setrowState(it) {
-  if (it.kind === "locked") return rec2(statePill("locked"), "locked", "", "");
+// Where the value in force came from: its pill, over the window's end when a window holds it.
+function setrowSource(it) {
+  if (it.kind === "locked") return statePill("locked");
   const pill = statePill(it.source, SETTINGS_SOURCE[it.source] || "");
-  const sub = it.source === "default" ? "" : [it.source === "window" ? it.source_text : "", `by ${it.by}, since ${it.since}`].filter(Boolean).join(", ");
-  return rec2(`<b>${esc(it.value_text)}</b> ${pill}`, `${it.value_text} ${it.source_text}`, esc(sub), sub);
+  return it.source === "window" ? rec2(pill, it.source_text, esc(it.source_text), it.source_text) : pill;
 }
 
 // The text an opened row opens with: the one-line description, then the longer detail when the registry has one.
@@ -95,30 +96,33 @@ function setrowDetail(it, o) {
 
 // One setting as its row, then its detail when opened and its last refusal when there is one. In `o`:
 // open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), said (key -> what
-// Promote printed), maxDays (the longest window). A write's controls are settings.js's setPend: the
-// clicked one spins and the key's others are off until it answers.
+// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet and
+// Bars tables). A write's controls are settings.js's setPend: the clicked one spins and the key's
+// others are off until it answers.
 function setRow(it, o) {
-  const k = esc(it.key), open = !!o.open?.[it.key];
+  const k = esc(it.key), open = !!o.open?.[it.key], span = SETROW_COLS + (o.section ? 1 : 0);
   const pills = (it.kind === "locked" ? "" : (it.stale ? ` ${statePill("stale", "warn")}` : "") + (it.who === "human" ? ` ${statePill("human")}` : ""));
   const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(it.label)}</button>${pills}`;
   const desc = it.description || it.key;
   const lead = `<td>${rec2(label, it.label, esc(desc), shownFull(it.detail) || desc)}</td>`;
-  const cells = it.kind === "locked"
-    ? `<td colspan="3" class="muted">set by a PR, not here</td>`
-    : (() => {
-      const f = o.draft(it);
-      return `<td>${setrowInput(it, f, k)}</td><td>${setrowFor(f, k)}</td>` +
-        `<td><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</td>`;
-    })();
-  const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${cells}<td>${setrowState(it)}</td></tr>`;
-  const detail = open ? `<tr class="wdet"><td colspan="${SETROW_COLS}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "";
-  const msg = o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${SETROW_COLS}">${errPanel(o.msg[it.key], { id: `set-msg-${k}` })}</td></tr>` : "";
+  const section = o.section ? `<td class="muted">${esc(shownFull(it.section) || "-")}</td>` : "";
+  const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : (() => {
+    const f = o.draft(it);
+    // A draft off the value in force (typed, not yet Set, or refused) says what is in force under it.
+    const held = f.value !== (it.value_text === "-" ? "" : it.value_text) ? `<div class="c1 muted">in force: ${esc(it.value_text)}</div>` : "";
+    return `<td><div class="set-row">${setrowInput(it, f, k)}${setrowFor(f, k)}` +
+      `<span><button type="button" class="btn sm" data-set="${k}"${setPend(it.key, "set")}>Set</button>${setrowEnd(it)}</span></div>${held}</td>`;
+  })();
+  const muted = (v) => `<td class="muted">${esc(v || "-")}</td>`;
+  const row = `<tr class="setrow${it.level === "bad" ? " bad" : ""}" data-key="${k}">${lead}${section}${value}<td>${setrowSource(it)}</td>${muted(it.by)}${muted(it.since)}</tr>`;
+  const detail = open ? `<tr class="wdet"><td colspan="${span}"><div class="sdet">${setrowDetail(it, o)}</div></td></tr>` : "";
+  const msg = o.msg?.[it.key] ? `<tr class="wdet"><td colspan="${span}">${errPanel(o.msg[it.key], { id: `set-msg-${k}` })}</td></tr>` : "";
   return row + detail + msg;
 }
 
-// A fixed list of setting rows under its head, with no view to change: a group's keys, or Switches' machine mode and lease.
+// A fixed list of setting rows under its head, with no view to change: Flow's intake and dispatch keys, or Switches' machine mode and lease.
 const setPanel = (head, rows) => tblPanel(head, rows, "setrows");
-// A group's settings as one table of rows.
+// A Flow panel's settings as one table of rows.
 const setTable = (items, o) => setPanel(SETROW_HEAD, items.map((it) => setRow(it, o)));
 
 // A row of a settings surface that is not a registry key: the same row class and key, its lead the
