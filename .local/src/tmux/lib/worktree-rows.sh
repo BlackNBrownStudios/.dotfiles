@@ -185,7 +185,7 @@ wt_next_slot() {
 # per agent. The branch it was on goes the way `reap` sends it -- `-d`, never `-D`.
 wt_recycle() {
   local path="$1" branch base="$3" old main
-  wt_end_orphans "$path" || return 1
+  wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
   main=$(wt_main_repo "$path") || return 1
   branch=$(wt_branch_name "$main" "$2")

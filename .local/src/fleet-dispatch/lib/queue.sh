@@ -208,7 +208,18 @@ start_units() {
 # (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
+# The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
+# the started events, the queue's ladder rows and each route's own room.
 start_round_pick() {
+  local PICK_SHARE rc
+  PICK_SHARE=$(mktemp -d -t fleet-dispatch-share.XXXXXX) || PICK_SHARE=''   # none made, each read runs live
+  round_picks; rc=$?
+  [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
+  return "$rc"
+}
+
+# round_picks -- start_round_pick's picks, in the round it opened.
+round_picks() {
   local START_PENDING=0 rc i
   local PICK_ACCT_ROWS=''
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on

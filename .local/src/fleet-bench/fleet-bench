@@ -644,7 +644,7 @@ def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
 # canon($mv): a lowercase owner/repo#N key (itemkey, prkeys) under the slug its repo moved to, $mv
 # being the ci_moved map, so a PR recorded under two slugs of a moved repo is one key (ar-9451)
 def canon($mv): index("#") as $i | (.[:$i] | ($mv[.] // .) | ascii_downcase) + .[$i:];
-# escape($o): what the outcome rows ($o, outcomes_latest) of the sessions of an item read of the PRs it
+# escape($o): what the outcome rows ($o, {session_id: row}, folded by models_json from outcomes_latest) of the sessions of an item read of the PRs it
 # names, merged PRs on a final row alone, whose observation came after the revert window
 def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(.state == "MERGED" and .final and (itemkey | IN($pk[])))] as $p
   | {seen: ($p | length > 0), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};

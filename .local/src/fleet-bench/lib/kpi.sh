@@ -299,24 +299,41 @@ lane_runs() {
   jq -cRn "$fold"'[inputs | fromjson? | objects | select(.id and .ts)] | lane_runs[]' "$BENCH_LANE_LOG" 2>/dev/null
 }
 
+# models_items <now> <by> <run-type jq> -> the done items models_json reads, one line each, then {"ok": true} when the
+# cut exited 0, so a cut that died fails the call; a queue read that failed is no items, as it was before the cut. Memory follows the window, not the stores (ar-9434): each item is
+# cut to the fields models_json reads, its canary mode decided first (run_mode_is may read any field), and one older
+# than the queue window counts only if landed (escaped); with role every item names its role to the runs of the
+# window, so then all are kept. A field models_json starts to read on an item goes in this cut.
+models_items() {
+  local qday eday keep='finished_since($qs) or landed'
+  qday=$(date -d "@$(( $1 - BENCH_QUEUE_DAYS * 86400 ))" +%F) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F)
+  case ",$2," in *,role,*) keep=true ;; esac
+  # bounded: an epoch second
+  { bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null || :; } \
+    | jq -c --argjson qs "$(date -d "$qday" +%s)" "$JQ_LIB$3"'select('"$keep"') | {slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary: run_mode_is("canary")}' \
+    && echo '{"ok":true}'
+}
+
+# models_json <now> [by]: each run and pr-ci row is cut to the fields its filter reads, and the outcome lines stream
+# in as inputs, folded to the sessions the items name (models_items: the item cut). A field the filter starts to
+# read goes in its input's cut.
 models_json() {
   local since qday eday by="${2:-}" rt mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1; mv=$(bench_read ci_moved) || mv='{}'
   # bounded: a numeric setting; a number, flag or timestamp; an epoch second or a count; the ci_moved map, one pair per moved repo
   jq -cn --arg by "$by" --argjson days "$BENCH_QUEUE_DAYS" --argjson since "$since" --argjson edays "$BENCH_ESCAPE_DAYS" --argjson qday "$(date -d "$qday" +%s)" --argjson eday "$(date -d "$eday" +%s)" --argjson mv "$mv" \
-     --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null) \
-     --slurpfile outcomes <(outcomes_latest) \
-     --slurpfile runs <(lane_runs) \
+     --slurpfile items <(models_items "$1" "$by" "$rt") \
+     --slurpfile runs <(lane_runs | jq -c '{id, ts, item, ran, harness, agent, lane, role, class, outcome}') \
      --slurpfile voids <([ ! -s "$BENCH_LANE_VOIDS" ] || jq -cR 'fromjson? | select(.id)' "$BENCH_LANE_VOIDS" 2>/dev/null) \
-     --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
+     --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number) | {repo, number, ci_red, gate_runs, gate_red}' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
-    ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
+    ($items | if last == {ok: true} then .[:-1] else error("models: the queue item cut failed") end) as $items | ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
     | ($runs | INDEX(.id)) as $rix | ($voids | INDEX(.id)) as $vix
     | ($ci | INDEX(itemkey | canon($mv))) as $cix | ($sa[0] // {}) as $sp |
     def metered: (.gateway_cost_usd // "") != "";
     def alias: capture("^claude-(?<f>[a-z]+)-").f // .;
-    def canary: run_mode_is("canary");
-    ($outcomes[0] // {}) as $o
+    def canary: .canary;
+    ([$items[] | sids[] | {key: ., value: true}] | from_entries) as $named | (reduce (inputs | select($named[.session_id])) as $r ({}; .[$r.session_id] = ($r | del(.session_id)))) as $o
     # own($h): the item sessions pair h (a run type) ran itself. A session of the default run type on an item of another
     # type is the reviewer or lander it handed off to, so its cost and points are Claude, never the pair.
     | def own($h): [sids[] | select(($o[.].harness // "") as $sh | ($sh != "" and run_type_of($sh) == run_type_default and $h != run_type_default) | not)];
@@ -378,7 +395,7 @@ models_json() {
            points: (if $pointed > 0 then ($pt | add | round2) else null end),
            points_per_pr: (if $pointed > 0 then ($pt | add / $pointed | round2) else null end)}
           + $esc + (if $cl then {class: $c, runs: null, approved: null, rated: null, redo: null, redo_rate: null} else {} end)
-          + (if $rl then {role: $ro} else {} end) + (if $ln then {lane: $l} else {} end)))}'
+          + (if $rl then {role: $ro} else {} end) + (if $ln then {lane: $l} else {} end)))}' <(outcomes_latest)
 }
 
 # models_section <now> [by]: the models table, in the scorecard; by (a comma list) splits each pairing

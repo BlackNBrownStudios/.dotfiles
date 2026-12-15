@@ -109,7 +109,8 @@ wt_branch_name() {
   printf '%s\n' "$b"
 }
 
-# wt_dirty_count <path> -- uncommitted changes that are WORK. One shape is not counted: a
+# wt_dirty_count <path> -- uncommitted changes that are WORK. Two shapes are not counted. An
+# srt placeholder (wt_srt_placeholder) is a mount point a dead sandbox left. The other is a
 # submodule left on an older commit after its superproject moved (`SC..`: commit changed,
 # nothing modified or untracked inside, nothing staged) whose checkout is already on one of
 # its remotes. That is a stale pointer, not work -- `submodule update` fixes it and loses
@@ -130,12 +131,89 @@ wt_dirty_count() {
   fi
   while read -r kind xy sub _ _ _ _ _ p; do
     case "$kind" in 1 | 2 | u | '?') ;; *) continue ;; esac
+    # An untracked path is in $xy; a further field means it held a space, which no mask has.
+    if [ "$kind" = '?' ] && [ -z "$sub" ] && wt_srt_placeholder "$1" "$xy"; then
+      continue
+    fi
     if [ "$kind $xy $sub" = '1 .M SC..' ] && wt_submodule_pushed "$1/$p"; then
       continue
     fi
     n=$((n + 1))
   done <<<"$st"
   printf '%s\n' "$n"
+}
+
+# srt (sandbox-runtime) runs a sandboxed harness and its replay viewer. For each of its
+# "dangerous" names the cwd lacks (.bash_profile, .profile, .mcp.json, .idea ...), bwrap needs a
+# mount point, so srt creates an empty file there, and the directories above it when they are
+# missing. srt deletes them when its command ends or on SIGINT/SIGTERM. A death it cannot catch
+# (SIGKILL, a reboot) leaves them, untracked: on razer-laptop six such files held eight dotfiles
+# trees as dirty (ar-9559). These helpers let the tree's owner tell them from work.
+#
+# wt_srt_masks -- set WT_SRT_MASKS to srt's mask names, one per line, relative to the cwd.
+# They come from srt's own package, never a copy, so an srt upgrade cannot leave the list
+# stale. With no srt, or a failed import (said on stderr), the list is empty and every
+# placeholder counts as work again (fails closed). Callers run in subshells, so the list is
+# kept in a cache file keyed by the module's path, inode, size and mtime (npm gives every
+# file the same mtime, so the inode is what an upgrade changes); node runs once per install.
+# A value set beforehand (tests) is used as is.
+wt_srt_masks() {
+  [ -z "${WT_SRT_MASKS+set}" ] || return 0
+  local pkg src key cache="${XDG_CACHE_HOME:-$HOME/.cache}/wt/srt-masks" lines=()
+  WT_SRT_MASKS=''
+  pkg=$(realpath -e "$(command -v srt)" 2>/dev/null) || return 0
+  src="${pkg%/dist/*}/dist/sandbox/sandbox-utils.js"
+  key="$src $(stat -c '%i %s %Y' "$src" 2>/dev/null)"
+  [ ! -f "$cache" ] || mapfile -t lines <"$cache"
+  if [ "${lines[0]:-}" = "$key" ] && [ "${#lines[@]}" -gt 1 ]; then
+    printf -v WT_SRT_MASKS '%s\n' "${lines[@]:1}"
+    WT_SRT_MASKS=${WT_SRT_MASKS%$'\n'}
+    return 0
+  fi
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  WT_SRT_MASKS=$(node --input-type=module -e 'const { pathToFileURL } = await import("node:url"); const m = await import(pathToFileURL(process.argv[1])); console.log([...m.DANGEROUS_FILES, ...m.getDangerousDirectories()].join("\n"))' "$src" 2>/dev/null) || WT_SRT_MASKS=''
+  if [ -z "$WT_SRT_MASKS" ]; then
+    printf 'wt: no mask list from srt at %s; its placeholders count as work\n' "$src" >&2
+    return 0
+  fi
+  mkdir -p "${cache%/*}" && printf '%s\n%s\n' "$key" "$WT_SRT_MASKS" >"$cache.$$" && mv -f "$cache.$$" "$cache" || :
+}
+
+# wt_srt_placeholder <tree> <rel> -- rc 0 when <rel> is an srt placeholder: an empty regular
+# file at a mask name, or a directory above a mask name that holds only placeholders. Never a
+# symlink. The file tests run first, so the mask list is read only for an empty file or a
+# directory holding nothing but empty files and directories.
+wt_srt_placeholder() {
+  local rel="${2%/}" p e
+  p="$1/$rel"
+  if [ -L "$p" ]; then
+    return 1
+  elif [ -f "$p" ]; then
+    [ ! -s "$p" ] || return 1
+    wt_srt_masks
+    [[ $'\n'"$WT_SRT_MASKS"$'\n' == *$'\n'"$rel"$'\n'* ]]
+  elif [ -d "$p" ]; then
+    [ -z "$(find "$p" -mindepth 1 \( -type f ! -empty -o ! -type f ! -type d \) -print -quit)" ] || return 1
+    wt_srt_masks
+    [[ $'\n'"$WT_SRT_MASKS" == *$'\n'"$rel"/* ]] || return 1
+    while IFS= read -r -d '' e; do
+      wt_srt_placeholder "$1" "$rel/${e##*/}" || return 1
+    done < <(find "$p" -mindepth 1 -maxdepth 1 -print0)
+  else
+    return 1
+  fi
+}
+
+# wt_srt_unmask <tree> -- delete the untracked srt placeholders in <tree>, so `git worktree
+# remove` and `git switch` meet no untracked file. Only empty files and empty directories are
+# ever deleted, the same rule srt's own cleanup follows.
+wt_srt_unmask() {
+  local rel
+  while IFS= read -r -d '' rel; do
+    rel=${rel%/}
+    wt_srt_placeholder "$1" "$rel" || continue
+    find "$1/$rel" -depth -empty -delete 2>/dev/null || :
+  done < <(git -C "$1" ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null)
 }
 
 # wt_submodule_pushed <dir> [<rev>] -- true when <rev> (default: the submodule's checked-out
