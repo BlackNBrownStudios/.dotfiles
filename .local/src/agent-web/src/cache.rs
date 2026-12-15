@@ -129,6 +129,20 @@ fn read_before_write() {
     let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
 }
 
+tokio::task_local! {
+    /// Set over the start's warm (`warming`).
+    static WARMING: ();
+}
+
+/// Runs `read` as the start's warm (`warm::rest`): a settled kept read it asks is answered with
+/// no refresh behind it, stale or not, and a page's own request refreshes it as at any other time.
+/// The warm asks every kept read at once after a restart, and each one loaded from the stop was
+/// past its TTL, so the warm reran all of them (ar-9428). An unsettled read is refreshed as usual.
+/// A read in a task of its own (`within`, a refresh) is outside it.
+pub async fn warming<F: Future>(read: F) -> F::Output {
+    WARMING.scope((), read).await
+}
+
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.
 static READY: OnceLock<broadcast::Sender<String>> = OnceLock::new();
@@ -286,7 +300,8 @@ where
             } else {
                 Some(Duration::ZERO)
             };
-            if let Some(wait) = wait {
+            let warm = settled && WARMING.try_with(|_| ()).is_ok();
+            if let Some(wait) = wait.filter(|_| !warm) {
                 if !inner.refreshing.swap(true, Ordering::SeqCst) {
                     drop(kept);
                     let (i, name) = (inner.clone(), self.name);
