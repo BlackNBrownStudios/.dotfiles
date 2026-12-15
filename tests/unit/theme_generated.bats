@@ -352,8 +352,8 @@ nvim_read_keys() {
 @test "a missing sketchybar colors.sh is rendered, not skipped" {
   # post-merge runs --only sketchybar because the render is missing; refusing then left a Mac's
   # bar on a stale hand copy and printed "colors.sh not found" on every pull.
+  # No .config/sketchybar either: the render makes its own directory.
   export DOTFILES="$BATS_TEST_TMPDIR/pub"
-  mkdir -p "$DOTFILES/.config/sketchybar"
   # sketchybar is macOS-only (os_supports reads uname), and CI runs on Linux.
   printf '#!/bin/sh\necho Darwin\n' > "$SANDBOX/bin/uname"; chmod +x "$SANDBOX/bin/uname"
   run "$THEME_SWITCH" batman --only sketchybar
