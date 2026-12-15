@@ -639,7 +639,10 @@ where
     let row = lines[idx];
     let indent = &row[..row.len() - row.trim_start().len()];
     let at = brief_end(&lines, idx);
-    let mut held: Vec<String> = lines[idx + 1..at].iter().map(|s| (*s).to_string()).collect();
+    let mut held: Vec<String> = lines[idx + 1..at]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
     let mut fresh: Vec<String> = Vec::new();
     for d in details {
         let run = brief_lines(indent, std::slice::from_ref(d));

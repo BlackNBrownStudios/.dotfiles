@@ -584,9 +584,10 @@ impl Ctx {
                 "" => mine.clone(),
                 fault => {
                     let watch = self.key_watch(fault);
-                    let peer = rows.iter().zip(&own).find(|(g, (w, _))| {
-                        g[0] == fault || (watch.is_some() && *w == watch)
-                    });
+                    let peer = rows
+                        .iter()
+                        .zip(&own)
+                        .find(|(g, (w, _))| g[0] == fault || (watch.is_some() && *w == watch));
                     Some(match peer {
                         Some((_, (_, c))) => c.clone(),
                         None => self.cause_of(fault, fault),
@@ -1120,34 +1121,65 @@ mod tests {
             ],
         );
         let mut c = ctx(&s);
-        let cause = |c: &mut Ctx, row: &str| tab_read(c.triage_route(row).trim_end_matches('\n'), 6);
-        let runner = cause(&mut c, "fix(runner): gc is\tfix(runner): gc is FAILED: x\t#high");
+        let cause =
+            |c: &mut Ctx, row: &str| tab_read(c.triage_route(row).trim_end_matches('\n'), 6);
+        let runner = cause(
+            &mut c,
+            "fix(runner): gc is\tfix(runner): gc is FAILED: x\t#high",
+        );
         assert_eq!(runner[4], short_sha("fix(runner):gc"));
         let unit = "fix(unit): agentctl@gc.service failed\tfix(unit): agentctl@gc.service failed: exit\t#high";
         let alone = cause(&mut c, unit);
-        assert_eq!(alone[4], short_sha("fix(unit):agentctl@gc.service"), "no fault named: its own");
+        assert_eq!(
+            alone[4],
+            short_sha("fix(unit):agentctl@gc.service"),
+            "no fault named: its own"
+        );
         let joined = cause(&mut c, &format!("{unit}\tfix(runner): gc is"));
-        assert_eq!(joined[4], runner[4], "one cause for the unit and its runner");
+        assert_eq!(
+            joined[4], runner[4],
+            "one cause for the unit and its runner"
+        );
         assert_eq!(joined[3], "agent", "the route stays the unit's own");
-        assert!(joined[1].contains("fix: unit"), "and so does its note: {}", joined[1]);
+        assert!(
+            joined[1].contains("fix: unit"),
+            "and so does its note: {}",
+            joined[1]
+        );
         let nowhere = cause(&mut c, &format!("{unit}\tlock held"));
-        assert_eq!(nowhere[4], alone[4], "a fault that routes nowhere leaves the row's own cause");
+        assert_eq!(
+            nowhere[4], alone[4],
+            "a fault that routes nowhere leaves the row's own cause"
+        );
     }
 
     #[test]
     fn a_symptom_takes_the_cause_its_fault_row_has_in_the_same_pass() {
         let s = Scratch::new("routes-symptom-peer");
         write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
-        routes(&s, &["^check.watch.: nightly tripped since d: boom\tagent\t-\tread"]);
+        routes(
+            &s,
+            &["^check.watch.: nightly tripped since d: boom\tagent\t-\tread"],
+        );
         let mut c = ctx(&s);
         let watch = "check(watch): nightly tripped since\tcheck(watch): nightly tripped since d: boom\t#high";
         let hold = "fix(hold): liveness-1 went red\tfix(hold): liveness-1 went red after x\t#high\tcheck(watch): nightly tripped since";
         let alone = tab_read(c.triage_route(hold).trim_end_matches('\n'), 6)[4].clone();
-        assert_eq!(alone, short_sha("check(watch):nightly"), "no fault row: the fault's key alone");
+        assert_eq!(
+            alone,
+            short_sha("check(watch):nightly"),
+            "no fault row: the fault's key alone"
+        );
         let both = c.triage_route(&format!("{watch}\n{hold}\n"));
         let causes: Vec<String> = both.lines().map(|l| tab_read(l, 6)[4].clone()).collect();
-        assert_eq!(causes[0], short_sha("^check.watch.: nightly tripped since d: boom"));
-        assert_eq!(causes[1], causes[0], "the watch row's own cause, as routed from its text");
+        assert_eq!(
+            causes[0],
+            short_sha("^check.watch.: nightly tripped since d: boom")
+        );
+        assert_eq!(
+            causes[1], causes[0],
+            "the watch row's own cause, as routed from its text"
+        );
     }
 
     #[test]

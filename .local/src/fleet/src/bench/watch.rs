@@ -339,7 +339,9 @@ mod tests {
         );
         assert_eq!(n.run("open ./rel/path/ and ~/x"), "open P and P");
         // Negative control (P3): two item slugs, one fault, one signature; a runner name stays.
-        let slug = |s: &str| n.run(&format!("fleet-dispatch-kick: could not start queue item {s} (exit 1): worktree: no free slot"));
+        let slug = |s: &str| {
+            n.run(&format!("fleet-dispatch-kick: could not start queue item {s} (exit 1): worktree: no free slot"))
+        };
         assert_eq!(
             slug("have-bee-gone-for-snoopy-dewdrop-p8"),
             slug("pasted-content-id-4d39-abstract-p3")

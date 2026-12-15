@@ -1346,7 +1346,10 @@ fn a_detail_the_row_holds_is_not_written_again() {
     let out = append_details(c, "Tasks", |l| l.contains("] b"), &["seen".into()]).unwrap();
     assert!(out.ends_with("- [ ] b\n  seen\n"), "{out}");
     let out = append_details(c, "Tasks", |l| l.contains(" a "), &["seen\nmore".into()]).unwrap();
-    assert!(out.contains("  seen\n  - [ ] child\n  seen\n  more\n"), "{out}");
+    assert!(
+        out.contains("  seen\n  - [ ] child\n  seen\n  more\n"),
+        "{out}"
+    );
 }
 
 #[test]

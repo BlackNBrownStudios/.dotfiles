@@ -134,7 +134,9 @@ const FOLD_MIN: usize = 16; // mechanism: shorter text names no one fault
 /// None read: no parts. The newest such line whatever the runner's verdict now, so a log line
 /// folds the same before and after the runner's next pass.
 pub fn runner_why(sd: &Path, runner: &[u8], norm: &Sed) -> Vec<Vec<u8>> {
-    let log = sd.join(String::from_utf8_lossy(runner).as_ref()).join("activity.log");
+    let log = sd
+        .join(String::from_utf8_lossy(runner).as_ref())
+        .join("activity.log");
     let Ok(b) = std::fs::read(log) else {
         return Vec::new();
     };
@@ -148,9 +150,9 @@ pub fn runner_why(sd: &Path, runner: &[u8], norm: &Sed) -> Vec<Vec<u8>> {
     };
     let why = match line.find("why: ") {
         Some(i) => &line[i + 5..],
-        None => line.split_once("outcome=").map_or("", |(_, r)| {
-            r.split_once(' ').map_or("", |(_, w)| w)
-        }),
+        None => line
+            .split_once("outcome=")
+            .map_or("", |(_, r)| r.split_once(' ').map_or("", |(_, w)| w)),
     };
     why.split(" | ")
         .flat_map(|p| p.split("; "))
@@ -164,8 +166,7 @@ pub fn runner_why(sd: &Path, runner: &[u8], norm: &Sed) -> Vec<Vec<u8>> {
 fn folds(norm: &[u8], parts: &[Vec<u8>]) -> bool {
     let norm = norm.to_ascii_lowercase();
     let holds = |a: &[u8], b: &[u8]| a.windows(b.len()).any(|w| w == b);
-    norm.len() >= FOLD_MIN
-        && parts.iter().any(|p| holds(&norm, p) || holds(p, &norm))
+    norm.len() >= FOLD_MIN && parts.iter().any(|p| holds(&norm, p) || holds(p, &norm))
 }
 
 impl Logs {
@@ -192,7 +193,17 @@ impl Logs {
                     true => [&b"\tfix(runner): "[..], name, b" is"].concat(),
                     false => Vec::new(),
                 };
-                [&key[..], b"\t", &key, b" ", &sample(&s.sample), b"\t", pri, &fault].concat()
+                [
+                    &key[..],
+                    b"\t",
+                    &key,
+                    b" ",
+                    &sample(&s.sample),
+                    b"\t",
+                    pri,
+                    &fault,
+                ]
+                .concat()
             })
             .collect();
         rows.sort();
@@ -796,7 +807,11 @@ mod tests {
         let rows = text(logs(&l, 2).rows(2, |r| runner_why(&sd.0, r, &norm)));
         let mut rows = rows.lines();
         let (a, b) = (rows.next().unwrap(), rows.next().unwrap());
-        let (fold, alone) = if a.contains("free slot") { (a, b) } else { (b, a) };
+        let (fold, alone) = if a.contains("free slot") {
+            (a, b)
+        } else {
+            (b, a)
+        };
         assert!(fold.ends_with("\t#low\tfix(runner): gc is"), "{fold}");
         assert!(alone.ends_with("\t#low"), "{alone}");
     }
