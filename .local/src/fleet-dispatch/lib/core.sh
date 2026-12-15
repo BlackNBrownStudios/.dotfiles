@@ -583,10 +583,13 @@ reads_here() {
 # from fleet-hosts' or ssh's own line, which goes to stderr first. A one-way worker always fails: hp-victus
 # logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey refusal and rc 255
 # (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
+# row-state then adds the last pass's count from the holder's synced KPI log (unowned_last), still rc 2: a worker
+# with no ssh to the holder had no count at all (verify-ar-4364, ar-9268).
 holder_hop() {
   local holder err rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
+    [ "$1" != row-state ] || unowned_last
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
@@ -597,6 +600,7 @@ holder_hop() {
   [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" = 255 ] || return "$rc"
   echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
+  [ "$1" != row-state ] || unowned_last
   return 2
 }
 
@@ -694,7 +698,7 @@ main() {
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark).
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }; pass_mark share
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).

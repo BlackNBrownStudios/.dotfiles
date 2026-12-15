@@ -13,67 +13,13 @@ use super::watch::{self, Sed};
 use crate::clock::c_space;
 use crate::ere::Ere;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 use std::path::Path;
 use std::time::SystemTime;
-
-/// SHA-1 (FIPS 180-4), written out since the crate builds with no dependency.
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [
-        0x6745_2301,
-        0xEFCD_AB89,
-        0x98BA_DCFE,
-        0x1032_5476,
-        0xC3D2_E1F0,
-    ];
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
-    for block in msg.chunks(64) {
-        let mut w = [0u32; 80];
-        for (i, word) in block.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A82_7999),
-                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
-                _ => (b ^ c ^ d, 0xCA62_C1D6),
-            };
-            let t = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(*wi);
-            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 20];
-    for (i, x) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
-    }
-    out
-}
 
 /// log_sig: the 8-hex signature a fix(logs) row key carries, of `<runner> TAB <normalized line>`.
 fn log_sig(runner: &[u8], norm: &[u8]) -> String {
     let text = [runner, b"\t", norm].concat();
-    sha1(&text)[..4].iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+    crate::sha1::hex(&text)[..8].to_string()
 }
 
 /// The row key of a fix(logs) row: `fix(logs): <runner> error <log_sig>:`.
@@ -272,8 +218,15 @@ pub fn units_gone(failed: &str) -> String {
 
 /// triage_red_rows: a #low check(red) row for each cc:red_now item (one a line, `<kind> <name>`)
 /// with no state on this machine, neither a watch's `<name>.state` in `watch_state` nor a runner's
-/// `<name>.conf` in `confs`, the name's `_` read as `-`: a red another host watches.
-pub fn red_rows(items: &str, watch_state: &Path, confs: &Path) -> String {
+/// `<name>.conf` in `confs`, the name's `_` read as `-`: a red another host watches. Its title
+/// carries the day `since` (from [`red_since`]) gives the item, after the key, as a watch row
+/// carries its trip's, so a triage drop of one red holds only that red (ar-9641).
+pub fn red_rows(
+    items: &str,
+    watch_state: &Path,
+    confs: &Path,
+    since: &BTreeMap<String, i64>,
+) -> String {
     items
         .lines()
         .filter(|i| !i.is_empty())
@@ -282,8 +235,50 @@ pub fn red_rows(items: &str, watch_state: &Path, confs: &Path) -> String {
             !watch_state.join(format!("{n}.state")).exists()
                 && !confs.join(format!("{n}.conf")).exists()
         })
-        .map(|i| format!("check(red): {i} is red\tcheck(red): {i} is red\t#low\n"))
+        .map(|i| {
+            let day = since
+                .get(i)
+                .map(|t| format!(" since {}", crate::clock::local_day(*t)))
+                .unwrap_or_default();
+            format!("check(red): {i} is red\tcheck(red): {i} is red{day}\t#low\n")
+        })
         .collect()
+}
+
+/// red_since: when each red item started, as the since file keeps it (`<item> TAB <first seen>
+/// TAB <gone>` a line, gone 0 while the last pass that read reds listed it, else when one first
+/// did not): cc:red_now has no since, and Prometheus keeps two days, less than a triage drop
+/// holds. A red keeps its start while each pass lists it, however far apart the passes run, and
+/// across a gone spell of at most `gap` seconds (a flap); past that it has cleared, and a red seen
+/// again starts `now`. The caller skips a pass whose read failed, so only a read ages an entry.
+/// Returns the file's new text and the starts.
+pub fn red_since(prior: &str, items: &str, now: i64, gap: i64) -> (String, BTreeMap<String, i64>) {
+    let listed: BTreeSet<&str> = items.lines().filter(|i| !i.is_empty()).collect();
+    let mut next: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    for l in prior.lines() {
+        let f = tab_read(l, 3);
+        let (Ok(first), Ok(gone)) = (f[1].parse::<i64>(), f[2].parse::<i64>()) else {
+            continue;
+        };
+        let cleared = gone != 0 && now - gone > gap;
+        let kept = match (listed.contains(f[0].as_str()), gone) {
+            _ if f[0].is_empty() || cleared => continue,
+            (true, _) => (first, 0),
+            (false, 0) => (first, now),
+            (false, g) => (first, g),
+        };
+        next.insert(f[0].clone(), kept);
+    }
+    let mut starts = BTreeMap::new();
+    for i in listed {
+        let first = next.entry(i.to_string()).or_insert((now, 0)).0;
+        starts.insert(i.to_string(), first);
+    }
+    let text = next
+        .iter()
+        .map(|(i, (f, g))| format!("{i}\t{f}\t{g}\n"))
+        .collect();
+    (text, starts)
 }
 
 /// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
@@ -516,12 +511,13 @@ impl WatchReds {
         (now - t >= self.patience(&watch::severity(&self.manifest(n)))).then_some(since)
     }
 
-    /// The aggregate watch's firing alerts, `<name> TAB <id>` a line.
+    /// The aggregate watch's firing alerts, `<name> TAB <id> TAB <firing start>` a line (the start
+    /// may be missing).
     fn alert_lines(&self) -> Vec<Vec<String>> {
         self.alerts
             .lines()
             .filter(|l| !l.is_empty())
-            .map(|l| tab_read(l, 2))
+            .map(|l| tab_read(l, 3))
             .collect()
     }
 
@@ -568,7 +564,9 @@ impl WatchReds {
         Some(Some((first, fields.get(1).cloned().unwrap_or_default())))
     }
 
-    /// The aggregate Alertmanager watch's rows, one a firing alert it lists.
+    /// The aggregate Alertmanager watch's rows, one a firing alert it lists. The title carries the
+    /// alert's own firing day after the key (the watch's when the probe gave none), as a watch row
+    /// carries its trip's, so a triage drop of one firing holds only that firing (ar-9641).
     fn alert_rows(&self, alerts: &[Vec<String>], since: &str, pri: &str) -> String {
         let (w, day) = (
             &self.ctx.alert_watch,
@@ -578,8 +576,9 @@ impl WatchReds {
             .iter()
             .map(|f| {
                 let (name, id) = (&f[0], &f[1]);
+                let fired = f[2].parse().map_or(day.clone(), crate::clock::local_day);
                 format!(
-                    "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
+                    "check(alert): {name} {id} firing\tcheck(alert): {name} {id} firing since {fired}, {w} tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long {w}\t{pri}\n"
                 )
             })
             .collect()
@@ -684,38 +683,10 @@ mod tests {
     use crate::test_util::{write, Scratch};
     use std::time::Duration;
 
-    fn hex(b: &[u8]) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
-    }
-
-    #[test]
-    fn sha1_matches_the_fips_vectors() {
-        assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-        assert_eq!(
-            hex(&sha1(b"abc")),
-            "a9993e364706816aba3e25717850c26c9cd0d89d"
-        );
-        assert_eq!(
-            hex(&sha1(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            )),
-            "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
-        );
-        // a message that pads into a second block
-        assert_eq!(
-            hex(&sha1(&[b'a'; 64])),
-            "0098ba824b5c16427bd7a1122a5a442a25ec644d"
-        );
-    }
-
     #[test]
     fn log_sig_is_the_head_of_sha1sum_of_runner_tab_line() {
         // printf 'alpha\t%s' 'error: seen once' | sha1sum | cut -c1-8
-        assert_eq!(
-            log_sig(b"alpha", b"error: seen once"),
-            hex(&sha1(b"alpha\terror: seen once"))[..8]
-        );
-        assert_eq!(log_sig(b"alpha", b"error: seen once").len(), 8);
+        assert_eq!(log_sig(b"alpha", b"error: seen once"), "99fc44ad");
     }
 
     /// log_lines' output: each run `(name, start, error lines)` in the order given.
@@ -842,11 +813,45 @@ mod tests {
         write(&state.join("voice-puck.state"), "TRIP");
         write(&confs.join("dream.conf"), "NAME=dream");
         let items = "watch voice_puck\nrunner dream\nwatch kitchen_puck\n\nlone\n";
+        let since = BTreeMap::from([("lone".to_string(), 1_000_000)]);
+        let day = crate::clock::local_day(1_000_000);
         assert_eq!(
-            red_rows(items, &state, &confs),
-            "check(red): watch kitchen_puck is red\tcheck(red): watch kitchen_puck is red\t#low\n\
-             check(red): lone is red\tcheck(red): lone is red\t#low\n"
+            red_rows(items, &state, &confs, &since),
+            format!(
+                "check(red): watch kitchen_puck is red\tcheck(red): watch kitchen_puck is red\t#low\n\
+                 check(red): lone is red\tcheck(red): lone is red since {day}\t#low\n"
+            )
         );
+    }
+
+    #[test]
+    fn a_red_keeps_its_start_while_listed_and_starts_anew_once_gone_past_the_gap() {
+        let (gap, t0) = (3600, 1_000_000);
+        let (file, starts) = red_since("", "watch a\n\nnode b NotReady\n", t0, gap);
+        assert_eq!(starts["watch a"], t0);
+        assert_eq!(
+            file,
+            format!("node b NotReady\t{t0}\t0\nwatch a\t{t0}\t0\n")
+        );
+        // no pass for twice the gap (dispatch held): a red still listed keeps its start
+        let t1 = t0 + 2 * gap;
+        let (file, starts) = red_since(&file, "watch a\nnode b NotReady\n", t1, gap);
+        assert_eq!(starts["watch a"], t0);
+        // a pass without b marks it gone; back inside the gap (a flap) it keeps its start
+        let (file, _) = red_since(&file, "watch a\n", t1 + 60, gap);
+        assert!(file.contains(&format!("node b NotReady\t{t0}\t{}\n", t1 + 60)));
+        let (file, starts) = red_since(&file, "node b NotReady\n", t1 + 120, gap);
+        assert_eq!(starts["node b NotReady"], t0);
+        // a gone past the gap has cleared, so a red seen again is a new start
+        let t3 = t1 + 120 + gap + 1;
+        let (file, starts) = red_since(&file, "watch a\n", t3, gap);
+        assert_eq!(starts["watch a"], t3);
+        assert_eq!(
+            file,
+            format!("node b NotReady\t{t0}\t{t3}\nwatch a\t{t3}\t0\n")
+        );
+        // a torn or foreign line is skipped
+        assert_eq!(red_since("junk\nx\ty\tz\n", "", t3, gap).0, "");
     }
 
     #[test]
@@ -1093,14 +1098,22 @@ mod tests {
             "RED x\n",
         );
         let mut r = reds(&s);
-        r.alerts = "DiskFull\thost-a\nNodeDown\thost-b\n".into();
+        // DiskFull's probe gave its firing start; NodeDown's gave none, so it reads the watch's
+        r.alerts = format!(
+            "DiskFull\thost-a\t{}\nNodeDown\thost-b\t\n",
+            now - 3 * 86400
+        );
         let day = crate::clock::local_day(now - 7200);
-        let row = |a: &str, id: &str| {
-            format!("check(alert): {a} {id} firing\tcheck(alert): {a} {id} firing, alertmanager-fleet tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet\t#normal\n")
+        let row = |a: &str, id: &str, fired: &str| {
+            format!("check(alert): {a} {id} firing\tcheck(alert): {a} {id} firing since {fired}, alertmanager-fleet tripped since {day}, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet\t#normal\n")
         };
         assert_eq!(
             r.rows(now),
-            row("DiskFull", "host-a") + &row("NodeDown", "host-b")
+            row(
+                "DiskFull",
+                "host-a",
+                &crate::clock::local_day(now - 3 * 86400)
+            ) + &row("NodeDown", "host-b", &day)
         );
         assert_eq!(r.keys("TRIP"), "", "its alerts are its rows");
         r.alerts = String::new();

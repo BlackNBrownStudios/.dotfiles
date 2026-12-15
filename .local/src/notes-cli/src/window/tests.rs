@@ -906,7 +906,7 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
         &ix,
     )
     .unwrap();
-    let (_, rest) = open_window(&dir, v).unwrap();
+    let rest = open_window(&dir, v).unwrap().uncommitted;
     // The wait kept db-72 out of the snapshot; it is the version's row all the same.
     assert_eq!(rest, ["db-72"]);
     fs::write(
@@ -919,7 +919,8 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
              - [ ] fix(a): no id\n",
     )
     .unwrap();
-    let (ts, rest) = open_window(&dir, v).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    let (ts, rest) = (w.tasks, w.uncommitted);
     // NEGATIVE CONTROL: a started, later or human-lane row is not listed, nor one
     // the window holds.
     assert_eq!(rest, ["db-72", "db-76"]);
@@ -1237,6 +1238,54 @@ fn migration_moves_committed_and_window_and_is_idempotent() {
     let m = migrate_sprints(&dir).unwrap();
     assert_eq!((m.committed, m.kept.len()), (0, 1));
     assert!(read(&dir, (0, 1, 0)).unwrap().keys.contains("db-5"));
+}
+
+/// The version's closed rows the window does not hold are counted for the cut: a row that closed
+/// before the lock, on the sheet's Done or swept into the version's agent note, though the
+/// snapshot never scores it. Why: black-dev v1.0.3's snapshot was recorded after its 69 rows had
+/// closed and swept, so it committed none and release-cut never cut the version (ar-8891).
+#[test]
+fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
+    let board = "- [ ] fix(a): committed <!-- id:db-94 -->\n\
+                 ### Done\n\
+                 - [x] fix(a): closed before the lock <!-- id:db-90 done:2026-11-18 -->\n";
+    let dir = project("closed-uncommitted", "", "", board);
+    let v = (0, 2, 0);
+    fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    fs::write(
+        dir.join("agent/versions/v0.2.0.md"),
+        "# demo v0.2.0 - agent notes\n\n## Done rows\n\
+         - [x] fix(a): swept before the lock <!-- id:db-92 done:2026-11-17 pr:3 -->\n",
+    )
+    .unwrap();
+    let ix = Index::of(&dir, Some(v));
+    record(&dir, "demo", v, day("2026-11-19"), None, &ix).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    assert_eq!(w.tasks.len(), 1, "the snapshot holds the open row alone");
+    assert_eq!(
+        w.closed_uncommitted, 2,
+        "db-90 on the Done, db-92 in the note"
+    );
+    // NEGATIVE CONTROL: the committed row once closed, a closed interrupt and a dropped row are
+    // not counted; the first two are the window's, the last is no delivered work.
+    fs::write(
+        dir.join("agent/README.md"),
+        "# demo - agent board\n\n## Tasks\n### Done\n\
+         - [x] fix(a): committed <!-- id:db-94 done:2026-11-20 -->\n\
+         - [x] fix(a): hotfix #interrupt <!-- id:db-95 done:2026-11-20 -->\n\
+         - [x] fix(a): not doing it <!-- id:db-96 dropped: out of scope -->\n\
+         - [x] fix(a): closed before the lock <!-- id:db-90 done:2026-11-18 -->\n",
+    )
+    .unwrap();
+    let w = open_window(&dir, v).unwrap();
+    assert_eq!(
+        w.tasks.len(),
+        2,
+        "db-94 and the interrupt db-95: {:?}",
+        w.tasks
+    );
+    assert_eq!(w.closed_uncommitted, 2, "still db-90 and db-92 alone");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A committed row closed and swept into another version's done archive still counts as

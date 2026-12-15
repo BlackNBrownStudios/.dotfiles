@@ -478,6 +478,11 @@ BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || {
 jq -e 'has("windows")' <<<"$BOARD" >/dev/null || {
   fail "notes board --json has no .windows: the notes binary predates it"
   proof_runner_outcome STALLED "notes board --json has no .windows: the notes binary predates it"; exit 1; }
+# A window's closed_uncommitted decides whether a due window that committed no rows cuts; a notes
+# binary older than it would read as 0 and leave that version's done work uncut (ar-8891).
+jq -e 'all(.windows[]; has("closed_uncommitted"))' <<<"$BOARD" >/dev/null || {
+  fail "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"
+  proof_runner_outcome STALLED "notes board --json has no .windows[].closed_uncommitted: the notes binary predates it"; exit 1; }
 # The stats decide whether an epic row closed with proof; without them no early cut is safe.
 STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays')" || {
   fail "notes projects --stats --json gave no stats"; proof_runner_outcome STALLED "notes projects --stats --json gave no stats"; exit 1; }
@@ -491,6 +496,25 @@ DISPATCH_OFF_PROJECTS="$(dispatch_off_list)" || {
   fail "cannot read the off switch (notes projects --switches): no project is cut while it is unknown"
   notify offswitch "release-cut holds every cut" "notes projects --switches failed, so which projects are off (#dispatch/off) is unknown: no project is cut until it reads"
   proof_runner_outcome STALLED "cannot read the off switch (notes projects --switches)"; exit 1; }
+
+# open_missing_window NAME: a project with no window on the board gets its open version's window recorded
+# (`notes projects --commit` with no hours: due its last cut plus the cadence, the record a cut makes
+# for the next version) and the board re-read; sets OPENED to the window's profile. Only a cut opens the next
+# window, so a project whose last cut came before it had one waited on a cut that never came
+# (kenneth-black-portfolio and bnb-studios, uncut since 2026-11, ar-9113). Fails, cutting nothing,
+# when it cannot open one.
+open_missing_window() {
+  local name="$1" p out
+  OPENED=""
+  p="$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .profile) // empty' <<<"$STATS")"
+  [ -n "$p" ] || { say "$name: no window on the board and no stats to open one from, nothing to cut"; return 1; }
+  if [ "$DRY" = 1 ]; then say "$name: no window on the board, would open its window, nothing to cut"; return 1; fi
+  out="$(notes --profile "$p" projects --commit "$name" 2>&1)" || {
+    fail "$name: no window on the board, and notes projects --commit could not open one: ${out##*$'\n'}"; return 1; }
+  log "$name: no window on the board, opened one: ${out##*$'\n'}"
+  BOARD="$(notes board --json 2>/dev/null | jq -ce 'objects')" || { fail "$name: notes board --json gave no board after opening its window"; return 1; }
+  OPENED="$p"
+}
 
 while IFS= read -r name; do
   [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
@@ -514,7 +538,10 @@ while IFS= read -r name; do
   # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
   profile="$(jq -r --arg p "$name" 'first(.windows[]? | select(.project == $p) | .profile) // empty' <<<"$BOARD")"
-  [ -n "$profile" ] || { say "$name: no window on the board, nothing to cut"; promote "$name" "$repo" "$cfg"; continue; }
+  if [ -z "$profile" ]; then
+    open_missing_window "$name" || { promote "$name" "$repo" "$cfg"; continue; }
+    profile="$OPENED"
+  fi
   ver="$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)"
   sp="$(jq -c --arg p "$name" --arg v "$ver" 'first(.windows[]? | select(.project == $p and .version == $v)) // empty' <<<"$BOARD")"
   if [ -z "$sp" ]; then
@@ -522,6 +549,8 @@ while IFS= read -r name; do
     promote "$name" "$repo" "$cfg"; continue
   fi
   committed="$(jq '.tasks | length' <<<"$sp")"
+  # The version's closed rows the window does not hold: work that closed before its snapshot.
+  closed="$(jq '.closed_uncommitted' <<<"$sp")"
   open_rows="$(jq -r '.tasks[] | select(.state == "open" or .state == "doing") | "  \(.id // "-") [\(.state)] \(.text)"' <<<"$sp")"
   urgent="$(jq -r '[.tasks[] | select((.state == "open" or .state == "doing") and .priority == "urgent") | .id // .text] | join(", ")' <<<"$sp")"
   n_open="$(jq '[.tasks[] | select(.state == "open" or .state == "doing")] | length' <<<"$sp")"
@@ -544,15 +573,25 @@ while IFS= read -r name; do
   # A string compare against NOW, so only the zero-padded local minute is a cut time.
   [ -z "$at" ] || [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]] \
     || { fail "$name $ver: cut time '$at' is not YYYY-MM-DD[THH:MM]"; continue; }
+  due_now=0; [ -z "$at" ] || [[ "$NOW" < "$at" ]] || due_now=1
 
-  if [ "$committed" = 0 ]; then
+  if [ "$committed" = 0 ] && [ "$closed" = 0 ]; then
     say "$name $ver: the window commits no rows, nothing to cut"
+  elif [ "$committed" = 0 ]; then
+    # The snapshot is the score, never the gate on what ships: a version whose rows closed before
+    # it was recorded cuts at its cut time, never early, so a fresh empty window does not cut on its
+    # first closed row. Why: black-dev v1.0.3 recorded an empty window over 69 done rows (ar-8891).
+    if [ "$due_now" = 1 ]; then
+      cut_release "$name" "$ver" "$repo" "$cfg" "on time: cut time $at, no row committed, $closed closed in the version"
+    else
+      say "$name $ver: not ready: the window commits no rows, $closed closed in the version; cuts at ${at:-no cut time}"
+    fi
   elif [ "$n_open" = 0 ] && [ -z "$unverified" ]; then
     cut_release "$name" "$ver" "$repo" "$cfg" "early: all $committed committed rows closed"
   elif [ -z "$urgent" ] && [ -n "$fixes" ] && patch_ready "$name" "$ver" "$repo" "$cfg" "$fixes"; then
     cut_release "$name" "$ver" "$repo" "$cfg" "patch: #urgent fix(es) $(sed -E "s/=[^ ]+//g" <<<"$fixes") on a green full run, carrying $n_open open row(s)"
     [ "$n_open" = 0 ] || printf 'carried to the next sprint:\n%s\n' "$open_rows"
-  elif [ -n "$at" ] && [[ ! "$NOW" < "$at" ]]; then
+  elif [ "$due_now" = 1 ]; then
     # On time no row holds the cut, an #urgent one included: it carries, and ships in the next
     # cut. Why: an #urgent row stuck in review held v0.5.5 for a day and parked the board (2026-11-22).
     cut_release "$name" "$ver" "$repo" "$cfg" "on time: cut time $at, carrying $n_open open row(s)${urgent:+ (#urgent: $urgent)}"

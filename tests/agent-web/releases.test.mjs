@@ -26,7 +26,7 @@ let cl = {};
 let builds = {};
 let detail = {};
 // What /api/releases/app answers for the app's page (hub_core::releases::status): all well.
-const STATUS = { level: "ok", banner: "Operational", newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
+const STATUS = { level: "ok", banner: { role: "note", text: "Operational" }, newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
 let status = STATUS;
 let lanes = {};
 let relpage = {};
@@ -532,14 +532,14 @@ test("a count shows beside an inner tab needing a look: a bad app", () => {
 
 test("an app's page leads with its status from /api/releases/app: banner, watches, checks, day bars, incidents, then its channels", async () => {
   const at = NOW();
-  const day = (i, ok, fail, text) => ({ at: at - (89 - i) * 86400, ok, fail, text });
+  const day = (i, ok, fail, text) => ({ at: at - (89 - i) * 86400, ok, fail, text: { role: "chip", text } });
   const days = Array.from({ length: 90 }, (_, i) => (i < 80 ? day(i, 0, 0, "No data") : i === 85 ? day(i, 287, 1, "99.65%") : day(i, 288, 0, "100%")));
   status = {
-    app: "binks", groups: ["binks", "binks-chat", "binks-beta"], unchecked: ["binks", "binks-beta"], banner: "Partial outage: chat", level: "bad", newest: at - 60,
+    app: "binks", groups: ["binks", "binks-chat", "binks-beta"], unchecked: ["binks", "binks-beta"], banner: { role: "note", text: "Partial outage: chat" }, level: "bad", newest: at - 60,
     context: [{ label: "Firing", text: "binks-chat-spend", link: "#alerts/binks-chat-spend", warn: true }],
-    checks: [{ name: "chat", group: "binks-chat", state: "Down", level: "bad", uptime: [["24h", "50%"], ["7d", "99.9%"]], days, latency: [[at - 7200, 120.5], [at - 3600, 80]], latency_text: "p50 80ms, p95 120ms" }],
+    checks: [{ name: "chat", group: "binks-chat", state: "Down", level: "bad", uptime: [["24h", "50%"], ["7d", "99.9%"]], days, latency: [[at - 7200, 120.5], [at - 3600, 80]], latency_text: { role: "note", text: "p50 80ms, p95 120ms" } }],
     monitor: "https://status.example", errors: [], at,
-    tables: { incidents: served([{ check: "chat", from: at - 600, to: null, fails: 3, text: "3 failed" }], ["check", "from", "to", "fails"], "check", ["from", "to"]) },
+    tables: { incidents: served([{ check: "chat", from: at - 600, to: null, fails: 3, text: { role: "note", text: "3 failed" } }], ["check", "from", "to", "fails"], "check", ["from", "to"]) },
   };
   run("st.views.releases = ''");
   await page();
@@ -806,8 +806,8 @@ const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shownT
 // every flag, app by app, in the flags table.
 const flagData = (flags, o = {}) => ({
   error: null, repo: "o/home-config", git_ref: "master",
-  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shownText("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shownText("flags: first") }],
-  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shownText("In its own admin screen.") }],
+  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shownText("committed, not yet in the cluster"), level: "warn", commit_text: shownText("abc123def, me, 2026-11-30"), commit_what: shownText("flags: first") }],
+  links: [{ app: "pmp", label: { role: "name", text: "PMP in-app flags" }, url: "https://pmp.test/admin/flags", note: shownText("In its own admin screen.") }],
   tables: { flags: served(flags.map((f) => ({ app: "a", ...f })), ["app", "name", "value", "gates"], "name", ["value"]) }, ...o,
 });
 const showFlags = async (d) => {
@@ -833,7 +833,7 @@ test("Flags lists each app's flags with its rollout and commit, a switch per boo
 });
 
 test("a Flags read that failed says so, and one not yet answered says it is reading", async () => {
-  assert.match(await showFlags(flagData([], { error: "no token: FORGEJO_TOKEN unset" })), /no token: FORGEJO_TOKEN unset/);
+  assert.match(await showFlags(flagData([], { error: shownText("no token: FORGEJO_TOKEN unset") })), /no token: FORGEJO_TOKEN unset/);
   Object.assign(run("flst"), { data: null, err: null });
   run("relst.render()");
   assert.match(box.innerHTML, /Reading the app flags\.\.\./);
@@ -870,7 +870,7 @@ test("a refused flip shows the server's words on its row", async () => {
 
 test("an app's page lists its own flags from /api/settings/apps?app=, and a flip there commits and reads that app's again", async () => {
   appFlagsNow = flagData([flag()], { links: [] });
-  status = { level: "ok", banner: "Operational", newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], tables: { incidents: served([], ["check", "from", "to", "fails"], "check") } };
+  status = { level: "ok", banner: { role: "note", text: "Operational" }, newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], tables: { incidents: served([], ["check", "from", "to", "fails"], "check") } };
   run("st.views.releases = ''");
   await page();
   run("TABS.releases").show();
