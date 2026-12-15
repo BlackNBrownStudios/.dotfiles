@@ -39,16 +39,16 @@ payload() { printf '{"tool_name":"Edit","tool_input":{"file_path":"%s","new_stri
   assert_output ""
 }
 
-@test "the global CLAUDE.md over 20 KB warns" {
-  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 20481
+@test "the global CLAUDE.md over 15 KB warns" {
+  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 15361
   run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_failure 2
   assert_output --partial "global CLAUDE.md"
-  assert_output --partial "> 20480"
+  assert_output --partial "> 15360"
 }
 
 @test "the global CLAUDE.md under budget passes, line length is not checked there" {
-  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 20000
+  fill "$CONTEXT_BUDGET_GLOBAL_FILE" 15000
   run bash "$HOOK" <<< "$(payload "$CONTEXT_BUDGET_GLOBAL_FILE")"
   assert_success
   assert_output ""
