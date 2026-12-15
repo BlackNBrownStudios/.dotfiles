@@ -514,7 +514,7 @@ cmd_direct_land() {
     { git push -q origin --delete "$branch"; direct_back "gh pr create failed"; return; }
   pr=${url##*/}
   local lrc=0
-  agent-land "$pr" --item "$slug" --ran-checks || lrc=$?
+  dispatch_land - "$pr" --item "$slug" --ran-checks || lrc=$?
   [ "$lrc" != 0 ] || { say "direct-land: $slug landed as #$pr, by $drc with no review"; return 0; }
   # Exit 5: the PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it; the PR stays open.
   if [ "$lrc" = 5 ]; then
