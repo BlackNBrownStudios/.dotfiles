@@ -34,8 +34,9 @@
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
-#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats, starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
-#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
+#   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats (but --room), starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
+#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
+#                                    off the holder it reads the copy the holder's pass pushed (room_snapshot), with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
@@ -206,6 +207,8 @@ esac
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
+# LAND_STEP_JQ: lands_pr, a queued land step that owns an open PR's landing (.local/lib/land-step.jq), for pr_twin_owner.
+LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh
@@ -303,6 +306,7 @@ HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the
 KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
+HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
 PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute timer, a file of some 60 KB
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
@@ -395,9 +399,9 @@ def rank_fields($today):
                 (if .fault then "fault" else empty end),
                 .stage,
                 (if .age > 0 then "\(.age)d old" else empty end)] | join(", "))};
-# area_key: the area picks holds one row to; a gated row has no verdict to name one, so it is its own,
-# and so is a tier-3 row (worker tier3, t3_picks): no area holds one.
-def area_key: if (.area // "") == "" or .worker == "tier3" then "row:\(.key)" else .area end;
+# area_key: the area picks holds one row to; a row with no area (a gated row no verdict named one for) is its own.
+# A tier-3 row holds its area as any other (plan plsea-look-at-all-composed-chipmunk P4).
+def area_key: if (.area // "") == "" then "row:\(.key)" else .area end;
 def pool_term($pi): if $pi then [((.frank // 1e15) / 1000000 | floor), (if (.pool_idle // "") != "" then 0 else 1 end)] else [] end;
 def rank: any(.[]; (.pool_idle // "") != "") as $pi
   | sort_by((.sprint // 1), (.uncommitted // 0), (.cleanup // 1), pool_term($pi), (.frank // 1e15), (.wrank // 0), (.krank // 1), ({"prod": 0, "beta": 1}[.stage] // 2), (.t3rank // []));
@@ -515,12 +519,10 @@ def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_do
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
 # area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
 # ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
-# ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
-def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
-# t3_path($d): a row the tier-3 gate takes (t3_ready), which no area holds: one of tier 3, a tier3 worker'"'"'s copy, or a
-# row not gated that its verdict $d read as tier 3. A gated row picks takes by its own tier, whatever $d says. picks
-# needs no t3_path: UNATTENDED_TIER_CEILING (2) already drops every such row; raising it to 3 means picks reads t3_path.
-def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier == 3);'
+# ready (plan why-is-rest-of-floating-cascade P7, ar-7854). A tier-3 row is held too: 118 tasks changed fleet-dispatch in
+# the week of 2026-12-07 while tier-3 rows skipped this rule, and the guessed start deadline of #5454 failed 264 starts
+# (plan plsea-look-at-all-composed-chipmunk P4).
+def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;'
 
 # triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their

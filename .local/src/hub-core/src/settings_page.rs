@@ -98,6 +98,8 @@ pub struct Item {
     pub by: String,
     /// When the standing override was set or the window began, `-` for the default.
     pub since: String,
+    /// `since` as the epoch second it names, which the Fleet table sorts by; None for the default.
+    pub since_at: Option<i64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub values: Vec<String>,
@@ -421,6 +423,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
         since: held.and_then(|r| r.from).map_or("-".into(), at),
+        since_at: held.and_then(|r| r.from),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
