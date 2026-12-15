@@ -131,6 +131,31 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output 'run ledger: o/r last synced 2026-11-03T23:59:00Z, not yet past 2026-11-04T00:00:00Z'
 }
 
+@test "a run ledger down for every repo (schedules-sync exit 5) prints unreadable: on stderr, so a watch reads no reading, never a trip (ar-9126)" {
+  printf '#!/bin/sh\necho "ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z" >&2\nexit 5\n' > "$SANDBOX/sync-down"
+  chmod +x "$SANDBOX/sync-down"
+  SCHEDULES_SYNC="$SANDBOX/sync-down" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+  assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial_why'])" "$output")" 'run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+}
+
+@test "a ledger down that says nothing (exit 5, no output) is still unreadable, PARTIAL exit 3, never a parse traceback" {
+  printf '#!/bin/sh\nexit 5\n' > "$SANDBOX/sync-mute"
+  chmod +x "$SANDBOX/sync-mute"
+  SCHEDULES_SYNC="$SANDBOX/sync-mute" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: exit 5'
+}
+
+@test "negative control: a repo's own ledger failure (exit 1) prints no unreadable: line, it stays PARTIAL" {
+  printf '#!/bin/sh\necho "o/r last synced 2026-11-03T20:00:00Z, older than 30m" >&2\nexit 1\n' > "$SANDBOX/sync-own"
+  chmod +x "$SANDBOX/sync-own"
+  SCHEDULES_SYNC="$SANDBOX/sync-own" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'run ledger: o/r last synced 2026-11-03T20:00:00Z, older than 30m'
+}
+
 @test "SENTINEL_SINCE starts the window at a watch's fix: the runs before it are not read; one before the window changes nothing (negative control)" {
   SENTINEL_SINCE=$(date -d 2026-11-03T13:15:00Z +%s) run field "d['since'], d['runs'], d['red_runs']"
   assert_success
