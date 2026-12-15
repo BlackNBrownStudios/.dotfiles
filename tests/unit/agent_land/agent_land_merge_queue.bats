@@ -2,14 +2,14 @@
 # agent-land: a GitHub base with a merge queue (a ruleset's merge_queue rule): the merge enqueues the PR
 # and waits for the queue to merge it or remove it (pr_merge, pr_queue_wait; plan toasty-spindle P4).
 # The setup and fixtures are in common.bash beside it.
-# shard-seconds: 4 (an estimate, never measured)
+# shard-seconds: 6 (an estimate, never measured)
 
 load 'common'
 
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
 # one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
-# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them.
+# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
@@ -23,7 +23,10 @@ case "$1 $2" in
 'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
   if [ -s "$NOTES_FIXTURE/queue.runs.err" ]; then cat "$NOTES_FIXTURE/queue.runs.err" >&2; exit 1; fi
   cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
-'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
+'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  e="$NOTES_FIXTURE/queue.jobs.err"
+  if [ -s "$e" ]; then head -1 "$e" >&2; sed -i 1d "$e"; exit 1; fi
+  cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
 EOF
@@ -155,6 +158,151 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
+}
+
+# The #5415 case (2026-12-12 00:08Z): the human emptied main's queue by hand while its merge_group run
+# 48902357635 was still queued. The event's and run's times are dropped, since SINCE is this run's clock.
+MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"manual","actor":{"login":"Kblack0610"}}]}}'
+
+@test "a manual removal while the merge_group run is still queued (#5415, run 48902357635) reads as removed by hand, never 'fix the red'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":48902357635,"headBranch":"gh-readonly-queue/main/pr-42-4ae621094f4e0c1e76c6c2bec4b080841a1d7ef4","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  refute_output --partial 'left main'
+  refute_line 'landed #42'
+  run grep -c '^gh run view 48902357635 ' "$LOG"
+  assert_output 1
+}
+
+@test "a manual removal whose run was cancelled with the entry, no job of it failed, reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"cancelled"}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 ended cancelled): no red to fix"
+  refute_output --partial 'fix the red'
+}
+
+@test "negative control: a manual removal of a run that already ended failure is still that red, naming its failed jobs" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "negative control: a manual removal while the run is in progress with a job already failed is that red, naming the job" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"in_progress","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "a manual removal whose jobs read is lost to the network reads them again, then reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/9)' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  run grep -c '^gh run view 9 ' "$LOG"
+  assert_output 2
+}
+
+@test "a manual removal whose jobs read fails (not the network's) says the read failed, never 'fix the red' or 'by hand'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "could not be read (run 9's jobs: HTTP 403: Resource not accessible by integration)"
+  refute_output --partial 'fix the red on the PR'
+  refute_output --partial 'by hand'
+}
+
+@test "BSD date (no -d, -r works): a non-empty, well-formed SINCE reaches the queue wait, so an old removal event is not this entry's" {
+  queue_base
+  # A BSD date lookalike: rejects -d, implements -r <epoch>, passes everything else through.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# BSD date lookalike: no -d; -r <epoch> formats it UTC; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*) printf 'date: illegal option -- d\n' >&2; exit 1 ;;
+esac
+if [ "$2" = -r ]; then
+  n=$3
+  case "$n" in *[!0-9]*|'') /bin/date "$@"; exit 0 ;; esac
+  out=$(/bin/date -u -d "@$n" +%Y-%m-%dT%H:%M:%SZ) || exit
+  printf '%s\n' "$out" >>"$NOTES_FIXTURE/date.out"
+  printf '%s\n' "$out"
+  exit 0
+fi
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"2020-01-01T00:00:00Z"}]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run"
+  refute_output --partial 'failed status checks'
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run cat "$NOTES_FIXTURE/date.calls"
+  assert_output --partial 'date -u -d @'
+  assert_output --partial 'date -u -r '
+  run cat "$NOTES_FIXTURE/date.out"
+  assert_output --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+}
+
+@test "date (neither -d nor -r): pr_merge fails loud before gh pr merge and never enqueues" {
+  queue_base
+  # A date that understands neither -d nor -r.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# Rejects -d and -r; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*|*-r*) printf 'date: illegal option\n' >&2; exit 1 ;;
+esac
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'pr_merge: no enqueue time for #42'
+  run grep '^gh pr merge' "$LOG"
+  assert_output ''
 }
 
 @test "a failed merge_group run list read with no removal event never says 'never entered': it names the failed read, reading no run" {

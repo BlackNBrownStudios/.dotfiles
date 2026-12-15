@@ -22,6 +22,9 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
 # shellcheck source=../src/agentctl/list.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/list.sh"
+# _run_lock, _missed_run: the run lock and the OnFailure= handler's check (report --lifecycle missed).
+# shellcheck source=../src/agentctl/run.sh
+. "$(dirname "$SETTINGS_BIN")/../src/agentctl/run.sh"
 
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-${HOME}/.config/agentctl/agents}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
@@ -456,6 +459,13 @@ _outcome_promote() {
     [ "$(cat "$f" 2>/dev/null)" = PENDING ] || return 0
     # Through proof_report, so the activity.log line has a reason for a reader (fleet-bench
     # triage's row, fleet-runners step 3; ar-6922) and the pass counts toward the bad streak.
+    # An OOM kill (systemd-oomd or the kernel) is a failed run, not a silent one: STALLED means the
+    # runner itself said nothing, and a kill gave it no chance to (ar-9313).
+    if [ "${SERVICE_RESULT:-}" = oom-kill ]; then
+        proof_why "killed by the OOM killer (result=oom-kill exit=${EXIT_STATUS:-?})"
+        proof_report "$1" FAILED
+        return 0
+    fi
     proof_why "exited without reporting an outcome (result=${SERVICE_RESULT:-unknown} exit=${EXIT_STATUS:-?})"
     proof_report "$1" STALLED
 }
@@ -499,6 +509,31 @@ _ledger_stop() {
     rm -f "$d/run"
 }
 
+# _report_stop NAME: the stop lifecycle, appending to cmd_report's kvs.
+_report_stop() {
+    local name="$1"
+    # systemd sets these for ExecStopPost only. Anything but `success` is a fault
+    # worth a glyph, which is the distinction `inactive` alone can never make.
+    # exec-condition is a skip: a runners hold, or a singleton on a machine that does
+    # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
+    if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
+        mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
+    elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
+        kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
+    else
+        kvs+=(state=idle detail=)
+    fi
+    # A runner that exited without ever declaring an outcome is STALLED. Doing
+    # this engine-side means every runner inherits the guard instead of adopting
+    # it one at a time - which is exactly how nightly-sync missed the guard dream
+    # already had, and went six nights writing nothing.
+    _outcome_promote "$name"
+    # A skipped start is not a run, so it gets no ledger line.
+    [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
+    # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
+    rm -f "$STATE_DIR/$name/args"
+}
+
 cmd_report() {
     local name="${AGENTCTL_NAME:-}" lifecycle=""
     # Set by the lifecycles only, never read from the environment (see status_write).
@@ -528,33 +563,20 @@ cmd_report() {
             # runner was never wired", NOT "it ran and said nothing" - those need
             # different fixes and looked identical before. A run that STARTS declares
             # PENDING and is expected to overwrite it.
+            _run_lock "$name"
             _outcome_seed "$name"
             rm -f "$STATE_DIR/$name/skip_streak" "$STATE_DIR/$name/lease_skip"
             _ledger_start "$name"
             STATUS_PUBLISH_ASYNC=1 ;;
-        stop)
-            # systemd sets these for ExecStopPost only. Anything but `success` is a fault
-            # worth a glyph, which is the distinction `inactive` alone can never make.
-            # exec-condition is a skip: a runners hold, or a singleton on a machine that does
-            # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
-            if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
-            elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
-                kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
-            else
-                kvs+=(state=idle detail=)
-            fi
-            # A runner that exited without ever declaring an outcome is STALLED. Doing
-            # this engine-side means every runner inherits the guard instead of adopting
-            # it one at a time - which is exactly how nightly-sync missed the guard dream
-            # already had, and went six nights writing nothing.
-            _outcome_promote "$name"
-            # A skipped start is not a run, so it gets no ledger line.
-            [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
-            # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
-            rm -f "$STATE_DIR/$name/args" ;;
+        missed)
+            # The OnFailure= handler (agentctl-missed@.service); _missed_run says when it acts.
+            _missed_run "$name" || return 0
+            lifecycle=stop
+            SERVICE_RESULT="${MONITOR_SERVICE_RESULT:-}" EXIT_STATUS="${MONITOR_EXIT_STATUS:-}" \
+                INVOCATION_ID="$MONITOR_INVOCATION_ID" _report_stop "$name" ;;
+        stop) _report_stop "$name" ;;
         "") ;;
-        *) die "report: unknown lifecycle '$lifecycle' (start|stop)" ;;
+        *) die "report: unknown lifecycle '$lifecycle' (start|stop|missed)" ;;
     esac
 
     [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] && return 0; die "report: nothing to report (pass key=value or --lifecycle)"; }
@@ -1400,7 +1422,9 @@ The status contract (what a headless runner publishes, and readers consume):
   Writes MERGE into ~/.local/state/agentctl/<name>/status; the name comes from
   --name or $AGENTCTL_NAME (exported into every unit). start/finish/failure are
   already reported for you by agentctl@.service — a runner only adds the
-  semantics systemd cannot know.
+  semantics systemd cannot know. A run whose stop hook died with it (an OOM
+  kill takes the whole cgroup) is finished by agentctl-missed@.service
+  (OnFailure=), which runs `report --lifecycle missed`; an OOM kill reads FAILED.
 EOF
     if command -v agent-action >/dev/null; then echo; agent-action list || true; fi
 }

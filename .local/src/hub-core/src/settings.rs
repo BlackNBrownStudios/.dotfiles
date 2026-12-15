@@ -63,6 +63,9 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// The longer text behind the one-line `description`, shown on hover and in the opened row.
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub detail: Option<Shown>,
     /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
     pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
