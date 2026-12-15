@@ -41,8 +41,9 @@ pub fn row_prio_write(n: &dyn Notes, file: &str, prio: &str) -> Option<String> {
 
 /// row_prios: `{"<board>:<id>": priority}` of each open board row an item in `states` (done aside) works,
 /// one board read of those rows only (the whole board was past the kernel's argument limit), or none
-/// when no item works a row or notes cannot answer. An untagged row reads as the feed gives it.
-pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<String> {
+/// when no item works a row or notes cannot answer. An untagged row reads as the feed gives it. The
+/// feed it read comes second: every row of those ids, which a listing's sizes read too (sizing_join).
+pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<(String, String)> {
     let keys = worked_rows(dir, states);
     let mut ids: Vec<&str> = Vec::new();
     for k in &keys {
@@ -63,7 +64,7 @@ pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<String> {
         return None;
     }
     let feed = json::parse(&out)?;
-    Some(prio_object(&feed, &keys))
+    Some((prio_object(&feed, &keys), out))
 }
 
 /// The `<board>:<id>` of each row an item in `states` (done aside) names as its `row:` or `from:`, sorted,
@@ -292,8 +293,9 @@ mod tests {
             {"id":"ar-7","project":"other","state":"open","priority":"high"},
             {"id":"ar-6","project":"ar","state":"done","priority":"high"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
-        let got = row_prios(&n, &w.dir, &["queued", "running", "done"]).unwrap();
+        let (got, read) = row_prios(&n, &w.dir, &["queued", "running", "done"]).unwrap();
         assert_eq!(got, r#"{"ar:ar-8":"low","ar:ar-7":"urgent"}"#);
+        assert_eq!(read, feed, "the feed it read, whole");
         assert_eq!(
             n.count("|board --json --id ar-7 --id ar-8"),
             1,
@@ -308,7 +310,7 @@ mod tests {
         let down = Fake::new(&[("board", 1, "")]);
         assert_eq!(row_prios(&down, &w.dir, &["queued"]), None);
         let empty = Fake::new(&[("board", 0, r#"{"rows":[]}"#)]);
-        assert_eq!(row_prios(&empty, &w.dir, &["queued"]).unwrap(), "{}");
+        assert_eq!(row_prios(&empty, &w.dir, &["queued"]).unwrap().0, "{}");
     }
 
     #[test]
