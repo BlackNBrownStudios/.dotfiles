@@ -205,6 +205,33 @@ load 'common'
   assert_equal "$(field "$(done_item other)" end_reason)" ""
 }
 
+# 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
+@test "a failed close records why: --why as the note, an observed line when it has no reason, an existing end_reason or note left as it is" {
+  "$AQ" add --running --project game --from session --slug w1 "w1" >/dev/null
+  run "$AQ" move w1 done --status failed --why "the PR was abandoned"
+  assert_success
+  assert_equal "$(field "$(done_item w1)" note)" "the PR was abandoned"
+  "$AQ" add --running --project game --from session --slug w2 "w2" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=w2 run "$AQ" move w2 done --status failed
+  assert_success
+  [[ "$(field "$(done_item w2)" note)" == "closed failed with no reason given"*"(w2)" ]] || fail "note: $(field "$(done_item w2)" note)"
+  "$AQ" add --running --project game --from session --slug w3 "w3" >/dev/null
+  run "$AQ" move w3 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item w3)" note)" ""
+  "$AQ" add --running --project game --from session --slug w4 "w4" >/dev/null
+  "$AQ" set w4 "note=session x ended before it closed the item" >/dev/null
+  run "$AQ" move w4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item w4)" note)" "session x ended before it closed the item"
+  "$AQ" add --running --project game --from session --slug w5 "w5" >/dev/null
+  run "$AQ" move w5 done --status failed --why $'two\nlines'
+  assert_failure; assert_output --partial "--why is one line"
+  "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
+  run "$AQ" move w6 done --status ok --why "nope"
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
@@ -1072,4 +1099,43 @@ EOS
   assert_failure 75
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
+}
+
+@test "a close ok whose work a merged PR did reads unrated as landed_by_other, and an untyped phase ticked (no PR: ...) closes as kind check (ar-8838)" {
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  for s in lb nr; do "$AQ" add --project game --running --slug "$s" "fix(game): $s" >/dev/null; done
+  "$AQ" set lb note="its row" >/dev/null
+  # No PR named, a bare number, an open PR, or --why on a plain ok close: refused, the item stays running.
+  run "$AQ" move lb done --status ok --end landed_by_other
+  assert_failure; assert_output --partial "--why names the merged PR that landed it"
+  run "$AQ" move lb done --status ok --end landed_by_other --why "already done, see Org/game#8"
+  assert_failure; assert_output --partial 'landed by <owner>/<repo>#N'
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by Org/game#7"
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  run "$AQ" move lb done --status ok --why "landed by Org/game#8"
+  assert_failure; assert_output --partial "record a cancel"
+  [ -f "$(item running lb)" ]
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by https://github.com/Org/game/pull/8: its P2 did it"
+  assert_success
+  f="$(done_item lb)"
+  assert_equal "$(field "$f" outcome)" unrated
+  assert_equal "$(field "$f" end_reason)" landed_by_other
+  assert_equal "$(field "$f" note)" "landed by https://github.com/Org/game/pull/8: its P2 did it; was: its row"
+  assert_equal "$(field "$f" pr)" ''
+  # NEGATIVE CONTROL: the same fix closed ok with no PR and no end is still the miss.
+  "$AQ" move nr done --status ok >/dev/null
+  assert_equal "$(field "$(done_item nr)" outcome)" no-pr
+  # A phase ticked "(no PR: ...)" is a check; one ticked with its PR (its text naming "no PR" mid-line), or a typed one, keeps kind pr.
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/np.md"
+  printf '# P\n\n## Phases\n\n- [ ] the change\n' > "$SANDBOX/wp.md"
+  printf '# P\n\n## Phases\n\n- [ ] the fix\n' > "$SANDBOX/tp.md"
+  for p in np wp tp; do AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/$p.md" --project game >/dev/null || fail "add $p"; done
+  "$AQ" set tp-p1 type=fix >/dev/null
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/np.md"
+  sed -i 's/- \[ \] the change/- [x] the change for items with no PR (Org\/game#8)/' "$SANDBOX/wp.md"
+  sed -i 's/- \[ \] the fix/- [x] the fix (no PR: done by hand)/' "$SANDBOX/tp.md"
+  for p in np wp tp; do "$AQ" move "$p-p1" done --status ok >/dev/null || fail "close $p-p1"; done
+  assert_equal "$(for p in np wp tp; do printf '%s/%s ' "$(field "$(done_item "$p-p1")" type)" "$(field "$(done_item "$p-p1")" outcome)"; done)" 'check/unrated /no-pr fix/no-pr '
 }

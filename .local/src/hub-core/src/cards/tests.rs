@@ -751,7 +751,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
         source: "sentinel".into(),
         owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
         state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
-        fixing_by: by.into(),
+        fixer: by.into(),
         ..Default::default()
     };
     let mut a = crate::alerts::Alerts {

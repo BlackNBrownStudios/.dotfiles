@@ -410,10 +410,10 @@ function pStage(pg) {
 // hover), or its count linking to its app page.
 function pFlagCell(a, fl) {
   if (!fl || (!fl.data && !fl.err)) return `<td class="muted">reading...</td>`;
-  const err = fl.err || fl.data.error;
+  const err = fl.err || shownFull(fl.data.error);
   if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
   const n = fl.data.apps.find((x) => x.app === a.app);
-  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(shownFull(n.text))}</a></td>` : `<td class="muted">-</td>`;
 }
 function pReleases(pg, name) {
   const t = pg.release_tab;
