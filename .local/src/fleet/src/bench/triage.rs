@@ -794,10 +794,10 @@ mod tests {
              [2026-12-14T21:00:00-08:00] outcome=WORKED\n",
         );
         let why = runner_why(&sd.0, b"gc", &norm);
-        // split at ` | `, normalized, and `ok` too short to name a fault
+        // split at ` | `, normalized and lowercased as `lines` hands a log line, and `ok` too short
         assert_eq!(
             why,
-            [b"could not start queue item S (exit N): worktree: no free slot".to_vec()]
+            [b"could not start queue item s (exit n): worktree: no free slot".to_vec()]
         );
         assert!(runner_why(&sd.0, b"none", &norm).is_empty());
         // log_lines hands the line log_norm'd, as `lines` hands it lowercased

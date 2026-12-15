@@ -188,7 +188,7 @@ load 'common'
   # a unit whose file is gone is reset, not filed: nothing is left to fix
   assert_line 'fleet-bench: reset: app-picom@autostart.service failed: exit-code, the unit file is gone; dry run, not reset'
   refute_line --partial 'fix(unit): app-picom'
-  assert_line 'fix(unit): foo.service failed: exit-code #high (agent)'
+  assert_line 'fix(unit): foo.service failed: exit-code #high'
   assert_line --regexp '^check\(watch\): spend tripped since [0-9-]{10}, expected: spend is healthy\. #high$'
   assert_equal "$(grep -c . <<<"$output")" 5
   run grep -c app-picom "$SANDBOX/failed"
@@ -227,10 +227,10 @@ load 'common'
   printf 'agentctl@gc.service exit-code loaded\nfoo.service exit-code loaded\n' > "$SANDBOX/failed"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line 'fix(runner): gc is FAILED: 2026-10-30 why: disk full #high (agent)'
-  assert_line '  symptom: fix(unit): agentctl@gc.service failed: exit-code'
+  assert_line 'fix(runner): gc is FAILED: 2026-10-30 why: disk full; fix with fleet-runners: fix the runner #high (agent)'
+  assert_line '  symptom: fix(unit): agentctl@gc.service failed: exit-code; fix with fleet-runners: fix the unit'
   # NEGATIVE CONTROL: a unit no runner owns is its own fault and its own row
-  assert_line 'fix(unit): foo.service failed: exit-code #high (agent)'
+  assert_line 'fix(unit): foo.service failed: exit-code; fix with fleet-runners: fix the unit #high (agent)'
   assert_equal "${#lines[@]}" 3
   run "$SUBJECT_TRIAGE" triage
   assert_success
