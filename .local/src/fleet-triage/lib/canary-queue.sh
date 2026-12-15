@@ -79,7 +79,7 @@ canary_slug() {
 
 # canary_lane_why <harness> <model> <effort> [context] -> says what is wrong with the lane and returns 1, or nothing and 0.
 # A context condition is a claude launch's (fleet-dispatch claude_context), so it needs --harness claude; full is no
-# condition for canary_queue (it drops it), so the baseline lane keeps its slug; only the ablation names it (canary_ablate).
+# condition for canary_queue (it drops it), so the baseline lane keeps its slug; only the ablation names it (canary_ablate_queue).
 canary_lane_why() {
   case "${4:-}" in
     '') ;;
@@ -270,12 +270,12 @@ canary_queue_top_up() {
   return "$rc"
 }
 
-# canary_ablate [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
+# canary_ablate_queue [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
 # of BENCH_CANARY_ABLATION under each condition (full, domain, minimal), `reps` runs a cell, as claude lanes at low priority (the
 # lane queue's own). A cell already queued is kept (canary_known), so a second pass queues only what is missing. The scorer is
 # `fleet-bench canary ablate`; a cell that fails is said and the rest still queue (rc 1). The full arm runs the same brief as the two others
 # (it ends the session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition. The file holds the task set, the reps and the pre-registered gain, which it also reads.
-canary_ablate() {
+canary_ablate_queue() {
   local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-triage canary ablate [--dry-run]"; return 2 ;; esac
   [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
