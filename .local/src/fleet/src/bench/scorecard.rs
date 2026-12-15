@@ -1326,6 +1326,8 @@ mod tests {
         let b = Bottleneck {
             scope: "all",
             pool: &null,
+            jobs: &null,
+            top: &null,
             low: &null,
             w: w.iter().collect(),
             runs: Vec::new(),
