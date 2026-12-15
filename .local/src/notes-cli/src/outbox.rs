@@ -353,13 +353,13 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
         return Ok(Appended::Waiting);
     }
     // A line keyed by a cause already waiting under that cause is the same fault again.
-    if let Some(c) = project_tasks::cause_of(line) {
-        if waiting
+    let cause = project_tasks::cause_of(line);
+    if cause.is_some()
+        && waiting
             .iter()
-            .any(|l| project_tasks::cause_of(&l.raw) == Some(c))
-        {
-            return Ok(Appended::Waiting);
-        }
+            .any(|l| project_tasks::cause_of(&l.raw) == cause)
+    {
+        return Ok(Appended::Waiting);
     }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
         let Some(out) = joined_content(&content, twin, &joined, &block[1..]) else {
@@ -711,8 +711,6 @@ struct Waiting {
     want: Option<String>,
     origin: Option<&'static str>,
     from: Option<String>,
-    /// The cause its marker carries (`ptask add --cause`), stamped on the row it files.
-    cause: Option<project_tasks::Cause>,
 }
 
 /// The routing tags an automated line carries that are no part of its row: `#from/<writer>`,
@@ -752,7 +750,6 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
         want: tag("want/"),
         from: tag("from/"),
         origin: project_tasks::carried_origin(&l.text),
-        cause: project_tasks::Cause::of(&l.raw),
         text,
     })
 }
@@ -788,7 +785,8 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         let _sheet = p.lock(project_tasks::LOCK)?;
         let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
             .asking(queue)
-            .with_cause(w.cause);
+            // The cause its marker carries (`ptask add --cause`), stamped on the row it files.
+            .with_cause(project_tasks::Cause::of(&l.raw));
         let rc = project_tasks::intake::file(
             p,
             log,

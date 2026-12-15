@@ -181,14 +181,11 @@ pub fn retire(
         return Ok(0);
     };
     let keep: HashSet<&str> = r.keep.iter().map(|k| k.trim()).collect();
-    let gone: Vec<String> = sheet::open_rows(&content)
+    let gone: Vec<(&str, Cause)> = sheet::open_rows(&content)
         .into_iter()
-        .map(|(_, l)| l)
-        .filter(|l| l.trim_start().starts_with("- [ ]"))
-        .filter(|l| {
-            Cause::of(l).is_some_and(|c| c.origin == r.origin && !keep.contains(c.id.as_str()))
-        })
-        .map(str::to_string)
+        .filter(|(_, l)| !md::is_in_progress(l))
+        .filter_map(|(_, l)| Cause::of(l).map(|c| (l, c)))
+        .filter(|(_, c)| c.origin == r.origin && !keep.contains(c.id.as_str()))
         .collect();
     let day = chrono::Local::now().date_naive();
     let proof = r
@@ -196,8 +193,7 @@ pub fn retire(
         .clone()
         .unwrap_or_else(|| format!("run:{}-{day}", r.origin));
     let mut failed = 0;
-    for row in &gone {
-        let cause = cause_of(row).unwrap_or_default();
+    for (row, Cause { id: cause, .. }) in &gone {
         let what = md::row_id(row).unwrap_or_else(|| md::task_text(row));
         if r.dry_run {
             println!("would retire {what} (cause {cause})");
@@ -216,5 +212,5 @@ pub fn retire(
             }
         }
     }
-    Ok(if failed > 0 { 1 } else { 0 })
+    Ok(i32::from(failed > 0))
 }

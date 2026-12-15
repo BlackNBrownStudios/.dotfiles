@@ -14,9 +14,9 @@ pub(super) fn dup_target(
     line: &sheet::InboxLine,
 ) -> Option<String> {
     match how {
-        How::Rows { .. } if !linked && caused_row(base, line).is_some() => caused_row(base, line),
         How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
+        How::Rows { texts, .. } if !linked => caused_row(base, line)
+            .or_else(|| (!as_is).then(|| joined_twin(base, texts, line)).flatten()),
         _ => None,
     }
 }
