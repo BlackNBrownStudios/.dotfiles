@@ -365,6 +365,27 @@ global lessons skill
   assert_output --partial '0 pair(s)'
 }
 
+@test "--file on a worktree copy whose twin is outside the corpus has no pairs, so a generated copy never pairs with its source" {
+  # The opencode AGENTS.md is spliced from the global file and is no corpus doc: a shared-rule
+  # edit changes both, and the dups gate read the copy beside the corpus and failed (ar-9421).
+  mkdir -p "$HOME/repo/skills/x" "$HOME/repo/gen"
+  cp "$HOME/.claude/skills/x/SKILL.md" "$HOME/repo/skills/x/SKILL.md"
+  printf '# generated\n%s\n' "$RULE" > "$HOME/repo/gen/AGENTS.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_SKILLS="$HOME/repo/skills"
+  run "$DRIFT" --dups --file "$HOME/wt/gen/AGENTS.md"
+  assert_success
+  assert_output --partial '0 pair(s)'
+  # negative control: the same line in a doc new to the worktree is read beside the corpus
+  cp "$HOME/wt/gen/AGENTS.md" "$HOME/wt/gen/NEW.md"
+  run "$DRIFT" --dups --file "$HOME/wt/gen/NEW.md"
+  assert_failure 1
+  assert_output --partial 'winner: global'
+}
+
 @test "--file on a worktree copy of the global file keeps it the global home" {
   mkdir -p "$HOME/repo"
   printf '# global\n%s\n' "$RULE" > "$HOME/repo/global.md"
