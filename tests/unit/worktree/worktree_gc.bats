@@ -233,6 +233,27 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+@test "the head pass in a partial clone fetches no merged head it lacks (ar-9747)" {
+  # 2026-12-14 razer: after #5810 every merged head reached rev-list in a blob:none
+  # unity-core-playground tree, which fetched each one it lacked from GitHub; wt gc never ended.
+  make_squash_candidate
+  git -C "$MAIN" config core.repositoryformatversion 1
+  git -C "$MAIN" config extensions.partialclone lazy
+  git -C "$MAIN" config remote.lazy.url "$ORIGIN"
+  git -C "$MAIN" config remote.lazy.promisor true
+  local absent
+  absent=$(printf 'd%.0s' {1..40})
+  # NEGATIVE CONTROL: the fixture is a real promisor, so a plain walk does try the fetch
+  GIT_TRACE="$BATS_TEST_TMPDIR/plain.trace" git -C "$WT_ROOT/repo-agent-1" rev-list --ignore-missing --stdin HEAD <<<"^$absent" >/dev/null 2>&1 || true
+  grep -q 'fetch lazy' "$BATS_TEST_TMPDIR/plain.trace"
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"MERGED","head_sha":"%s"}]' "$absent")"
+  GIT_TRACE="$BATS_TEST_TMPDIR/gc.trace" run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  run grep -c 'fetch lazy' "$BATS_TEST_TMPDIR/gc.trace"
+  assert_output '0'
+}
+
 @test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
   # 2026-12-12: the store is 11 MB on a worker and the slot scan read it once per held tree, so a
   # remote `wt new` ran past fleet-dispatch's 90s ssh deadline. Three trees with unpushed work: the
