@@ -131,11 +131,7 @@ board_upsert() {
       out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "fleet-bench" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
-        3) if [ -n "$out" ]; then
-             say "$p: live item $(cut -f2 <<<"$out") owns its cause, so no new row"; owned=$((owned + 1))
-           else
-             say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p")
-           fi ;;
+        3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;
@@ -212,6 +208,17 @@ upsert_lock_take() {
 }
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
+
+# upsert_owned <key> <stdout of a refused add>: says why the add of <key> exited 3 and succeeds when a
+# live queue item owns its cause (the door printed that item's line, ar-9810); a refusal that printed
+# nothing is a near twin of another open row, so the red has no row (ar-4296) and it fails.
+upsert_owned() {
+  if [ -n "$2" ]; then
+    say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"
+  else
+    say "$1: the board took it for a twin of another open row, so it has no row"; return 1
+  fi
+}
 
 # upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
 upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=; }
