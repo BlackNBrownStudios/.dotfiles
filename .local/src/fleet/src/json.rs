@@ -700,4 +700,16 @@ mod tests {
         assert_eq!(a[0].as_f64(), Some(4.0));
         assert_eq!(cmp(&a[1], &a[3]), std::cmp::Ordering::Less);
     }
+
+    #[test]
+    fn groups_keep_input_order_inside_and_jq_order_between() {
+        let v: Vec<(Value, i32)> = [("b", 1), ("a", 2), ("b", 3)]
+            .iter()
+            .map(|(s, n)| (Value::Str(s.to_string()), *n))
+            .collect();
+        let g = group_by(v, |x| x.0.clone());
+        let n: Vec<Vec<i32>> = g.iter().map(|g| g.iter().map(|x| x.1).collect()).collect();
+        assert_eq!(n, vec![vec![2], vec![1, 3]]);
+        assert_eq!(cmp(&g[0][0].0, &g[1][0].0), std::cmp::Ordering::Less);
+    }
 }

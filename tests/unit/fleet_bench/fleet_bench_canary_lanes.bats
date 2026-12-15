@@ -560,7 +560,11 @@ echo "$2: room"; exit 0
   rm "$BENCH_CANARY_DIR/big.json" "$BENCH_CANARY_DIR/nopts.json"
   mv "$SANDBOX/canary.before" "$FLEET_BENCH_DIR/canary.jsonl"
   # Both codex sessions leave the human KPIs too (an eval is not work), but only the claude baseline scores canary_:
-  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run.
+  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run; so is a claude run on a context
+  # condition, whose failed run moves no canary_ KPI and lists as a lane of its own.
+  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "m", id: "greet", session_id: "c9", context: "minimal", pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary list --by harness,model
+  assert_line --partial $'claude/-#minimal\t'
   run "$SUBJECT" kpi --json
   run jq -c '[.sessions["7d"], .canary_runs["7d"], .canary_pass_rate["7d"], .canary_cost_per_task["7d"]]' <<<"$output"
   assert_output '[1,1,1,3]'
@@ -679,7 +683,7 @@ echo "$2: room"; exit 0
     modes: ["oneshot", "ask-resume", "forgejo", "interactive", "fan-out", "lane-sandbox"],
     excluded: [{kind: "ci", why: "ci needs a runner"}, {mode: "lane-sandbox", why: "no sandbox profile"}, {kind: "release", why: "human-gated"},
       {kind: "editor", stack: "rust", why: "needs the editor"}]}' > "$BENCH_MATRIX"
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$SANDBOX/fj/.forgejo/workflows" "$FLEET_BENCH_DIR"; touch "$SANDBOX/fj/.forgejo/workflows/mirror-to-github.yml"
   jq --arg d "$SANDBOX/fj" '.paths[$d] = "fj"' "$BENCH_PROJECT_MAP" > "$BENCH_PROJECT_MAP.t" && mv "$BENCH_PROJECT_MAP.t" "$BENCH_PROJECT_MAP"
   # greet is fix(greet) on game: a codex pass proves fix/shell; claude's fail is another harness's.
@@ -764,4 +768,105 @@ echo "$2: room"; exit 0
   assert_failure 2
   run "$SUBJECT" canary matrix --days x
   assert_failure 2
+}
+
+@test "canary lanes: queue --context makes a claude lane of the condition, its item carries the context and its brief ends the session; full is the plain lane" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context minimal
+  assert_success
+  assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week (claude#minimal)"
+  assert_equal "$(jq -c '[.agent, .context, .title]' "$CQ/canary-greet-$week-claude-min.json")" "[\"claude\",\"minimal\",\"check(canary): greet $week claude#minimal\"]"
+  grep -q "canary-close canary-greet-$week-claude-min (it closes the item by the score: ok when the oracle passed, failed when it did not), then end the session." "$CQ/add.log"
+  run grep -c 'the wind-down skill' "$CQ/add.log"
+  assert_output 0
+  # A second condition is a lane of its own; full adds no condition, so it is the plain claude lane.
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --model opus --effort high --context domain
+  assert_success
+  assert_equal "$(jq -c '[.model, .effort, .context]' "$CQ/canary-greet-$week-opus-hi-dom.json")" '["opus","high","domain"]'
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context full
+  assert_success
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude.json")" null
+  # Refusals: another harness has no flag for it, and only the three conditions are one.
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --context minimal
+  assert_failure 2
+  assert_output --partial '--context needs --harness claude'
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context bare
+  assert_failure 2
+  assert_output --partial '--context takes full, domain or minimal'
+}
+
+@test "canary ablate: queues each task under full, domain and minimal, a rep a cell, as claude lanes at low priority; a second pass queues nothing, a bad set is refused" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_failure 2
+  assert_output --partial 'no task set'
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT_TRIAGE" canary ablate --dry-run
+  assert_success
+  assert_output --partial 'would queue 6 runs: greet x full domain minimal x 2'
+  assert_equal "$(ls "$CQ" | grep -c '^canary-')" 0
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 6 queued for $week (the rest already queued)"
+  assert_equal "$(jq -c '[.context, .priority]' "$CQ/canary-greet-$week-claude-ful.json")" '["full","low"]'
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-dom.json")" '"domain"'
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-min-r2.json")" '"minimal"'
+  assert_equal "$(jq -r '.title' "$CQ/canary-greet-$week-claude-ful-r2.json")" "check(canary): greet $week claude#full~2"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 0 queued for $week (the rest already queued)"
+  run "$SUBJECT_TRIAGE" canary ablate --bogus
+  assert_failure 2
+  echo '{"tasks":["a b"],"reps":2}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT_TRIAGE" canary ablate
+  assert_failure 2
+  assert_output --partial 'needs tasks (ids) and reps'
+}
+
+# ablate_rows <condition> <passes> <runs> <epoch0>: score rows of the task greet under a context condition
+ablate_rows() {
+  local i
+  for ((i = 0; i < $3; i++)); do
+    jq -cn --arg c "$1" --argjson p "$([ "$i" -lt "$2" ] && echo true || echo false)" --argjson e "$(($4 + i))" \
+      '{epoch: $e, run: "r\($c)\($e)", id: "greet", harness: "claude", pass: $p, rc: 0, context: $c, opened: ["docs/a.md"]}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  done
+}
+
+@test "canary ablate: the registered rule walks up from minimal, a larger condition needs the registered gain, ties go to less text, a short condition leaves the verdict pending" {
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":50}' > "$BENCH_CANARY_ABLATION"
+  mkdir -p "$FLEET_BENCH_DIR"
+  # Full beats domain by 50 points, domain ties minimal: the walk keeps minimal until full, which is 50 above it.
+  ablate_rows minimal 1 2 100; ablate_rows domain 1 2 200; ablate_rows full 2 2 300
+  jq -cn '{epoch: 1, run: "base", id: "greet", harness: "claude", pass: false, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"   # a plain weekly run is in no condition
+  run "$SUBJECT" canary ablate --json
+  assert_success
+  assert_equal "$(jq -c '[.verdict, .complete, (.conditions | map(.runs))]' <<<"$output")" '["full",true,[2,2,2]]'
+  run "$SUBJECT" canary ablate
+  assert_output --partial 'full	2/2 of 2 runs	pass 100%'
+  assert_output --partial 'verdict: keep full'
+  # A gain just under the registered one keeps the smaller condition.
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":51}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -r '.verdict' <<<"$output")" minimal
+  # Runs past the registered reps are not counted: the first two stand.
+  ablate_rows minimal 2 2 400
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -c '.conditions[0] | [.runs, .passes]' <<<"$output")" '[2,1]'
+  # A condition short of its runs leaves the verdict pending, with the walk's answer so far.
+  echo '{"tasks":["greet"],"reps":2,"min_gain_pts":50}' > "$BENCH_CANARY_ABLATION"
+  : > "$FLEET_BENCH_DIR/canary.jsonl"; ablate_rows minimal 1 2 100; ablate_rows domain 2 1 200
+  run "$SUBJECT" canary ablate --json
+  assert_equal "$(jq -c '[.verdict, .complete, .provisional]' <<<"$output")" '["pending",false,"domain"]'
+  run "$SUBJECT" canary ablate
+  assert_output --partial 'verdict: pending (provisional domain)'
+  run "$SUBJECT" canary ablate --bogus
+  assert_failure 2
+  rm "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT" canary ablate
+  assert_failure 2
+  assert_output --partial 'no task set'
 }

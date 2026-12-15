@@ -648,8 +648,8 @@ trainee_reason_key() {
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
 # gated; an area a verdict
-# named and a queue item holds (queue_areas) is skipped, except on a tier-3 row, which gets
-# t3_picks' worker and no area hold. A triage_queued red is triage_promote's, as in picks.
+# named and a queue item holds (queue_areas) is skipped, a tier-3 row's too (t3_picks).
+# A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w i k projects=() order
   d=$(mktemp -d) || return 1
@@ -703,7 +703,7 @@ trainee_rows() {
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}
-      | select(.worker == "tier3" or (area_held($busy) | not))
+      | select(area_held($busy) | not)
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/t3" "$d/open"
   rm -rf "$d"
@@ -878,8 +878,10 @@ trainee_batch_start() {
   [ -n "$model" ] || { say "trainee floor: $n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
   if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi
+  # A batch ends in verdicts on other runs' PRs, never a PR of its own: kind check, so its close reads unrated, not no-pr (ar-8838).
   AGENT_QUEUE_START=0 agent-queue add --from trainee --project "$(head -n 1 <<<"$waiting" | jq -r .project)" --priority high \
-    --tags "trainee-review trainee-batch tier1" --slug "$slug" -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
+    --tags "trainee-review trainee-batch tier1" --slug "$slug" --title "check(trainee): review $n trainee diff(s)" \
+    -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
     trainee_reviewer_pin "$slug" || { say "trainee floor: could not file $slug"; return 1; }
   say "trainee floor: $slug reviews $n diff(s)$why"
   BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --points)" 1

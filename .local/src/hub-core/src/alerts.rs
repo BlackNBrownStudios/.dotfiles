@@ -84,19 +84,24 @@ pub struct Alert {
     /// Who is fixing it while its fix is in hand and not past its due time: the item's tmux
     /// session, else its slug while it waits to start. Empty when it has no owner, its fix
     /// did not hold, it waits on someone or is late: the rows `unfixed` keeps.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub fixing_by: String,
+    #[serde(rename = "fixing_by", skip_serializing_if = "String::is_empty")]
+    pub fixer: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
-    /// What a row opens to: the watch's `what:`, `where:`, `action:` and last probe output.
-    pub about: String,
-    pub place: String,
-    pub action: String,
-    pub evidence: String,
+    /// What a row opens to: the watch's `what:` and `action:`.
+    pub about: Shown,
+    pub action: Shown,
+    /// The watch's `where:` (a host, path or label set): with `source` and `what` it names the
+    /// row, so `/api/alerts/row` finds it by these words exactly.
+    #[serde(rename = "place")]
+    pub location: String,
+    /// The watch's last probe output, its lines as the probe printed them.
+    #[serde(rename = "evidence")]
+    pub probe_output: String,
     /// Why a watch is red in one line (`Watch::reason`); empty for any other row. The health
     /// hover prints it beside the watch's name (`hub alerts --reasons`).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub reason: String,
+    #[serde(skip_serializing_if = "Shown::is_empty")]
+    pub reason: Shown,
     /// An Alertmanager rule's row: each place it fires in (`am_row`), worst first; empty for any
     /// other row. `Alerts::pages` lists them flat.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -143,7 +148,7 @@ impl Alert {
     /// row to the human: it has a hue and nobody is fixing it on time. A row with an owner in
     /// hand reads "being fixed by <fixing_by>" there instead; the Alerts tab lists every row.
     pub fn unfixed(&self) -> bool {
-        self.hue() != Level::Ok && self.fixing_by.is_empty()
+        self.hue() != Level::Ok && self.fixer.is_empty()
     }
 }
 
@@ -202,14 +207,14 @@ impl Row for Alert {
             &self.source,
             &self.owner,
             &self.state,
-            &self.about,
-            &self.place,
+            self.about.full(),
+            &self.location,
         ]
         .into_iter()
         .chain(
             self.pages
                 .iter()
-                .flat_map(|p| [p.what.full(), p.place.as_str(), p.about.as_str()]),
+                .flat_map(|p| [p.what.full(), p.location.as_str(), p.about.full()]),
         )
         .collect::<Vec<_>>()
         .join("\n")
@@ -713,7 +718,7 @@ fn owner(a: &mut Alert, key: Option<&str>, fixes: Option<&[Red]>, now: i64) {
     };
     let o = fix_owner(fixes, |r| key == Some(r.red.as_str()), now);
     a.owner = o.owner;
-    a.fixing_by = o.fixing_by;
+    a.fixer = o.fixing_by;
     if let Some(r) = o.fix {
         if a.project.is_empty() {
             a.project = r.project.clone();
@@ -770,20 +775,20 @@ fn am_sev(sev: &str) -> &'static str {
 /// One Alertmanager alert as a firing row. Nothing files a fix for one by its name, so it is
 /// `firing` and not `no owner`; what it checks, where and what to do come from its rule.
 fn am_row(f: &Firing) -> Alert {
-    let about = [f.name.as_str(), f.description.as_str()]
+    let about = [f.alertname.as_str(), f.description.full()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(": ");
-    let place = f
+    let location = f
         .labels
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join(", ");
     let mut action: Vec<String> = Vec::new();
-    if !f.runbook.is_empty() {
-        action.push(format!("runbook {}", f.runbook));
+    if !f.runbook_url.is_empty() {
+        action.push(format!("runbook {}", f.runbook_url));
     }
     if !f.receivers.is_empty() {
         action.push(format!("routed to {}", f.receivers.join(", ")));
@@ -792,15 +797,15 @@ fn am_row(f: &Firing) -> Alert {
     Alert {
         sev: am_sev(&f.severity).into(),
         what: if f.summary.is_empty() {
-            Shown::note(&f.name)
+            Shown::note(&f.alertname)
         } else {
             Shown::note(f.summary.full())
         },
         source: ALERTMANAGER.into(),
         since: f.since,
-        about,
-        place,
-        action: action.join("; "),
+        about: Shown::note(&about),
+        location,
+        action: Shown::next(&action.join("; ")),
         owner: "-".into(),
         state: "firing".into(),
         ..Default::default()
@@ -815,18 +820,21 @@ fn am_row(f: &Firing) -> Alert {
 fn am_rows(list: &[Firing]) -> Vec<Alert> {
     let mut rules: BTreeMap<&str, Vec<Alert>> = BTreeMap::new();
     for f in list {
-        rules.entry(f.name.as_str()).or_default().push(am_row(f));
+        rules
+            .entry(f.alertname.as_str())
+            .or_default()
+            .push(am_row(f));
     }
     rules
         .into_iter()
         .map(|(name, mut pages)| {
             pages.sort_by_cached_key(order);
-            let shared = |text: fn(&Alert) -> &String| {
+            let shared = |text: fn(&Alert) -> &Shown| {
                 let first = text(&pages[0]);
                 if pages.iter().all(|p| text(p) == first) {
                     first.clone()
                 } else {
-                    String::new()
+                    Shown::default()
                 }
             };
             let (about, action) = (shared(|p| &p.about), shared(|p| &p.action));
@@ -882,17 +890,17 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 what: Shown::note(&format!("hold {}", h.resource)),
                 source: HOLD.into(),
                 since: h.since,
-                about: h.reason.clone(),
-                place: format!(
+                about: Shown::note(&h.reason),
+                location: format!(
                     "{} ({})",
                     agent_core::paths::tilde(&crate::holds::dir().join(&h.resource)),
                     h.show()
                 ),
-                action: format!(
+                action: Shown::next(&format!(
                     "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
                     h.show()
-                ),
-                evidence: h.held(now),
+                )),
+                probe_output: h.held(now),
                 ..Default::default()
             };
             owner(&mut a, Some(&format!("watch {HOLD_WATCH}")), open, now);
@@ -933,7 +941,7 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
         errors: firing.iter().filter(|a| a.error()).count(),
         no_owner: firing.iter().filter(|a| a.in_state("no owner")).count(),
         unfixed: firing.iter().filter(|a| a.unfixed()).count(),
-        being_fixed: firing.iter().filter(|a| !a.fixing_by.is_empty()).count(),
+        being_fixed: firing.iter().filter(|a| !a.fixer.is_empty()).count(),
         fixes_open: fixes.map_or(0, |r| r.open.len()),
         fixes_settled: fixes.map_or(0, |r| r.settled.len()),
         watches: watches.len(),
@@ -985,11 +993,11 @@ pub fn join(
             source: "sentinel".into(),
             since: w.since,
             state: if error { "error".into() } else { String::new() },
-            about: w.what.full().to_string(),
-            place: w.place.clone(),
-            action: w.action.clone(),
-            evidence: w.evidence.clone(),
-            reason: w.reason(),
+            about: Shown::note(w.what.full()),
+            location: w.place.clone(),
+            action: Shown::next(&w.action),
+            probe_output: w.evidence.clone(),
+            reason: Shown::note(&w.reason()),
             ..Default::default()
         };
         owner(

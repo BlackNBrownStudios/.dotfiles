@@ -127,6 +127,26 @@ claude_effort() {
   esac
 }
 
+# claude_context <item json> -- the launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
+# full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md. --setting-sources drops the files on the
+# subscription, so no --bare (API key only). Every hook goes, the project's too: here the project settings hold the fleet's
+# hooks. A lane sandbox is refused, as its --settings and this one would replace each other, and so is an unknown
+# condition (rc 2), so a typo never scores as full.
+claude_context() {
+  local c src
+  [[ ${1:-} == *'"context"'* ]] || return 0   # most items: no jq on the start path
+  c=$(jq -r '.context // empty' <<<"$1")
+  case "$c" in
+    '' | full) return 0 ;;
+    domain) src=project,local ;;
+    minimal) src=local ;;
+    *) say "start: context '$c' is not one a claude start takes (full, domain, minimal)"; return 2 ;;
+  esac
+  [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: context '$c' turns every hook off, which lane sandbox '$DISPATCH_SANDBOX_PROFILE' would not survive; nothing started"; return 2; }
+  printf ' --setting-sources %s' "$src"
+  printf ' --disable-slash-commands --settings %q' '{"disableAllHooks":true}'
+}
+
 # compact_arm <slug> -- set cmd_start's carm, the item's arm of the compaction A/B (plan
 # pasted-content-id-515a-efficiency-tidy-seal P3, ar-8580): DISPATCH_COMPACT_WINDOW for the items whose slug
 # cksum is odd, `control` for the rest, empty when the knob is 0 (the A/B is off). A window under 100000,
@@ -614,6 +634,7 @@ claude_only_cands() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
+# Where the start lands must run the harness (place_harness_why): a placed worker's kit, or here the source's login.
 # Refused, it returns 2 rather than 1 when claude was its one candidate (claude_only_cands).
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
@@ -660,7 +681,7 @@ route() {
     elif ! pwhy=$(harness_tier_why "$h" "$it"); then why+=("$h: $pwhy")
     elif [ -n "$(harness_sandbox "$h")" ] && ! pwhy=$(sandbox_item_why "$it" "$h" "$m" "$verdict"); then why+=("$h: $pwhy")
     elif [ -z "$m" ]; then why+=("$h: the item names no model: for it")
-    elif [ -n "${PLACE_HOST:-}" ] && ! host_runs "$PLACE_HOST" "$h"; then why+=("$h: placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
+    elif place_harness_why "$h" "$src"; then why+=("$h: $pwhy")
     elif ! takes_plan "$h" && [ "$(jq -r .mode <<<"$it")" = plan ]; then why+=("$h: runs headless and cannot resume, and this is a plan item")
     elif [ "$hl" = 1 ] && [ "$erc" = 0 ]; then why+=("$h: runs headless, and this is $excl work (excluded in $MATRIX)")
     elif [ "$hl" = 1 ] && [ "$erc" = 2 ]; then why+=("$h: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match")

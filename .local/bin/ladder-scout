@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ladder-scout [-n]: list the models each litellm-key source's key may call (`claude-acct models`, one call a run),
 # check each against harnesses.json models, canary-lanes and lanes.yaml trainee.candidates, and file one board row
-# per gap. Edits no tracked file; -n files nothing; exit 1 when a source is unread. Method: fleet-bench skill.
+# per gap. Edits no tracked file; -n files nothing; exit 1 when a source is unread, 75 when the gateway is down. Method: fleet-bench skill.
 
 set -uo pipefail
 
@@ -18,6 +18,7 @@ CANARY_LANES="${LADDER_SCOUT_CANARY_LANES:-${XDG_CONFIG_HOME:-$HOME/.config}/fle
 ACCT="${LADDER_SCOUT_ACCT:-claude-acct}"
 MODEL_LANE="${LADDER_SCOUT_MODEL_LANE:-model-lane}"
 NOTES="${LADDER_SCOUT_NOTES:-notes}"
+CURL="${LADDER_SCOUT_CURL:-curl}"
 STATE="${LADDER_SCOUT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/ladder-scout}"
 REFILE_DAYS="${LADDER_SCOUT_REFILE_DAYS:-7}"   # an open row is the board's to keep; a dropped one is asked again after this
 MAX_ROWS="${LADDER_SCOUT_MAX_ROWS:-5}"            # a first run against a long catalog files this many rows; the rest wait for the next day
@@ -44,6 +45,21 @@ listed=$("$MODEL_LANE" trainee --listed 2>/dev/null) || { echo "ladder-scout: mo
 # look unlabeled and the run would pass having scouted none.
 settings_keys source >/dev/null || { scout_report FAILED "settings registry unread"; exit 1; }
 
+# gateway_down: whether the gateway itself is down, asked each time a catalog read fails, by the probe of the
+# litellm-gateway watch (GET /health/liveliness, 200) at the url the catalog read uses (harnesses.json gateway.url,
+# which claude-acct's gateway-get reads too). Down is only an answer that is no 200 (curl exit 22: on 2026-12-13
+# the ingress answered 503): that outage is the watch's page, so the pass is BLOCKED and nightly-measure stays green
+# (ar-9446: asus-laptop offline took the gateway's postgres down and failed the unit each night). An answered 200,
+# no url to ask, or a probe that failed here (no curl, DNS, connect, timeout: maybe this host, not the gateway)
+# leaves the read's failure its own (a key, a route, the host) and FAILED.
+gw_url=$(jq -r '.gateway.url // empty' "$HARNESSES" 2>/dev/null)
+gateway_down() {
+    [[ -n "$gw_url" ]] || return 1
+    "$CURL" -sf -m 10 -o /dev/null "$gw_url/health/liveliness"
+    (( $? == 22 ))
+}
+gw_held=
+
 while read -r source kind _; do
     [[ "$source" == \#* || -z "$source" ]] && continue
     if [[ "$kind" == agy ]]; then
@@ -56,7 +72,11 @@ while read -r source kind _; do
     if [[ -z "$harness" ]]; then echo "$source: no harness in harnesses.json spends it, skipped"; continue; fi
     catalog=$("$ACCT" models "$source" 2>"$STATE/acct.err"); rc=$?
     if (( rc == 3 )); then echo "$source: not a litellm-key source on this host, skipped"; continue; fi   # claude-acct filters its rows by host=
-    if (( rc != 0 )); then echo "$source: catalog unread: $(<"$STATE/acct.err")" >&2; scout_bad="${scout_bad:+$scout_bad, }$source catalog unread"; continue; fi
+    if (( rc != 0 )); then
+        echo "$source: catalog unread: $(<"$STATE/acct.err")" >&2
+        if gateway_down; then gw_held="${gw_held:+$gw_held, }$source"; else scout_bad="${scout_bad:+$scout_bad, }$source catalog unread"; fi
+        continue
+    fi
     echo "$source ($harness): $(grep -c . <<<"$catalog") models"
     declare -A seen=()
     while IFS= read -r id; do
@@ -89,6 +109,8 @@ while read -r source kind _; do
     unset seen
 done < <(grep -vE '^[[:space:]]*(#|$)' "$SOURCES")
 
-if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad"; exit 1; fi
 tally=$(scout_tally gap)
+held_words=${gw_held:+"gateway down ($gw_url/health/liveliness did not answer 200; the litellm-gateway watch owns it): $gw_held catalog unread"}
+if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad${held_words:+; $held_words}"; exit 1; fi
+if [[ -n "$held_words" ]]; then scout_report BLOCKED "$held_words; $tally"; exit 75; fi
 if (( scout_sent + scout_inboxed + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no gap row filed"; fi

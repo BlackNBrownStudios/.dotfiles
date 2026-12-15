@@ -647,16 +647,18 @@ refused_wait() {
 }
 
 # open_pr_owner <owner/repo#n, lowercased> <state regex> <fields, space list> <own slugs, comma list|-> <sid> <me>
-# <queue lines: q_row> -> the slug of the first item whose state matches, that is not one of the own slugs, not this
-# session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless it is queued, and whose <fields>
-# (pr, open_pr) list the PR, else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
+# <queue lines: q_row> [<land: 1 also takes a land step of the PR>] -> the slug of the first item whose state matches, that
+# is not one of the own slugs, not this session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless
+# it is queued, and whose <fields> (pr, open_pr) list the PR, or with <land> 1 whose title makes it a land step of the PR
+# (.local/lib/land-step.jq lands_pr, ar-9523), else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
 open_pr_owner() {
-  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" 'first(inputs
+  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" --arg land "${8:-0}" "${LAND_STEP_JQ:?land-step.jq not loaded}"'first(inputs
     | select(.state // "" | tostring | test($keep))
     | select(.slug as $s | $own | contains("," + $s + ",") | not)
     | select((.state == "queued") or ((((.session // "") == $me and $me != "")
         or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
-    | select([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$7" 2>/dev/null
+    | select(([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref))
+        or ($land == "1" and lands_pr($ref))) | .slug) // empty' <<<"$7" 2>/dev/null
 }
 
 # base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not

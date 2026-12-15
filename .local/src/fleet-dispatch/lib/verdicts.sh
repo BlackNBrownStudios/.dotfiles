@@ -525,7 +525,7 @@ shape_brief() {
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; `held`, whether an active
-# queue item holds its area (ROW_JQ area_held, as picks reads it: never on a t3_path row, and a gated row by its own tier); and `blocked`, every counted reason it would not start (nobody_why,
+# queue item holds its area (ROW_JQ area_held, as picks and t3_picks read it); and `blocked`, every counted reason it would not start (nobody_why,
 # a gate not yet clear (gate_wait), size, the judge's skip, a held area; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues. `--write` stores it for the hub
@@ -544,7 +544,7 @@ cmd_suggest() {
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {held: ((t3_path($d) | not) and area_held($busy)),
+      | . + {held: area_held($busy),
              size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),

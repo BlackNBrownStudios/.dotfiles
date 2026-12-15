@@ -457,8 +457,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         &[],
     );
     let costs = read_costs();
-    let releases = crate::releases::Releases::default();
-    let schedules = crate::schedules::Schedules::default();
     let mut cards = vec![crate::cards::needs(&home), crate::cards::main_red(&home)];
     // A day-log record is read: a card with a source unread carries an error and publishes
     // no figures, so the Done card's would not be in the check.
@@ -473,11 +471,12 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         alerts: Some(Ok(&alerts)),
         infra: Some(Ok(&inf)),
         costs: Some(Ok(&costs)),
-        releases: Some(Ok(&releases)),
-        schedules: Some(Ok(&schedules)),
+        releases: Some(Ok(&Default::default())),
+        schedules: Some(Ok(&Default::default())),
         projects: Some(Ok(&projects)),
         ..Default::default()
     }));
+    let cards = crate::cards::with_bar(cards);
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),
         crate::cards::ORDER,

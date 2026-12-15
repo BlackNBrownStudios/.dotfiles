@@ -286,7 +286,7 @@ wakes_row() { "$AU" wakes --since 3650d --project demo-proj --json | jq -r --arg
 # an api-request each, m2's on m1's as its base), one subagent call (its request recorded, with Bash
 # only), one headless call (no recorded request), a registry with a superseded
 # row, outcomes naming PR o/r#1 twice, a dream log with one real and one dry run, and two queue
-# items that used s1's worktree (demo-task while s1 ran, old-task a day before). Prometheus is
+# items that used s1's worktree (demo-task while s1 ran, old-task a day before). VictoriaMetrics is
 # tests/fixtures/burn/prom-stub.sh: s1 billed $4 and h1 $1, so the fleet cost is $5, none estimated.
 
 burn_home() {
@@ -335,7 +335,7 @@ burn() {
   assert_equal "$(jq -c '.by_account["claude-personal"] | [.cost_usd, .measured, .estimated, .billed_usd, .sessions]' <<<"$out")" '[4.0,4.0,0.0,40.0,1]'
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions, .cache_read]' <<<"$out")" '[5.0,41.0,2,50000]'
   # negative control: with no fleet cost the dollars are null, never the registry's
-  printf 'prom_q() { return 7; }\n' > "$HOME/prom-down.sh"
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   out=$(PROM_LIB="$HOME/prom-down.sh" TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions]' <<<"$out")" '[null,41.0,2]'
 }
@@ -356,13 +356,26 @@ burn() {
     '[3,["o/r#1","o/r#3"],["o/r#1","o/r#2"]]'
 }
 
-@test "burn: with Prometheus down every dollar figure is unknown and says why, never the billed-only sum" {
+@test "burn: with VictoriaMetrics down every dollar figure is unknown and says why, never the billed-only sum" {
   burn_home
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   export PROM_LIB="$HOME/prom-down.sh"
-  printf 'prom_q() { return 7; }\n' > "$PROM_LIB"
-  run sh -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost, .per_merged_pr.cost_usd, .by_session.s1.cost_usd, .by_origin.run.cost_usd, .by_origin.run.sessions_unpriced, (.cost_error | test(\"Prometheus\")), .registry.cost_usd + 0]'"
+  run sh -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost, .per_merged_pr.cost_usd, .by_session.s1.cost_usd, .by_origin.run.cost_usd, .by_origin.run.sessions_unpriced, (.cost_error | test(\"VictoriaMetrics\")), .registry.cost_usd + 0]'"
   assert_success
   assert_output '[null,null,null,null,1,true,5]'
+}
+
+@test "burn: a window older than Prometheus's history reads VictoriaMetrics, a newer one Prometheus" {
+  burn_home
+  { cat "$PROM_LIB"; echo 'vm_q() { return 1; }'; } > "$HOME/vm-down.sh"
+  { cat "$PROM_LIB"; echo 'prom_q() { return 1; }'; } > "$HOME/prom-down.sh"
+  w() { TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, (.cost_error | if . then split(":")[0] else . end)]'; }
+  # the 2026-01-01 window is past the stub's week of Prometheus history: VictoriaMetrics alone prices it
+  assert_equal "$(PROM_LIB="$HOME/vm-down.sh" w)" '[null,"VictoriaMetrics did not answer"]'
+  # Prometheus holding it (history from 2025), VictoriaMetrics down still prices it
+  assert_equal "$(PROM_FROM=1735689600 PROM_LIB="$HOME/vm-down.sh" w)" '[5.0,null]'
+  # negative control: Prometheus down says so, never a VictoriaMetrics figure in its place
+  assert_equal "$(PROM_LIB="$HOME/prom-down.sh" w)" '[null,"Prometheus did not answer"]'
 }
 
 @test "burn: dream runs count real runs only, by night" {
@@ -543,6 +556,21 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   # Negative control: only the worktree session recorded its request, so the headless one,
   # which still counts toward first_turn_context, adds no parts.
   assert_equal "$(burn '[.first_request_parts.requests, .first_turn_context.sessions]')" '[1,2]'
+}
+
+@test "session: the first recorded request is read back in parts and tools; a transcript that recorded none prints no line" {
+  burn_home
+  assert_equal "$("$AU" session s1 --json | jq -c .first_request)" \
+    '{"parts":{"skill_listing":200,"system_prompt":100,"preflight":100,"memory_md":90,"global_claude_md":80,"repo_claude_md":60,"tools_builtin":38,"tools_mcp":21,"instructions_other":18,"prompt":14},"tools":2}'
+  run "$AU" session s1
+  assert_success
+  assert_output --partial 'first req skill_listing 200, system_prompt 100, preflight 100, memory_md 90,'
+  assert_output --partial 'prompt 14 chars; 2 tools'
+  # Negative control: the headless session recorded no request.
+  assert_equal "$("$AU" session h1 --json | jq -c .first_request)" null
+  run "$AU" session h1
+  assert_success
+  refute_output --partial 'first req'
 }
 
 @test "burn: every recorded request is measured, subagents too; a later request carries its base's parts" {

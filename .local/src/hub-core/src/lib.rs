@@ -117,6 +117,7 @@ pub mod text;
 pub mod timeline;
 pub mod tokens;
 pub mod transcript;
+pub mod unit_exits;
 pub mod version_page;
 pub mod vitals;
 pub mod vocab;

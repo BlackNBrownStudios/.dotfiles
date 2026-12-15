@@ -1,0 +1,18 @@
+{
+  "plan": "pasted-content-id-454e-post-lauren-memoized-sky P4 (ar-9711)",
+  "why": "10 dotfiles tasks whose claude baseline pass rate sits between 40 and 86 percent over 5 or more runs (2026-12-15), so a text effect has room to show; 3 conditions x 2 reps = 60 runs",
+  "min_gain_pts": 10,
+  "reps": 2,
+  "tasks": [
+    "project-name-husk",
+    "dispatch-load-hold",
+    "acct-5h-window",
+    "panel-list-gaps",
+    "loop-firing",
+    "sessions-planless-done",
+    "spend-check-one",
+    "telemetry-runner-attr",
+    "ascii-hypr-monitor-toggle",
+    "land-catchup-wait"
+  ]
+}

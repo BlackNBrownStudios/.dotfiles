@@ -283,6 +283,7 @@ forgejo_outcome() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  assert_output --partial 'is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
 }
 
@@ -294,6 +295,7 @@ forgejo_outcome() {
   assert_success
   assert_output --partial '1 PRs counted'
   refute_output --partial 'left out'
+  refute_output --partial 'o/r is not in the run ledger'
   grep -q -- "^schedules-sync runs n/r --branch b7 " "$GHD/calls.log"
   run jq -c '[.repo, .number, .ci_runs]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
   assert_output '["o/r",7,1]'
@@ -306,6 +308,7 @@ forgejo_outcome() {
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_failure
   assert_output --partial 'cannot count'
+  assert_output --partial 'o/r is not in the run ledger'
   refute_output --partial 'left out'
   rm "$GHD/api-fails"
   BENCH_NOW=$T0 run "$SUBJECT" review
@@ -341,6 +344,8 @@ gate_runs_of() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  # a repo that did not move still says why it is left out
+  assert_output --partial 'o/r is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
   [ ! -s "$FLEET_BENCH_DIR/pr-ci.jsonl" ]
   # the ledger is asked up to the merge, so a run that ends just before it is in the count
@@ -657,16 +662,16 @@ prs_fixture() {
   run "$SUBJECT" prs --check stranded
   assert_failure 1
   assert_line '2 stranded PRs'
-  assert_line 'o/r#2 idle 30h, item a (review), checks red: t o/r#2'
-  assert_line 'o/r#1 idle 30h, no item: t o/r#1'
+  assert_line 'RED o/r#2 idle 30h, item a (review), checks red: t o/r#2'
+  assert_line 'RED o/r#1 idle 30h, no item: t o/r#1'
   run "$SUBJECT" prs --check blocked
   assert_failure 1
-  assert_line 'o/r#4 idle 5h, no item, conflicts: t o/r#4'
-  assert_line 'o/r#6 idle 5h, item d (running), checks pending: t o/r#6'
+  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
+  assert_line 'RED o/r#6 idle 5h, item d (running), checks pending: t o/r#6'
   # the bounds come from kpi-thresholds: a stranded bound past a red PR's age leaves it to blocked
   printf 'pr_idle_h_max=48\npr_blocked_h_max=6\n' >> "$KPI_THRESHOLDS"
   run "$SUBJECT" prs --check blocked
-  assert_output $'1 blocked PR\no/r#2 idle 30h, item a (review), checks red: t o/r#2'
+  assert_output $'1 blocked PR\nRED o/r#2 idle 30h, item a (review), checks red: t o/r#2'
   # NEGATIVE CONTROL: with both bounds past every PR's age, nothing trips
   echo pr_blocked_h_max=48 >> "$KPI_THRESHOLDS"
   for c in stranded blocked; do
@@ -719,7 +724,7 @@ prs_fixture() {
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/game#1","off"],["o/r#1","stranded"]]' ]
   DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs --check stranded
-  assert_output $'1 stranded PR\no/r#1 idle 30h, no item: t'
+  assert_output $'1 stranded PR\nRED o/r#1 idle 30h, no item: t'
   DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs
   assert_line 'off: 1'
   # NEGATIVE CONTROL: with the project on, the same PR is stranded again
@@ -746,8 +751,8 @@ prs_fixture() {
   run "$SUBJECT" prs --check aged
   assert_failure 1
   assert_line '2 aged PRs'
-  assert_line 'o/r#9 idle 900h, no item: t o/r#9'
-  assert_line 'o/r#8 idle 90h, no item, checks red: t o/r#8'
+  assert_line 'RED o/r#9 idle 900h, no item: t o/r#9'
+  assert_line 'RED o/r#8 idle 90h, no item, checks red: t o/r#8'
   # NEGATIVE CONTROL: a running item on the old PR takes it out of the class
   items_stub '{"slug":"w","state":"running","pr":"o/r#9"}' '{"slug":"x","state":"queued","pr":"o/r#8"}'
   run "$SUBJECT" prs --check aged
@@ -815,8 +820,8 @@ prs_fixture() {
   run "$SUBJECT" prs --check branches
   assert_failure 1
   assert_line '2 unowned branches'
-  assert_line 'o/r salvage/a (salvage) idle 100h'
-  assert_line 'o/r loose (pushed) idle 100h'
+  assert_line 'RED o/r salvage/a (salvage) idle 100h'
+  assert_line 'RED o/r loose (pushed) idle 100h'
   refute_output --partial 'r owned'
   refute_output --partial 'r fresh'
   refute_output --partial 'r merged'
@@ -844,5 +849,5 @@ STUB
   assert_line '  and 2 more: fleet-bench prs --check branches'
   [ "$(grep -c '^  o/r b' <<<"$output")" = 20 ]
   run "$SUBJECT" prs --check branches
-  [ "$(grep -c '^o/r b' <<<"$output")" = 22 ]
+  [ "$(grep -c '^RED o/r b' <<<"$output")" = 22 ]
 }

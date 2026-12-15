@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store,
-    storyops, tags,
+    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store, story,
+    storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -63,6 +63,12 @@ impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
     pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
         self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
+    }
+
+    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
+    pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
+        let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
+        Some(self.only(own))
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
@@ -417,7 +423,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-pub(crate) const HOLD_WORLD: [&str; 13] = [
+pub(crate) const HOLD_WORLD: [&str; 14] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -431,6 +437,7 @@ pub(crate) const HOLD_WORLD: [&str; 13] = [
     "--now",
     "--add-stacks",
     "--add-project",
+    "--map",
 ];
 
 pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
@@ -458,6 +465,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
         add_stacks: c.flag("--add-stacks").is_some(),
         add_project: c.flag("--add-project").unwrap_or("").into(),
         glue: c.need("--glue")?.into(),
+        map: c.need("--map")?.into(),
     })
 }
 
@@ -618,6 +626,16 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     })
 }
 
+/// An op module that runs on the board notes: None when `ops` does not list the call's op, else its
+/// flags checked and `run` on the real notes.
+fn noted(
+    c: &Call,
+    ops: &[(&str, &[&str])],
+    run: fn(&Call, &dyn story::Notes) -> Result<i32, String>,
+) -> Option<Result<i32, String>> {
+    Some(c.owned(ops)?.and_then(|()| run(c, &story::Real)))
+}
+
 /// Run one store op; its exit code.
 pub fn run(args: &[String]) -> i32 {
     // lock-miss is a user's verb: any bad call of it exits 1, as the bash verb's die did.
@@ -631,7 +649,8 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
-            .or_else(|| storyops::op(&c))
+            .or_else(|| noted(&c, &storyops::OPS, storyops::run))
+            .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
         {
             return r;

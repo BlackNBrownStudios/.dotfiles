@@ -78,21 +78,24 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
+/// It runs `cache::kept_only`, so a kept read is answered as it is and left for a page to refresh.
 macro_rules! step {
     ($s:ident, $name:literal, $read:expr) => {{
         #[allow(unused_variables)]
         let $s = $s.clone();
-        let read = tokio::spawn(async move {
+        let read = tokio::spawn(crate::cache::kept_only(async move {
             let _ = $read.await;
-        });
+        }));
         bounded($name, STEP_MAX, read).await;
     }};
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
-/// visitor after a restart is answered from memory. Which caches it fills, and why each other
-/// one may wait for its first open, is the test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
+/// visitor after a restart is answered from memory. A read loaded from the stop (`kept`) is not
+/// read again here, however old: the page that shows it refreshes it, as it would with no
+/// restart. Which caches it fills, and why each other one may wait for its first open, is the
+/// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
 /// hundreds of MB to 1.7 GB, so started together they summed past 5 GB in agent-web's cgroup and

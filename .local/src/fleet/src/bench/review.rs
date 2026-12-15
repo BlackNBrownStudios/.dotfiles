@@ -22,6 +22,16 @@ fn key(v: &Value) -> Result<String, String> {
     }
 }
 
+/// A PR row's key under one canonical slug: `key` lowercased, its repo mapped by `moved`
+/// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
+/// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
+fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
+    key(v)?;
+    let repo = v.at("repo").text().to_lowercase();
+    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
+    Ok(format!("{repo}#{}", v.at("number").text()))
+}
+
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
 fn claimed(v: &Value) -> bool {
     let s = v.at("session_id");
@@ -140,17 +150,19 @@ fn merged_candidates(
 /// sections config by repo, `ci` the pr-ci.jsonl rows. A PR is counted once: a row from before
 /// its repo had sections, or one no session claimed that a session claims now, counts again (and
 /// keep_newest drops the old one); a recount keeps the session an older row had. So does a row
-/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879).
+/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879). PRs
+/// meet under `canon_key` by `moved`, so a moved repo's PR is one PR under either slug.
 pub fn merged(
     since: i64,
     cfg: &Value,
     stores: &[(String, Value)],
     outcomes: &[Value],
     ci: &[Value],
+    moved: &Value,
 ) -> Result<String, String> {
     let (mut old, mut have) = (HashMap::new(), HashMap::new());
     for row in ci {
-        let k = key(row)?;
+        let k = canon_key(row, moved)?;
         let repo = row.at("repo").as_str().ok_or("a pr-ci row with no repo")?;
         let no_red = row.at("ci_red").as_f64().unwrap_or(0.0) == 0.0;
         let pending_read = no_red || *row.at("ci_pending") != Value::Null;
@@ -161,7 +173,7 @@ pub fn merged(
     }
     let mut rows = merged_candidates(since, stores, outcomes)?
         .into_iter()
-        .map(|r| key(&r).map(|k| (k, r)))
+        .map(|r| canon_key(&r, moved).map(|k| (k, r)))
         .collect::<Result<Vec<_>, _>>()?;
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     rows.dedup_by(|a, b| a.0 == b.0);
@@ -182,9 +194,10 @@ pub fn merged(
     Ok(out)
 }
 
-/// ci_keep_newest: the newest line per PR stays (the last one written), ordered by merge epoch,
-/// each as it was written; the file is replaced by rename. An empty or missing file is left be.
-pub fn keep_newest(f: &Path) -> Result<(), String> {
+/// ci_keep_newest: the newest line per PR (by `canon_key` under `moved`) stays (the last one
+/// written), ordered by merge epoch, each as it was written; the file is replaced by rename. An
+/// empty or missing file is left be.
+pub fn keep_newest(f: &Path, moved: &Value) -> Result<(), String> {
     let text = match std::fs::read(f) {
         Ok(b) if b.is_empty() => return Ok(()),
         Ok(b) => String::from_utf8(b)
@@ -195,7 +208,7 @@ pub fn keep_newest(f: &Path) -> Result<(), String> {
     let mut rows = Vec::new();
     for r in json::stream(&text) {
         let (v, span) = r.map_err(|_| format!("{}: not JSON", f.display()))?;
-        rows.push((key(&v)?, v, span));
+        rows.push((canon_key(&v, moved)?, v, span));
     }
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut kept: Vec<(String, Value, std::ops::Range<usize>)> = Vec::new();
@@ -751,6 +764,7 @@ mod tests {
             &[("o/s".into(), store)],
             &vals(OUTCOMES),
             &vals(CI),
+            &Value::Null,
         );
         // #1: a row from before sections, its old session kept; #4: claimed now; #5 and #7: counted
         assert_eq!(
@@ -758,8 +772,16 @@ mod tests {
             "o/s\t1\t1796083200\told\no/s\t4\t1796169600\ts\\t2\no/x\t8\t1796428800\ts\\t2\n"
         );
         let bad = one(r#"[{"number":1,"merged_at":"2026-12-01"}]"#);
-        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[]).is_err());
-        assert!(merged(0, &one(CFG), &[("o/s".into(), Value::Null)], &[], &[]).is_err());
+        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[], &Value::Null).is_err());
+        assert!(merged(
+            0,
+            &one(CFG),
+            &[("o/s".into(), Value::Null)],
+            &[],
+            &[],
+            &Value::Null
+        )
+        .is_err());
     }
 
     #[test]
@@ -768,7 +790,7 @@ mod tests {
             r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":2}
 {"repo":"o/x","number":8,"session_id":"s\t2","merged_epoch":1764892800,"ci_red":1,"ci_pending":0}"#,
         );
-        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
         let x: Vec<&str> = out.lines().filter(|l| l.starts_with("o/x")).collect();
         assert_eq!(
             x,
@@ -778,7 +800,7 @@ mod tests {
         let ci = vals(
             r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":0}"#,
         );
-        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
         assert!(
             !out.contains("o/x\t7"),
             "negative control: no red, nothing to recount: {out}"
@@ -789,25 +811,71 @@ mod tests {
     fn keep_newest_keeps_the_last_line_per_pr_by_merge_time() {
         let s = Scratch::new("review-keep");
         let f = s.0.join("pr-ci.jsonl");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert!(!f.exists(), "a missing file stays missing");
         write(&f, "");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         write(
             &f,
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":9, \"v\":1}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n",
         );
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n"
         );
         write(&f, "{\"repo\":\"o/s\"\n");
-        assert!(keep_newest(&f).is_err());
+        assert!(keep_newest(&f, &Value::Null).is_err());
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\"\n",
             "left as it was"
+        );
+    }
+
+    // BlackNBrownStudios/.dotfiles#4974 had a row under each slug of the moved repo (ar-9451)
+    const MOVED: &str = r#"{"kblack0610/.dotfiles":"BlackNBrownStudios/.dotfiles"}"#;
+
+    #[test]
+    fn keep_newest_keeps_one_line_per_pr_across_the_slugs_of_a_moved_repo() {
+        let s = Scratch::new("review-keep-moved");
+        let f = s.0.join("pr-ci.jsonl");
+        let both = "{\"repo\":\"BlackNBrownStudios/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"a\"}\n{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n";
+        write(&f, both);
+        keep_newest(&f, &Value::Null).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            both,
+            "negative control: no move known, two PRs"
+        );
+        keep_newest(&f, &one(MOVED)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n",
+            "the last line written stays, under the slug it was written with"
+        );
+    }
+
+    #[test]
+    fn merged_counts_a_pr_once_across_the_slugs_of_a_moved_repo() {
+        let outcomes = vals(
+            r#"{"session_id":"b","prs":[{"repo":"Kblack0610/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}"#,
+        );
+        let ci = vals(
+            r#"{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"session_id":"a","merged_epoch":1764633600,"ci_red":4,"ci_pending":0}"#,
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &one(MOVED)).unwrap();
+        assert_eq!(out, "", "counted under the slug it moved to");
+        let out = merged(0, &Value::Null, &[], &outcomes, &[], &one(MOVED)).unwrap();
+        assert_eq!(
+            out.lines().count(),
+            1,
+            "one candidate across both slugs: {out}"
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &Value::Null).unwrap();
+        assert!(
+            out.starts_with("Kblack0610/.dotfiles\t4974\t"),
+            "negative control: no move known, the old slug counts again: {out}"
         );
     }
 

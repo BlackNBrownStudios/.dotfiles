@@ -581,7 +581,8 @@ parked_lines() {
 # fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
 # so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
 # refused, and the reap, which waits for the session to end, never took over. A - or moved: answer whose
-# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184).
+# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184), and any
+# answer but review: whose open PR a live land step names, to that step (handed_item, ar-9523).
 item_of() {
   awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" -v local_host="${FLEET_HOST:-}" '
     function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }

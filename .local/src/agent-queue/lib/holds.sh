@@ -11,7 +11,7 @@ hold_run() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" \
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" --map "$AQ_MAP" \
     ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&-
 }
 
@@ -55,8 +55,16 @@ add_stacks() {
 # one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
 # a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
 holds_load() {
-  local out why dead stk i=1
+  local out
   out="$(hold_store hold-for)" || return
+  holds_apply "$out" "$@"
+}
+
+# holds_apply <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
+# order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
+holds_apply() {
+  local out="$1" why dead stk i=1
+  shift
   while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
     HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
     i=$((i + 1))
@@ -99,9 +107,10 @@ gate_board_tag() {
 # gate is clear, else 3.
 cmd_gate() { gate_store gate "$@"; }
 
-# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] [blocker=yes] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
 # open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
-# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# #after/<id> in its place (beside it while another blocker line from <slug> still waits), so it starts once the prerequisite's row closes.
+# The blocker is the line marked #why/blocks-work (blocker=yes); with none marked, every line is (board.rs outbox_regate). A row never waits on its own id. Prints
 # `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
 cmd_outbox_filed() { gate_store outbox-filed "$@"; }
 

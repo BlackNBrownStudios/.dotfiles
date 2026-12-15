@@ -229,6 +229,8 @@ class RunClasses:
     def facts(self, run, rec):
         """-> what schedules-sync stamps on a run row from its job record: its cost, setup_only and
         pending_only."""
+        if rec and rec.get("jobs"):  # one read of jobs: schedules-sync holds an archive record's jobs packed, each read unpacks them
+            rec = {**rec, "jobs": list(rec["jobs"])}
         return {**self.cost(run, rec), "setup_only": self.setup_only(run, rec), "pending_only": self.pending_only(run, rec)}
 
     def price_runs(self, runs, jlast, key):
@@ -251,22 +253,30 @@ class RunClasses:
             self.price(rec)
         return recs
 
-    def reclass(self, last, jlast, key):
-        """Bring every row the ledgers hold to the rules' answer -> whether any changed (the caller
-        then rewrites the file whole, as a row edited in place is not one `last` would append). The
-        same call is the backfill of a ledger written before class existed, and what an edit to the
-        rule file does to the rows already on disk."""
+    def reclass_runs(self, last, key):
+        """Bring every run row of the ledger `last` to the rules' class -> (whether any changed, {job key:
+        class}, what reclass_job reads). With reclass_job on each archive row and restamp_runs, the pass
+        that backfills a ledger written before class existed, and what an edit to the rule file does to
+        the rows already on disk: any change and the caller rewrites the file whole, as a row edited in
+        place is not one `last` would append."""
         changed = False
         for r in last.values():
             c = self.of(r)
             changed |= r.get("class") != c
             r["class"] = c
-        by = {key({**r, "run_id": r["id"]}): r["class"] for r in last.values()}
-        for j in jlast.values():
-            c = by.get(key(j)) or j.get("class") or UNCLASSED
-            changed |= j.get("class") != c
-            j["class"] = c
-            changed |= self.price(j)
+        return changed, {key({**r, "run_id": r["id"]}): r["class"] for r in last.values()}
+
+    def reclass_job(self, j, by, key):
+        """One job archive record to its run's class in `by` (by `key`, else the class it holds) and the
+        current prices, in place -> whether it changed."""
+        c = by.get(key(j)) or j.get("class") or UNCLASSED
+        changed = j.get("class") != c
+        j["class"] = c
+        return self.price(j) or changed
+
+    def restamp_runs(self, last, jlast, key):
+        """Each run row's facts from its job record in `jlast` (by `key`), in place -> whether any changed."""
+        changed = False
         for r in last.values():
             new = self.facts(r, jlast.get(key({**r, "run_id": r["id"]})))
             changed |= any(k not in r or r[k] != v for k, v in new.items())

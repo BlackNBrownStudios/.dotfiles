@@ -32,8 +32,8 @@ load 'fleet_dispatch_run_gates'
 
 @test "a pass reads the gate again before each later round, and stops there still WORKED" {
   two_items
-  # A round picks both before either launches, so the load the first start makes is seen by the next round:
-  # with DISPATCH_LAUNCH_FAIL_RUN=1 the first round holds one pick (ar-4935).
+  # A round picks both before either launches; the load the first start makes is seen before the next wave:
+  # with DISPATCH_LAUNCH_FAIL_RUN=1 the first wave launches one pick (start_round_run).
   export DISPATCH_LAUNCH_FAIL_RUN=1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "99.0 99.0 99.0 1/1 1" > "$DISPATCH_LOADAVG"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

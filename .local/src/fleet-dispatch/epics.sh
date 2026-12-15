@@ -17,9 +17,11 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
 # is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
 # evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
+# Its item carries needs:lease: the brief counts rows with `fleet-dispatch row-state --dry-run --json`, which
+# reads the fleet lease holder's live state, so lease_host starts it only there (verify-ar-8419-4 on a worker, ar-9407).
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
-  local board lib landed prof project id done_ title slug again out rc why r
+  local board lib landed prof project id done_ title slug again out rc why r ev
   local -A held=() nheld=() seen=()
   # the open board: an open row in another project can hold an epic open (epic_landed); its projects
   # count each Inbox (epic_gaps_live)
@@ -32,11 +34,13 @@ reconcile_epics() {
     | landed_epics($kidsof; $map[0] | epic_homes) | select(.automation != false)
     | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
+  # the evidence store each brief names, made here so a session can save into it (epic_verify_task, ar-9787)
+  ev=$(store_dir evidence --write) && mkdir -p "$ev" || { say "the evidence store did not resolve: no verify item is queued"; return 1; }
   while IFS=$'\x1f' read -r prof project id done_ title; do
     epic_verify_slug "$prof" "$id" "$done_" || continue
-    out=$({ epic_verify_task "$prof" "$project" "$id" "$title"; epic_again_note "$again" "$id"; } \
+    out=$({ epic_verify_task "$prof" "$project" "$id" "$title" "$ev"; epic_again_note "$again" "$id"; } \
 | AGENT_QUEUE_START=0 agent-queue add --project "$project" --slug "$slug" --epic "$id" \
-      --title "check(epics): verify $id $title" --priority high --tags verify --from auto:epics 2>&1); rc=$?
+      --title "check(epics): verify $id $title" --priority high --tags "verify needs:lease" --from auto:epics 2>&1); rc=$?
     if [ "$rc" -eq 0 ]; then
       logline "queued $slug: every leaf of epic $id on $project has landed"
     elif [ "$rc" -eq "$AQ_EX_GATED" ]; then

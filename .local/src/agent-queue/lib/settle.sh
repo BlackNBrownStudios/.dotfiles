@@ -256,14 +256,8 @@ plan_row_last_done() {
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
 # shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
 # #size/, and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
-shape_row_sig() {
-  local out
-  out="$(notes board --json --id "$2" 2>/dev/null | jq -er --arg p "$1" --arg k "$2" '
-    first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing")))
-    | [(.text // "" | gsub("(^|\\s)#(?!size/)\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")),
-       ((.details // [])[] | select(startswith("item: ") | not))] | join("\n")' 2>/dev/null)" || return 1
-  printf '%s' "$out" | sha1sum | cut -c1-12
-}
+# Rust: fleet src/queue/takes.rs.
+shape_row_sig() { aq_story shape-sig --project "$1" --key "$2" || store_rc $?; }
 
 # clear_shaping_row <row> <profile> <lane> -- a row shaped in place goes back without what shaping left on it: the
 # `shaping` tag and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on, the
@@ -354,7 +348,7 @@ cmd_return() {
     [ "$was" != "$now_sig" ] ||
       die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done --status ok), or name what it waits on with --gate"
   elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
-    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
+    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>, marked #why/blocks-work so no other line from this item takes its place: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
   # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.
@@ -436,7 +430,8 @@ return_chain() {
 # the row has tries left (settle_tries). Each closes returned, its cancel_cause naming the failed item, and
 # the record says "returned: <slug> failed". Otherwise one ask is filed for the chain (settle_ask): its id
 # goes on each item as dead_ask:, so a later call files none while it is pending and acts on its answer
-# once answered (return, drop, keep); the ask's resume runs this again with its id. A slug live again, closed
+# once answered (return, drop, keep); the ask's resume runs this again with its id. Before any of that, a live
+# item that took over the failed one's PR takes the items waiting on it, with no return and no ask (settle_regate). A slug live again, closed
 # other than failed, or with nothing after it, is left alone. --all runs it for each failed slug a queued
 # item's dead hold names: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
 cmd_settle_after() {
@@ -453,6 +448,8 @@ cmd_settle_after() {
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
   lock
   settle_chain "$slug" || { unlock; return 0; }
+  # Another live item took over the failed one's PR: the items waiting on it wait on that item now, with no return and no ask.
+  if settle_regate "$slug"; then unlock; return 0; fi
   have="$(settle_have)"
   row="$(item_row "$SF")" end="$(fm_get "$SF" end_reason)"
   for i in "${!files[@]}"; do
@@ -492,6 +489,62 @@ cmd_settle_after() {
   # A return that refused before closing anything (an after: with no board form) leaves the items queued: ask, or every tick refuses again.
   exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 && [ -z "$(settle_have "$slug")" ] &&
     settle_ask "$slug" "returning them failed: ${why#agent-queue: }" "$row" "$rowless" "$end" || true
+  return "$rc"
+}
+
+# settle_taker <slug> -> the live item that took over the failed <slug>'s work, if any: another active item of
+# the same project, outside the caller's chain, that lists a PR the failed item listed (pr: or open_pr:), else
+# one that names #of/<slug> in its brief and lists a PR. A PR either side marks partial: yes is shared by design
+# (a multi-phase PR), so it is no takeover. The caller holds the lock and has SF and chain from settle_chain. An
+# item that already closed ok is not searched (done/ is large and the tick is frequent); a miss falls to the
+# return or the ask.
+settle_taker() {
+  local slug=$1 proj prs t s st g tp text via=""
+  proj="$(fm_get "$SF" project)"
+  prs=" $(fm_get "$SF" pr) $(fm_get "$SF" open_pr) "
+  [ -z "$(fm_get "$SF" partial)" ] || prs=" "
+  for st in queued running waiting review; do
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      s="$(fm_get "$g" slug)"
+      [ "$s" != "$slug" ] && [ "$(fm_get "$g" project)" = "$proj" ] || continue
+      case " ${chain[*]} " in *" $s "*) continue ;; esac
+      tp="$(fm_get "$g" pr) $(fm_get "$g" open_pr)"
+      [[ "$tp" == *[![:space:]]* ]] && [ -z "$(fm_get "$g" partial)" ] || continue
+      for t in $tp; do
+        [[ "${prs,,}" != *" ${t,,} "* ]] || { printf '%s' "$s"; return 0; }
+      done
+      text="$(fm_body "$g" | tr -c 'A-Za-z0-9#/_.-' ' ') $(fm_get "$g" tags | tr -c 'A-Za-z0-9#/_.-' ' ')"
+      [ -n "$via" ] || [[ " $text " != *" #of/$slug "* ]] || via=$s
+    done < <(items_in "$AQ_DIR/$st")
+  done
+  [ -n "$via" ] && printf '%s' "$via"
+}
+
+# settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
+# (settle_taker): the <slug> in its after: becomes the taker, and the record gets an item-set line. Every item
+# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as cmd_set does), so
+# the next phases-resolve does not write the failed phase back. Returns 0 when a taker was found and every write
+# took, 1 otherwise (the caller then goes on to the return or the ask). The caller holds the lock and has settled
+# the chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing
+# waiting.
+settle_regate() {
+  local slug=$1 taker i w new rc=0
+  taker="$(settle_taker "$slug")" || return 1
+  for i in "${!files[@]}"; do
+    waits_on "${files[i]}" "$slug" || continue
+    new=""
+    for w in $(fm_get "${files[i]}" after); do
+      [ "$w" != "$slug" ] || w=$taker
+      new+="${new:+ }$w"
+    done
+    new="$(word_list "$new")"
+    fm_set "${files[i]}" after "$new" || { rc=1; continue; }
+    [ -z "$(fm_get "${files[i]}" phase_keys)" ] || fm_set "${files[i]}" after_by_hand yes || rc=1
+    item_event item-set "${files[i]}" --why "after=$new: $slug failed, $taker took over its PR" || true
+    echo "re-gated ${chain[i]} onto $taker, which took over the PR of failed $slug"
+  done
+  for i in "${!files[@]}"; do [ -z "$(fm_get "${files[i]}" dead_ask)" ] || header_del "${files[i]}" dead_ask || rc=1; done
   return "$rc"
 }
 

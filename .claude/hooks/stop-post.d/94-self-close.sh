@@ -68,7 +68,9 @@ if [ -n "${TMUX:-}" ]; then
 fi
 
 # Cheap gate first: close --self takes about 10 seconds, so it runs only once the item is done.
-show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
+# --sid: a copy not naming this session is read again from origin; exit 3 (this run's own start has not
+# reached this clone or origin) passes, so a reused session is not claimed onto an earlier run's done copy (ar-9389).
+show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json --sid "$SID" 2>/dev/null) || exit 0
 IFS=$'\t' read -r state by < <(jq -r --arg s "$SID" --arg o "$own" --arg w "${win:-}" '[.state,
   (if ((.sessions // "") | split(" ") | index($s)) != null then "sid"
    elif $o != "" and (.session // "") == $o and ((.window // "") == "" or .window == $w) then "session"

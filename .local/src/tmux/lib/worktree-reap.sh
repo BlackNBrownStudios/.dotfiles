@@ -43,7 +43,7 @@ cmd_reap() {
   else
     panel_fail "kept $(basename "$path"): $reason" || return 1
   fi
-  wt_end_orphans "$path" || return 1
+  wt_end_leftovers "$path" || return 1
 
   name="$(basename "$path")"
   # A husk has no worktree for git to remove, and wt_reap_reason has just proved it holds

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# alertmanager-fleet - the probe behind the alertmanager-fleet Sentinel watch.
+#
+#   alertmanager-fleet --url URL        URL: the Alertmanager base, from the watch manifest
+#
+# Exit 0 when no fleet=fix alert is active (unsilenced, uninhibited, severity not none); exit 1
+# with one line per firing alert and its subject, then `since:`, `systems:`, `page:` and the
+# `fleet=fix firing:` summary (the watch manifest's description says what each line feeds). Exit 2
+# with an `unreadable:` line when Alertmanager does not answer with an alert list, or when the
+# Watchdog alert is not active: Watchdog always fires while Prometheus evaluates rules, so without
+# it zero fleet=fix alerts proves nothing, and the watch read OK while Prometheus was down (ar-9609).
+# watch-companion-loop reads an `unreadable:` line as UNKNOWN and holds the last state.
+set -uo pipefail
+
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --url) [ $# -ge 2 ] || { echo "alertmanager-fleet: --url needs a value" >&2; exit 64; }; url=${2%"${2##*[!/]}"}; shift 2 ;;
+    *) echo "alertmanager-fleet: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+[ -n "$url" ] || { echo "alertmanager-fleet: --url is required" >&2; exit 64; }
+host=${url#*://}; host=${host#*@}; host=${host%%/*}
+
+# alerts QUERY -> the JSON alert list on stdout, or an `unreadable:` line and status 2 (a body that
+# is no JSON list too: the jq below would read it as zero alerts and exit 0). curl's own error
+# (`-S`, the HTTP status with -f) goes to stderr, which the loop keeps in the watch's evidence.
+alerts() {
+  local out
+  out=$(curl -sSf --max-time 15 "$url/api/v2/alerts?$1") || { echo "unreadable: $host"; return 2; }
+  printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1 || { echo "unreadable: $host answered with no alert list"; return 2; }
+  printf '%s' "$out"
+}
+
+# Silenced and inhibited count here: a Watchdog that is active at all proves Prometheus sends.
+dog=$(alerts 'active=true&filter=alertname%3D%22Watchdog%22') || { echo "$dog"; exit 2; }
+[ "$(printf '%s' "$dog" | jq length)" -gt 0 ] || { echo "unreadable: no Watchdog alert on $host, so Prometheus is not evaluating rules"; exit 2; }
+
+out=$(alerts 'active=true&silenced=false&inhibited=false&filter=fleet%3D%22fix%22&filter=severity!%3D%22none%22') || { echo "$out"; exit 2; }
+r=$(printf '%s' "$out" | jq -r '.[] | "\(.labels.alertname) \((.labels.host // .labels.nodename // .labels.job_name // .labels.owner_name // .labels.litellm_model_name // .labels.requested_model // (if .labels.job == "node-exporter" then .labels.instance else null end) // .labels.bot // (.labels.pod | strings | sub("-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")) // .labels.service // .labels.instance // .labels.app_id // .labels.node // .labels.source // .labels.job // .labels.workload // "-") | gsub("[[:space:]]+"; "_"))\(if .labels.kind then " " + .labels.kind else "" end)\t\((.startsAt // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch "")"') || { echo "unreadable: $host sent an alert list jq could not read"; exit 2; }
+l=$(printf '%s\n' "$r" | cut -f1 | sed '/^$/d' | sort -u)
+[ -z "$l" ] && exit 0
+printf '%s\n' "$l"
+printf '%s\n' "$r" | awk -F'\t' '$2 ~ /^[0-9]+$/ && (!($1 in m) || $2 < m[$1]) { m[$1] = $2 } END { for (k in m) print "since: " m[k] " " k }' | sort
+s=$(printf '%s' "$out" | jq -r '[.[].labels | select((.system // "") != "") | "\(.alertname)=\(.system | gsub("^[[:space:],]+|[[:space:],]+$"; "") | gsub("[[:space:],]+"; ","))"] | unique | join(" ")')
+[ -n "$s" ] && echo "systems: $s"
+echo "page: $(printf '%s' "$out" | jq -r '[.[].labels | if .severity == "critical" then (if .category == "cost" or .category == "capacity" then 3 else 4 end) elif .severity == "info" then 1 else 2 end] | ["low","normal","high","urgent"][max - 1]')"
+echo "fleet=fix firing: $(printf '%s\n' "$l" | paste -sd ';' | sed 's/;/; /g')"
+exit 1

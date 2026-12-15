@@ -31,6 +31,52 @@ load 'fleet_dispatch_run_gates'
 }
 
 
+@test "stats --room off the fleet lease holder reads the copy the holder pushed and makes no hop; a stale or missing copy is {} with rc 0 (ar-8965)" {
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exit 255'
+  local pushed="$XDG_STATE_HOME/agentctl/dispatch/headroom.json"
+  mkdir -p "$FLEET_DISPATCH_DIR" "${pushed%/*}"
+  # This machine's own snapshot is its last tenure's: a worker never reads it.
+  echo '{"max_live":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"max_live":4}' > "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{"room_max_live":4}'
+  touch -d '-46 minutes' "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{}'
+  rm -f "$pushed"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{}'
+  assert_not_called 'ssh'
+  # Negative control: on the holder --room reads its own snapshot.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
+  assert_output '{"room_max_live":9}'
+}
+
+
+@test "a real pass hands its headroom to fleet_put for each peer; a dry pass hands none (ar-8965)" {
+  game_ready
+  worker '0.5 16 1 50'
+  # The real roster and ssh, with fleet_put alone stubbed: it records the peer, the path and the document it was given.
+  cat > "$SANDBOX/fleet-hosts.sh" <<EOF
+. '$REPO_ROOT/.local/lib/fleet-hosts.sh'
+fleet_put() { { echo "fleet_put \$*"; cat; } > "\$NOTES_FIXTURE/put.\$1"; }
+EOF
+  export FLEET_HOSTS_LIB="$SANDBOX/fleet-hosts.sh"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  [ -z "$(compgen -G "$NOTES_FIXTURE/put.*")" ] || fail "a dry pass pushed: $(ls "$NOTES_FIXTURE"/put.*)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(compgen -G "$NOTES_FIXTURE/put.*")" "$NOTES_FIXTURE/put.razer-laptop"
+  assert_equal "$(head -n 1 "$NOTES_FIXTURE/put.razer-laptop")" 'fleet_put razer-laptop agentctl/dispatch/headroom.json'
+  assert_equal "$(tail -n +2 "$NOTES_FIXTURE/put.razer-laptop")" "$(cat "$FLEET_DISPATCH_DIR/headroom.json")"
+}
+
+
 @test "stats --kick joins each kick start to its wake: p95 of wake-to-start, starts that started nothing left out (ar-6878)" {
   local d="$AGENTCTL_STATE_DIR/fleet-dispatch-kick" now i
   mkdir -p "$d"
