@@ -478,6 +478,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         projects: Some(Ok(&projects)),
         ..Default::default()
     }));
+    let cards = crate::cards::with_bar(cards);
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),
         crate::cards::ORDER,
