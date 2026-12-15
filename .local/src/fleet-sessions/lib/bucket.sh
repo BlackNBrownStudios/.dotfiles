@@ -981,16 +981,18 @@ carried_by() {
 # agent-land died on the private forge's 403, their sessions read WORKING and nothing re-ran a landing).
 : "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
 [[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
+# shellcheck source=../../../lib/fmt.sh
+[ -n "${JQ_EPOCH:-}" ] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/fmt.sh"   # JQ_EPOCH: the iso-time owner
 item_open_prs() {
   local refs repo out=""
   refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
       | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
   [ -n "$refs" ] || { printf -- -; return; }
   while IFS= read -r repo; do
-    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" '.[]   # bounded: one integer
+    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" "$JQ_EPOCH"'.[]   # bounded: one integer
       | select(.state == "OPEN" and (.ci // "") != "FAIL")
       | select(.ci != "PASS" or .merge_queue == true
-          or ((.updated_at // "") | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601? // now) > now - $idle)
+          or ((.updated_at // "") | epoch // now) > now - $idle)
       | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
