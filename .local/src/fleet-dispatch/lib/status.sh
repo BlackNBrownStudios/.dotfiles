@@ -1086,6 +1086,28 @@ kept_said() {
   echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
 }
 
+# KICK_LOGS_SH [state dir] -- the kick unit's activity log on the host it runs on, logrotate's rotated generations
+# (activity.log.N.gz, the private agentctl/logrotate.conf: size 2M, rotate 5) and the live one, as one gzip stream, so
+# a peer's history crosses ssh compressed. The state dir is the host's own proof_state_dir unless named. A host
+# with no kick dir (it never held the lease) prints nothing and exits 0; rc 3 when it cannot name its state dir.
+# shellcheck disable=SC2016 # expanded by the bash -c that runs it, on that host
+KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" && proof_state_dir) && [ -n "$d" ] || exit 3
+shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
+set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
+
+# JQ_NEAREST: the nearest-rank percentile of a sorted list, for kick_lag's two jq programs. JQ_KICK_SPLIT (the lag
+# program only) takes the starts and splits the lag of each whose line names its kick's begin epoch (`[kick <epoch>]`, settle, ar-9151;
+# split_starts counts them, older lines count in the totals only): before_kick is the kick's begin minus the wake (the
+# store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of the two (each clamped at 0,
+# so only a clock step back makes them sum past the lag), so a wake a later round served, which landed inside the kick, is all in_kick. Per start the two sum to its lag; their percentiles
+# are each list's own and need not sum to p50_s or p90_s.
+JQ_NEAREST='
+def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;'
+JQ_KICK_SPLIT='
+def kick_split: [.[] | (.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | tonumber) as $k | . + {k: $k}] as $s
+  | ($s | map([.k - .w, 0] | max) | sort) as $b | ($s | map([.t - ([.k, .w] | max), 0] | max) | sort) as $i
+  | {split_starts: ($s | length), before_kick: {p50_s: nearest($b; 0.5), p90_s: nearest($b; 0.9)}, in_kick: {p50_s: nearest($i; 0.5), p90_s: nearest($i; 0.9)}};'
+
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
 # epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
 # in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
@@ -1093,37 +1115,64 @@ kept_said() {
 # Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
 # The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
 # NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
-# covered_days is the log's whole span of wake-named lines, because the join exists only since
-# 2026-11-29; full_window says whether it reaches the days asked, and a p95 over a short window closes nothing.
+# The kick runs on whichever host holds the lease, so its log is split across every host that held it: this reads
+# this machine's and each fleet peer's (KICK_LOGS_SH, all at once, bounded by SSH_DEADLINE), rotated generations
+# included, and counts their union. Reading the holder's alone counted 119 of a day's 460 starts the day the lease
+# moved (2026-12-11, ar-9103). hosts is the starts each host logged; unread names a host whose logs did not read
+# whole (a peer that did not answer, a read that failed, a gzip stream cut short).
+# covered_days is the union's whole span of wake-named lines, because the join exists only since 2026-11-29;
+# full_window says whether it reaches the days asked with no host unread (an unread one may hold the missing
+# days), and a p95 over a short window closes nothing.
 # round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
 # rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
 # seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
+# split_starts, before_kick and in_kick come from kick_split (JQ_KICK_SPLIT).
 kick_lag() {
-  local days=${1:-7} log
+  local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
-  log="$(proof_state_dir)/fleet-dispatch-kick/activity.log"
-  [ -r "$log" ] || { echo "fleet-dispatch: kick activity log unreadable: $log" >&2; return 1; }
+  dir=$(mktemp -d) || return 1
+  # shellcheck disable=SC2064
+  trap "rm -rf '$dir'; trap - RETURN" RETURN
+  fleet_hosts >/dev/null
+  mapfile -t peers < <(fleet_peers)
+  bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null
+  echo $? >"$dir/$FLEET_HOST.rc"
+  for h in "${peers[@]}"; do
+    { FLEET_SSH_DEADLINE=$SSH_DEADLINE fleet_host_run "$h" bash -c "$KICK_LOGS_SH" kick-logs </dev/null >"$dir/$h.gz" 2>/dev/null; echo $? >"$dir/$h.rc"; } &
+    pids+=("$!")
+  done
+  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
+  # A host with no kick log sends nothing; an empty log still sends a gzip header, so it counts as a log of no starts.
+  : >"$dir/all"
+  for h in "$FLEET_HOST" "${peers[@]}"; do
+    zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /" >>"$dir/all"
+    if [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ]; then [ -s "$dir/$h.gz" ] && logs=1; else unread+=("$h"); fi
+  done
+  if [ "$logs" = 0 ]; then
+    echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers}${unread[*]:+ (${unread[*]} unread)}" >&2
+    return 1
+  fi
   local lag rounds='{"rounds": 0}'
   # bounded: an epoch second or a count; a number, flag or timestamp
-  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
-    def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" --args "$JQ_EPOCH$JQ_NEAREST$JQ_KICK_SPLIT"'
     ($now - $days * 86400) as $from
-    | [split("\n")[] | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item "))}] as $all
+    | [split("\n")[] | capture("^(?<h>\\S+) \\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
+        | {h, t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item ")), msg}] as $all
     | [$all[] | select(.t >= $from)] as $ev
-    | [$ev[] | select(.o == "WORKED" and .start) | .t - .w] | sort as $lag
+    | [$ev[] | select(.o == "WORKED" and .start)] as $st
+    | [$st[] | .t - .w] | sort as $lag
     | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
        max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
-       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end)}
-    | . + {full_window: (.covered_days >= $days)}' "$log") || return
+       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end),
+       hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional} + ($st | kick_split)
+    | . + {full_window: (.covered_days >= $days and (.unread | length) == 0)}' "${unread[@]}" <"$dir/all") || return
   # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
   # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
   if [ -r "$ROUND_STEPS_LOG" ]; then
     # bounded: an epoch second or a count
-    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH"'
-      def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;
+    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH$JQ_NEAREST"'
       def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
       [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
       | [$r[] | select(.nested | not)] as $o
