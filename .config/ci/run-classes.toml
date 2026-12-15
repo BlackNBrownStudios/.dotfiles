@@ -131,10 +131,23 @@ label = ["ubuntu-*"]
 # it `setup_only`, and a reader of a branch's state (main-state.sh) passes over it as it does a
 # cancelled run, so it raises no NIGHTLY row and no "nightly red after PR" stall. `steps` is the
 # runner's and the checkout's work (a GnuTLS fetch on 2026-11-30, run 46504212196; a container-hook
-# TypeError in the post-checkout and artifact steps, run 46507473803); at least one failed step must
-# match it. `verdict` is a step that only restates other jobs' results, which fails with them. A failed
+# TypeError in the post-checkout and artifact steps, run 46507473803; the bats-vendor composite step, whose
+# cache restore died on the runner's container hook, run 48238134664 job 148084186622, 2026-12-09, ar-8530; the job
+# record names the whole composite, so its clone reads setup too, and a PR with a broken bootstrap still fails its own gate);
+# at least one failed step must match it. `verdict` is a step that only restates other jobs' results, which fails with them. A failed
 # step neither list names, or a failed job with no failed step, keeps the run a real red. Globs as above.
 [setup]
 steps = ["set up job", "set up runner", "initialize containers", "run actions/checkout@*",
-         "post run actions/checkout@*", "upload junit", "stop containers", "complete job"]
+         "post run actions/checkout@*", "run ./.github/actions/bats-vendor", "upload junit", "stop containers",
+         "complete job"]
 verdict = ["every gating job passed"]
+
+# ---- a red that is only a wait (ar-8879) ----
+# A step that is red by design until something else finishes: unity-core-playground's Checks fails
+# "Merge gate line" until the PR body names a green gate for its tree. A failed run whose every failed or
+# cancelled step of every failed job matches `steps` is stamped `pending_only`, and fleet-bench's pr-ci
+# rows do not count it as a red (577 of 1972 reds on PRs merged in the 7 days to 2026-12-11). ci-failures.py
+# reads the same list for its pending bucket. Any other failed step, the Checks summary over cancelled
+# siblings included, keeps the run red. Globs as above.
+[pending]
+steps = ["merge gate line"]

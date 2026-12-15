@@ -12,6 +12,7 @@
 use crate::{plans, text};
 
 use agent_core::fmt;
+use agent_core::lines::one_line;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -110,7 +111,7 @@ impl Shown {
         let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
-        Shown::fit(Role::Title, &t.title, &one_line(&whole))
+        Shown::fit(Role::Title, &t.head, &one_line(&whole))
     }
 
     /// A name its author wrote to be read whole (a report's title): cleaned as any text is (ids,
@@ -135,6 +136,16 @@ impl Shown {
 
     pub fn note(raw: &str) -> Shown {
         Shown::plain(Role::Note, raw)
+    }
+
+    /// [`Shown::note`] over each line of a list (a page's `errors`).
+    pub fn notes<S: AsRef<str>>(raw: impl IntoIterator<Item = S>) -> Vec<Shown> {
+        raw.into_iter().map(|s| Shown::note(s.as_ref())).collect()
+    }
+
+    /// The whole words of each, joined by `sep` (a card's one error line).
+    pub fn joined(v: &[Shown], sep: &str) -> String {
+        v.iter().map(Shown::full).collect::<Vec<_>>().join(sep)
     }
 
     fn plain(role: Role, raw: &str) -> Shown {
@@ -232,6 +243,23 @@ pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Erro
     ser.serialize_str(s.full())
 }
 
+/// A page's `errors`: `note` pushes one line as a [`Shown::note`].
+pub trait Notes {
+    fn note(&mut self, raw: impl AsRef<str>);
+}
+
+impl Notes for Vec<Shown> {
+    fn note(&mut self, raw: impl AsRef<str>) {
+        self.push(Shown::note(raw.as_ref()));
+    }
+}
+
+/// [`as_text`] for a list: each [`Shown`] sent as its whole text (the bar's `errors`, which
+/// waybar's chain.sh reads as strings).
+pub fn as_texts<S: serde::Serializer>(v: &[Shown], ser: S) -> Result<S::Ok, S::Error> {
+    ser.collect_seq(v.iter().map(Shown::full))
+}
+
 /// A string a record is read from, made a [`Shown`] by its role constructor as it is read
 /// (`#[serde(deserialize_with = "display::read::title")]`), so a record parsed from another
 /// tool's JSON never holds a prose `String`.
@@ -310,14 +338,49 @@ pub mod read {
         with(d, Role::Chip, Shown::chip)
     }
 
+    fn list<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Vec<Shown>, D::Error> {
+        Ok(Vec::<Raw>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.shown(role, make))
+            .collect())
+    }
+
+    /// [`note`] for a list of them.
+    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note)
+    }
+
+    /// [`next`] for a list of them.
+    pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Next, Shown::next)
+    }
+
+    fn with_opt<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Option<Shown>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(role, make)))
+    }
+
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
-        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(Role::Note, Shown::note)))
+        with_opt(d, Role::Note, Shown::note)
     }
-}
 
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    /// [`name`] for an optional field, read as `note_opt` is.
+    pub fn name_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Title, Shown::name)
+    }
+
+    /// [`next`] for an optional field, read as `note_opt` is.
+    pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Next, Shown::next)
+    }
 }
 
 /// A number with its unit: `3 phases`, `1 phase`, `0/1 phases`.
@@ -805,9 +868,9 @@ mod tests {
     fn fake_pages() -> Vec<(&'static str, Value)> {
         let briefing = crate::briefing::Briefing {
             headline: Shown::note("Two things need you."),
-            needs: vec!["Answer the ask in the dotfiles session".into()],
-            decisions: vec!["Take yes on: ship it? (dotfiles, 2h, ask a1)".into()],
-            landed: vec!["Merged 4 changes".into()],
+            needs: vec![Shown::next("Answer the ask in the dotfiles session")],
+            decisions: vec![Shown::next("Take yes on: ship it? (dotfiles, 2h, ask a1)")],
+            landed: vec![Shown::note("Merged 4 changes")],
             ..Default::default()
         };
         let row = crate::tasks::Row {
@@ -820,7 +883,9 @@ mod tests {
                 title: Shown::title(PHASE_ROW),
                 ..Default::default()
             }],
-            errors: vec!["Could not read the queue. Reload, or check agent-web's log.".into()],
+            errors: vec![Shown::note(
+                "Could not read the queue. Reload, or check agent-web's log.",
+            )],
             ..Default::default()
         };
         vec![
@@ -1042,6 +1107,25 @@ mod tests {
                 "`{name}` is a FIELD_ROLES name, not a key"
             );
         }
+    }
+
+    /// The OPEN list holds no FIELD_ROLES name: every field a role names is a `Shown` in every
+    /// file, so a new raw `note` or `errors` fails the guard instead of joining a listed count.
+    #[test]
+    fn a_field_role_name_is_never_open() {
+        let list = prose_list();
+        let mut open: Vec<String> = list
+            .open
+            .keys()
+            .filter(|(_, name)| FIELD_ROLES.iter().any(|(r, _)| r == name))
+            .map(|(file, name)| format!("{file} {name}"))
+            .collect();
+        open.sort();
+        assert!(
+            open.is_empty(),
+            "FIELD_ROLES names still open in prose-fields.txt, move each to Shown:\n{}",
+            open.join("\n")
+        );
     }
 
     /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a

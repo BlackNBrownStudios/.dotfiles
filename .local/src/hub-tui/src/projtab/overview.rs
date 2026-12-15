@@ -36,7 +36,14 @@ pub(super) fn dept_note(pv: &ProjView, cov: Option<&Coverage>, key: &str) -> Opt
     Some(match cov {
         None => "departments: reading...".into(),
         Some(c) if c.says.is_empty() => format!("departments not read: {key} is not in Coverage"),
-        Some(c) => format!("departments not read: {}", c.says.join(" ")),
+        Some(c) => format!(
+            "departments not read: {}",
+            c.says
+                .iter()
+                .map(hub_core::display::Shown::full)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
     })
 }
 
@@ -193,7 +200,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         w,
     )];
     for e in &t.errors {
-        out.extend(wrapped("  ", e, p.bad(), p, w));
+        out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
     out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
     for e in &t.elsewhere {
@@ -432,7 +439,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     for e in &s.errors {
-        out.extend(wrapped("  ", e, p.dim(), p, w));
+        out.extend(wrapped("  ", e.full(), p.dim(), p, w));
     }
     out
 }

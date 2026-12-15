@@ -78,7 +78,7 @@ load 'common'
   refute_output --partial 'none'
 }
 
-@test "triage: a quoted or commented severity files with the patience and tag watch_severity gives" {
+@test "triage: a quoted or commented severity files with the patience and tag its manifest severity gives" {
   triage_setup
   watch quoted TRIP -1000 '"high"'
   watch commented TRIP -1000 "'urgent' # page on-call"
@@ -225,6 +225,31 @@ final_item() {
   assert_output --regexp " retry:ar-1 --raw "
 }
 
+# 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
+# ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
+@test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
+  log_triage_setup
+  lock_route
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  fix_item ar-1 done ok
+  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
+  # closed 40 minutes ago, past TRIAGE_WATCH_AFTER, with the probe's next read 20 minutes away
+  jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, one recording a PR it has no merge
+  # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
+  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
+    : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
+    jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    run cat "$PLOG"
+    assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  done
+}
+
 # 2026-11-28 (ar-1945): #1443 merged at 10:41Z; triage re-filed lab-sync's STALLED from 10:20Z at 11:18Z,
 # past the 30 minute patience, and the runner's After-deploy run read WORKED at 11:20Z.
 @test "triage: a merged fix that closed after a runner's verdict stands for it until the runner runs again" {
@@ -313,7 +338,8 @@ final_item() {
   run cat "$ASKLOG"
   assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
-  assert_line --regexp '^What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
+  assert_line 'What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root'
+  assert_line --regexp '^What the watch says now: \(no watch output\) --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
   run grep -c 'fix(logs): alpha error' "$BOARD"   # the agent row stands
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
@@ -475,8 +501,8 @@ final_item() {
   run triage_spent_write ''
   run grep -c '^cancel Ask123 ' "$ASKLOG"
   assert_output 1
-  # a post agent-ask routes to a hold and a sheet row (a physical step) keeps the routed ask's id
-  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1 and hold human-Phy123; work waits." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
+  # a post agent-ask routes to a sheet row (a physical step) keeps the routed ask's id (ar-8573)
+  printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1. Ask Phy123 stands for it while the row is open; work that needs it waits on that ask." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
   chmod +x "$SANDBOX/bin/ask-route"
   TRIAGE_ASK_CMD=ask-route run triage_spent_ask c6 'check(alert): DiskGone host6 firing' ar-6 '[]' physical ar-9 'the disk is unplugged'
   assert_output Phy123
@@ -972,6 +998,24 @@ final_item() {
   refute_output --partial FAILED
 }
 
+# ar-8684: exit 4 with "inboxed earlier" is a key an open outbox line or a triage drop within a week already
+# stands for: nothing was written, so the tripped watch has no row, and the pass says so by its key. The
+# row-less watch gets no red item, and says that too (a silent skip hid playground-nightly).
+@test "triage: a tripped watch held as inboxed earlier is named with its hold and its missing row" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  printf '#!/usr/bin/env bash\nif [ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  chmod +x "$SANDBOX/bin/notes-held"
+  BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no row until inbox-triage files it"
+  assert_output --partial "triage: check(watch): links tripped since has no open board row, so no red item yet"
+  refute_output --partial 'add failed for check(watch): links'
+  run outcome
+  refute_output --partial FAILED
+}
+
 # ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3)
 # leaves this red with no row and no item: a failed write, never counted filed.
 @test "triage: a check row the board takes for another row's near twin is a failed write, not filed" {
@@ -1092,4 +1136,23 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c . "$PLOG")" = 2 ]
+}
+
+# ar-9015: the ask for a spent red carries what the watch says now, apart from the owner's past-cause note
+@test "triage: a spent red's ask context carries the watch's output now, and says (no watch output) when it has none" {
+  log_triage_setup
+  source "$SUBJECT_TRIAGE"
+  mkdir -p "$TRIAGE_WATCH_STATE"
+  printf 'Tests (all) failed\nrun 48724962381\t3 red\n' > "$TRIAGE_WATCH_STATE/alpha.out"
+  : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: Tests (all) failed run 48724962381 3 red' "$ASKLOG"
+  assert_output 1
+  # negative control: a watch with no output file says so
+  rm "$TRIAGE_WATCH_STATE/alpha.out"; : > "$ASKLOG"
+  run triage_spent_ask c1 'check(watch): alpha tripped since 2026-12-10' ar-1 '[]' sudo-workstation ar-9 'the schedule was paused'
+  assert_success
+  run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
+  assert_output 1
 }

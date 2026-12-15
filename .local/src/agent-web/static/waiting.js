@@ -79,7 +79,7 @@ function sessionCard(a, here = false) {
   const band = needBand(a.need.label, [esc(a.project), a.wrote ? waited(a.wrote) : "", p ? `phase ${p.done}/${p.total}` : "", etaText(p), a.attached ? "you are attached" : ""]);
   const title = `<div class="ntitle" title="${esc(a.target)}">${esc(a.summary?.text || a.plan || a.short || a.target)}</div>`;
   const more = cfold(`ses:${a.target}`, "Details", facts([["target", a.target], ["session", a.session], ["account", a.account],
-    ["plan", a.plan], ["next phase", p && p.next]]), askst.open);
+    ["plan", a.plan], ["next phase", p && shownFull(p.next)]]), askst.open);
   const open = here ? "" : `<button class="btn sm" data-open>Open session</button>`;
   const lead = q.kind === "plan" ? `<div class="opts">${opts}${open}</div>${body}<div class="opts">${reply}</div>`
     : `${body}<div class="opts">${opts}${open}${reply}</div>`;

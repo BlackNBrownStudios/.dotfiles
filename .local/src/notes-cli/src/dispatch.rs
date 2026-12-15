@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
-    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
-    tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
+    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
+    zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{bail, Result};
 
 type Prof = config::Profile;
-type Log = logging::Logger;
+type Log = agent_core::cli::Logger;
 
 /// What a ptask verb on one sheet needs: where it writes, who writes, and how a query finds a row.
 struct PtaskCtx<'a> {
@@ -477,6 +477,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        epics,
         weigh: _,
     } = cmd
     else {
@@ -486,6 +487,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if epics {
+        board::print_epics()
     } else if json {
         board::print_json(done_days, later)
     } else if agent {
@@ -512,6 +515,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         }
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
+        }
+        Some(OutboxCmd::Idea { project, raw }) => {
+            outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
         Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),

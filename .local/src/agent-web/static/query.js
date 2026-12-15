@@ -215,8 +215,10 @@ function queryStale(pred) {
   return keys;
 }
 
-// The task list's caches: /api/tasks and every stage's list under it. /api/flow's rail counts are
-// those lists' totals, so it is stale whenever a list is; it also draws the queue verdict's lines.
+// The task list's caches: /api/tasks and every stage's list under it. /api/flow's queue-state
+// counts (up next, running, on a PR) are those lists' totals, so it is stale whenever a list is; it
+// also draws the queue verdict's lines. Its inbox, backlog and done nodes read the snapshot and the
+// shipped count, which these caches do not move.
 const TASK_CACHES = ["queue", "inbox", "queue-candidates", "board"];
 const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 // The server caches (cache.rs names, the SSE `ready` event's `of`) each read's answer is made from:

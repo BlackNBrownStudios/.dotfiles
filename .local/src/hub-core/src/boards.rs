@@ -1220,7 +1220,8 @@ pub struct Phases {
     pub done: u64,
     pub total: u64,
     /// The first unchecked phase.
-    pub next: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::next_opt")]
+    pub next: Option<crate::display::Shown>,
     /// fleet-bench's finish estimate as fleet-sessions wrote it: `HH:MM <basis>`.
     pub eta: Option<String>,
     /// The same estimate as epoch seconds, so a view can tell a past one from a future one.
@@ -1274,7 +1275,7 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
                 Phases {
                     done: r["phases_done"].as_u64().unwrap_or(0),
                     total,
-                    next: r["next_phase"].as_str().map(String::from),
+                    next: r["next_phase"].as_str().map(crate::display::Shown::next),
                     eta: r["eta"]
                         .as_str()
                         .filter(|e| !e.is_empty() && *e != "-")

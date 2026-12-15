@@ -93,7 +93,8 @@ impl Row for Work {
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Gathered {
     pub rows: Vec<Work>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<crate::display::Shown>,
     /// The oldest day a finished item is known from.
     pub items_from: Option<String>,
     /// The oldest day-log record.
@@ -350,7 +351,7 @@ pub fn read(runner: &dyn Runner) -> Gathered {
         Ok(items) => items,
         Err(e) => {
             return Gathered {
-                errors: vec![e],
+                errors: vec![crate::display::Shown::note(&e)],
                 ..Gathered::default()
             }
         }
@@ -367,7 +368,7 @@ pub fn read(runner: &dyn Runner) -> Gathered {
         })
         .collect();
     let mut g = gather(&items, &days, &chrono::Local);
-    g.errors = errors;
+    g.errors = crate::display::Shown::notes(errors);
     g
 }
 
@@ -764,7 +765,7 @@ mod tests {
         crate::assert_reads_back(&g);
         assert!(g.rows.is_empty());
         assert_eq!(g.errors.len(), 1);
-        assert!(g.errors[0].contains("queue down"), "{:?}", g.errors);
+        assert!(g.errors[0].full().contains("queue down"), "{:?}", g.errors);
     }
 
     #[test]

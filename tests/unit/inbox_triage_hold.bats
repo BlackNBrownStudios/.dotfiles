@@ -33,13 +33,13 @@ setup() {
 }
 
 @test "any other exit 6 not in the gate's words is the board's refusal, left with its words; no cap is read" {
-  file_line() { FILE_GATE_WHY="scratch has taken its 200 new agent rows for today (intake.daily_cap)"; return 6; }
+  file_line() { FILE_GATE_WHY="scratch has no room for a new agent row"; return 6; }
   notes() { echo "notes $*" >>"$LOG/notes"; return 0; }
   run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
-  assert_output --regexp '^the board refused it: scratch has taken its 200 '
+  assert_output --regexp '^the board refused it: scratch has no room for a new '
   [ ! -e "$LOG/notes" ] || fail "triage asked notes before filing: $(cat "$LOG/notes")"
 }
 
@@ -72,7 +72,7 @@ setup() {
   RECORD="$LOG/ingest.jsonl"
   printf '%s\n' \
     '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"paused: scratch: scratch is paused for intake","text":"fix(x): one #agent"}' \
-    '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate (intake.daily_cap)","text":"fix(x): two #agent"}' \
+    '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate","text":"fix(x): two #agent"}' \
     '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' \
     '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"

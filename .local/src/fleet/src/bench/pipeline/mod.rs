@@ -12,37 +12,12 @@ mod steps;
 
 pub use load::{json, Sources};
 
+use crate::bench::vals::{n as num, opt as or_null, s as st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
-}
-
-fn num(x: f64) -> Value {
-    Value::Num(x)
-}
-
-fn st(x: &str) -> Value {
-    Value::Str(x.to_string())
-}
-
-fn or_null(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
-}
-
-/// jq's `. + {k: v}` on an object.
-fn put(o: &mut Value, k: &str, v: Value) {
-    if let Value::Obj(kv) = o {
-        match kv.iter_mut().find(|(x, _)| x == k) {
-            Some(slot) => slot.1 = v,
-            None => kv.push((k.to_string(), v)),
-        }
-    }
-}
-
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
-fn epoch(v: &Value) -> Option<i64> {
+pub(super) fn epoch(v: &Value) -> Option<i64> {
     v.as_str().and_then(super::live::epoch)
 }
 
@@ -71,7 +46,7 @@ fn tally(xs: Vec<Value>) -> Value {
         counted(xs)
             .into_iter()
             .take(3)
-            .map(|(r, n)| obj(vec![("reason", r), ("n", num(n as f64))]))
+            .map(|(r, n)| Value::obj(vec![("reason", r), ("n", num(n as f64))]))
             .collect(),
     )
 }

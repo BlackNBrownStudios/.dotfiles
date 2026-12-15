@@ -7,6 +7,26 @@ use super::*;
 /// The agent-queue a filer asks which live items hold its candidate rows (`agent-queue overlaps`).
 pub(crate) const QUEUE_BIN: &str = "agent-queue";
 
+/// The agent-queue a close asks whether a live item holds a parent ([`super::close_spent_parents`]):
+/// [`QUEUE_BIN`], and in a test the stand-in its thread set ([`QUEUE`]), none by default.
+#[cfg(not(test))]
+pub(super) fn queue_bin() -> String {
+    QUEUE_BIN.to_string()
+}
+
+#[cfg(test)]
+pub(super) fn queue_bin() -> String {
+    QUEUE.with(|q| q.borrow().clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This test thread's agent-queue: a path that does not exist (a queue that holds nothing)
+    /// until the test sets a stand-in.
+    pub(crate) static QUEUE: std::cell::RefCell<String> =
+        std::cell::RefCell::new("/nonexistent/agent-queue".to_string());
+}
+
 /// The least [`share`] of title words that reads as the same work. Calibrated on the 951 agent rows
 /// filed 2026-12-01 and 12-02: the rewrite ar-7418 shares 30% with the phase row ar-7411 it
 /// duplicated, and no unrelated row came within 10% of it. Under [`MIN_SIMILAR`]'s floor of 20, a
@@ -32,14 +52,30 @@ fn bare_names(line: &str) -> Words {
         .collect()
 }
 
+/// The repo a row's work lands in, from the `(<repo> PR)` a plan phase's title carries (`(platform
+/// PR)`, `(unity-core-playground PR)`), lower-cased; none when the title names no PR. Plans for two
+/// repos share most title words (platform and ucp copy-stock-zero, ar-8658), and a plain repo name
+/// like `platform` is no [`names`] unit, so the repo is read here: the last word before `PR` in the last such
+/// group, so `(the platform PR)` reads as `platform`. A row naming no repo is never told apart by this.
+fn target_repo(line: &str) -> Option<String> {
+    let title = projects::row_title(line).to_lowercase();
+    title.rsplit('(').find_map(|part| {
+        let group = part.split(')').next()?;
+        let repo = group.strip_suffix(" pr")?.split_whitespace().next_back()?;
+        Some(repo.to_string())
+    })
+}
+
 /// The open rows (on any of `lanes`) with an id that `text` overlaps, best first, each with its
-/// [`share`]: at or above [`OVERLAP_MIN`], [`OVERLAP_WORDS`] title words in common, and no names
+/// [`share`]: at or above [`OVERLAP_MIN`], [`OVERLAP_WORDS`] title words in common, no names
 /// that differ (both rows naming units, ids or dates, neither set within the other, are two rows of
-/// one template, as [`near_twin`] reads them; a rewrite that names one more is the same work).
+/// one template, as [`near_twin`] reads them; a rewrite that names one more is the same work), and
+/// no two target repos ([`target_repo`]): the same words filed against another repo are other work.
 pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, String)> {
     let line = format!("- [ ] {text}");
     let (_, want) = title_words(&line);
     let own = bare_names(&line);
+    let own_repo = target_repo(&line);
     let mut hits: Vec<(usize, String)> = lanes
         .iter()
         .flat_map(|(_, content)| sheet::open_rows(content))
@@ -54,8 +90,9 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
                 && !theirs.is_subset(&own);
             (pct >= OVERLAP_MIN
                 && want.intersection(&have).count() >= OVERLAP_WORDS
-                && !other_names)
-                .then_some((pct, id))
+                && !other_names
+                && !matches!((&own_repo, target_repo(l)), (Some(a), Some(b)) if *a != b))
+            .then_some((pct, id))
         })
         .collect();
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -177,5 +214,41 @@ mod tests {
             "feat(hub): old tables back in the chain dropdowns"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn phases_of_plans_for_two_repos_do_not_overlap() {
+        let rows = [
+            "- [ ] remove the copies of the shared page scaffolding (unity-core-playground PR), pages and helpers (P4) <!-- id:ar-1 -->",
+            "- [ ] lower the copy-stock baseline to the measured count (dotfiles-private PR), four lines (P2) <!-- id:ar-2 -->",
+        ];
+        let platform = "remove the copies of the shared page scaffolding (platform PR), pages and helpers (P4)";
+        assert!(candidates(&board(&rows), platform).is_empty());
+        // NEGATIVE CONTROL: the same words against the same repo are the same work, and a row that
+        // names no repo is not told apart by one.
+        let same = "remove the copies of the shared page scaffolding (unity-core-playground PR), pages and helpers (P4)";
+        assert_eq!(
+            candidates(&board(&rows), same)
+                .first()
+                .map(|h| h.1.as_str()),
+            Some("ar-1")
+        );
+        let bare = "remove the copies of the shared page scaffolding, pages and helpers";
+        assert_eq!(
+            candidates(&board(&rows), bare)
+                .first()
+                .map(|h| h.1.as_str()),
+            Some("ar-1")
+        );
+    }
+
+    #[test]
+    fn the_target_repo_is_the_pr_group_of_the_title() {
+        let row =
+            "- [ ] fix(x): remove the copies (dotfiles-private PR) (P2) #size/s <!-- id:ar-1 -->";
+        assert_eq!(target_repo(row).as_deref(), Some("dotfiles-private"));
+        assert_eq!(target_repo("- [ ] fix(x): the copies (P2) and (a b)"), None);
+        let worded = "- [ ] fix(x): the copies (the platform PR)";
+        assert_eq!(target_repo(worded).as_deref(), Some("platform"));
     }
 }

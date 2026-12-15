@@ -1,7 +1,7 @@
 //! Each step's WIP now, the ages of what sits in it and why (`$now` in the old jq).
 
 use super::ingest::Ingest;
-use super::{digits_n, epoch, min_since, num, obj, st, tally};
+use super::{digits_n, epoch, min_since, num, st, tally};
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -240,7 +240,7 @@ fn dispatch_step(r: &Reads) -> Option<Step> {
             .map(|(_, x)| pass_why(x))
             .collect();
         if last.is_empty() {
-            Value::Arr(vec![obj(vec![
+            Value::Arr(vec![Value::obj(vec![
                 ("reason", st("no pass in the last hour")),
                 ("n", num(0.0)),
             ])])

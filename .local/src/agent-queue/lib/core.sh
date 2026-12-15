@@ -110,6 +110,9 @@ own_session() {
   printf '%s:%s\n' "$(basename "${TMUX%%,*}")" "$name"
 }
 
+# names_sid <file> <id>: the item's sessions: lists Claude session <id> (claim, show --sid).
+names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
+
 # The Claude session id of the caller, which every reader of a session (outcomes, fleet-bench,
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
@@ -180,9 +183,15 @@ hand_host() {
 }
 
 # --- the file format ---
-# `key: value` lines, a `---` line, then the task as typed.
+# `key: value` lines, a `---` line, then the task as typed, and last any `## Comments` block (COMMENTS_AWK).
 # fm_get and fm_set are frontmatter.sh's. fm_body reads the file by redirect for the same reason (ar-3455).
-fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
+# fm_body <file> -> the task, the comment block cut; fm_comments <file> -> the block's comment lines, none without one.
+fm_part() {
+  awk -v part="$2" "$COMMENTS_AWK"'f { b = b (n++ ? "\n" : "") $0 } $0 == "---" { f = 1 }
+    END { c = cm_split(b); if (part == "comments") { if (c) print CM } else if (c) print CM_TASK; else if (n) print b }' 2>/dev/null <"$1"
+}
+fm_body() { fm_part "$1" task; }
+fm_comments() { fm_part "$1" comments; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
@@ -405,7 +414,7 @@ store_hook() {
 # fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
 # decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
 # Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
-# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point) and a show
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
 # that finds no item (cmd_show).
 fresh_item() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||

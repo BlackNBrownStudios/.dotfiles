@@ -110,10 +110,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
     args.extend(["--mode".into(), mode.into()].into_iter().chain(links));
     if job {
-        args.extend([
-            "--run".into(),
-            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
-        ]);
+        args.extend(["--run".into(), agent_core::lines::one_line(&a.run)]);
     }
     if !a.tags.trim().is_empty() {
         args.extend(["--tags".into(), a.tags.trim().into()]);

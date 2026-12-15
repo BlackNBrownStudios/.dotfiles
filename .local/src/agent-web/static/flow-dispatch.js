@@ -19,8 +19,8 @@ const controlsT = tblTab({
   body: () => controlsBody(sset.projects), render: () => settingsRender(),
 });
 
-// Each project's dispatch (off: dispatch starts none of its rows; backfill: only once no other board
-// has a row that qualifies), share (the most of the starts
+// Each project's dispatch (off: dispatch starts none of its rows; core: only its core rows; backfill:
+// only once no other board has a row that qualifies; the words come from the server), share (the most of the starts
 // dispatch gives it) and focus (its release windows run as sprints until it ends). A share the pick
 // does not list (set by hand, 33) stays shown as it is.
 function controlsBody(g) {
@@ -28,7 +28,7 @@ function controlsBody(g) {
   if (!t.rows.length) return tblEmpty(t.table, "No project is set up.", "panel muted");
   const rows = t.rows.map((r) => {
     const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
-    return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), ["on", "backfill", "off"], setProj(r, "dispatch"), "dispatch"),
+    return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), g.dispatch_words || [], setProj(r, "dispatch"), "dispatch"),
       setPick(r.share == null ? "none" : r.share, shares, setProj(r, "share")), setPick(r.prio === "focus" ? "keep" : "normal", controlsFocus(r, g.focus_hours || []), setProj(r, "prio"))]);
   });
   return tblPanel(tblHead(t.table, CONTROLS_COLS), rows, "setrows");
@@ -45,7 +45,7 @@ function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(g.error, { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
 
 
@@ -55,7 +55,7 @@ const dnow = { data: null, err: null };
 const DNOW_PATH = "/api/dispatch/now";
 // An outcome's hue (dashboards rule 5): a held pass is amber, a failed one red, a quiet one grey.
 const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", STALLED: "bad" };
-const DNOW_WAITS = { off: "starts none of its rows", backfill: "taken once no other board has a row" };
+const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
 
 function dnowPass(d) {
   if (d.pass_error) return errPanel(d.pass_error, { card: true });

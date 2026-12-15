@@ -73,19 +73,24 @@ function alertsHead(d) {
   const tone = d.tone || "neutral";
   let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
   html += abErr() + errPanels(d.errors);
-  const chips = d.health || [];
-  const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
+  // A pulse line raises the head only when it is amber or red: its no data is a fact in the box.
+  const chips = d.health || [], lines = d.pulse || [], is = (t) => (c) => c.tone === t;
+  const worst = chips.some(is("bad")) || lines.some(is("bad")) ? "bad" : chips.some((c) => c.tone !== "ok") || lines.some(is("warn")) ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
 }
 
-// Every domain with its hue, the not-green ones first, on one line: it says what is not green, so
-// no row per component repeats it.
+// Health's head lines, hub_core::alerts::pulse: ntfy, agents and ci, each its level and why.
+const alertsPulse = (d) => (d.pulse || []).map((l) =>
+  `<div class="cline" data-pulse="${esc(l.name)}">${cchip(toneClass(l.tone), `${esc(l.name)} ${TONE_WORD[l.tone] || NO_DATA}`)} <span class="muted" title="${esc(shownFull(l.why))}">${esc(l.why?.text || "")}</span></div>`).join("");
+
+// The pulse lines, then every domain with its hue, the not-green ones first, on one line: it says
+// what is not green, so no row per component repeats it.
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
-  if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
+  if (!chips.length) return `<div class="panel">${alertsPulse(d)}<div class="cline muted">No health: Prometheus did not answer.</div>${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
   const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
-  return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
+  return `<div class="panel">${alertsPulse(d)}<div class="cline">${line}</div>${read}</div>`;
 }
 
 function alertRow(a) {
@@ -202,7 +207,7 @@ function fixesBody(d) {
 }
 
 function alertsFixes(d, html) {
-  const failed = (d.errors || []).some((e) => e.startsWith("fleet-bench reds:"));
+  const failed = (d.errors || []).some((e) => errText(e).startsWith("fleet-bench reds:"));
   const inner = failed ? errPanel(`${NOT_READ}: the fixes.`, { card: true }) : `<div data-tbl="${FIX_PRE}">${html}</div>`;
   return innerWrap("alerts", "fixes", alertsFold("fixes", "Fixes", failed ? null : d.counts.fixes_open, failed ? "bad" : "", inner));
 }

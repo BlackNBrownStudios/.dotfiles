@@ -66,6 +66,8 @@ load 'fleet_dispatch_reap_pr'
   # One open question per session (#990): the other-x ask closes before the run asks its own.
   agent-ask cancel "$o" superseded >/dev/null
   # Its run's own untagged ask holds it, on whatever project the run filed it (yaEAMh was home-config, its item agent-runtime).
+  # post checks --project against the map agent-queue reads, so the other project is registered there.
+  jq '.trackers.tools = {repo: null}' "$DISPATCH_PROJECT_MAP" > "$DISPATCH_PROJECT_MAP.tmp" && mv "$DISPATCH_PROJECT_MAP.tmp" "$DISPATCH_PROJECT_MAP"
   id=$(CLAUDE_CODE_SESSION_ID=run-2 agent-ask post --project tools --options 'land=land it|close=close it' 'land or close o/game#12?')
   run item_ask fix-crash "$it"
   assert_output "$id=land+close"
@@ -180,6 +182,24 @@ load 'fleet_dispatch_reap_pr'
   fix_ended 4444444444444444444444444444444444444444 PASS
   run cmd_reap
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
+}
+
+
+@test "a fix-ci or land item_brief carries the item's comments after its PR brief" {
+  pr_item OPEN
+  agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land >/dev/null
+  local c='[{"at":"2026-12-10T03:00:00Z","by":"human","text":"land it by hand"}]' it
+  it=$(agent-queue show fix-crash --json | jq -c --argjson c "$c" '.comments = $c')
+  run item_brief "$it"
+  assert_line '  2026-12-10T03:00:00Z human: land it by hand'
+  agent-queue set fix-crash "fix_tries=1 $OID" pr_owner=fix >/dev/null
+  it=$(agent-queue show fix-crash --json | jq -c --argjson c "$c" '.comments = $c')
+  run item_brief "$it"
+  assert_line --index 0 '/fix-ci o/game#12'
+  assert_line '  2026-12-10T03:00:00Z human: land it by hand'
+  # NEGATIVE CONTROL: no comments, no heading.
+  run item_brief "$(agent-queue show fix-crash --json)"
+  refute_output --partial 'Comments left'
 }
 
 

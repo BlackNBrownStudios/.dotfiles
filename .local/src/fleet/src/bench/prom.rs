@@ -4,6 +4,7 @@
 //! prom-textfile.sh `gauge` jq printed: HELP, TYPE, then one line per series, a null value
 //! dropping its series and a boolean written 1 or 0.
 
+use super::vals::items;
 use crate::clock;
 use crate::json::{self, Value};
 
@@ -38,13 +39,9 @@ fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
     }
 }
 
-/// `.[]` on a value: an array's items or an object's values; anything else fails, as jq does.
-fn each<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(o) => Ok(o.iter().map(|(_, v)| v).collect()),
-        v => Err(format!("cannot iterate over {what} {}", v.to_json())),
-    }
+/// `vals::each` with the error naming what was iterated.
+fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
+    items(v).ok_or_else(|| format!("cannot iterate over {what} {}", v.to_json()))
 }
 
 /// `.[$k]` on a value: null of null, a field of an object; anything else fails, as jq does.
@@ -173,7 +170,7 @@ fn subjects(b: &Bench) -> Result<Vec<Series>, String> {
         })
         .collect();
     for p in b.prio {
-        let origins = each(&field(p, "origins")?, "origins")?
+        let origins = each_of(&field(p, "origins")?, "origins")?
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
@@ -200,7 +197,7 @@ fn chain<'a>(pl: &'a Value, key: &str, soft: bool) -> Result<Vec<&'a Value>, Str
         _ if soft => return Ok(Vec::new()),
         v => return Err(format!("cannot index {} with {key}", v.to_json())),
     };
-    match each(v, key) {
+    match each_of(v, key) {
         Err(_) if soft => Ok(Vec::new()),
         r => r,
     }

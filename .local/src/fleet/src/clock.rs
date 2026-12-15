@@ -1,7 +1,5 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
-//! localtime_r), so the crate needs no dependency and reads TZ as `date` does.
-
-use std::time::{SystemTime, UNIX_EPOCH};
+//! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
 #[repr(C)]
 struct Tm {
@@ -24,12 +22,8 @@ extern "C" {
     fn mktime(tm: *mut Tm) -> i64;
 }
 
-/// Whole seconds since the epoch, now.
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+/// Whole seconds since the epoch, now: agent-core's one clock.
+pub use agent_core::now;
 
 fn broken_down(t: i64, local: bool) -> Tm {
     let mut tm = Tm {
@@ -136,6 +130,11 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// C's isspace in the C locale.
+pub(crate) fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
 /// Seconds since the epoch of an ISO time a queue header holds (`started:`): `YYYY-MM-DDTHH:MM:SS`
 /// then `Z`, `+HH:MM` or `+HHMM` (UTC and an offset), or nothing (local time, as `date -d` reads it).
 pub fn iso_epoch(s: &str) -> Option<i64> {
@@ -204,13 +203,35 @@ pub fn local_iso(t: i64) -> String {
     )
 }
 
+/// `%a` in English, for `local_hm` and `local_day_hm`.
+fn weekday(wday: i32) -> &'static str {
+    const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    NAMES.get(wday as usize).copied().unwrap_or("?")
+}
+
 /// jq's `strflocaltime("%a %H:%M")` for `t` with English day names, as the C and en_US locales the
 /// fleet runs in print them (jq follows LC_TIME): `Mon 13:00`.
 pub fn local_hm(t: i64) -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let tm = broken_down(t, true);
-    let day = DAYS.get(tm.wday as usize).copied().unwrap_or("?");
+    let day = weekday(tm.wday);
     format!("{day} {:02}:{:02}", tm.hour, tm.min)
+}
+
+/// `date +%H:%M` for `t`, in the local zone: `13:00`.
+pub fn local_clock(t: i64) -> String {
+    let tm = broken_down(t, true);
+    format!("{:02}:{:02}", tm.hour, tm.min)
+}
+
+/// `date -d @t '+%a %b %-d %H:%M'` in the local zone, English names as `local_hm`: `Mon Dec 7 13:00`.
+pub fn local_day_hm(t: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let tm = broken_down(t, true);
+    let day = weekday(tm.wday);
+    let mon = MONTHS.get(tm.mon as usize).copied().unwrap_or("?");
+    format!("{day} {mon} {} {:02}:{:02}", tm.mday, tm.hour, tm.min)
 }
 
 /// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
@@ -259,7 +280,7 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let b = s.as_bytes();
     let mut at = 0;
     let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
-        while b.get(at).is_some_and(u8::is_ascii_whitespace) || b.get(at) == Some(&0x0b) {
+        while b.get(at).copied().is_some_and(c_space) {
             at += 1;
         }
         let start = at;

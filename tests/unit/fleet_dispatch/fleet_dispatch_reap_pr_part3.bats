@@ -13,7 +13,7 @@ load 'fleet_dispatch_reap_pr'
   jq '.forges.forgejo = "git.example.test" | .trackers.audio.forgejo = "kblack0610/audio"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" &&
     mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
   started_item fix-au lab:audio-agent-1 run '' human running audio
-  agent-queue set fix-au pr=kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-au pr=kblack0610/audio#12 >/dev/null
   run cmd_reap
   assert_output --partial 'review queue item fix-au (PR kblack0610/audio#12 open'
   grep -qx 'https://git.example.test/api/v1/repos/kblack0610/audio/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
@@ -21,14 +21,14 @@ load 'fleet_dispatch_reap_pr'
   assert_output 0
   # NEGATIVE CONTROL: a ref no tracker's forgejo slug spells exactly (case is the forge's mark) is still gh's.
   started_item fix-gh lab:audio-agent-2 run '' human running audio
-  agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-gh pr=Kblack0610/audio#12 >/dev/null
   run cmd_reap
   grep -q '^gh pr view 12 -R Kblack0610/audio' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for a GitHub-cased ref"
   grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
   # NEGATIVE CONTROL: a map host not on SO_FORGEJO_HOSTS is never called; the ref stays gh's, as an unlisted remote's does.
   rm -f "$NOTES_FIXTURE/fj.urls"
   started_item fix-host lab:audio-agent-3 run '' human running audio
-  agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap
   [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "an unlisted map host was called"
   grep -q 'queue item fix-host left: could not read PR kblack0610/audio#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
@@ -182,4 +182,64 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial 'try 1 of 2'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "queued|"
+}
+
+# The reap acts on its start-of-pass snapshot, minutes old by the time it reaches an item: one started again since
+# its handoff is no longer handed off, and its live session is not closed (ar-9667). NEGATIVE CONTROL: with no read
+# before tmux-close, the snapshot's handoff closed it.
+@test "reap: a handed-off review item no longer handed off by the time the pass reaches it keeps its live session (ar-9667)" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  agent-queue() { [ "$1 ${2-}" != 'show fix-crash' ] || sed -i '/^awaiting:/d' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md; command agent-queue "$@"; }
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+}
+
+@test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
+  fj_branch_item
+  SO_FORGEJO_PAGE=2
+  stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; cat >/dev/null
+p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/fj.page$p"; echo "[]"'
+  local now it head
+  now=$(date +%s)
+  # The run's head was committed a day ago; the item restarted 10 minutes ago and pushed nothing new.
+  head=$(GIT_COMMITTER_DATE="@$((now - 86400))" git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit-tree -p "$WORK" -m old "$WORK^{tree}")
+  it=$(agent-queue show tk --json | jq -c --arg b "work@$head" --arg s "$(date -u -d "@$((now - 600))" +%FT%TZ)" '.branch = $b | .started = $s')
+  # ago <seconds ago> [zone] -> a Forgejo updated_at; the forge writes its own zone, so some use +01:00.
+  ago() { TZ=${2:-UTC} date -d "@$((now - $1))" +%FT%T%:z | sed 's/+00:00$/Z/'; }
+  fjpr() { fj_pr_json "$1" false open "$2" "${4:-$head}" | jq -c --arg u "$3" '. + {updated_at: $u}'; }
+  # Opened seconds ago: page 1, and page 1 already reaches PRs last touched before the commit (less the skew), so it is the only page read.
+  printf '[%s,%s]' "$(fjpr 9 work "$(ago 5)")" "$(fjpr 8 other "$(ago 172800 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page2"
+  run branch_pr "$it"
+  assert_success
+  assert_output "o/game#9"
+  grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls" || fail 'the list was not read most recently updated first'
+  refute grep -q 'page=2' "$NOTES_FIXTURE/fj.urls"
+  # The restarted run's PR, last touched 20 hours ago, long before its start, is found on page 2; page 3 is past the commit.
+  printf '[%s,%s]' "$(fjpr 9 other "$(ago 5)")" "$(fjpr 8 other "$(ago 7200 Etc/GMT-1)")" > "$NOTES_FIXTURE/fj.page1"
+  printf '[%s,%s]' "$(fjpr 7 work "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  printf '[%s]' "$(fjpr 5 other "$(ago 200000)")" > "$NOTES_FIXTURE/fj.page3"
+  : > "$NOTES_FIXTURE/fj.urls"
+  run branch_pr "$it"
+  assert_success
+  assert_output "o/game#7"
+  grep -q 'page=2' "$NOTES_FIXTURE/fj.urls" || fail 'page 2 was not read'
+  refute grep -q 'page=3' "$NOTES_FIXTURE/fj.urls"
+  # NEGATIVE CONTROL: a head the checkout does not have reads every page, as before, so a PR past any cutoff is found.
+  local gone=0123456789abcdef0123456789abcdef01234567
+  printf '[%s,%s]' "$(fjpr 7 other "$(ago 72000)")" "$(fjpr 6 other "$(ago 172800)")" > "$NOTES_FIXTURE/fj.page2"
+  printf '[%s]' "$(fjpr 5 work "$(ago 200000)" "$gone")" > "$NOTES_FIXTURE/fj.page3"
+  : > "$NOTES_FIXTURE/fj.urls"
+  run branch_pr "$(jq -c --arg b "work@$gone" '.branch = $b' <<<"$it")"
+  assert_success
+  assert_output "o/game#5"
+  grep -q 'page=3' "$NOTES_FIXTURE/fj.urls" || fail 'page 3 was not read'
+  refute grep -q 'sort=recentupdate' "$NOTES_FIXTURE/fj.urls"
 }

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# gh-run-chain <workflow> --ref <ref> --runs <N> --log <file> [-f key=value ...] - dispatch N runs of one
+# GitHub workflow one after another, each once the one before has finished green, and stop at the first run
+# that is not. The proof runs of a re-admission (a playground workflow back in its nightly after N green runs
+# on one head) are such a chain: a workflow whose concurrency group keeps one pending run drops every
+# dispatch but the last of a batch, so the runs go serially. Another repo: GH_REPO=<owner>/<repo>.
+#
+# It runs for hours (10 Slim tour runs take about 20 h), so start it detached and let no session wait on it:
+#   systemd-run --user --unit=<name> --collect --setenv=PATH="$PATH" --setenv=GH_REPO=<owner>/<repo> \
+#     gh-run-chain slim-tour.yml --ref <branch> --runs 10 --log ~/.local/state/gh-run-chain/<name>.log -f target_sha=<sha>
+# Pin -f target_sha (or the workflow's own input) to one commit: a push to the ref mid-chain must not change
+# what the later runs test.
+#
+# The log is the record, one line per event, read by whoever lands the proof:
+#   <i> started <run-id> <url>     dispatched
+#   <i> <conclusion> <run-id> <url> finished (success, failure, cancelled, ...)
+#   all <N> green | red at run <i>
+# Started again on the same log (a reboot killed it), it waits on a run started and not finished, then goes
+# on from the next; it refuses a log that ended red, since a chain proves only consecutive greens on one head.
+# Only success is green: a neutral, skipped or unread conclusion ends the chain red. One chain holds a log at a
+# time (flock on <log>.lock). A kill between a dispatch and its started line leaves that run out of the log, so
+# a restart dispatches it again; check `gh run list -w <workflow> -b <ref>` before restarting after a crash.
+#
+# Waits are gh-run-wait's (one read a minute; gh-run-wait's exit 75, the App's budget spent, backs off and
+# reads again). Exit: 0 all green; 1 a run ended other than green; 2 usage, a log that already ended or one
+# another chain holds; 3 a dispatch that failed, or a wait that ended without a verdict (its exit named).
+set -uo pipefail
+
+DEFER_SECS=600   # backoff after gh-run-wait's exit 75: the budget resets hourly, so a few tries cover it
+MAX_DEFERS=18    # 3 h of deferred reads, then give up as a failed read
+DISPATCH_TRIES=3 # `gh workflow run` can fail on a transient 5xx; a real refusal fails all three
+DISPATCH_BACKOFF_SECS=60
+WAIT="${GH_RUN_WAIT:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/gh-run-wait}"
+
+usage() { echo "usage: [GH_REPO=<owner>/<repo>] gh-run-chain <workflow> --ref <ref> --runs <N> --log <file> [-f key=value ...]" >&2; exit 2; }
+wf="${1:-}"; case "$wf" in '' | -*) usage ;; esac; shift
+ref='' runs='' log='' fields=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ref) ref="${2:-}"; shift 2 ;;
+    --runs) runs="${2:-}"; shift 2 ;;
+    --log) log="${2:-}"; shift 2 ;;
+    -f) fields+=(-f "${2:-}"); shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -n "$ref" ] && [ -n "$log" ] && [[ "$runs" =~ ^[1-9][0-9]*$ ]] || usage
+mkdir -p "$(dirname "$log")" && touch "$log" || exit 2
+
+chain_log() { echo "$*" >> "$log"; echo "gh-run-chain: $*"; }
+
+exec 9>"$log.lock"
+flock -n 9 || { echo "gh-run-chain: another chain holds $log" >&2; exit 2; }
+
+# Resume: the greens so far, a red that ends the chain, a run left started.
+if grep -qE '^(red at run|all [0-9]+ green)' "$log"; then
+  echo "gh-run-chain: $log already ended: $(tail -n 1 "$log"); a new chain takes a new log" >&2; exit 2
+fi
+red="$(awk '/^[0-9]+ [a-z_]+ [0-9]+/ && $2 != "started" && $2 != "success" { print; exit }' "$log")"
+if [ -n "$red" ]; then
+  echo "gh-run-chain: $log has a run that did not end green ($red); a new chain takes a new log" >&2; exit 2
+fi
+greens=$(grep -cE '^[0-9]+ success ' "$log")
+pending="$(awk '$2 == "started" { p = $3 " " $4 } $2 == "success" { p = "" } END { print p }' "$log")"
+
+wait_run() { # <i> <id> <url> -> logs its conclusion; 0 success, 1 any other conclusion, 3 no verdict
+  local i="$1" id="$2" url="$3" out rc defers=0 conclusion
+  while :; do
+    out="$("$WAIT" "$id" "$wf run $i/$runs")"; rc=$?
+    [ "$rc" = 75 ] && [ "$defers" -lt "$MAX_DEFERS" ] || break
+    defers=$((defers + 1)); sleep "$DEFER_SECS"
+  done
+  echo "$out"
+  case "$rc" in
+    0 | 1) ;;
+    4) echo "gh-run-chain: run $id is still open past gh-run-wait's guard (exit 4); start the chain again on $log to wait on it" >&2; return 3 ;;
+    *) echo "gh-run-chain: could not read run $id (gh-run-wait exit $rc); start the chain again on $log to resume" >&2; return 3 ;;
+  esac
+  conclusion="$(awk -v id="$id" '{ for (f = 1; f < NF; f++) if ($f == id) { print $(f + 1); exit } }' <<<"$out")"
+  chain_log "$i ${conclusion:-unknown} $id $url"
+  [ "$conclusion" = success ]
+}
+
+i=$((greens + 1))
+if [ -n "$pending" ]; then
+  read -r id url <<<"$pending"
+  wait_run "$i" "$id" "$url"; rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && chain_log "red at run $i"; exit "$rc"; }
+  i=$((i + 1))
+fi
+for (( ; i <= runs; i++)); do
+  out='' rc=1
+  # Only a refused call is sent again: a dispatch that went through started a run, URL printed or not.
+  for ((try = 1; try <= DISPATCH_TRIES; try++)); do
+    out="$(gh workflow run "$wf" --ref "$ref" ${fields[@]+"${fields[@]}"} 2>&1)"; rc=$?
+    [ "$rc" != 0 ] && [ "$try" -lt "$DISPATCH_TRIES" ] || break
+    sleep "$DISPATCH_BACKOFF_SECS"
+  done
+  [ "$rc" = 0 ] || { echo "gh-run-chain: could not start run $i of $wf on $ref: $out" >&2; exit 3; }
+  id="$(grep -m 1 -oE '/actions/runs/[0-9]+' <<<"$out" | cut -d/ -f4)"
+  [ -n "$id" ] || { echo "gh-run-chain: started run $i of $wf on $ref but gh printed no run URL ($out); find it with gh run list, log it as '$i started <id> <url>' and start the chain again" >&2; exit 3; }
+  url="$(grep -m 1 -oE 'https://[^ ]*/actions/runs/[0-9]+' <<<"$out")"
+  chain_log "$i started $id $url"
+  wait_run "$i" "$id" "$url"; rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" = 1 ] && chain_log "red at run $i"; exit "$rc"; }
+done
+chain_log "all $runs green"

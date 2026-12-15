@@ -67,7 +67,7 @@ RUN mkdir -p /etc/ssh/keys /etc/environment.d /var/lib/systemd/linger \
 COPY containers/fleet-agent/sshd.conf /etc/ssh/sshd_config.d/fleet-agent.conf
 COPY containers/fleet-agent/entrypoint.sh /usr/local/sbin/fleet-agent-entrypoint
 
-LABEL org.opencontainers.image.source=https://github.com/kblack0610-lab/.dotfiles \
+LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dotfiles \
       org.opencontainers.image.description="fleet-agent: the agent runtime (fleet-node install) under systemd, behind sshd" \
       org.opencontainers.image.revision=${FLEET_REV}
 EXPOSE 22

@@ -161,7 +161,7 @@ claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // 
 # worker <host>, that worker builds both (`fleet-dispatch lane-sandbox` there), from its own HOME,
 # repo and token file, since the session runs there.
 lane_sandbox() {
-  local json out
+  local json out b
   sbx_env='' sbx_flags=''
   [ -n "$DISPATCH_SANDBOX_PROFILE" ] || return 0
   if [ -n "${2:-}" ]; then
@@ -175,12 +175,18 @@ lane_sandbox() {
   json=$(role_die() { say "$*"; exit "$EX_CONFIG"; }
     cd "$1" && SANDBOX_PROFILE=$DISPATCH_SANDBOX_PROFILE GH_TOKEN_FILE=$DISPATCH_SANDBOX_GH_TOKEN_FILE && sandbox_load && sandbox_claude_settings) && [ -n "$json" ] ||
     { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' cannot be applied; nothing started"; return 1; }
+  for b in $SANDBOX_HOLD_NEEDS; do
+    command -v "$b" >/dev/null || { say "start: lane sandbox '$DISPATCH_SANDBOX_PROFILE' needs $b on PATH (sandbox-hold); nothing started"; return 1; }
+  done
   sbx_flags=" --settings $(printf '%q' "$json")"
   if [ -n "$DISPATCH_SANDBOX_GH_TOKEN_FILE" ]; then
     sbx_env="GH_TOKEN=\"\$(tr -d '[:space:]' < $(printf '%q' "$DISPATCH_SANDBOX_GH_TOKEN_FILE"))\" env -u GITHUB_TOKEN "
   else
     sbx_env='env -u GH_TOKEN -u GITHUB_TOKEN '
   fi
+  # claude runs under sandbox-hold, which keeps a plain clone's .git/commondir (denied in the
+  # settings) in place only while the session runs (agent-run lib/sandbox.sh).
+  sbx_env+="$(printf '%q' "$SANDBOX_HOLD") "
 }
 
 # cmd_lane_sandbox <cwd> -- lane_sandbox here for a dispatcher's start --host: its sbx_env, then its
@@ -249,12 +255,20 @@ gateway_runenv() {
 # in the same jail and srt settings, unattended no more (opencode's TUI on its session id, without
 # --auto; agy's on its conversation). AGENT_RUN_RESULT is what the run left (run-result), for
 # agent-core's row. reap closes the session once its item leaves review (reap_replays), so the srt
-# settings go on the shell's exit, a kill too.
+# settings go on the shell's exit, a close or kill too. A close (tmux kill-session) hangs up only the
+# pane's shell, and a shell defers a trapped signal until its foreground child exits, which `timeout`
+# (its own process group) and the viewer never do, so the settings stayed (ar-9572). So the steps run
+# as one job the shell waits on: a hangup or TERM ends the wait at once, the trap hangs up the pane's
+# session (tmux made the shell its leader) and exits. The job keeps the pane's tty (fd 3), its Ctrl-C
+# (a non-interactive shell's job ignores INT and QUIT) and zsh's niceness (bg_nice). The shell ignores
+# Ctrl-C only once the job is forked (bash's job could not undo an ignore it was started with), so a
+# Ctrl-C ends the job and the shell outlives it to run its EXIT trap.
 gateway_replay() {
-  local replay
+  local replay hup='trap "" HUP TERM; pkill -HUP -s $$; exit 129'
   replay="tmux set-option -t \"\$TMUX_PANE\" @headless $(printf '%q' "$5") 2>/dev/null; $3"
   replay="$replay AGENT_RUN_RESULT=\"\$(fleet-dispatch run-result $(printf '%q' "$5") 2>/dev/null)\" $4 $6"
-  printf '%s' "trap $(printf '%q' "rm -f $(printf '%q' "$7")") EXIT; trap 'exit 129' HUP TERM; $1; $2; $replay; }"
+  printf '%s' "trap $(printf '%q' "rm -f $(printf '%q' "$7")") EXIT; trap '$hup' HUP TERM;" \
+    ' [ -z "${ZSH_VERSION:-}" ] || setopt no_bg_nice; exec 3<&0;' " { trap - INT QUIT; $1; $2; $replay; }; } <&3 3<&- & trap '' INT QUIT; wait \$!"
 }
 
 # replay_record <harness> <item> <server> <session> [host] -- for a sandboxed harness, record the session
@@ -377,8 +391,8 @@ gateway_launch() {
       cmd="$cmd ANTHROPIC_CUSTOM_HEADERS=$(printf '%q' "x-litellm-tags: queue:$slug") claude-lazer --model $(printf '%q' "$id") --session-id $sid $flags $(printf '%q' "$brief")"
       ;;
     opencode)
-      # Standalone: the background service would not see this run's env or config. Nothing else
-      # can name the run for the outcome join, so the id is chosen here.
+      # Standalone: the background service would not see this run's env or config. Nothing else can name the run for the
+      # outcome join, so the id is chosen here; fleet-shepherd's GATEWAY_RUN_JQ reads its ses_eval prefix (ar-9347).
       sid="ses_eval$(date +%s%N)"
       cfg=$(jq -r --arg h "$harness" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
       cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$slug") OPENCODE_CONFIG=$(printf '%q' "$cfg") env -u LITELLM_MASTER_KEY"
@@ -575,6 +589,12 @@ resume_thread() {
   item_rollout "$1"
 }
 
+# claude_only_cands <candidates json> -- rc 0 when claude is the one harness among them, so no source but a Claude
+# account can take the item (claude_only_skip). Never on the trainee floor, whose candidates are the floor's harness alone.
+claude_only_cands() {
+  [ "${TRAINEE_PASS:-0}" = 0 ] && jq -e 'all(.harness == "claude")' <<<"$1" >/dev/null 2>&1   # mechanism: the trainee floor's own mark
+}
+
 # route <item json> <verdict json, or empty> -- the candidate a run start takes: ROUTE_HARNESS and
 # ROUTE_MODEL (empty for claude, which runs the verdict's model), or rc 1 with every refusal in
 # ROUTE_WHY. A pinned item's harness is its one candidate; an item with no verdict candidates runs on
@@ -594,6 +614,8 @@ resume_thread() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
+# Where the start lands must run the harness (place_harness_why): a placed worker's kit, or here the source's login.
+# Refused, it returns 2 rather than 1 when claude was its one candidate (claude_only_cands).
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
   ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
@@ -639,7 +661,7 @@ route() {
     elif ! pwhy=$(harness_tier_why "$h" "$it"); then why+=("$h: $pwhy")
     elif [ -n "$(harness_sandbox "$h")" ] && ! pwhy=$(sandbox_item_why "$it" "$h" "$m" "$verdict"); then why+=("$h: $pwhy")
     elif [ -z "$m" ]; then why+=("$h: the item names no model: for it")
-    elif [ -n "${PLACE_HOST:-}" ] && ! host_runs "$PLACE_HOST" "$h"; then why+=("$h: placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)")
+    elif place_harness_why "$h" "$src"; then why+=("$h: $pwhy")
     elif ! takes_plan "$h" && [ "$(jq -r .mode <<<"$it")" = plan ]; then why+=("$h: runs headless and cannot resume, and this is a plan item")
     elif [ "$hl" = 1 ] && [ "$erc" = 0 ]; then why+=("$h: runs headless, and this is $excl work (excluded in $MATRIX)")
     elif [ "$hl" = 1 ] && [ "$erc" = 2 ]; then why+=("$h: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match")
@@ -661,5 +683,5 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  return 1
+  claude_only_cands "$cands" && return 2; return 1
 }

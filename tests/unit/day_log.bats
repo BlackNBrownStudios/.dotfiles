@@ -3,6 +3,8 @@
 # human and the fleet's telemetry. The PR store (schedules-sync), fleet-bench, agent-usage, agent-hold, agent-queue and
 # ci-failures are stubs; the notes history and the ci-cost clone are real git repositories.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -508,6 +510,17 @@ status_day() {
   assert_output "$(printf '%s\n' '### trader' '- Backtest (freqtrade_trading_attempt-agent-1, 0 of 2 done)')"
 }
 
+@test "a next row carries its session's project, null when the session row has none (nc-162)" {
+  status_day
+  jq '.sessions += [{target: "lab/freqtrade_trading_attempt-agent-1:1", cwd: "/w/freqtrade_trading_attempt-agent-1", project: "trader",
+    bucket: "WORKING", next_phase: "1. Backtest", phases_done: 0, phases_total: 2}]' "$DAYLOG_STATE" > "$SANDBOX/s.json"
+  mv "$SANDBOX/s.json" "$DAYLOG_STATE"
+  run "$SUBJECT" json
+  assert_success
+  run jq -c '[.next[] | {who, project}]' <<<"$output"
+  assert_output '[{"who":"game-agent-3","project":null},{"who":"game-agent-4","project":null},{"who":"freqtrade_trading_attempt-agent-1","project":"trader"}]'
+}
+
 @test "Needs you groups sessions by why, and the question count is Home's figure, then the newest three rows and where to see all" {
   status_day
   echo 6 > "$SANDBOX/needq"   # Home counts 6; the status file lists 4 rows: the count is Home's
@@ -576,20 +589,54 @@ PROM
 )"
 }
 
-@test "a snapshot on a machine that does not hold the fleet lease (another holds it, or it is no peer) publishes no day_log.prom" {
+@test "a snapshot on a machine that cannot tell who holds the fleet lease writes the record and publishes no day_log.prom" {
   mkdir -p "$PROM_TEXTFILE_DIR"
-  local rc
-  for rc in 1 2; do
-    FLEET_LEASE_STUB_RC=$rc run "$SUBJECT" snapshot
-    assert_success
-    # The record is still written; only the publish is the holder's.
-    [ -s "$output" ]
-    [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
-  done
+  FLEET_LEASE_STUB_RC=2 run "$SUBJECT" snapshot
+  assert_success
+  [ -s "$output" ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
   # The holder (the stub's default) publishes.
   run "$SUBJECT" snapshot
   assert_success
   [ -s "$PROM_TEXTFILE_DIR/day_log.prom" ]
+}
+
+@test "today's record has one writer: a machine another holds the fleet lease on writes nothing and reads the synced copy (ar-9016)" {
+  mkdir -p "$PROM_TEXTFILE_DIR" "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease until 05:00 (on origin)'
+  # No synced copy yet: nothing is gathered, and json says the holder writes it.
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"razer-laptop holds the fleet lease"* ]]
+  [ ! -e "$rec" ]
+  run "$SUBJECT" json
+  assert_failure
+  assert_output --partial 'the fleet-lease holder writes it'
+  # The holder's synced copy stands as it came, and json and snapshot read it.
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[1,2,3]}' > "$rec"
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [[ "$stderr" != *"min ago"* ]]
+  [ "$(jq -r .gathered_at "$rec")" = 2026-10-28T15:55:00-0700 ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
+  # A copy past DAYLOG_STALE_S is still read, and says how old it is.
+  jq '.gathered_at = "2026-10-28T13:00:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  [[ "$stderr" == *"gathered 180 min ago"* ]]
+}
+
+@test "a fleet-lease that fails past its own exit codes writes no record of today and says why" {
+  FLEET_LEASE_STUB_RC=127 run "$SUBJECT" snapshot
+  assert_failure
+  assert_output --partial 'fleet-lease held exit 127'
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
 }
 
 @test "a snapshot of a past day does not overwrite today's metrics" {

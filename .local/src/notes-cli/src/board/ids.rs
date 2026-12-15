@@ -114,6 +114,50 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
     Ok(0)
 }
 
+/// `notes board --json --epics` - only the epic rows of every project of every profile, as
+/// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
+/// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
+/// (`plan_epic_board`): the whole feed ranks, counts and serializes every row, 1.7 s on
+/// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
+/// project rule added there belongs here too.
+pub fn print_epics() -> Result<i32> {
+    #[derive(serde::Serialize)]
+    struct EpicFeed {
+        today: String,
+        rows: Vec<FeedRow>,
+        done: Vec<FeedRow>,
+    }
+    let today = Local::now().date_naive();
+    let mut feed = EpicFeed {
+        today: today.format("%Y-%m-%d").to_string(),
+        rows: Vec::new(),
+        done: Vec::new(),
+    };
+    let layout = config::board_layout().unwrap_or_default();
+    for name in layout.sort(config::all_profile_names()?) {
+        let Ok(p) = config::resolve(Some(&name)) else {
+            continue;
+        };
+        let automation = config::automation(&name);
+        for (proj, summary) in daily::discover_project_dirs(&p) {
+            let Some(dir) = summary.parent() else {
+                continue;
+            };
+            let mut open = open_rows_for_dir(&name, &proj, dir, today, true).rows;
+            let mut done = done_for_dir(&name, &proj, dir, today, Closed::SheetEpics);
+            for r in open.iter_mut().chain(&mut done) {
+                r.automation = automation;
+            }
+            feed.rows.extend(open);
+            feed.done.extend(done);
+        }
+    }
+    feed.done
+        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+    println!("{}", serde_json::to_string(&feed)?);
+    Ok(0)
+}
+
 /// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
 /// here: `notes focus` stays their one writer.
 pub(super) fn focus_rows(
@@ -206,8 +250,8 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
     // Newest close first across every project; equal days keep feed order.
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
-    feed.totals = Totals::of(&feed.rows, &feed.projects);
-    feed.tiers = feed.totals.tiers();
+    feed.totals = totals_of(&feed.rows, &feed.projects);
+    feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
@@ -229,10 +273,10 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
         }
     }
     for fp in projects {
-        let dir = std::path::Path::new(&fp.dir);
+        let dir = std::path::Path::new(&fp.wire.dir);
         for &lane in Lane::sheets(dir) {
             let lines = crate::waiting::sheet_lines(dir, lane);
-            w.add_sheet((&fp.profile, &fp.project), lane, lines);
+            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
         }
     }
     w

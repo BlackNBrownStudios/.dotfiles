@@ -24,7 +24,7 @@ pub(super) fn fold(
         return (out, None);
     };
     for e in &r.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     if r.lines.is_empty() {
         out.push(Line::styled(
@@ -89,7 +89,7 @@ fn row(l: &InboxLine, v: &QueueView, p: Palette) -> Vec<Cell> {
     let ok = l.hash.as_ref().is_some_and(|h| v.approved.contains(h));
     let says = match (&l.says, l.off) {
         (_, true) => cell(acts::unkept(l).unwrap_or_default(), p.dim()),
-        (Some(s), _) => s.clone().into(),
+        (Some(s), _) => s.full().to_string().into(),
         (None, _) => cell(
             l.held.clone().unwrap_or_else(|| "no kept answer".into()),
             p.dim(),

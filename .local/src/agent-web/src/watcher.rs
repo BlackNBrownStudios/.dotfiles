@@ -89,17 +89,13 @@ pub(super) fn retry_targets(
 /// The watcher started late, so every change while it was down went unsent: drop each kept read
 /// and tell the pages and the event caches to read afresh.
 pub(super) fn resync(tx: &broadcast::Sender<String>) {
-    for outdate in [
-        costs::outdate,
-        settings::outdate,
-        builds::outdate,
-        pipelines::outdate,
-        stages::outdate,
-        proposals::outdate,
-        releases::outdate,
-    ] {
-        outdate();
-    }
+    costs::LAST.outdate();
+    settings::LAST.outdate();
+    builds::READ.outdate();
+    pipelines::SOURCES.outdate();
+    stages::READ.outdate();
+    proposals::OPEN.outdate();
+    releases::CHANGELOG.outdate();
     let _ = tx.send(RESYNC_EVENT.to_string());
 }
 
@@ -378,24 +374,25 @@ const CACHED_EVENTS: [&str; 9] = [
     RELEASES_EVENT,
 ];
 
-/// Outdate the kept read an event stands for.
+/// Outdate the kept read an event stands for: the next request answers the kept one once more and
+/// refreshes it behind.
 fn outdate_for(msg: &str) {
     match msg {
-        BUILDS_EVENT => builds::outdate(),
-        PIPELINES_EVENT => pipelines::outdate(),
-        STAGES_EVENT => stages::outdate(),
+        BUILDS_EVENT => builds::READ.outdate(),
+        PIPELINES_EVENT => pipelines::SOURCES.outdate(),
+        STAGES_EVENT => stages::READ.outdate(),
         QUEUE_EVENT => {
             sprints::outdate();
             board::outdate();
         }
         OUTBOX_EVENT => board::outdate(),
         SETTINGS_EVENT => {
-            settings::outdate();
-            costs::outdate();
+            settings::LAST.outdate();
+            costs::LAST.outdate();
         }
-        PROPOSALS_EVENT => proposals::outdate(),
-        RELEASES_EVENT => releases::outdate(),
-        _ => costs::outdate(),
+        PROPOSALS_EVENT => proposals::OPEN.outdate(),
+        RELEASES_EVENT => releases::CHANGELOG.outdate(),
+        _ => costs::LAST.outdate(),
     }
 }
 

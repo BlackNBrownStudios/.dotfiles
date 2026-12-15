@@ -72,7 +72,7 @@ pub fn janitor(md: &str) -> Vec<Value> {
 /// with no time ("(ns-a)") names the subject and stays, so two such lines stay two items. A "(" never
 /// closed and an unbalanced ")" stay as text; a key left empty falls back to the folded text.
 fn janitor_key(what: &str) -> String {
-    let fold = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fold = |t: &str| agent_core::lines::one_line(t);
     let mut kept = String::with_capacity(what.len());
     let mut group = String::new();
     let mut depth = 0usize;

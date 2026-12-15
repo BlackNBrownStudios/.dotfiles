@@ -56,6 +56,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agent_store import load_json  # noqa: E402
+
 ENV = os.environ
 DIR = Path(ENV["DAYLOG_DIR"])
 WEEKS = DIR / "weeks"
@@ -86,13 +89,6 @@ def run_json(argv, ok=(0,)):
         return json.loads(p.stdout), None
     except ValueError:
         return None, "output is not JSON"
-
-
-def load(path):
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError, TypeError):
-        return None
 
 
 def get(record, path):
@@ -353,7 +349,7 @@ def agents(a):
     waiting for review is a gauge (the same row waits on every day), so it is the day's own."""
     out, waiting = {}, {}
     for day in day_list(a.date, 0):
-        tally = get(load(DIR / f"{day}.json") or {}, "work.by_agent")
+        tally = get(load_json(DIR / f"{day}.json") or {}, "work.by_agent")
         if tally is None:
             continue
         if day == a.date.isoformat():
@@ -469,7 +465,7 @@ def usage_of(snap):
 
 def enrich(a):
     record = json.load(sys.stdin)
-    prev = load(a.prev) or {}
+    prev = load_json(a.prev) or {}
     day, live = record["date"], record["live"]
     bad = record["unreadable"]
 
@@ -510,7 +506,7 @@ def enrich(a):
         if live and record.get("waiting") else get(prev, "agents.asks"),
         "runners": read("runners", "agents.runners", lambda: runners(day)),
     }
-    record["ci"] = load(a.ci_file) if a.ci_file else prev.get("ci")
+    record["ci"] = load_json(a.ci_file) if a.ci_file else prev.get("ci")
     bad.extend(f"ci {name}" for name in get(record, "ci.unreadable") or [])
     json.dump(record, sys.stdout)
     print()
@@ -727,7 +723,7 @@ def side(span):
     """(records, metrics) of one week. Sessions are read over the window, never added up from the
     days, because a session spans days. Cost is the days' fleet cost summed (SUM): each day's is
     that day's spend alone, so the days add up."""
-    records = [r for r in (load(DIR / f"{d}.json") for d in span) if r]
+    records = [r for r in (load_json(DIR / f"{d}.json") for d in span) if r]
     out = rollup(records)
     if not records:
         return records, out
@@ -816,7 +812,7 @@ def markdown(week):
 def week(a):
     newest = sorted(WEEKS.glob("????-??-??.json"))
     path = WEEKS / f"{a.date}.json" if a.date else (newest[-1] if newest else None)
-    data = None if a.write else load(path) if path else None
+    data = None if a.write else load_json(path) if path else None
     if data is None:
         now = dt.date.fromtimestamp(float(ENV.get("DAYLOG_NOW") or time.time()))
         data = compute(a.date or now - dt.timedelta(days=1))

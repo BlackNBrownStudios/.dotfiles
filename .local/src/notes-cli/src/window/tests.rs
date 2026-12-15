@@ -1,7 +1,7 @@
 use super::*;
 
 fn sprint(dir: &Path, cur: V) -> Option<Sprint> {
-    tasks(dir, cur).map(|ts| Sprint::of(&ts))
+    tasks(dir, cur).map(|ts| sprint_of(&ts))
 }
 
 fn day(d: &str) -> NaiveDate {
@@ -432,7 +432,7 @@ fn a_queued_sprint_starts_at_the_open_cut_and_opens_on_the_roll() {
     let f = frame(&dir, next).unwrap();
     assert!(f.queued && f.carried.is_none());
     assert!(!frame(&dir, open).unwrap().queued);
-    let s = Sprint::of(&tasks(&dir, next).unwrap());
+    let s = sprint_of(&tasks(&dir, next).unwrap());
     let line = sprint_line("demo", "v0.2.1", s, (&f, None), today);
     let from = o.cut.format("%H:%M").to_string();
     assert!(
@@ -924,7 +924,7 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
     // the window holds.
     assert_eq!(rest, ["db-72", "db-76"]);
     assert_eq!(
-        Sprint::of(&ts),
+        sprint_of(&ts),
         Sprint {
             open: 0,
             committed: 1

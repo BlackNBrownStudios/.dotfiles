@@ -325,8 +325,8 @@ const running = [
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
 // Each chip's stage (queue.js Q_STAGE), and the chip a served stage shows (Q_CHIP).
-const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done" };
-const CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done" };
+const STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
+const CHIP = { queued: "ready", running: "running", waiting: "running", review: "on a PR", done: "done", active: "active" };
 // What /api/tasks/<stage> sends: the served stage's page of tasks rows, each item's view its
 // `detail`, and its counts.
 const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, stage: STAGE[st], table: tab(list.length, o.table),
@@ -926,7 +926,7 @@ test("the badge counts everything waiting on the human, whatever the view keeps"
 
 test("the title cell is one line where nothing helps under it, the whole on hover", () => {
   const long = "x".repeat(400);
-  load(answer([item("u1", { title: { role: "title", text: long }, note: "held for the release" }), item("u2", { title: undefined })]));
+  load(answer([item("u1", { title: { role: "title", text: long }, note: { role: "note", text: "held for the release" } }), item("u2", { title: undefined })]));
   let h = draw();
   assert.match(h, new RegExp(`<td class="btitle"><div class="c12" title="${long}"><span class="bt">${long}</span></div></td>`));
   assert.match(h, /data-slug="u2">.*?<div class="c12" title="u2"><span class="bt">u2<\/span><\/div>/, "the slug stands for a title that is not there");
@@ -1035,6 +1035,24 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     load(answer(running, "running"), { sel: "r1" });
     assert.doesNotMatch(draw(), /Waiting on you|kb-card need/, "an item that is not waiting says nothing of it");
   } finally { reply = {}; run("st.agents = []; st.waiting = undefined"); }
+});
+
+test("an opened running item draws its session's Next phase on one line, the whole words on hover", () => {
+  const whole = "P4 move the 10 Option<String> prose fields to Option<Shown>, Phases.next first, and every reader of them";
+  run(`st.agents = [{ target: "lab:w-2", session: "sid-2", items: ["w2"], short: "agent-2", phases: { done: 3, total: 6, next: { role: "next", text: "P4 move the 10 Option<String>...", full: ${JSON.stringify(whole)} } } }]`);
+  try {
+    opened(item("w2", { state: "running", session: "lab:w-2" }));
+    const h = draw();
+    assert.match(h, /<div class="qnext"><div class="c12" title="Next: P4 move the 10 Option&lt;String&gt; prose fields to Option&lt;Shown&gt;, Phases\.next first, and every reader of them">Next: P4 move the 10 Option&lt;String&gt;\.\.\.<\/div><\/div>/);
+    // NEGATIVE CONTROL: a session with no next phase draws no Next line.
+    run(`st.agents[0].phases.next = null`);
+    assert.doesNotMatch(draw(), /qnext/);
+    // An empty Shown (a next phase or note with no words) is no line either.
+    run(`st.agents[0].phases.next = { role: "next", text: "" }`);
+    assert.doesNotMatch(draw(), /qnext/);
+    opened(item("w2", { state: "running", session: "lab:w-2", note: { role: "note", text: "" } }));
+    assert.doesNotMatch(draw(), /qhold/);
+  } finally { run("st.agents = []"); }
 });
 
 // What GET /api/action serves for the rows the queue states name, and one session row.
@@ -1417,4 +1435,40 @@ test("the ready table's rows drag only in its own order on its first page, and a
   fire("drop", dropEv("q2", 9));
   await settle();
   assert.deepEqual(posted, [`/api/action/item-place ${JSON.stringify({ target: "q1", after: "q2" })}`], "q1 dropped under q2 follows q2");
+});
+
+test("the active chip lists up next, running, waiting and on a PR in the one table, read from /api/tasks/active", async () => {
+  load();
+  let h = draw();
+  assert.match(h, /<div class="flow seg"><button data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
+  const flow = drawStrip(rail());
+  assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no flow.json state");
+  const rows = [
+    item("q1", { timing: { in_state: 10 } }),
+    item("r1", { state: "running", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", ci: "pass", ci_tone: "ok", timing: { in_state: 42, run: 42 } }),
+    item("w1", { state: "waiting", waits_for: "ask A1", timing: { in_state: 30 } }),
+    item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } }),
+  ];
+  const stages = ["queued", "running", "waiting", "review"];
+  const got = answer(rows, "active");
+  got.rows.forEach((r, n) => { r.stage = stages[n]; });
+  asked = [];
+  reply = got;
+  try {
+    fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-qactive]" ? {} : null) } });
+    await settle(); await settle();
+    assert.equal(run("st.views.flow"), "s=active");
+    assert.ok(asked.includes("/api/tasks/active"), asked.join(" "));
+    h = parts["q-list"].innerHTML;
+    assert.match(h, /<button class="on" data-qactive aria-pressed="true">active</, "the chip is on");
+    assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec">active <span class="n">4<\/span><\/h3><\/div>/, "its panel heads the table with the total");
+    assert.equal((h.match(/<table/g) || []).length, 1, "the shared table, one");
+    assert.equal((h.match(/id="qt-q"/g) || []).length, 1, "its search");
+    assert.deepEqual(heads(h), ["title", "project", "stage", "in state", "run", "waiting on", "pr", "ci"]);
+    assert.deepEqual([...h.matchAll(/data-slug="(\w+)"[^]*?<\/td><td>[^<]*<\/td><td>([^<]+)<\/td>/g)].map((m) => [m[1], m[2]]),
+      [["q1", "up next"], ["r1", "running"], ["w1", "waiting"], ["p1", "on a PR"]], "each row says its stage in the chips' words");
+    // NEGATIVE CONTROL: another chip draws no stage column.
+    load();
+    assert.ok(!heads(draw()).includes("stage"));
+  } finally { reply = {}; }
 });

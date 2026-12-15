@@ -30,6 +30,36 @@ ctx() {
   assert_output "|$SANDBOX/alpha|alpha"
 }
 
+@test "the payload's transcript_path is TRANSCRIPT, empty when there is none" {
+  run bash -c '. "$1"; hook_context "$2"; printf "%s" "$TRANSCRIPT"' _ "$LIB" '{"session_id":"s","transcript_path":"/t/x.jsonl"}'
+  assert_output "/t/x.jsonl"
+  run bash -c '. "$1"; hook_context "$2"; printf "%s" "$TRANSCRIPT"' _ "$LIB" '{"session_id":"s"}'
+  assert_output ""
+  run bash -c '. "$1"; hook_context ""; printf "%s" "$TRANSCRIPT"' _ "$LIB"
+  assert_output ""
+}
+
+# payload <lib> <stdin> -> "rc|PAYLOAD" from hook_payload run with stdin as given
+payload() {
+  printf '%s' "$2" | bash -c '. "$1"; hook_payload; rc=$?; printf "%s|%s" "$rc" "$PAYLOAD"' _ "$1"
+}
+
+@test "hook_payload reads the payload and returns 0, so the hook goes on" {
+  run payload "$LIB" '{"session_id":"s","stop_hook_active":false}'
+  assert_output '0|{"session_id":"s","stop_hook_active":false}'
+  run payload "$LIB" '{"session_id":"s"}'
+  assert_output '0|{"session_id":"s"}'
+}
+
+@test "hook_payload returns 1 for no payload, one jq cannot read, or a Stop a hook already drove" {
+  run payload "$LIB" ''
+  assert_output '1|'
+  run payload "$LIB" 'not json'
+  assert_output '1|not json'
+  run payload "$LIB" '{"session_id":"s","stop_hook_active":true}'
+  assert_output '1|{"session_id":"s","stop_hook_active":true}'
+}
+
 @test "PROJECT_DIR is CLAUDE_PROJECT_DIR when set, else the cwd" {
   export CLAUDE_PROJECT_DIR="$SANDBOX/alpha"
   run ctx "$LIB" '{}'

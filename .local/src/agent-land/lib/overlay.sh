@@ -5,7 +5,7 @@
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
-OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610-lab/.dotfiles}"
+OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-BlackNBrownStudios/.dotfiles}"
 OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
@@ -128,7 +128,7 @@ overlay_list() { sed ':a;N;$!ba;s/\n/; /g' <<<"$1"; }
 overlay_private_pr() {
   local hits owner
   [ -n "$item" ] || return 0
-  owner=$(git -C "$OVERLAY_PRIVATE" config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*[/:]([^/:]+)/[^/]+$#\1#p')
+  owner=$(checkout_origin_owner "$OVERLAY_PRIVATE")
   [ -n "$owner" ] || { printf 'the origin of %s names no owner' "$OVERLAY_PRIVATE"; return 1; }
   hits=$(pr_open_naming "$item" "$owner") || { printf '%s' "$hits"; return 1; }
   jq -r --arg s "$item" "$FIRST_ITEM_JQ"' [.[] | select(first_item == $s)

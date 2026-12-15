@@ -102,6 +102,15 @@ wt_end_orphans() {
   [ -z "$(wt_orphans_inside "$1")" ] || panel_fail "kept $(basename "$1"): an orphan daemon outlived SIGTERM"
 }
 
+# wt_end_leftovers <path> -- clear what dead runs left in <path>, once reap or recycle has
+# judged it free: its orphan processes (wt_end_orphans), then srt placeholders (wt_srt_unmask),
+# which wt_dirty_count does not count as work and git would refuse as untracked files. Never
+# on a tree anyone is in, so a live sandbox's mount point is never touched.
+wt_end_leftovers() {
+  wt_end_orphans "$1" || return 1
+  wt_srt_unmask "$1"
+}
+
 # wt_process_inside <path> -- true when any process but an orphan has its working directory
 # in <path> or below. A build, a test run or a subagent's shell holds no tmux pane, and a tree
 # deleted under one fails it halfway.
@@ -247,10 +256,19 @@ wt_occupied_reason() {
   return 0
 }
 
+# This machine's fleet name, worked out exactly as agent-queue's this_host writes an item's `host:`
+# (FLEET_HOST as is, else uname -n up to the first dot), so the two never disagree. Set here, not
+# in worktree.sh, because dirty-mains sources this part on its own.
+: "${WT_HOST:=${FLEET_HOST:-$(uname -n | cut -d. -f1)}}"
+
 # wt_queue_claim <path> -- print why the queue owns <path>: the first running, waiting or review
-# item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session; rc 1 when none.
-# Frontmatter only: the body is the task text, which may quote any session line. A queue it
-# cannot read claims the tree too: a reaper that fails open is the bug this check exists for.
+# item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
+# is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
+# item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
+# razer-laptop items held 54 of 99 dotfiles slots here and `new` found no free slot (ar-9173).
+# An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
+# which may quote any session line. A queue it cannot read claims the tree too: a reaper that
+# fails open is the bug this check exists for.
 wt_queue_claim() {
   local name f out rc
   local -a files=()
@@ -259,10 +277,11 @@ wt_queue_claim() {
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 1
-  out=$(awk -v n="$name" '
-    FNR == 1 { slug = ""; s = ""; k = split(FILENAME, p, "/"); st = p[k - 1] }
-    /^---$/ { if (s == n) { found = 1; exit } nextfile }
+  out=$(awk -v n="$name" -v me="$WT_HOST" '
+    FNR == 1 { slug = ""; s = ""; h = ""; k = split(FILENAME, p, "/"); st = p[k - 1] }
+    /^---$/ { if (s == n && (h == "" || h == me)) { found = 1; exit } nextfile }
     /^slug: / { slug = substr($0, 7) }
+    /^host:/ { h = substr($0, 6); sub(/^[ \t]+/, "", h); sub(/[ \t\r]+$/, "", h) }
     /^session: / { s = substr($0, 10); sub(/^[^:]*:/, "", s); sub(/[ \t\r]+$/, "", s) }
     END { if (found) printf "queue item %s (%s) names its session\n", slug, st; exit !found }
   ' "${files[@]}" 2>&1)

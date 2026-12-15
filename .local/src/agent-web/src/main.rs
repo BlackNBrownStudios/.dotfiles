@@ -280,6 +280,7 @@ async fn serve() -> Result<()> {
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
     cache::announce_to(events.clone());
+    cache::limit_refreshes(cache::REFRESH_SLOTS);
     let watch_off = WatchOff::default();
     watch(events.clone(), watch_off.clone())?;
     let (stop, stopping) = watch::channel(false);
@@ -320,6 +321,14 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .route("/api/phone/rm", post(phone::rm))
         .route("/api/phone/edit", post(phone::edit))
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
+}
+
+/// The probe and the phone token's verdicts, both with no key: the second holds counts and times
+/// only, so a watch needs no Secret (`phone::health`).
+fn health_routes() -> Router<Shared> {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz/phone", get(phone::health))
 }
 
 /// The Log tab's per-record routes: one read-only table over each record.
@@ -388,7 +397,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
@@ -411,7 +420,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
-        .route("/healthz", get(|| async { "ok" }))
+        .merge(health_routes())
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
         .route("/static/{name}", get(static_file))
@@ -535,10 +544,12 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),
@@ -1037,7 +1048,7 @@ async fn directory(
 }
 
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
-/// build is kept while each read under it is the same one (`cards::home`).
+/// build is kept while each read under it is the same one (`cards::home_from`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     home_built(s).await.map(|(home, _)| home)
 }
@@ -1050,13 +1061,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let reads = cards::HomeReads {
-        parts: parts?,
-        feed: feed?,
-        queue,
-        infra,
-    };
-    Ok((cards::home(reads.clone()).await?, reads))
+    cards::home_from(&cards::API_HOME, parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the

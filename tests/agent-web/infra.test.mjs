@@ -604,7 +604,8 @@ const space = {
   stats: [{ name: "CORES", value: "54 of 236", sub: "busy", warn: false }, { name: "MEM", value: "310 of 640G", sub: "", warn: false },
     { name: "DISK", value: "3.1 of 9.8T", sub: "free", warn: false }, { name: "READ", value: "17 of 19", sub: "machines", warn: false },
     { name: "OTHER", value: "12%", sub: "of busy", warn: true }],
-  no_split_note: "no split: mac-mini (no node inventory there)",
+  no_split_note: "no split: openwrt-router (no node inventory there)",
+  no_owner_note: "no owner reading: mac-mini (other names no process there)",
   notes: "agents: run units 6 of 16",
   done: 759, done_link: "#infra",
   labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
@@ -651,7 +652,7 @@ test("Space is one shared table, a row per machine, its class columns the served
   assert.match(h, /<td class="n warn">40\/64G<\/td>/);
   assert.match(h, /<td class="n">20\.1<\/td><td class="">-<\/td>/, "no runaway is a dash beside free, not amber");
   assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
-  assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
+  assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: openwrt-router \(no node inventory there\)<\/div><div class="muted">no owner reading: mac-mini \(other names no process there\)<\/div>$/);
 });
 
 test("Space's other share is a plain tile under its bound and says no data before the first read", () => {

@@ -1,6 +1,7 @@
 //! the status note and the stage, prio and target fields
 
 use super::*;
+use agent_core::lines::one_line;
 
 /// First real line of the summary's `<!-- STATUS:START --> … <!-- STATUS:END -->`
 /// block — the agent-written "where we are" note. Skips blank / comment / italic
@@ -111,7 +112,6 @@ pub(super) fn status_note(content: &str) -> StatusNote {
         .filter_map(|(k, l)| Some((at(body, l)?, k)))
         .collect();
     marks.sort();
-    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut note = StatusNote {
         headline: one_line(&body[..marks.first().map_or(body.len(), |m| m.0)]),
         ..StatusNote::default()

@@ -85,7 +85,7 @@ mod tests {
             let line = format!("- [{mark}] {ty}(ui): a row{gate} <!-- id:dm-{n} -->");
             let row = feed_row(&o, (1, line.as_str()), Vec::new(), today);
             assert_eq!(row.on_agent_board(), want == "1", "{l}");
-            let t = Totals::of(std::slice::from_ref(&row), &[]);
+            let t = totals_of(std::slice::from_ref(&row), &[]);
             assert_eq!(
                 t.agent,
                 usize::from(want == "1"),
@@ -125,7 +125,7 @@ mod tests {
             ["dm-1", "dm-3"],
             "open and ahead; a started row is never held"
         );
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         assert_eq!(
             (t.open, t.human, t.agent, t.doing),
             (3, 1, 2, 1),
@@ -135,7 +135,7 @@ mod tests {
         let later = chrono::NaiveDate::from_ymd_opt(2026, 11, 21).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, later);
         assert!(rows.iter().all(|r| !r.held()));
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         assert_eq!(
             (t.open, t.human),
             (5, 2),

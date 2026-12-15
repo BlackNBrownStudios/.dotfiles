@@ -52,7 +52,7 @@ EOF
 # name (lib/sandbox.sh loads SANDBOX_PROFILE=<name> from its dir).
 exec "$DOCKER" run --rm -i --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
   -e MODE="$MODE" -e LISTED="$LISTED" -e NAME="$(basename "$PROFILE" .json)" \
-  -v "$PROFILE:/profiles/$(basename "$PROFILE"):ro" -v "$(readlink -f "$LIB"):/sandbox.sh:ro" "$IMAGE" bash -s <<'INNER'
+  -v "$PROFILE:/profiles/$(basename "$PROFILE"):ro" -v "$(readlink -f "$LIB"):/sandbox.sh:ro" -v "$(readlink -f "$HERE/../../.local/src/agent-run"):/agent-run:ro" "$IMAGE" bash -s <<'INNER'
 set -uo pipefail
 fail=0
 check() { # check <want ok|denied> <label> <cmd...>
@@ -181,7 +181,9 @@ check ok     "control: redirect the later worktree's commondir unsandboxed" land
 check denied "sandbox without the git paths: git commit" srt --settings ~/no-common.json -- git commit -q --allow-empty -m lane2
 
 # A plain clone: its git dir is the common dir, writable whole, so a commondir the lane wrote would
-# point every later git run there at another dir's config and hooks.
+# point every later git run there at another dir's config and hooks. The settings deny commondir
+# but never make it; sandbox-hold keeps it (holding .) only while a lane runs, as a claude lane
+# does, so git honours core.bare there before and after (ar-8869).
 git init -q ~/plain && git -C ~/plain commit -q --allow-empty -m init
 cd ~/plain
 pgit="$(git rev-parse --path-format=absolute --git-dir)"
@@ -189,10 +191,23 @@ sandbox_claude_settings | jq --arg cwd "$HOME/plain" '.sandbox | {network: {allo
   filesystem: {denyRead: (.filesystem.denyRead // []), allowWrite: ((.filesystem.allowWrite // []) + [$cwd]), denyWrite: (.filesystem.denyWrite // [])}}' > ~/plain.json
 jq '.filesystem.denyWrite |= map(select(endswith("/commondir") | not))' ~/plain.json > ~/plain-open.json
 sbp() { srt --settings ~/plain.json -- "$@"; }
+check ok     "plain clone: the settings leave no commondir" test ! -e "$pgit/commondir"
+# A lane that runs until ~/go is written; the pipe ends once its release watcher has gone.
+mkfifo ~/held ~/go
+( /agent-run/sandbox-hold sh -c 'echo > "$1"; cat "$2" >/dev/null' _ ~/held ~/go 9>&1 >/dev/null | cat ) &
+lane=$!
+read -r _ < ~/held
+check ok     "plain clone: commondir holds . while a lane runs" test "$(cat "$pgit/commondir")" = .
 check ok     "plain clone: git commit"                     sbp git commit -q --allow-empty -m lane
 check denied "plain clone: redirect its commondir"         lands_in "$pgit/commondir" sbp_redirect
 check ok     "plain clone: git status outside while denied" git status --short
 check ok     "plain clone: git worktree add outside"       git worktree add -q ~/plain-wt -b plain-wt
 check ok     "plain clone without the commondir deny: redirect lands" lands_in "$pgit/commondir" sbp_redirect_open
+printf '.\n' > "$pgit/commondir"  # the control above redirected it; put back what the hold made
+echo > ~/go; wait "$lane"
+check ok     "plain clone: no commondir once the lane ends" test ! -e "$pgit/commondir"
+git config core.bare true
+check ok     "plain clone: git honours core.bare again" test "$(git rev-parse --is-bare-repository)" = true
+git config core.bare false
 exit "$fail"
 INNER

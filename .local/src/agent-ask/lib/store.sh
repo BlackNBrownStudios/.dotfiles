@@ -45,9 +45,6 @@ queue_changed() { ask_store queue-changed || true; }
 # leave cut short.
 drop_field() { ask_store drop -- "$@"; }
 
-# drop_lines <file> <key>...: drop_field's rewrite, for a caller that already holds the project's lock.
-drop_lines() { ask_store drop --held -- "$@"; }
-
 # ask_files <project|--all>: the ask files, one path a line.
 ask_files() {
   # $1 = project | --all  -> newline list of ask file paths

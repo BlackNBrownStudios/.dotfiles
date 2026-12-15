@@ -36,7 +36,7 @@ case "$1" in
   show) printf '{"state":"%s","row":"%s","pr":"%s"}\n' "${AQ_STATE:-running}" "${AQ_ROW:-}" "${AQ_PR:-}" ;;
   mine) [ -z "${AQ_MINE:-}" ] || echo "$AQ_MINE" ;;
   list) [ -z "${AQ_LIVE:-}" ] || printf '{"slug":"%s","state":"queued","row":"%s"}\n' "$AQ_LIVE" "${AQ_LIVE_ROW:-}" ;;
-  move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 1 ;;
+  move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 1; [ "$3" != done ] || exit "${AQ_DONE_RC:-0}" ;;
 esac
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
@@ -465,6 +465,17 @@ EOF
   AQ_PR=o/r#9 run ask-resume "$id"
   run grep '^agent-queue move' "$NOTES_FIXTURE/calls.log"
   assert_output "agent-queue move $slug review | sid= item=$slug"
+}
+
+@test "a done ok refused because the open PR waits on its validate verdict (exit 7) parks the item in review (ar-8576)" {
+  local id slug; id="$(gate alpha)"
+  "$AGENT_ASK" answer "$id" approve >/dev/null 2>&1
+  : > "$NOTES_FIXTURE/calls.log"
+  slug="ask-resume-$(tr A-Z a-z <<<"$id")"
+  AQ_DONE_RC=7 run ask-resume "$id"
+  run grep '^agent-queue move' "$NOTES_FIXTURE/calls.log"
+  assert_output "agent-queue move $slug done --status ok | sid= item=$slug
+agent-queue move $slug review | sid= item=$slug"
 }
 
 @test "a failed model resume closes its item failed" {

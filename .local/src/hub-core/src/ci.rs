@@ -130,8 +130,9 @@ pub struct Queued {
     pub n: u32,
     /// Seconds the oldest has waited.
     pub wait: i64,
-    /// The labels it needs, less `COMMON`.
-    pub needs: Vec<String>,
+    /// The labels it needs, less `COMMON`: runner labels, no words.
+    #[serde(rename = "needs")]
+    pub labels: Vec<String>,
     /// Hosts with an online runner holding every label, and the pools holding them, free ones
     /// first. Empty: nobody can.
     pub can: Vec<Fit>,
@@ -165,7 +166,7 @@ impl Queued {
         } else {
             format!("no online runner holds {}", self.missing.join(", "))
         };
-        format!("{what} needs [{}]: {has}", self.needs.join(", "))
+        format!("{what} needs [{}]: {has}", self.labels.join(", "))
     }
 }
 

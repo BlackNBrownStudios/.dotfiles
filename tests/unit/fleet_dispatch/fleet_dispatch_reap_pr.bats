@@ -131,19 +131,19 @@ OUT
 # A close notes refuses was a bare "failed" line on every pass that never said why (ucp-2587).
 @test "reap: a close notes refuses logs its error once, row left started" {
   pr_item MERGED
-  echo 'error: fix crash has 2 open child row(s) (gm-7, gm-8); finish them first' > "$NOTES_FIXTURE/ptask.done.fail"
+  echo 'error: fix crash: the agent sheet is locked by another writer' > "$NOTES_FIXTURE/ptask.done.fail"
   run cmd_reap
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s) (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -qF 'closing game row fix crash failed: fix crash: the agent sheet is locked by another writer' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_not_called 'notes --profile bnb ptask game --agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
-  # The error changing (a child closed) is the same fact: no new line.
-  echo 'error: fix crash has 1 open child row(s) (gm-8); finish them first' > "$NOTES_FIXTURE/ptask.done.fail"
+  # The error changing is the same fact: no new line.
+  echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
   # Past the orphan window it reaches the agent board as a red once.
@@ -158,6 +158,35 @@ OUT
   assert_output --partial 'closed game: fix crash'
   assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   grep -qF -- '- [x] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
+}
+
+
+# ar-9698: a landed parent notes refused for open children stayed started with no item, and board_orphan_started
+# counted it for two days (ar-9091 under ar-9193, ar-9136 under ar-9360). It waits un-started, as agent-land leaves it.
+@test "reap: a merged PR's row notes refuses for open children is un-started to close with them, no stuck line" {
+  pr_item MERGED
+  echo 'error: fix crash has 2 open child row(s) (gm-7, gm-8); pass --children drop to close them with it, or --children <id> to move them under another row' > "$NOTES_FIXTURE/ptask.done.fail"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-crash: board row fix crash un-started, it closes with its open children (gm-7, gm-8)'
+  refute_output --partial 'closed game'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
+  grep -qF -- '- [ ] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "parent still started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  ! grep -qF 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL" || fail "logged as a failed close"
+  assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
+  # A later pass finds the row no longer started and leaves it: no second un-start, no board row.
+  run close_row fix-crash
+  assert_success
+  refute_output --partial 'un-started'
+  assert_not_called 'notes --profile bnb ptask game --agent add'
+  # land_row's `open` reaches the open parent: notes' unstart would be a no-op there, so it is no un-start,
+  # but the refusal it logs once, as before.
+  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  assert_success
+  refute_output --partial 'un-started'
+  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
+  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 
@@ -195,6 +224,17 @@ OUT
   assert_output 1
 }
 
+
+# 2026-12-08: about 12 PR_CLOSED_UNMERGED closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
+@test "reap: an item whose PR closed unmerged and whose run no classifier read closes failed with end_reason stopped" {
+  pr_item CLOSED
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
+  assert_equal "$(qfield "$f" status)" failed
+  assert_equal "$(qfield "$f" end_reason)" stopped
+  assert_equal "$(qfield "$f" note)" 'PR o/game#12 closed unmerged; session game-agent-1 ended (end_reason: stopped)'
+}
 
 @test "reap: a Forgejo PR open parks its item in review, then its red check gets a fix-ci owner; closed fails it" {
   fj_item open success

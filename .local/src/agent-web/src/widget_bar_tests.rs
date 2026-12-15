@@ -26,7 +26,7 @@ async fn bar_widget_http_child() {
     use tower::ServiceExt;
 
     // Keep the read cold without launching readers; the request takes the reading cards at WAIT.
-    let _flight = FLIGHT.lock().await;
+    let _flight = crate::cards::FLIGHT.lock().await;
     let sessions = auth::Sessions::at(auth::config_dir().join("test-sessions.json"));
     let state = Arc::new(crate::tests::state(
         sessions,

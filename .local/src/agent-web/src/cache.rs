@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::sync::broadcast::{self, error::TryRecvError};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, Semaphore, SemaphorePermit};
 use tokio::time::Instant;
 
 mod kept;
@@ -39,6 +39,68 @@ pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
 /// is busy at most a fifth of the time; this default covers the reads under a second or so.
 // mechanism: bounds how often an event reruns a read, not an operator setting
 pub const EVENT_FLOOR: Duration = Duration::from_secs(5);
+
+/// How many refreshes behind a stale answer run at once, server-wide (`limit_refreshes`). Most
+/// are a CLI that keeps about a core busy for seconds (`fleet-bench reds` 20 s, agent-queue 3 to
+/// 4 s), and reads kept from the same moment go stale together, at start and after each burst,
+/// so unbounded they ran a dozen at once and peaked at 5 to 14 cores (ar-8484). The rest wait
+/// for a slot and keep answering their kept read meanwhile.
+// mechanism: bounds how many costly reads run at once, not an operator setting
+pub const REFRESH_SLOTS: usize = 2;
+
+/// How long one refresh holds its slot. A slower one runs on without it, so a hung read holds
+/// back no other cache's refresh for longer than this.
+// mechanism: bounds a stuck read's hold on the others, not an operator setting
+const SLOT_HOLD: Duration = Duration::from_secs(60);
+
+/// The refresh slots, set once at start (`limit_refreshes`). Unset (the tests), a refresh takes
+/// none, so one test's refresh never waits on another's.
+static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+
+/// Run at most `slots` refreshes at once from here on (`REFRESH_SLOTS`).
+pub fn limit_refreshes(slots: usize) {
+    let _ = SLOTS.set(Semaphore::new(slots));
+}
+
+/// Waits for a slot of `slots`, or for a write (`clear`), which is read at once in no slot, as
+/// `after_floor` does for the floor. Returns the slot it got and the clear count the refresh
+/// reads at. With no slots it returns at once.
+async fn slot<T, K>(
+    inner: &Inner<T, K>,
+    slots: Option<&'static Semaphore>,
+    cleared: u64,
+) -> (Option<SemaphorePermit<'static>>, u64) {
+    let Some(slots) = slots else {
+        return (None, cleared);
+    };
+    let woke = inner.wake.notified();
+    tokio::pin!(woke);
+    woke.as_mut().enable();
+    if inner.cleared.load(Ordering::SeqCst) == cleared {
+        tokio::select! {
+            // Never closed, so a permit comes once one is free.
+            permit = slots.acquire() => return (permit.ok(), cleared),
+            _ = woke => {}
+        }
+    }
+    (None, inner.cleared.load(Ordering::SeqCst))
+}
+
+/// Runs `read` holding `permit`, given back when it lands or after `SLOT_HOLD`, whichever comes
+/// first.
+async fn held<F: Future>(permit: Option<SemaphorePermit<'_>>, read: F) -> F::Output {
+    if permit.is_none() {
+        return read.await;
+    }
+    tokio::pin!(read);
+    tokio::select! {
+        r = &mut read => r,
+        _ = tokio::time::sleep(SLOT_HOLD) => {
+            drop(permit);
+            read.await
+        }
+    }
+}
 
 /// The header on an answer made from a kept read that a write since has outdated (`stamped`).
 pub const BEFORE_WRITE: &str = "x-before-write";
@@ -65,6 +127,56 @@ pub async fn stamped<F: Future>(handler: F) -> (F::Output, bool) {
 /// The request in `stamped` was answered a read from before a write.
 fn read_before_write() {
     let _ = READ_BEFORE_WRITE.try_with(|b| b.set(true));
+}
+
+tokio::task_local! {
+    /// Set over a read answered from the kept reads alone (`kept_only`).
+    static KEPT_ONLY: ();
+}
+
+/// Runs `read` answered from the kept reads alone: a settled kept read it asks is answered with
+/// no refresh behind it, stale or not, and a page's own request refreshes it as at any other time.
+/// An unsettled read (none kept, or a write since) is read as usual. Two callers ask every kept
+/// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
+/// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
+/// passes over every tab reran them too (ar-9704). A read moved into a task of its own stays in it
+/// only through `carried` (`within` does) or `off`; a refresh is outside it.
+pub async fn kept_only<F: Future>(read: F) -> F::Output {
+    KEPT_ONLY.scope((), read).await
+}
+
+/// `read` in `kept_only` when `kept`, else as it is.
+pub async fn kept_only_if<F: Future>(kept: bool, read: F) -> F::Output {
+    if kept {
+        kept_only(read).await
+    } else {
+        read.await
+    }
+}
+
+/// The caller runs in `kept_only`.
+fn in_kept_only() -> bool {
+    KEPT_ONLY.try_with(|_| ()).is_ok()
+}
+
+/// `read` in the caller's `kept_only`, when it is in one, for a read it moves into a task of its
+/// own: a task-local does not cross `tokio::spawn` (`off` carries it across `spawn_blocking`).
+pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
+    kept_only_if(in_kept_only(), read)
+}
+
+/// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
+/// the deploy check runs, puts it there (the script's user agent carries this token). The check's two
+/// passes ask every tab just after a restart, and the refreshes they started held agent-web at
+/// 160 CPU-s 90 s after a landing, against 17 after a restart with no check (ar-9704).
+pub const KEPT_UA: &str = "agent-web-kept";
+
+/// Whether a request asks to be answered `kept_only`: its user agent carries `KEPT_UA`.
+pub fn asks_kept_only(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ua| ua.contains(KEPT_UA))
 }
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
@@ -214,22 +326,29 @@ where
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
             // follows and the open page shows it with no further event to prompt it.
-            if k.cleared != now_cleared {
+            let wrote = k.cleared != now_cleared;
+            if wrote {
                 read_before_write();
             }
-            let settled = k.settled && k.cleared == now_cleared;
+            let settled = k.settled && !wrote;
             let wait = if is_fresh(settled, no_event, age, ttl, self.floor) {
                 (!no_event).then(|| self.floor.saturating_sub(age))
             } else {
                 Some(Duration::ZERO)
             };
-            if let Some(wait) = wait {
+            let no_refresh = settled && in_kept_only();
+            if let Some(wait) = wait.filter(|_| !no_refresh) {
                 if !inner.refreshing.swap(true, Ordering::SeqCst) {
                     drop(kept);
                     let (i, name) = (inner.clone(), self.name);
                     tokio::spawn(async move {
                         let cleared = after_floor(&i, wait, now_cleared).await;
-                        refresh(i, name, key, now_as_of, cleared, read, keep).await;
+                        // A write this server made is what the page just did: read at once, in no slot.
+                        let slots = SLOTS.get().filter(|_| !wrote && cleared == now_cleared);
+                        let (permit, cleared) = slot(&i, slots, cleared).await;
+                        // Started once it has its slot, so its slow-read timing starts there.
+                        let refresh = refresh(i, name, key, now_as_of, cleared, read, keep);
+                        held(permit, refresh).await;
                     });
                 }
             }
@@ -520,17 +639,22 @@ pub fn failed(lists: &[&str], e: String) -> String {
     serde_json::Value::Object(body).to_string()
 }
 
-/// `f` off the async workers; a panic in it comes back as its message.
+/// `f` off the async workers; a panic in it comes back as its message. `f` keeps the caller's
+/// `kept_only`, so a read it waits on with `block_on` does too.
 pub async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())
+    let kept = in_kept_only();
+    tokio::task::spawn_blocking(move || match kept {
+        true => KEPT_ONLY.sync_scope((), f),
+        false => f(),
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// `read` in its own task, waited on at most `max`: a request is answered in about that even
 /// when the read is cold, and the read goes on to fill its cache for the next one. `None` when the
 /// request gave up; then `late` gets the read once it lands, so a page told to wait can be told
-/// to read again. `Some(Err)` is a read that panicked.
+/// to read again. `Some(Err)` is a read that panicked. The read keeps the request's `kept_only`.
 pub async fn within<T: Send + 'static>(
     max: Duration,
     read: impl Future<Output = T> + Send + 'static,
@@ -543,14 +667,14 @@ pub async fn within<T: Send + 'static>(
     const GAVE_UP: u8 = 2; // mechanism: a state tag, no setting
     let settled = Arc::new(std::sync::atomic::AtomicU8::new(READING));
     let mine = settled.clone();
-    let mut fill = tokio::spawn(async move {
+    let mut fill = tokio::spawn(carried(async move {
         let (v, before) = stamped(read).await;
         let swap = mine.compare_exchange(READING, ANSWERED, Ordering::SeqCst, Ordering::SeqCst);
         if swap.is_err() {
             late(&v);
         }
         (v, before)
-    });
+    }));
     let joined = match tokio::time::timeout(max, &mut fill).await {
         Ok(j) => j,
         Err(_) => {
@@ -891,6 +1015,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_read_in_its_own_task_keeps_the_requests_kept_only() {
+        let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
+        let reads = counter();
+        c.get((), count(&reads, 6)).await.unwrap();
+        let ask = |n| {
+            let (c, r) = (c.clone(), count(&reads, n));
+            c.outdate();
+            within(
+                Duration::from_secs(5),
+                async move { c.get((), r).await },
+                |_| {},
+            )
+        };
+        let v = kept_only(ask(7)).await;
+        assert_eq!(*v.unwrap().unwrap().unwrap(), 6, "answered as kept");
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a read in its own task (`within`) keeps the request's kept_only"
+        );
+        let (oc, or) = (c.clone(), count(&reads, 9));
+        oc.outdate();
+        let rt = tokio::runtime::Handle::current();
+        kept_only(off(move || rt.block_on(oc.get((), or))))
+            .await
+            .unwrap()
+            .unwrap();
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a read waited on from `off` keeps it too"
+        );
+        ask(8).await;
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "a page's request refreshes it"
+        );
+    }
+
+    #[tokio::test]
     async fn a_first_read_a_write_cleared_in_flight_is_stale() {
         let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
         let reads = counter();
@@ -971,6 +1139,86 @@ pub(crate) mod tests {
         settle().await;
         assert_eq!(*c.get((), count(&reads, 8)).await.unwrap(), 7);
         assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    /// Whether a `slot` wait got a slot, and the clear count it returned, from a task of its own.
+    fn wait_for_slot(
+        c: &ReadCache<u32, 60>,
+        slots: &'static Semaphore,
+    ) -> tokio::task::JoinHandle<(bool, u64)> {
+        let i = c.inner();
+        tokio::spawn(async move {
+            let (permit, cleared) = slot(&i, Some(slots), 0).await;
+            (permit.is_some(), cleared)
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_waits_for_a_slot_and_a_stuck_one_gives_it_back() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-test");
+        let (permit, _) = slot(&c.inner(), Some(&SLOT), 0).await;
+        let (done, finish) = tokio::sync::oneshot::channel::<()>();
+        let stuck = tokio::spawn(held(permit, async move {
+            let _ = finish.await;
+            1
+        }));
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "the one slot is held, so the second waits"
+        );
+        // The first is stuck: past SLOT_HOLD it gives the slot back and runs on without it.
+        tokio::time::advance(SLOT_HOLD).await;
+        assert_eq!(waiting.await.unwrap(), (true, 0));
+        done.send(()).unwrap();
+        assert_eq!(stuck.await.unwrap(), 1);
+        assert_eq!(SLOT.available_permits(), 1, "every slot is given back");
+    }
+
+    #[tokio::test]
+    async fn a_landed_refresh_frees_its_slot_for_the_next() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-landed-test");
+        let (permit, _) = slot(&c.inner(), Some(&SLOT), 0).await;
+        let (done, finish) = tokio::sync::oneshot::channel::<()>();
+        let first = tokio::spawn(held(permit, async move {
+            let _ = finish.await;
+        }));
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "the slot is held, so the second waits"
+        );
+        done.send(()).unwrap();
+        first.await.unwrap();
+        assert_eq!(waiting.await.unwrap(), (true, 0));
+    }
+
+    #[tokio::test]
+    async fn a_write_reads_at_once_past_a_refresh_waiting_for_a_slot() {
+        static SLOT: Semaphore = Semaphore::const_new(1);
+        let c: ReadCache<u32, 60> = ReadCache::new("slot-write-test");
+        let busy = SLOT.acquire().await.unwrap();
+        let waiting = wait_for_slot(&c, &SLOT);
+        settle().await;
+        assert!(
+            !waiting.is_finished(),
+            "every slot is busy, so the refresh waits"
+        );
+        c.clear();
+        assert_eq!(
+            waiting.await.unwrap(),
+            (false, 1),
+            "a write wakes it to read at once, in no slot, at the write's clear count"
+        );
+        drop(busy);
+        // Negative control: with no slots (none set, or a refresh after a write) it returns at once.
+        let (permit, cleared) = slot(&c.inner(), None, 1).await;
+        assert!(permit.is_none());
+        assert_eq!(cleared, 1);
     }
 
     /// The announcements, from one channel every test shares (the sink is set once).
