@@ -378,6 +378,31 @@ STUB
   assert_equal "$(git rev-parse HEAD)" "$CBASE"
 }
 
+@test "canary start: built output HEAD ignores under a directory the base removes (Cargo's target/, ar-9660) is cleared, and the tree pins; a repo in it still refuses" {
+  canary_fixture
+  git -C "$CREPO" worktree add -q -b c1 "$SANDBOX/wc" main
+  cd "$SANDBOX/wc"
+  mkdir -p tool/src; echo 'fn main() {}' > tool/src/main.rs; echo target/ > tool/.gitignore
+  git add tool; git -c user.email=t@t -c user.name=t commit -qm 'tool, a crate'; head=$(git rev-parse HEAD)
+  # Negative control: a repo inside the ignored output is no build output, so the start refuses and keeps it.
+  mkdir -p tool/target/release/dep; git init -q tool/target/release/dep; echo bin > tool/target/release/tool
+  run "$SUBJECT" canary start greet
+  assert_failure 2
+  assert_output --partial 'leaves tool untracked'
+  assert_equal "$(git symbolic-ref --short HEAD)" c1
+  assert_equal "$(git rev-parse HEAD)" "$head"
+  assert_equal "$(git status --porcelain)" ''
+  [ -d tool/target/release/dep/.git ] || fail "the refused start deleted a repo"
+  # Built output alone is cleared, and the tree pins at base, clean.
+  rm -rf tool/target; mkdir -p tool/target/release/deps; echo bin > tool/target/release/tool; echo o > tool/target/release/deps/a.o
+  run "$SUBJECT" canary start greet
+  assert_success
+  assert_output --partial "is at ${CBASE:0:10}"
+  assert_equal "$(git rev-parse HEAD)" "$CBASE"
+  [ ! -e tool ] || fail "start left tool/ behind"
+  assert_equal "$(git status --porcelain)" ''
+}
+
 @test "canary vendor: start links the main checkout's tests/vendor in; the oracle replaces one the run made, so it can neither hide nor fake bats; no bats to carry is an oracle that could not run" {
   canary_fixture
   # The main checkout's bats (ignored, as in dotfiles) runs the PR's check; the task runs that bats.

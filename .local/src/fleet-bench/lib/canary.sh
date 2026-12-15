@@ -89,11 +89,12 @@ canary_lane() {
 # The caller's place (its branch, else its commit) is kept in the tree's own git dir (canary_mark) for score to put
 # back (ar-5935: a detached session tree lost its branch); a second start keeps the first one's. A start that fails
 # after its checkout puts the tree back there.
-# A base that leaves untracked a path HEAD tracks is refused and the tree put back: git could not remove a directory
-# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933, or ignored files in a
-# tracked one), which score's clean would delete, and the run would start on a tree that is not base.
+# A directory HEAD tracks and the base does not, which git could not remove because it is not empty, is cleared of
+# what HEAD ignores in it (canary_clear: built output, like Cargo's target/, ar-9660). One that still stands (a
+# populated submodule at a base before it was one, muxpoon in ar-5933) is refused and the tree put back: score's
+# clean would delete it, and the run would start on a tree that is not base.
 canary_start() {
-  local t top base orig from left mark
+  local t top base orig from left mark ign=()
   t=$(canary_task "${1:?usage: fleet-bench canary start <id>}") || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary start: not in a git worktree"; return 2; }
   base=$(jq -r .base <<<"$t")
@@ -107,19 +108,38 @@ canary_start() {
   # Written before the checkout, so a start killed between the two still knows where to go back to.
   printf '%s\t%s\n' "$orig" "$(git -C "$top" rev-parse "$base^{commit}")" >"$mark" || { say "canary start: could not record $orig in $mark"; return 1; }
   from=$(git -C "$top" rev-parse HEAD) || return 1
+  # Read under HEAD's own ignore rules, which the base's checkout may take away with the directory that held them.
+  mapfile -d '' ign < <(git -C "$top" ls-files -z --others --ignored --exclude-standard --directory) || return 1
   git -C "$top" checkout -q --detach "$base" || { rm -f "$mark"; return 1; }
   left=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
-           [ -z "$(git -C "$top" ls-tree --name-only "$from" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
+           p=${p%/}
+           [ -n "$(git -C "$top" ls-tree --name-only "$from" -- "$p")" ] || continue
+           canary_clear "$top" "$p" "${ign[@]}"
+           [ ! -e "$top/$p" ] || printf '%s\n' "$p"
          done | paste -sd ' ')
   if [ -n "$left" ]; then
     canary_restore "$top" "$orig" || { say "canary start: $base leaves $left untracked in $top, and $top could not be put back at $orig"; return 1; }
-    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or ignored files in it), so $top stays at $orig"; return 2
+    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that holds more than HEAD ignores: a submodule's copy, or a repo in it), so $top stays at $orig"; return 2
   fi
   # Here, outside the lane sandbox, so the run can run the tests its brief names (canary_vendor).
   canary_vendor "$top" "$base" || {
     canary_restore "$top" "$orig" || say "canary start: $top could not be put back at $orig"
     say "canary start: could not link $top/tests/vendor, so the run would have no bats"; return 1; }
   printf 'canary %s: %s is at %s\n%s\n' "$1" "$top" "${base:0:10}" "$(jq -r .task <<<"$t")"
+}
+
+# canary_clear <tree> <dir> <ignored path...> -> deletes from <dir> each path HEAD ignored there (the list canary start
+# read before its checkout), except one holding a repo (a .git), then the directories left empty, <dir> among them
+canary_clear() {
+  local top=$1 d=$2 i
+  shift 2
+  for i; do
+    i=${i%/}
+    [ "$i" = "$d" ] || [[ "$i" == "$d"/* ]] || continue
+    [ -z "$(find "$top/$i" -name .git -print -quit 2>/dev/null)" ] && rm -rf -- "${top:?}/$i"
+  done
+  [ ! -d "$top/$d" ] || find "$top/$d" -depth -type d -empty -delete 2>/dev/null
+  return 0
 }
 
 # canary_mark <tree> -> the file in the tree's own git dir (per worktree) that holds `<place>\t<base sha>`: where
