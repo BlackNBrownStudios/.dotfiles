@@ -11,8 +11,7 @@ setup() {
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
-  # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots).
-  # queue-bin-base feeds fail-before alone, which reads a missing base build itself.
+  # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots). queue-bin-base feeds fail-before alone.
   NOT_GATES='gate queue-guard queue-bin-base'
 }
 
