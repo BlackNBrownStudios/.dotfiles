@@ -279,6 +279,24 @@ propose() {
   grep -q 'improvements 2' "$HOME/.local/state/agentctl/inbox-triage/activity.log" || fail "no improvements count in the activity log"
 }
 
+@test "outbox: an idea verdict moves the person's note to self to its project's ideas.md word for word; a session line given one stays" {
+  printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
+  sheet '' ''
+  outbox '- [ ] pauper to king, evil iron man #c1209\n- [ ] chore(x): could also colour the log lines #from/ab12cd34\n'
+  answer '{"n": 1, "action": "idea", "project": "scratch", "why": "a note to self"}' \
+    '{"n": 2, "action": "idea", "project": "other", "why": "a thought"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  run cat "$PROJ/scratch/ideas.md"
+  assert_output "$(printf '# scratch - ideas\n\nmine, by hand\n- [ ] pauper to king, evil iron man #c1209')"
+  grep -q 'pauper to king' "$HOME/.notes/outbox.md" && fail "the idea is still in the outbox"
+  grep -q 'could also colour' "$HOME/.notes/outbox.md" || fail "a session line left the outbox on an idea verdict"
+  [ ! -e "$PROJ/other/ideas.md" ] || fail "a session line reached an ideas.md"
+  run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'moved: scratch ideas.md'
+}
+
 @test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
   sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #high #why/runtime-fault #size/s"], "lane": "agent"}'

@@ -338,7 +338,7 @@ mod tests {
         format!(r#"{{"build":"x","saved":{saved},"written":{written},"key":null,"value":3}}"#)
     }
 
-    /// Loads `body` as `name` and asks it once, as a page or as the warm (`warming`): whether that
+    /// Loads `body` as `name` and asks it once, as a page or as the warm (`kept_only`): whether that
     /// first request started a refresh. The test runtime runs one thread, so the refresh it
     /// spawned has not run by the check.
     async fn refreshes_on_load(
@@ -356,7 +356,7 @@ mod tests {
         }
         let ask = c.get((), async { Ok::<u32, String>(4) });
         let got = match warm {
-            true => super::super::warming(ask).await,
+            true => super::super::kept_only(ask).await,
             false => ask.await,
         };
         assert_eq!(*got.unwrap(), 3, "{name}: the snapshot answers at once");

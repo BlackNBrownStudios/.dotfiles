@@ -186,15 +186,17 @@ bats_require_minimum_version 1.5.0
 }
 
 
-@test "a start's wt new on a worker keeps the ssh deadline, and one here, whose tmux server outlives the start, drops it" {
+@test "a start's wt new on a worker runs under the measured start deadline, never the pass's, and one here drops it" {
   two_items
   worker '2.0 16 1 50' true '[]' '[]'
   stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
+  # The pass's own bound (fleet_ssh_bound, SSH_DEADLINE 90) set 7 here: the start's wt new does not take it.
   FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop
   assert_success
-  assert_called 'deadline=7'
-  run grep -c 'wt new --host razer-laptop .* deadline=7$' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'wt new --host razer-laptop .* deadline=300$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+  run grep -c 'deadline=7$' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
   # Negative control: the start here hands its wt new no deadline.
   FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success

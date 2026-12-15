@@ -132,6 +132,32 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_output ''
 }
 
+@test "runnable: an item with no work in flight waits while another holds its area, one an area of the rest; a red, one with a PR and one with no area ("-") never wait (plan plsea-look-at-all-composed-chipmunk P4)" {
+  started_item live '' '' dispatch '' running agent-runtime
+  started_item fresh '' '' dispatch '' queued agent-runtime
+  started_item views1 '' '' views '' queued agent-runtime
+  started_item views2 '' '' views '' queued agent-runtime
+  sed -i 's/^priority: high$/priority: normal/' "$AGENT_QUEUE_DIR"/queued/*-views1.md
+  started_item fix '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  started_item withpr '' '' dispatch '' queued agent-runtime
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  started_item noarea '' '' '' '' queued agent-runtime
+  # "-" is what agent-queue stores for no area: a running one holds nothing, and two queued ones both start.
+  started_item dashlive '' '' - '' running agent-runtime
+  started_item dash1 '' '' - '' queued agent-runtime
+  started_item dash2 '' '' - '' queued agent-runtime
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,noarea,withpr'
+  # The first of the free area in agent-queue's order is listed: views2, high, ahead of views1, normal.
+  assert_equal "$(jq -r .slug <<<"$output" | grep '^views')" views2
+  # The live one done and the one with a PR gone, the area is free and the waiting one is listed.
+  rm "$AGENT_QUEUE_DIR"/running/*-live.md "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,fresh,noarea'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"

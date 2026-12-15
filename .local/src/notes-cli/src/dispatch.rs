@@ -516,6 +516,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
         }
+        Some(OutboxCmd::Idea { project, raw }) => {
+            outbox::idea_line(prof, log, &project, &raw.join(" "))
+        }
         Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),
     }

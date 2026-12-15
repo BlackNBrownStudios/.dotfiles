@@ -4,10 +4,12 @@
 # the live site.
 #
 # It waits for the restarted server to answer /healthz on the port its unit gives it, then times
-# every tab of every site host with agent-web-shot (--login --time --every-tab --budget) twice: first
-# just after the start (cold: the kept reads are loaded and every cache refreshes behind them),
-# against COLD_MS, then again on the warm server, against WARM_MS. The budgets are
-# deploy-check.conf beside this file.
+# every tab of every site host with agent-web-shot (--login --kept --time --every-tab --budget)
+# twice: first just after the start (cold: the kept reads loaded from the stop), against COLD_MS,
+# then again on the warm server, against WARM_MS. The budgets are deploy-check.conf beside this
+# file. --kept has agent-web answer each request from its kept reads and start no refresh, so the
+# check costs no reread of every cache (ar-9704); a read with nothing kept is still read and timed.
+# A refresh's time is outside it: the journal's "refresh slow" lines carry that.
 #
 # Prints each pass's `<ms> <host> #<tab>` lines, then one summary line: the slowest tab of each pass
 # when every tab drew within budget, else each tab over it with its ms.
@@ -58,7 +60,7 @@ fail=0 summary=()
 time_pass() {
   local out rc err slow over
   err=$(mktemp) || die "cannot make a temp file"
-  out=$("$SHOT" --login --time --every-tab --budget "$2" 2>"$err")
+  out=$("$SHOT" --login --kept --time --every-tab --budget "$2" 2>"$err")
   rc=$?
   printf '%s\n' "$out"
   if [ "$rc" -ne 0 ]; then

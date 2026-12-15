@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agent-web-shot: screenshot or time agent-web pages in a headless scratch Firefox over raw Marionette.
 
-usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] --out DIR HASH...
-       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
+usage: agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--width PX] [--height PX] [--scheme light|dark] [--kept] --out DIR HASH...
+       agent-web-shot [--base URL]... [--cookie NAME=VALUE | --login] [--kept] --time [--budget MS] [--waterfall] (--every-tab | HASH...)
        agent-web-shot --login [--base URL] --walk --out DIR
 
 Each HASH (`releases`, `releases/apps/binks`, `fleet?s=failed`) is opened under --base and saved
@@ -28,6 +28,10 @@ page drew is not there. Its lines start with a space, so a reader of the `<ms> <
 before anyone guesses (ar-8498).
 --budget exits 1 naming each page over that many ms with its ms, not drawn in time, or drawn as another tab
 (`over_budget`), so a deploy check that runs it says which tab and how long.
+--kept sends a user agent (KEPT_UA) that has agent-web answer every request from its kept reads
+and start no refresh, as its start's warm does (cache.rs `kept_only`). The deploy check runs it
+just after a restart, when every kept read is past its TTL (ar-9704); a page then shows what was
+kept, so leave it off to see fresh data.
 
 --base may be given once per host, for one agent-web serving several sites: each host is signed in
 with the cookie and shot in turn. A HASH named on the command line is opened on every base. With
@@ -191,6 +195,9 @@ def save_page(m, width, height, path):
 
 # How long a page may take to draw before the shot is taken anyway, with a warning.
 DRAW_TIMEOUT_MS = 20000
+# The user agent --kept sends; agent-web answers a request carrying "agent-web-kept" (its
+# cache::KEPT_UA) from the kept reads alone, with no refresh behind it.
+KEPT_UA = "Mozilla/5.0 (X11; Linux x86_64) agent-web-kept"
 
 
 def page_name(base, h, many):
@@ -372,13 +379,14 @@ def parse_args():
     ap.add_argument("--time", action="store_true", help="print each page's draw time, no PNG")
     ap.add_argument("--budget", type=int, metavar="MS", help="with --time: exit 1 if a page takes longer")
     ap.add_argument("--every-tab", action="store_true", help="every top and inner tab the page lists")
+    ap.add_argument("--kept", action="store_true", help="ask agent-web to answer from its kept reads and start no refresh (the deploy check)")
     ap.add_argument("--waterfall", action="store_true", help="with --time: each page's requests up to its drawn mark")
     ap.add_argument("--walk", action="store_true", help="drive the write controls on a record the walk makes and removes")
     ap.add_argument("hashes", nargs="*")
     a = ap.parse_args()
     if a.walk:
-        if a.hashes or a.every_tab or a.time or a.budget is not None or a.waterfall or a.scheme:
-            ap.error("--walk takes no HASH, --every-tab, --time, --budget, --waterfall or --scheme")
+        if a.hashes or a.every_tab or a.time or a.budget is not None or a.waterfall or a.scheme or a.kept:
+            ap.error("--walk takes no HASH, --every-tab, --time, --budget, --waterfall, --scheme or --kept")
         if not a.login:
             ap.error("--walk needs --login: it walks the live site, whose queue and audit are the fleet's")
         if a.base and len(a.base) > 1:
@@ -431,6 +439,8 @@ def main():
     prefs = {}
     if a.scheme:  # what prefers-color-scheme reports to the page: 0 dark, 1 light
         prefs["layout.css.prefers-color-scheme.content-override"] = 0 if a.scheme == "dark" else 1
+    if a.kept:
+        prefs["general.useragent.override"] = KEPT_UA
     over = []
     with contextlib.ExitStack() as stack:
         cookies = stack.enter_context(signed_in(bases, a.cookie.split("=")[0])) if a.login else dict.fromkeys(bases, a.cookie)

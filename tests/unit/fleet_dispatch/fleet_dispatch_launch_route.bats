@@ -192,6 +192,8 @@ load 'main'
   assert_output ''
   run pr_line '{"slug": "a", "pr": "o/game#12"}'
   assert_output --partial 'already opened o/game#12'
+  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  assert_output --partial 'already opened o/.dotfiles#7'
 }
 
 
