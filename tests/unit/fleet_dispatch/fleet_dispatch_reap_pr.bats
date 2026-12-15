@@ -175,11 +175,18 @@ OUT
   ! grep -qF 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL" || fail "logged as a failed close"
   assert [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   # A later pass finds the row no longer started and leaves it: no second un-start, no board row.
-  DISPATCH_ORPHAN_HOURS=0
   run close_row fix-crash
   assert_success
   refute_output --partial 'un-started'
   assert_not_called 'notes --profile bnb ptask game --agent add'
+  # land_row's `open` reaches the open parent: notes' unstart would be a no-op there, so it is no un-start,
+  # but the refusal it logs once, as before.
+  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  assert_success
+  refute_output --partial 'un-started'
+  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
+  run close_row fix-crash open "$(agent-queue show fix-crash --json)"
+  assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 

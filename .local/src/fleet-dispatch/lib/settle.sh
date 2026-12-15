@@ -489,7 +489,9 @@ close_row() {
     return 0
   fi
   if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
-    if r=$(row_parent_unstart "$1" "$key" "$err" ${prof:+--profile "$prof"} ptask "$project" "${flag[@]}"); then
+    # Only a started row: notes' unstart is a no-op that exits 0 on an open one (land_row's `open`), which would
+    # read as un-started on every pass while the refusal went unlogged.
+    if [[ $line == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$key" "$err" ${prof:+--profile "$prof"} ptask "$project" "${flag[@]}"); then
       reap_unstuck "$1"
       logline "$r"
       settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
