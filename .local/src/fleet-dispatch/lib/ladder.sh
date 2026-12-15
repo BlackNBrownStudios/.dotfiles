@@ -569,11 +569,15 @@ harness_end_classifier() {
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
 # not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
+# A Codex run in which codex named no thread left no rollout; agent-codex recorded `end_reason: refused` on the
+# item for it (record_thread), which a start clears, so it is this run's end on any host, ahead of an older
+# run's thread still on `sessions:` (ar-9391).
 item_end() {
   local agent f t host classifier
   IFS=$'\t' read -r agent host < <(jq -r --arg me "${FLEET_HOST:-}" '[.agent // "claude", (.host // "" | if . == $me then "" else . end)] | @tsv' <<<"$1")
   classifier=$(harness_end_classifier "$agent")
   [ -n "$classifier" ] || return 0
+  [ "$classifier" != codex ] || [ "$(jq -r '.end_reason // ""' <<<"$1")" != refused ] || { echo refused; return 0; }
   if [ -n "$host" ]; then
     # shellcheck disable=SC2046  # the ids, one word each (cmd_item_end checks them)
     fleet_host_run "$host" fleet-dispatch item-end "$agent" $(jq -r '.sessions // ""' <<<"$1") 2>/dev/null |

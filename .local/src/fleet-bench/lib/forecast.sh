@@ -126,10 +126,12 @@ cmd_waits() {
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
 # last pass published (stats room_max_live, the `target` of `headroom --json`: what the Claude accounts
 # carry: the live count plus their spare). Unreadable or stale (stats drops it after 45 min)
-# fails. One source, read, never restated.
+# fails. One source, read, never restated. A failed stats read is kept for the read scope (--once):
+# epics runs this twice, and the second run would pay the failure again (ar-9142).
 queue_slots() {
   local n="${BENCH_QUEUE_SLOTS:-}"
-  [ -n "$n" ] || n=$(bench_read $BENCH_DISPATCH_STATS_CMD 2>/dev/null | jq -r '.room_max_live // empty' 2>/dev/null)
+  # a failed read gives no count, even when it printed one before it died (the timeout)
+  [ -n "$n" ] || { n=$(bench_read --once $BENCH_DISPATCH_STATS_CMD 2>/dev/null) && n=$(jq -r '.room_max_live // empty' <<<"$n" 2>/dev/null); } || return 1
   [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] && printf '%s' "$n"
 }
 
