@@ -126,6 +126,31 @@ regate_wait() {
   [[ "$t" =~ ^[0-9]+$ ]] && [ $((now - t)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ]
 }
 
+# queue_stall_held <slug> <item var> <head> -- whether own_parked_pr leaves a green PR parked for its merge queue:
+# true while the item's last land try timed out in a stalled queue (agent-land queue_stall_stamp:
+# `queue_stall: <head> <base> <tip>`) and the base tip has not moved. Once it moves (the queue merges again)
+# the try it spent is given back: land_tries drops by one and the stamp clears, in the store and in <item var>.
+# False with no stamp for this head, or a tip read that fails, so the try counts as before. A stall is the
+# queue's red (ar-9179), never one land try and one board row per PR: on 2026-12-12 it filed 12 "land it or
+# close it" rows for one cause.
+queue_stall_held() {
+  local -n qit=$2
+  local h b t pr project dir now n rest
+  read -r h b t < <(jq -r '.queue_stall // ""' <<<"$qit")
+  [ -n "$t" ] && [ "$h" = "$3" ] || return 1
+  IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$qit")
+  if [[ "$pr" == */*#* ]]; then dir=$(so_pr_dir "$pr" "$project"); else dir=$(project_repo_path "$project"); fi || return 1
+  now=$(git -C "$dir" ls-remote origin "refs/heads/$b" 2>/dev/null | awk -v r="refs/heads/$b" '$2 == r { print $1 }')
+  [ -n "$now" ] || return 1
+  [ "$now" != "$t" ] || return 0
+  read -r n rest < <(jq -r '.land_tries // ""' <<<"$qit")
+  [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || n=1
+  agent-queue set "$1" "land_tries=$((n - 1))${rest:+ $rest}" queue_stall= >/dev/null || return 1
+  qit=$(jq -c --arg v "$((n - 1))${rest:+ $rest}" '.land_tries = $v | del(.queue_stall)' <<<"$qit")
+  logline "queue item $1: PR $pr's merge queue moved past ${t:0:12}, so the land try its stall spent is given back"
+  return 1
+}
+
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
@@ -349,7 +374,7 @@ own_parked_pr() {
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
-  [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
+  case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
