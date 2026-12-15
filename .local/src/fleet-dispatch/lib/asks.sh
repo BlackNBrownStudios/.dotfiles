@@ -30,15 +30,16 @@ item_cause() {
   if [ -n "$c" ]; then echo "cause-$c"; else echo "$2"; fi
 }
 
-# ask_stuck <slug> <item json> <cause> <question> <context> -> "ask <id>" once the human is asked: one ask_post
+# ask_stuck <slug> <item json> <cause> <question> <context> -> "ask <id>" once the human is asked: one ask_post, in the project project_board names (dotfiles-private -> agent-runtime),
 # with blocker fleet-dispatch/<project>:<cause>, so a second item on that cause joins the open ask and adds its
 # context, and `--task <slug>`; the item records `ask: <id>` (a joining item too, which the ask's task: does not
 # name), where item_ask finds it and park_on_ask parks the item on it, and agent-ask requeue_waiting sends it back
 # with the answer. Replaces the agent row dispatch filed about its own items (file_row, ar-9811): such a row was a
 # second record of the item, worked by a session that was not its own. Fails, saying why on stderr, when no ask took it.
 ask_stuck() {
-  local prof p id
+  local prof p b id
   IFS=$'\x1f' read -r prof p < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
+  b=$(project_board "$p"); p=${b:-$p}
   if ! id=$(ask_post --kind gate --project "${p:-agent-runtime}" ${prof:+--profile "$prof"} --task "$1" \
       --blocker "fleet-dispatch/${p:-agent-runtime}:$3" --options "$STUCK_OPTS" --recommend retry \
       --why "the item's note says what was tried; your answer goes into its next brief" --context "queue item $1: $5" -- "$4"); then

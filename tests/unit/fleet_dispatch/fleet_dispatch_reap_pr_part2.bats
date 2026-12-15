@@ -107,11 +107,11 @@ load 'fleet_dispatch_reap_pr'
     printf 'OPEN - %s %s\n' "$h1" "$ci" > "$NOTES_FIXTURE/pr.state"; run cmd_reap
     refute_output --partial 'fix-crash'
   done
-  # a stamp from before it named owners (the head alone, as #2182's was) still quiets only the spent owner
+  # a stamp from before it named owners (the head alone, as #2182's was, a row's: no ask) still quiets only the spent owner
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   local h2=2222222222222222222222222222222222222222
-  agent-queue set fix-crash "fix_human=$h2" "fix_tries=2 $h2" land_tries= >/dev/null
+  agent-queue set fix-crash "fix_human=$h2" "fix_tries=2 $h2" land_tries= ask= >/dev/null
   fix_ended "$h2" FAIL; run cmd_reap
   refute_output --partial 'fix-crash'
   fix_ended "$h2" PASS; run cmd_reap
@@ -122,6 +122,13 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h2 fix land"
+  # answered retry, its run left the same head: asked again (ar-9811), the stamp naming each owner once; while that ask is open, quiet
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  fix_ended "$h2" PASS; run cmd_reap
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries"
+  refute_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries, ask $id"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h2 fix land"
 }
 
 

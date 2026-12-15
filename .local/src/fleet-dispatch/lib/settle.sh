@@ -220,7 +220,7 @@ reap_stuck() {
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
     if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
       filed=1; logline "queue item $1: $where: $5"
-      [ "${6:-}" = stay ] || { park=$(park_on_ask "$1" "$5") && where+=", $park"; } || park=''
+      if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
     fi
     echo "queue item $1 ($where)"
   fi
@@ -865,8 +865,8 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR.
-    if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
+    # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    if [ -n "${3:-}" ] && [[ $st == running || $st == waiting ]] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was; IFS=$'\t' read -r cause said was <<<"${4:-}"
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
