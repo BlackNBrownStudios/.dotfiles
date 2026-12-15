@@ -613,7 +613,7 @@ after_cleared_since() {
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
 # as it does at once for a run that handed off awaiting that PR's checks (awaits_checks),
-# else with its own note (PARTIAL_PARKED) and a row; "second" is read from
+# else with its own note (PARTIAL_PARKED) and, after DISPATCH_ORPHAN_HOURS unreleased, one ask (reap_stuck); "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
@@ -675,7 +675,7 @@ settle_partial() {
   ! partial_own_open_pr "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
-  reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
+  reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
@@ -840,10 +840,9 @@ settle_item() {
   elif [ -n "$pr" ]; then info=$(pr_snap_line "$pr" || item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
   fi
   # A run that filed a question for its item and stopped (4 of 24 Codex runs that asked, 2026-11-10, failed
-  # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished
-  # (no report, no PR, an open one, or one its forge cannot read: parked on the ask reap_stuck posted, it
-  # waits there, never stuck again, ar-9811). A report or a merge is the work done, ask or not.
-  if [ -z "$report" ] && { [ -z "$pr" ] || [ "$state" = OPEN ] || [ -z "$state" ]; }; then
+  # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished: no
+  # report, no PR, or one open or unread (parked on reap_stuck's ask, ar-9811). A report or a merge is the work done.
+  if [ -z "$report" ] && { [ -z "$pr" ] || [ "${state:-OPEN}" = OPEN ]; }; then
     ask=$(item_ask "$1" "$it") || {
       reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
         "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"

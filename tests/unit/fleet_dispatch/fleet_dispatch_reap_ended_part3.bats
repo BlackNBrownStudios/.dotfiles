@@ -6,7 +6,7 @@ load 'common'
 load 'fleet_dispatch_reap_ended'
 
 
-# ar-9811: two runs ended without the final landing, so reap asks the human at once, and the partial waits on that
+# ar-9811: two runs ended without the final landing and it sat DISPATCH_ORPHAN_HOURS unreleased, so reap asks the human, and the partial waits on that
 # ask in waiting/ (settle_partial's pending-ask park); the answer sends it back with the partial kept.
 @test "reap: a partial whose second run ended without its final landing parks on one ask, and the answer requeues it" {
   pr_item MERGED
@@ -14,6 +14,8 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"

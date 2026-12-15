@@ -122,8 +122,13 @@ load 'fleet_dispatch_reap_ended'
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap
-  # ar-9811: dispatch asks the human about its own item, keyed by its cause, files no row, and parks the
-  # item in waiting/ on that ask at once, where the answer requeues it (agent-ask requeue_waiting)
+  # ar-9811: it parks in review, where its after: item or the rest of its PRs release it, and asks only once it
+  # has sat DISPATCH_ORPHAN_HOURS unreleased: then it files no row, asks keyed by its cause and waits on that ask
+  # in waiting/, where the answer requeues it (agent-ask requeue_waiting).
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  refute_output --partial '(ask '
+  sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
   assert_not_called 'ptask game --agent add'

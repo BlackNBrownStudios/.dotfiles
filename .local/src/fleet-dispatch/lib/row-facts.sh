@@ -544,6 +544,7 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # ended without its final landing) whose every pr: and open_pr: is in landed_by, agent-land's record of each
 # merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
 # unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
+# Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (waiting, its marker gone; ar-9811).
 area_holders() {
   local f k gone=() q
   for f in "$DIR"/stuck/*; do
@@ -561,7 +562,8 @@ area_holders() {
     def partial: (.partial // "" | tostring) == "yes";
     ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}] | from_entries) as $m
     | select((.area // "" | IN("", "-") | not) and (.state != "queued" or in_flight))
-    | select((.state == "review" and (if partial then all_landed and marked($m; "land") else landed and marked($m; "watch") end)) | not)
+    | select((.state == "review" and (if partial then all_landed and marked($m; "land") else landed and marked($m; "watch") end)
+      or (.state == "waiting" and partial and all_landed)) | not)
     | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
 queue_areas() { area_holders | cut -f2; return 0; }
