@@ -354,6 +354,8 @@ nvim_read_keys() {
   # bar on a stale hand copy and printed "colors.sh not found" on every pull.
   export DOTFILES="$BATS_TEST_TMPDIR/pub"
   mkdir -p "$DOTFILES/.config/sketchybar"
+  # sketchybar is macOS-only (os_supports reads uname), and CI runs on Linux.
+  printf '#!/bin/sh\necho Darwin\n' > "$SANDBOX/bin/uname"; chmod +x "$SANDBOX/bin/uname"
   run "$THEME_SWITCH" batman --only sketchybar
   assert_success
   refute_output --partial 'not found'
