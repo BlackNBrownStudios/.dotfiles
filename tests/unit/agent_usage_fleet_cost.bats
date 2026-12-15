@@ -17,6 +17,7 @@ setup() {
 prom_q() {
   local f
   case "$1" in
+    *prometheus_tsdb_lowest_timestamp_seconds*) f=history ;;
     *"by (model)"*litellm_spend_metric_total*) f=gw-models ;;
     *litellm_spend_metric_total*) f=gw ;;
     *USD_total*offset*) f=before ;;
@@ -53,6 +54,7 @@ json.dump(w, open(f"{fix}/window", "w"))
 json.dump([{"metric": {"session_id": "billed", "model": "claude-opus-5-5"}, "value": [0, "1"]}], open(f"{fix}/before", "w"))
 json.dump([{"metric": {}, "value": [0, "5.5"]}], open(f"{fix}/gw", "w"))
 json.dump([{"metric": {"model": "gw-sonnet"}, "value": [0, "9"]}], open(f"{fix}/gw-models", "w"))
+json.dump([{"metric": {}, "value": [0, "0"]}], open(f"{fix}/history", "w"))   # every window inside Prometheus's history
 PY
 }
 
