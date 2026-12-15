@@ -506,15 +506,6 @@ close_row() {
   echo "closed $project: $key (queue item $1, PR $pr merged)"
 }
 
-# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
-# board_orphan_started (ar-9698). An open row (land_row's `open`) is rc 1, for reap_stuck: notes' unstart is a no-op that exits 0 there.
-parent_wait() {
-  local r
-  [[ $3 == '- [/]'* ]] && r=$(row_parent_unstart "$1" "$2" "$4" ${7:+--profile "$7"} ptask "$8" "${@:9}") || return 1
-  reap_unstuck "$1"; logline "$r"; echo "$r"
-  settle_event "$8" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$2" --pr "$5" --sha "$6"
-}
-
 # settle_row <slug> -- an item with a row that ended failed or cancelled hands it back: un-start it
 # and record `failed` with the item and its end reason, so the row is judged again, or held and asked
 # about at DISPATCH_FIX_TRIES failures (in_force, ask_failed_rows). A run that ended for a cause outside the model (unrated_end: a usage limit, a provider
