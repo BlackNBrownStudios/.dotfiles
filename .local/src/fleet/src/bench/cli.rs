@@ -331,11 +331,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            print(&board::tree(
-                &first_at(c, "--feed")?,
-                &first_at(c, "--items")?,
-                t,
-            ))?;
+            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
+            print(&board::tree(&feed, &items, t))?;
         }
         "finding-limits" => op_limits(c)?,
         "finding-facts" => op_facts(c)?,
