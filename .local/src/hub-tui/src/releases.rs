@@ -808,7 +808,10 @@ fn status(
             Line::from(vec![
                 Span::styled(format!("    {}  ", c.check_name), Style::default()),
                 Span::styled(c.state.clone(), level(c.level, p)),
-                Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
+                Span::styled(
+                    format!("  {}  {}", ups.join("  "), c.latency_text.full()),
+                    p.dim(),
+                ),
             ]),
             w,
         ));
@@ -838,7 +841,7 @@ fn status(
     for i in s.incidents.iter().take(INCIDENT_LINES) {
         let style = if i.to.is_none() { p.warn() } else { p.dim() };
         out.push(clip_line(
-            Line::styled(format!("    {}  {}", i.check_name, i.text), style),
+            Line::styled(format!("    {}  {}", i.check_name, i.text.full()), style),
             w,
         ));
     }

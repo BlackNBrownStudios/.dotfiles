@@ -117,13 +117,15 @@ impl Row for Action {
         }
     }
 
-    /// The columns' text and a trip's triage line, so a search for its fix item finds the trip.
+    /// The columns' text, the line as written (its ids and tags, which the page's line drops) and
+    /// a trip's triage line, so a search for an item id or a trip's fix item finds the row.
     fn text(&self) -> String {
         let cols = Self::COLUMNS.iter().filter_map(|c| match self.val(c) {
             Val::Text(t) => Some(t),
             _ => None,
         });
-        cols.chain(self.triage.iter().map(|t| t.word.full().to_string()))
+        cols.chain([self.written.clone()])
+            .chain(self.triage.iter().map(|t| t.word.full().to_string()))
             .collect::<Vec<_>>()
             .join("\n")
             .to_lowercase()
@@ -146,17 +148,12 @@ impl Action {
         }
     }
 
-    /// The line as its ledger wrote it.
-    pub fn written(&self) -> &str {
-        &self.written
-    }
-
     /// The action as one `hub actions --records` line: its JSON with `text` the line as written,
     /// for comms-lint's `fleet-log` channel, which grades what the writer wrote.
-    pub fn record(&self) -> serde_json::Value {
-        let mut v = serde_json::to_value(self).unwrap_or_default();
+    pub fn record(&self) -> serde_json::Result<serde_json::Value> {
+        let mut v = serde_json::to_value(self)?;
         v["text"] = self.written.clone().into();
-        v
+        Ok(v)
     }
 }
 

@@ -20,6 +20,22 @@ fn the_table_filters_by_column_and_chip_and_sorts_by_when() {
     assert_eq!(at(&View::new::<Action>("", "failed", "", "")), [1]);
     assert_eq!(at(&View::new::<Action>("", "", "when", "asc")), [1, 2, 3]);
 }
+#[test]
+fn a_search_for_an_item_id_finds_the_action_whose_shown_line_dropped_it() {
+    let rows = vec![Action::new(
+        1,
+        "dispatch",
+        "landed",
+        "(ar-1928) landed #infra",
+        "runs",
+    )];
+    assert_eq!(rows[0].text, "landed", "the page reads its words");
+    let found = View::new::<Action>("ar-1928", "", "", "")
+        .apply(&rows)
+        .len();
+    assert_eq!(found, 1, "the search reads the line as written");
+}
+
 use chrono::FixedOffset;
 
 const SHEPHERD: &str = "## 2026-10-24 (pass 4)

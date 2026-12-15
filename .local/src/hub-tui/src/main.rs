@@ -324,7 +324,10 @@ fn actions(args: Vec<String>) -> i32 {
     if records {
         // Each action as its ledger wrote it (`Action::record`): comms-lint's fleet-log channel
         // grades the writer's own words, not the page's cleaned line.
-        let lines = g.actions.iter().map(|a| serde_json::to_string(&a.record()));
+        let lines = g
+            .actions
+            .iter()
+            .map(|a| a.record().and_then(|v| serde_json::to_string(&v)));
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
