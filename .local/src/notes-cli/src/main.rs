@@ -792,7 +792,7 @@ enum PtaskCmd {
     },
     /// Add a task to the open version, or aim it at a later release with --to. Exit 3 and
     /// write nothing when an open row on the sheet has the same text, nearly the same text,
-    /// or lands the same PR
+    /// or lands the same PR, or a live queue item owns its --cause or --pr
     Add {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
@@ -825,6 +825,10 @@ enum PtaskCmd {
         /// Only a named writer (a runner, a vouched --origin) may key a row by cause
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
+        /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
+        /// asks `agent-queue owner-check` and is refused (exit 3) when a live item owns either
+        #[arg(long, value_name = "PR")]
+        pr: Option<String>,
         /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
         /// owner). The sheet it lands on is still the lane's
         #[arg(long, value_name = "WHO")]

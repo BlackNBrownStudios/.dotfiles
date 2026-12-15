@@ -166,8 +166,12 @@ pub struct Writer {
     pub(super) session: bool,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
-    /// The agent-queue asked which live item holds a row like this one ([`overlap`]); none: no check.
+    /// The agent-queue asked which live item holds a row like this one ([`overlap`]), or owns its
+    /// cause or PR ([`owned_elsewhere`]); none: no check.
     pub(crate) queue: Option<String>,
+    /// The PR the row is about (`--pr <owner>/<repo>#<N>`): a live item that owns it refuses the
+    /// row ([`owned_elsewhere`]).
+    pub(crate) pr: Option<String>,
 }
 
 impl Writer {
@@ -267,6 +271,7 @@ impl Writer {
             session: session.is_some(),
             triage: Triage::On,
             queue: None,
+            pr: None,
             from: item.clone(),
             name,
             refused,
@@ -279,6 +284,30 @@ impl Writer {
             key: key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
             ..self
         }
+    }
+
+    /// This writer, filing a row about `pr` (`ptask add --pr`), held to `<owner>/<repo>#<N>`.
+    pub fn for_pr(self, pr: Option<&str>) -> Result<Writer> {
+        let Some(raw) = pr else {
+            return Ok(self);
+        };
+        let pr = raw.trim();
+        let ok = pr.split_once('#').is_some_and(|(repo, n)| {
+            repo.split_once('/').is_some_and(|(o, r)| {
+                [o, r]
+                    .iter()
+                    .all(|w| !w.is_empty() && !w.contains(char::is_whitespace))
+                    && !r.contains('/')
+            }) && !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+        });
+        if !ok {
+            bail!("--pr '{raw}' is not <owner>/<repo>#<N>, so nothing was added");
+        }
+        Ok(Writer {
+            pr: Some(pr.to_string()),
+            ..self
+        })
     }
 
     /// A writer that always files on the sheet and is no person: a test filing for itself,
@@ -298,6 +327,7 @@ impl Writer {
             refused: None,
             from: None,
             queue: None,
+            pr: None,
         }
     }
 

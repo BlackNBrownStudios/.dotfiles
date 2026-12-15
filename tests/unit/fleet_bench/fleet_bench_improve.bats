@@ -402,6 +402,29 @@ check_fixture() {
   assert_output 1
 }
 
+@test "upsert: a filing the board door refuses (exit 3, a live item owns its cause) is a no-op, so the runner records NOOP (ar-9810)" {
+  kpi_setup
+  rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  ADD_RC=3 run up
+  assert_success
+  assert_output --partial 'already owns its cause'
+  assert_output --partial '1 owned already'
+  refute_output --partial 'board write failed'
+  run outcome
+  assert_output --partial NOOP
+  run grep -c 'pr 5902 checks red' "$BOARD"
+  assert_output 0
+  # Negative control: with no owner the same pass files the one row and the runner WORKED
+  run up
+  assert_success
+  assert_output --partial '1 added'
+  run outcome
+  assert_output --partial WORKED
+  run grep -c 'pr 5902 checks red' "$BOARD"
+  assert_output 1
+}
+
 @test "retro check: a flat claim ends, so improve names its KPI again with last naming it" {
   kpi_setup; kpi_fixture
   claim ar-2 interrupts_per_day 0.286 max 0.2 20
