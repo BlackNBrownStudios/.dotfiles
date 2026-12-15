@@ -673,6 +673,12 @@ pub fn log(
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
+        // `--json` is the machine read (plan_epic_verdicts): no event is an empty stream, a result
+        // and not a failure, so a caller reads the exit code alone and never this message's words,
+        // which changed once (#5294) and made every `epic: new` plan read unknown.
+        if json {
+            return Ok(0);
+        }
         eprintln!(
             "no event matches '{words}' in this record ({KEEP_DAYS} days) or the other hosts' intake ledgers ({} days)",
             crate::intake_ledger::KEEP_DAYS

@@ -63,8 +63,7 @@ proposing() {
 echo "$* [${CLAUDE_CODE_SESSION_ID:-}]" >> "$CALLS"
 case "$1" in
   log) [ -z "${LOG_FAIL:-}" ] || { echo "$LOG_FAIL" >&2; exit 2; }
-       [ -s "$TRACE" ] || { echo "no event matches '$3' in this record (7 days) or the other hosts' intake ledgers (8 days)" >&2; exit 1; }
-       cat "$TRACE" ;;
+       [ ! -s "$TRACE" ] || cat "$TRACE" ;;
   ptask) printf '%s\n' "$ADD_OUT"; exit "$ADD_RC" ;;
 esac
 SH
