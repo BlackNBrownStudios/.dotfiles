@@ -393,7 +393,7 @@ low_starved() {
 # they made, else nothing. In passes.jsonl (pass_record) a FAILED line whose gate is "a start failed" is one failed
 # start, and `started` counts the rest; a kick writes no line there, failed or not, so it counts on neither side.
 # One failure is a blip the next pass retries; two that outnumber the starts are a pattern. Each ts (`date -Is`)
-# is read to an epoch with its own offset, so a DST change does not move the window, and a torn line is skipped.
+# is read to an epoch with its own offset (JQ_EPOCH), so a DST change does not move the window, and a torn line is skipped.
 # Why: on 2026-12-12 and 13 a guessed 90 s deadline failed 264 starts while some still went, so no other branch tripped and nothing paged
 # (plan plsea-look-at-all-composed-chipmunk P5).
 starts_failing() {
@@ -403,10 +403,7 @@ starts_failing() {
   f="$(proof_state_dir)/fleet-dispatch/passes.jsonl"
   [ -r "$f" ] || return 0
   # bounded: a timestamp
-  jq -Rrn --argjson cut "$1" --argjson min "$DISPATCH_STARVED_MIN" '
-    def epoch: (.[0:19] + "Z" | fromdateiso8601)
-      - (.[19:] | if . == "" or . == "Z" then 0
-          else ((.[1:3] | tonumber) * 3600 + (.[4:6] | tonumber) * 60) * (if .[0:1] == "-" then -1 else 1 end) end);
+  jq -Rrn --argjson cut "$1" --argjson min "$DISPATCH_STARVED_MIN" "$JQ_EPOCH"'
     [inputs | fromjson? | select(((.ts // "") | try epoch catch 0) >= $cut)]
     | ([.[] | select(.outcome == "FAILED" and .gate == "a start failed")] | length) as $failed
     | ([.[] | .started // 0] | add // 0) as $made
