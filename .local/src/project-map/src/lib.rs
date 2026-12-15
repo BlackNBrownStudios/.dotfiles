@@ -319,13 +319,18 @@ impl Registry {
     /// The checkout of repo key `repo` here: the first `paths` key mapped to it that is a
     /// directory. None when no path names it or none is cloned on this machine.
     pub fn checkout(&self, repo: &str) -> Option<PathBuf> {
+        self.paths_of(repo).map(PathBuf::from).find(|p| p.is_dir())
+    }
+
+    /// The `paths` keys mapped to repo key `repo`, in map order.
+    fn paths_of<'a: 'b, 'b>(&'a self, repo: &'b str) -> impl Iterator<Item = &'a str> + 'b {
         self.raw
-            .get("paths")?
-            .as_object()?
-            .iter()
-            .filter(|(_, v)| v.as_str() == Some(repo))
-            .map(|(k, _)| PathBuf::from(k))
-            .find(|p| p.is_dir())
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(move |(_, v)| v.as_str() == Some(repo))
+            .map(|(k, _)| k.as_str())
     }
 
     /// The checkout path the registry gives project `name`'s repo (`trackers.<name>.repo`, else
@@ -338,12 +343,7 @@ impl Registry {
             .and_then(Value::as_str)
             .filter(|r| !r.is_empty())
             .unwrap_or(name);
-        self.raw
-            .get("paths")?
-            .as_object()?
-            .iter()
-            .find(|(_, v)| v.as_str() == Some(repo))
-            .map(|(k, _)| k.as_str())
+        self.paths_of(repo).next()
     }
 
     /// The host of forge `forge` (`forges.<forge>`); None when the

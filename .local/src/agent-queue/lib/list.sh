@@ -70,9 +70,11 @@ cmd_list() {
   # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
   local AQ_ROW_FEED=""
   [[ " $states " == *" done "* ]] || AQ_ROW_FEED="$(mktemp)" || die "could not make a temp file"
-  items="$(collect "${sel[@]}")" || { rm -f -- "$AQ_ROW_FEED"; die "could not read the queue"; }
-  [ -z "$points" ] || items="$(sizing_join "$items")"
+  local crc=0
+  items="$(collect "${sel[@]}")" || crc=$?
+  [ "$crc" -ne 0 ] || items="$(sizing_join "$items")"
   [ -z "$AQ_ROW_FEED" ] || rm -f -- "$AQ_ROW_FEED"
+  [ "$crc" -eq 0 ] || die "could not read the queue"
   if [ -n "$json" ]; then
     jq -c '.[]' <<<"$items"
     return 0
@@ -832,14 +834,11 @@ class_window() {
 # The board read (row_prios) runs while mix_json counts: each took about 0.15 s of a queued listing on
 # hp-victus, one after the other (ar-9524).
 order_filter() {
-  local mix=null rows agenow="$AQ_AGE_NOW" rf pid
-  rf="$(mktemp)" || return 1
-  row_prios "$@" >"$rf" &
-  pid=$!
+  local mix=null rows agenow="$AQ_AGE_NOW" rfd
+  exec {rfd}< <(row_prios "$@")
   [[ " $* " != *" queued "* ]] || mix="$(mix_json "$@")"
-  wait "$pid"
-  rows="$(<"$rf")"
-  rm -f -- "$rf"
+  rows="$(cat <&"$rfd")"
+  exec {rfd}<&-
   [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
   printf '%s %s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
     "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$STARTED_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"

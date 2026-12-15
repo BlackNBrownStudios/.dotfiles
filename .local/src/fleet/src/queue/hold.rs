@@ -63,7 +63,7 @@ pub struct Eval<'a> {
     /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
     rbw_cached: bool,
     /// The project map at `w.map`, read on the first same_checkout; None inside when it is unreadable.
-    reg: Option<Option<Registry>>,
+    reg: std::cell::OnceCell<Option<Registry>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -373,7 +373,7 @@ impl<'a> Eval<'a> {
             done: None,
             now: clock::now(),
             rbw_cached: false,
-            reg: None,
+            reg: std::cell::OnceCell::new(),
         }
     }
 
@@ -574,8 +574,7 @@ impl<'a> Eval<'a> {
         if !whole_ref(r) || project.is_empty() {
             return true;
         }
-        let w = self.w;
-        let Some(reg) = self.reg.get_or_insert_with(|| Registry::from_path(&w.map)) else {
+        let Some(reg) = self.reg.get_or_init(|| Registry::from_path(&self.w.map)) else {
             return true;
         };
         let repo = r.split_once('#').map_or(r, |(repo, _)| repo);

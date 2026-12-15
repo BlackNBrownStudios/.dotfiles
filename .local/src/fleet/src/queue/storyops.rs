@@ -252,9 +252,9 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
             if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
                 // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse.
-                match v(c, "--feed") {
-                    "" => {}
-                    f => std::fs::write(f, feed).map_err(|e| format!("{f}: {e}"))?,
+                let f = v(c, "--feed");
+                if !f.is_empty() {
+                    std::fs::write(f, feed).map_err(|e| format!("{f}: {e}"))?;
                 }
                 println!("{j}");
             }
