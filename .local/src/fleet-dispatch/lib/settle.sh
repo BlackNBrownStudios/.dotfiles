@@ -658,7 +658,7 @@ after_cleared_since() {
 # and it sat a week, ar-7078). A run that ends without the landing again parks for good. The first requeue moves
 # with cause partial, so its run is filed unrated; the unpark's requeue rates the parked run. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
-PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
+PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
@@ -713,7 +713,7 @@ settle_partial() {
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
-    "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+    "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
