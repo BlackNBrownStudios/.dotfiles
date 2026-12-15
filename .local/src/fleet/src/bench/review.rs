@@ -602,7 +602,7 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
 }
 
 /// The queue item that owns each PR ref (its `pr:` or `open_pr:`, or the PRs it lands as a land
-/// step, by `canon_ref`), the one furthest along: running, queued, waiting, then any other; the
+/// step, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches refs in any case), the one furthest along: running, queued, waiting, then any other; the
 /// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
 /// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
 fn owners(
@@ -644,7 +644,7 @@ fn owners(
             who.put("stacked", Value::Str(on));
         }
         for r in refs {
-            let r = canon_ref(&r, forgejo);
+            let r = canon_ref(&r, forgejo).to_ascii_lowercase();
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
             }
@@ -690,7 +690,7 @@ fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -
                 .iter()
                 .flat_map(|f| str_at(b, f).split([' ', ',']))
                 .filter(|r| !r.is_empty())
-                .any(|r| open.contains(&canon_ref(r, forgejo))),
+                .any(|r| open.contains(&canon_ref(r, forgejo).to_ascii_lowercase())),
             _ => false,
         };
         live.then(|| a.to_owned())
@@ -717,7 +717,8 @@ fn class_pr(
     let r_ref = pr.at("ref").as_str().ok_or("a PR with no ref")?;
     p.put(
         "owner",
-        own.get(r_ref).map_or(Value::Null, |(_, w)| w.clone()),
+        own.get(&r_ref.to_ascii_lowercase())
+            .map_or(Value::Null, |(_, w)| w.clone()),
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let stacked = p.at("owner").at("stacked").truthy();
@@ -764,7 +765,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let open = r
         .prs
         .iter()
-        .filter_map(|p| p.at("ref").as_str().map(str::to_owned))
+        .filter_map(|p| p.at("ref").as_str().map(str::to_ascii_lowercase))
         .collect::<Vec<_>>();
     let own = owners(&r.items, &r.forgejo, &open)?;
     let prs = r
@@ -1125,8 +1126,8 @@ mod tests {
                 r#"{{"ref":"o/a#{n}","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS"}}"#
             )
         };
-        let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR o/a#1 (branch b): agent-land 1\nmore","after":"x"}
-{"slug":"s2","state":"review","pr":"o/a#2","after":"gone b3"}
+        let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR O/A#1 (branch b): agent-land 1\nmore","after":"x"}
+{"slug":"s2","state":"review","pr":"O/a#2","after":"gone b3"}
 {"slug":"b3","state":"running","pr":"o/a#3"}
 {"slug":"s4","state":"review","pr":"o/a#4","after":"s2"}
 {"slug":"s5","state":"review","pr":"o/a#5","after":"b6"}
