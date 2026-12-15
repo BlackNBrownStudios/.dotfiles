@@ -1110,7 +1110,7 @@ fn build_rows(
     spec: RowSpec,
     pass: &FilePass,
 ) -> Result<Step> {
-    let text = before_marker(&line.text);
+    let text = md::before_marker(&line.text);
     let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
     let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);

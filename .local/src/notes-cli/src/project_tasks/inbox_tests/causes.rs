@@ -149,7 +149,10 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
         "- [ ] fix(red): a <!-- filed:2026-12-15 cause:runner:gc origin:fleet-bench -->"
     );
     assert_eq!(stamped[2], "- [ ] fix(red): b");
-    assert_eq!(before_marker(&caused.text), "#agent fix(red): gc is down");
+    assert_eq!(
+        md::before_marker(&caused.text),
+        "#agent fix(red): gc is down"
+    );
 }
 
 #[test]

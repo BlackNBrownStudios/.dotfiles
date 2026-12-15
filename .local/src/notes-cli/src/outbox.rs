@@ -731,7 +731,7 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
     if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
         return None;
     }
-    let words = project_tasks::before_marker(&l.text);
+    let words = md::before_marker(&l.text);
     let mut text = md::without_agent_tag(&md::without_project_tag(words));
     for t in tags
         .iter()

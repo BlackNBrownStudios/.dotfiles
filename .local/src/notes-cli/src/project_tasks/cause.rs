@@ -87,11 +87,6 @@ pub(super) fn other_causes_out(content: &str, id: &str) -> String {
     out
 }
 
-/// `text` cut before its marker comment: the words an outbox or Inbox line files as.
-pub(crate) fn before_marker(text: &str) -> &str {
-    text.find("<!--").map_or(text, |i| &text[..i]).trim_end()
-}
-
 impl Writer {
     /// This writer, keying its row by the cause `id` (`ptask add --cause`). Only a named writer
     /// may: `ptask retire` closes a row by the writer that filed it, so a row no writer owns
