@@ -1010,6 +1010,32 @@ EOF
   assert_output --partial "COMPLETE"
 }
 
+@test "join reports the origin clone's real error, not 'origin unreachable', when origin answered and only its clone failed" {
+  # Origin answers (a real clone of it would work), but cloning it fails with an
+  # invalid pack, so join falls back to backup and must report the clone's real
+  # stderr line instead of saying origin is unreachable.
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/git" <<SH
+#!/bin/bash
+for a; do
+  if [ "\$a" = clone ]; then
+    for u; do
+      [ "\$u" = "$ORIGIN" ] && { echo 'fatal: invalid index-pack output' >&2; exit 128; }
+    done
+  fi
+done
+exec "$real" "\$@"
+SH
+  chmod +x "$SANDBOX/bin/git"
+  PATH="$SANDBOX/bin:$PATH" run on new join
+  assert_success
+  assert_output --partial "fatal: invalid index-pack output"
+  refute_output --partial "origin unreachable"
+  [ -d "$SANDBOX/new/.git" ]
+  assert_equal "$(git -C "$SANDBOX/new" remote get-url origin)" "$ORIGIN"
+}
+
 @test "the notes store syncs with no join and logs where notes doctor reads it" {
   notes_clone n
   echo 'a note' > "$SANDBOX/n/today.md"
