@@ -209,14 +209,15 @@ start_units() {
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
 start_round_pick() {
-  local START_PENDING=0 rc i PICK_ACCT_ROWS=''
+  local START_PENDING=0 rc i
+  local PICK_ACCT_ROWS=''
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
     ! kick_yields || { yielded=1; return 0; }
-    PICK_ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+    PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
       [ -z "$why" ] || { gated=$why; return 0; }
