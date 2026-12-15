@@ -145,7 +145,7 @@ load 'common'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-h2.md)" cancel_why)" = "not needed" ]
 }
 
-@test "move --status cancelled takes the same --why, and --why on any other close is refused" {
+@test "move --status cancelled takes the same --why, and --why on a failed close is refused" {
   "$AQ" add --project game --from shepherd --slug m1 "m1"
   "$AQ" add --project game --from shepherd --slug m2 "m2"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m1 done --status cancelled

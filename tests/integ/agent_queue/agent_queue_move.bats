@@ -228,7 +228,7 @@ load 'common'
   run "$AQ" move w5 done --status failed --why $'two\nlines'
   assert_failure; assert_output --partial "--why is one line"
   "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
-  run "$AQ" move w6 done --status ok --why "nope"
+  run "$AQ" move w6 review --why "nope"
   assert_failure; assert_output --partial "--as and --ask record a cancel"
 }
 
@@ -1101,21 +1101,64 @@ EOS
   [ -f "$(item running red-busy)" ]
 }
 
+# ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,
+# a transcript), so an audit of the no-pr closes read none from the item (ar-9097).
+@test "done ok that stamps no-pr from a session or script needs --why, kept as close_why and in the item-moved event; a pr, a report-exit kind and a terminal need none (ar-9097)" {
+  story_notes
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  for s in np ok chk term; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; done
+  "$AQ" set ok pr=o/game#7 merged=abc123 >/dev/null
+  "$AQ" set chk type=check >/dev/null
+  # A pr-exit item with no pr: is refused, naming the form, and stays running.
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok
+  assert_failure
+  assert_output --partial 'done ok stamps it no-pr'
+  assert_output --partial 'agent-queue move np done --status ok --why "<what made a PR unneeded'
+  [ -f "$(item running np)" ]
+  # A script with an item (AGENT_QUEUE_ITEM) owes it too, and a multi-line reason is refused.
+  run env AGENT_QUEUE_ITEM=np "$AQ" move np done --status ok
+  assert_failure
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok --why $'two\nlines'
+  assert_failure
+  assert_output --partial '--why is one line'
+  # With --why it closes, outcome no-pr, the reason on the item and in the event.
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok --why "the test was fixed by playground #3596"
+  assert_success
+  assert_equal "$(field "$(done_item np)" outcome)" no-pr
+  assert_equal "$(field "$(done_item np)" close_why)" "the test was fixed by playground #3596"
+  run grep -c -- '--action item-moved .*--item np .*--to done --why running -> done (ok): the test was fixed by playground #3596' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # A pr: close and a report-exit kind (check) need none, and a --why on an ok close is kept either way.
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move ok done --status ok >/dev/null
+  assert_equal "$(field "$(done_item ok)" outcome)" landed
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move chk done --status ok --why "clean" >/dev/null
+  assert_equal "$(field "$(done_item chk)" outcome)" unrated
+  assert_equal "$(field "$(done_item chk)" close_why)" clean
+  # The human at a terminal owes none, as with a cancel.
+  "$AQ" move term done --status ok >/dev/null
+  assert_equal "$(field "$(done_item term)" outcome)" no-pr
+  # An untyped phase its plan ticks "(no PR: ...)" is typed check at the close, so a session owes it no --why (ar-8838).
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/cw.md"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cw.md" --project game >/dev/null || fail "add cw"
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/cw.md"
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move cw-p1 done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item cw-p1)" type)/$(field "$(done_item cw-p1)" outcome)" check/unrated
+}
+
 @test "a close ok whose work a merged PR did reads unrated as landed_by_other, and an untyped phase ticked (no PR: ...) closes as kind check (ar-8838)" {
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
   for s in lb nr; do "$AQ" add --project game --running --slug "$s" "fix(game): $s" >/dev/null; done
   "$AQ" set lb note="its row" >/dev/null
-  # No PR named, a bare number, an open PR, or --why on a plain ok close: refused, the item stays running.
+  # No PR named, a bare number, or an open PR: refused, the item stays running.
   run "$AQ" move lb done --status ok --end landed_by_other
   assert_failure; assert_output --partial "--why names the merged PR that landed it"
   run "$AQ" move lb done --status ok --end landed_by_other --why "already done, see Org/game#8"
   assert_failure; assert_output --partial 'landed by <owner>/<repo>#N'
   run "$AQ" move lb done --status ok --end landed_by_other --why "landed by Org/game#7"
   assert_failure; assert_output --partial "is OPEN here, not MERGED"
-  run "$AQ" move lb done --status ok --why "landed by Org/game#8"
-  assert_failure; assert_output --partial "record a cancel"
   [ -f "$(item running lb)" ]
   run "$AQ" move lb done --status ok --end landed_by_other --why "landed by https://github.com/Org/game/pull/8: its P2 did it"
   assert_success

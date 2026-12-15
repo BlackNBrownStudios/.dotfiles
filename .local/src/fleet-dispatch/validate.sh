@@ -41,6 +41,6 @@ This is agent-queue item $1: a review by a second agent of PR $3, the work of qu
 $(validate_read "$2" "$3" "$4" "${6:-}")
 3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.
 4. From this worktree, run \`agent-land $n --repo $repo --item $2$land$part --verdict <pass|fail> --note "<what you checked, or the findings, on one line>"\`. It posts your verdict as the \`review\` status on the head (the only way to post it); on a pass it then merges the PR and closes $2, on a fail it leaves the PR open and sends $2 back to the queue with your note.
-5. Run \`agent-queue move $1 done --status ok\`, then wind down.
+5. Run \`agent-queue move $1 done --status ok --why "review verdict posted on PR $3, no PR of its own"\`, then wind down.
 EOF
 }
