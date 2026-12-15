@@ -285,7 +285,7 @@ pr_snap_line() {
 # read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
 # requeues an item or reruns its jobs, since the prefetch is up to one reap old.
 pr_snap_live() {
-  local pr snap live PR_SNAP_OFF=''
+  local pr snap live PR_SNAP_OFF
   pr=$(jq -r '.pr // ""' <<<"$2" 2>/dev/null)
   snap=$(pr_snap_line "$pr") || return 0
   PR_SNAP_OFF=1 live=$(item_pr_state "$1" "$2" 2>/dev/null) || live=''
