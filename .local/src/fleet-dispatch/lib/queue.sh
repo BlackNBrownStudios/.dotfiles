@@ -274,7 +274,7 @@ pick_stop() {
 start_round_run() {
   local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
-  local -A pull=() left=() rs=() ended=()
+  local -A pull=() left=() rs=()
   if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
@@ -300,7 +300,6 @@ start_round_run() {
       rc=${rcs[i]}
       cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
       start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
-      ended[$i]=1   # kick_serve's: finished, its units given back or live
       [ "$rc" -ne 0 ] || [ "$DRY" = 1 ] || [ -z "${r_host[i]}" ] || { pull[${r_host[i]}]+=" ${r_slug[i]}"; post+=" ${r_slug[i]}"; }
     done
     round_mark finish
