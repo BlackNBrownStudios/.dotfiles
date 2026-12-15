@@ -830,6 +830,7 @@ EOF
   # NEGATIVE CONTROL: before ar-9776 the hold gate failed exit 1 in the item's own session too, leaving it running.
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  ln -sf "$HOLD" "$SANDBOX/bin/agent-hold"   # agent-queue reads hold:<res> through the agent-hold beside it
   item ship
   "$HOLD" set land --kind resource --by coordinator "release freeze"
   # a hand session still fails, and the item stays running
@@ -848,6 +849,8 @@ EOF
   assert_output 0
   run agent-queue next --json
   refute_output --partial '"slug":"ship"'
+  run agent-queue show ship --json
+  refute_output --partial 'check failed'
   "$HOLD" release land
   run agent-queue next --json
   assert_output --partial '"slug":"ship"'
