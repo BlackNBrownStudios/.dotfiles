@@ -1,5 +1,7 @@
 //! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
-//! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
+//! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
+//! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
+//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. The writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
 //! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
@@ -24,7 +26,7 @@ use hub_core::settings_live::{
     self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
 };
 use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
-use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
+use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
 use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -93,9 +95,12 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
     PROJECTS.get_if((), read, |g| g.error.is_none()).await
 }
 
-/// The view keys' prefixes of the four switch tables and the history, the same in each page's URL
-/// and here: Flow's intake link (flow-intake.js) and dispatch link (flow-dispatch.js), Settings'
-/// Holds and Watches (settings-live.js) and Recent changes (settings.js).
+/// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
+/// and here: Settings' Fleet and Bars (settings.js), Flow's intake link (flow-intake.js) and dispatch
+/// link (flow-dispatch.js), Settings' Holds and Watches (settings-live.js) and Recent changes
+/// (settings.js).
+const FLEET_PRE: &str = "f";
+const BARS_PRE: &str = "k";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
@@ -127,17 +132,29 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The registry page. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
-pub async fn get() -> ApiResult<Json<Value>> {
+/// The registry page as Settings and Flow draw it: Fleet's and Bars' keys each one table cut to its
+/// view (`f` and `k` keys), and `groups` only the sections Flow's link panels draw, so no key rides
+/// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
+fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
+    let flow: Vec<_> = p
+        .groups
+        .iter()
+        .filter(|g| matches!(&*g.inner, "intake" | "dispatch"))
+        .collect();
+    json!({
+        "error": p.error,
+        "tally": p.tally,
+        "groups": flow,
+        "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
+        "bars": cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars"),
+    })
+}
+
+pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let p = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let mut v = serde_json::to_value(&*p)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if let Some(o) = v.as_object_mut() {
-        o.remove("projects");
-    }
-    Ok(Json(v))
+    Ok(Json(page_shown(&p, &q)))
 }
 
 /// Flow's intake and dispatch tables, each cut to the view the query's keys ask for.
@@ -449,6 +466,55 @@ mod tests {
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
         assert_eq!(g["intake"]["table"]["total"], 2);
+    }
+
+    #[test]
+    fn fleet_and_bars_are_tables_with_their_own_views_and_groups_keep_flows_sections() {
+        use hub_core::settings_page::Group;
+        let item = |key: &str| Item {
+            key: key.into(),
+            label: key.into(),
+            ..Item::default()
+        };
+        let group = |id: &str, title: &str, inner: &'static str, keys: &[&str]| Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items: keys.iter().map(|k| item(k)).collect(),
+            runners: vec![],
+        };
+        let p = Page {
+            groups: vec![
+                group("capacity", "Capacity", "fleet", &["pace.A"]),
+                group("hooks", "Hooks", "fleet", &["hook.B", "hook.C"]),
+                group("kpi", "KPI bars", "bars", &["kpi.D"]),
+                group("queue", "Queue", "intake", &["queue.E"]),
+                group("dispatch", "Dispatch", "dispatch", &["dispatch.F"]),
+            ],
+            ..Page::default()
+        };
+        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
+        assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
+        assert_eq!(v["fleet"]["table"]["total"], 3);
+        assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
+        assert_eq!(
+            v["bars"]["table"]["state"], "changed",
+            "the k keys are Bars' own"
+        );
+        assert_eq!(v["bars"]["table"]["total"], 1);
+        let ids: Vec<_> = v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["queue", "dispatch"],
+            "only Flow's sections stay groups"
+        );
+        assert!(v.get("projects").is_none());
+        assert!(v.get("tally").is_some());
     }
 
     #[test]
