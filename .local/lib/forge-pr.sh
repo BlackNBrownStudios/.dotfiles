@@ -349,9 +349,9 @@ so_forgejo_get() {
     rc=0
     # rc is curl's own: under a caller's pipefail, a header writer killed by SIGPIPE when the reader
     # exits without reading stdin made an answered call read as failed (ar-9824).
-    out=$(printf 'header = "Authorization: token %s"\n' "$SO_FORGEJO_TOKEN" |
-      "${SO_CURL:-curl}" -sS --fail-with-body -K - --max-time 30 "$@" "https://${repo%%/*}/api/v1/repos/${repo#*/}/$path" 2>"$err"
-      exit "${PIPESTATUS[1]}") || rc=$?
+    out=$(set +o pipefail
+      printf 'header = "Authorization: token %s"\n' "$SO_FORGEJO_TOKEN" 2>/dev/null |
+      "${SO_CURL:-curl}" -sS --fail-with-body -K - --max-time 30 "$@" "https://${repo%%/*}/api/v1/repos/${repo#*/}/$path" 2>"$err") || rc=$?
     [ "$rc" -eq 22 ] && [ "$out" = Forbidden ] || { cat "$err" >&2; rm -f "$err"; printf '%s' "$out"; return "$rc"; }
     [ "$try" -lt "$SO_FORGEJO_GATE_TRIES" ] || break
     sleep "$wait"
