@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/ci_runs_on'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
   # skip would read red); its failure skips the root jobs, and gate reads weights skipped (guarded_roots).
@@ -136,31 +137,6 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   [[ "$output" == *CLIPPY* ]]
 }
 
-# runs_on <wf>: "<job> <runs-on>" for every job; "-" for a job with none (a reusable workflow call)
-runs_on() {
-  awk '/^jobs:$/ { on = 1; next }
-    on && /^  [A-Za-z0-9_][A-Za-z0-9_-]*:$/ { if (job) print job, (r == "" ? "-" : r); job = substr($1, 1, length($1) - 1); r = ""; next }
-    on && /^    runs-on: / { sub(/^    runs-on: */, ""); r = $0 }
-    END { if (job) print job, (r == "" ? "-" : r) }' "$1"
-}
-
-# rust_runner <wf>: the runs-on the rust job must carry, the &pool choice with the 4-core set's
-# variable after the pool's (ar-9048); empty when the &pool expression has no pool variable to extend
-rust_runner() {
-  local pool rust
-  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$1")
-  rust=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST ||"}
-  [ "$rust" = "$pool" ] || printf '%s\n' "$rust"
-}
-
-# off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
-# second definition of an anchor, a pasted expression); the rust job may carry rust_runner's choice
-off_pool() {
-  runs_on "$1" | awk -v rust="$(rust_runner "$1")" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
-    $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
-    $1 == "rust" && rust != "" && substr($0, 6) == rust { next } { print $1 }'
-}
-
 @test "every tests.yml job runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
@@ -178,23 +154,6 @@ off_pool() {
   awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
   assert_output 'lint'
-}
-
-@test "the rust job runs on the 4-core set: the &pool choice, fork rule included, with LINUX_RUNNER_RUST (ar-9048)" {
-  local rust
-  rust=$(rust_runner "$WF")
-  [[ "$rust" == *"vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || "* ]] || fail "no rust choice derived from the &pool anchor: $rust"
-  run runs_on "$WF"
-  assert_line "rust $rust"
-  # Negative controls: the rust job back on the 1-core pool is not on the set, and a copy whose fork
-  # test drifted is named off the pool.
-  sed '/^  rust:$/,/^  [a-z]/ s/^    runs-on: .*LINUX_RUNNER_RUST.*$/    runs-on: *pool/' "$WF" >"$BATS_TEST_TMPDIR/back.yml"
-  run runs_on "$BATS_TEST_TMPDIR/back.yml"
-  assert_line 'rust *pool'
-  refute_line "rust $rust"
-  sed '/^  rust:$/,/^  [a-z]/ s/head.repo.full_name == github.repository/head.repo.fork == false/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  run off_pool "$BATS_TEST_TMPDIR/drift.yml"
-  assert_output 'rust'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
