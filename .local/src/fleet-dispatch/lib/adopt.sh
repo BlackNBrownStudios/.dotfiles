@@ -410,18 +410,12 @@ own_parked_pr() {
   # The ask (ask_stuck): pr_open_at_filing's live read comes first, then the stamp, so a failed write never asks
   # twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
-  local repo=${pr%%#*} said tag park
-  said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
+  local repo=${pr%%#*} park said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
   if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said"); then
-    agent-queue set "$slug" "fix_human=$human" >/dev/null
-    logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"
-    return 0
+    agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
   fi
-  # Parked on it at once (ask_home: waiting/, since its open PR stays with it), where the answer requeues it with
-  # the decision; one the move refused stays in review, and settle_item parks it on the next pass.
-  it=$(agent-queue show "$slug" --json 2>/dev/null) && tag=$(item_ask "$slug" "$it") && [ -n "$tag" ] &&
-    park=$(ask_home "$slug" "$it" "$tag" review "$said; $where") ||
-    { agent-queue set "$slug" "note=$said; $where" >/dev/null; park="left in review"; }
+  # Parked on it at once (park_on_ask: waiting/, its PR stays with it); one the move refused stays in review for settle_item.
+  park=$(park_on_ask "$slug" "$said; $where" review) || { agent-queue set "$slug" "note=$said; $where" >/dev/null; park="left in review"; }
   logline "queue item $slug: $said, $where, $park"
   echo "asked about queue item $slug ($said, $where, $park)"
 }

@@ -670,7 +670,7 @@ regate_human_holds() {
 }
 
 repose_ask() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate
   local -A A=()
   for f in question kind project options option_notes context recommend recommend_why; do
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
@@ -697,24 +697,13 @@ repose_ask() {
       for n in "${!os[@]}"; do opts+="${opts:+|}${os[n]}=${ns[n]:-as the asker offered it}"; done
     fi
     ctx="$REPOSED_MARK ask $aid was cancelled (${rsn:-no reason given}) before anyone answered it, and board row $id ($p) waits on this answer.${ctx:+ $ctx}"
-    err=$(mktemp) || { say "settle_answered_gates: no temp file to pose cancelled ask $aid again ($p row $id)"; return 0; }
-    rc=0
-    new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
+    # An action posted again goes to a human-sheet row, or joins one (ask_post): the row waits on the ask standing for it.
+    if ! new=$(ask_post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
-        --context "$ctx" -- "$q" </dev/null 2>"$err") || rc=$?
-    new=$(tail -n 1 <<<"$new")
-    # An action is no decision: post routes it to a human-sheet row (route_physical), or joins one already
-    # routed (joined_reply), exit 2 with no id on stdout; both name the ask standing for the act as "ask <id>
-    # stands for it" (pinned in agent_ask_post.bats). The row waits on that ask until the human closes the sheet row.
-    # Why: read as a failed post, it was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747).
-    if [ "$rc" = 2 ] && [[ $(<"$err") =~ [Aa]sk\ ([A-Za-z0-9_-]+)\ stands\ for\ it ]]; then
-      new=${BASH_REMATCH[1]}
-    elif ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
-      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($(tr -cd ' -~' <"$err" | cut -c1-200))"
-      rm -f "$err"; return 0
+        --context "$ctx" -- "$q"); then
+      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($new)"; return 0
     fi
     gate="ask/$new${g#ask/$aid}"
-    rm -f "$err"
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record $new as the re-post of $aid"
   fi

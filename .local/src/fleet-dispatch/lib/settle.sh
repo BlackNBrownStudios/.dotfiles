@@ -207,25 +207,20 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one ask
 # (ask_stuck, keyed by the item's cause) puts the title to the human, then nothing more while it stands.
 # Dispatch files no board row about its own items (ar-9811): once asked, an item still open (running with
-# its session gone, review or queued) is parked on that ask at once (ask_home: its board row, else waiting/),
-# since agent-ask requeues only a waiting item the ask names; the answer then requeues it with the decision,
+# its session gone, review or queued) is parked on that ask at once (park_on_ask); the answer then requeues it with the decision,
 # and a merge read meanwhile still closes it. With stay the item keeps its state: a red item whose merged fix
 # reap_close_ok holds for its watch (watch_wait) stays in review, which that close needs. A post that fails is tried again on the
 # next pass. $DIR/stuck/<slug> holds "<first epoch> <asked 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
-  local f="$DIR/stuck/$1" first='' filed=0 was='' now where it st tag park=''
+  local f="$DIR/stuck/$1" first='' filed=0 was='' now where park=''
   now=$(date +%s)
   { read -r first filed && IFS= read -r was; } 2>/dev/null < "$f"
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
     if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
       filed=1; logline "queue item $1: $where: $5"
-      if [ "${6:-}" != stay ] && it=$(agent-queue show "$1" --json 2>/dev/null) && st=$(item_state "$1" "$it") &&
-        case "$st" in running | review | queued) ;; *) false ;; esac &&
-        tag=$(item_ask "$1" "$it") && [ -n "$tag" ] && park=$(ask_home "$1" "$it" "$tag" "$st" "$5"); then
-        where+=", $park"
-      fi
+      [ "${6:-}" = stay ] || { park=$(park_on_ask "$1" "$5") && where+=", $park"; } || park=''
     fi
     echo "queue item $1 ($where)"
   fi
@@ -275,43 +270,6 @@ reap_close_ok() {
   reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, its watch still trips" \
     "fix(red): $5 but the watch of red item $1 still trips after ${DISPATCH_ORPHAN_HOURS}h; fix what is still red or close the item failed" stay
   return 1
-}
-
-# The one choice every ask_stuck ask offers: a join must post the shared ask's own options (agent-ask post).
-STUCK_OPTS='retry=a fresh session takes the item, your answer its direction|close=close the item (and its PR) as not worth more work'
-
-# item_cause <item json> <fallback> -> the cause an ask about the item is keyed by: its `cause:` tag (the
-# red items one fault raised share it), else <fallback>.
-item_cause() {
-  local c; c=$(jq -r '.tags // "" | [scan("(?:^| )cause:([^ ]+)")[0]] | first // empty' <<<"$1")
-  if [ -n "$c" ]; then echo "cause-$c"; else echo "$2"; fi
-}
-
-# ask_stuck <slug> <item json> <cause> <question> <context> -> "ask <id>" once the human is asked: one headless
-# `agent-ask post` (no session owns it) with blocker fleet-dispatch/<project>:<cause>, so a second item on that
-# cause joins the open ask and adds its context, and `--task <slug>`; the item records `ask: <id>` (a joining
-# item too, which the ask's task: does not name), where item_ask finds it and settle_item parks the item on it,
-# and agent-ask requeue_waiting sends it back with the answer. Replaces the agent row dispatch filed about its own
-# items (file_row, ar-9811): such a row was a second record of the item, worked by a session that was not its
-# own. An ask already routed to the human's sheet answers exit 2 with "ask <id> stands for it" (reconcile.sh
-# settle_answered_gates reads it the same way). Fails, saying why on stderr, when no ask took it.
-ask_stuck() {
-  local prof p out err id rc=0
-  IFS=$'\x1f' read -r prof p < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
-  err=$(mktemp) || { say "ask_stuck: no temp file to ask about queue item $1"; echo "not asked: no temp file"; return 1; }
-  out=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME -u AGENT_QUEUE_ITEM agent-ask post --kind gate \
-      --project "${p:-agent-runtime}" ${prof:+--profile "$prof"} --task "$1" --blocker "fleet-dispatch/${p:-agent-runtime}:$3" \
-      --options "$STUCK_OPTS" --recommend retry --why "the item's note says what was tried; your answer goes into its next brief" \
-      --context "queue item $1: $5" -- "$4" </dev/null 2>"$err") || rc=$?
-  id=$(tail -n 1 <<<"$out")
-  if [ "$rc" = 2 ] && [[ $(<"$err") =~ [Aa]sk\ ([A-Za-z0-9_-]+)\ stands\ for\ it ]]; then id=${BASH_REMATCH[1]}
-  elif [ "$rc" != 0 ] || ! [[ $id =~ ^[A-Za-z0-9_-]+$ ]]; then
-    say "ask_stuck: agent-ask post took no ask about queue item $1 (exit $rc: $(tr -cd ' -~' <"$err" | cut -c1-200))"
-    rm -f "$err"; echo "not asked: agent-ask post exit $rc"; return 1
-  fi
-  rm -f "$err"
-  agent-queue set "$1" "ask=$id" >/dev/null 2>&1 || say "ask_stuck: queue item $1 did not record ask $id; its task: line still names it"
-  echo "ask $id"
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
