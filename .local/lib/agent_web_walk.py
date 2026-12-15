@@ -225,10 +225,12 @@ def claude_start_script(name):
     """sh, on agent-web's host: start the walk's claude in tmux session `name` of CLAUDE_SERVER, typed into
     the pane's shell (a park exits claude and keeps the pane, an unpark types its resume there), step the
     folder trust prompt and wait for its answer (claude-acct trust, bounded by CLAUDE_ACCT_MOVE_TIMEOUT),
-    and print `<pane> <window index> <session id>`, the id from claude's session registry."""
+    and print `<pane> <window index> <session id>`, the id from the running sessions live-sessions.sh lists.
+    Under bash, as live-sessions.sh is, whatever sh the host has."""
     q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
     launch = shlex.quote(f"claude-acct run --model {CLAUDE_MODEL} --setting-sources project {shlex.quote(CLAUDE_ASK)}")
-    return f"""set -eu
+    return "exec bash -c " + shlex.quote(f"""set -eu
+. "$HOME/.local/lib/live-sessions.sh"
 n={q}; d="$HOME/.cache/aw-walk/$n"
 mkdir -p "$d"
 pw=$(tmux -L {srv} new-session -d -s "$n" -c "$d" -x 200 -y 50 -P -F '#{{pane_id}} #{{window_index}}')
@@ -236,11 +238,11 @@ set -- $pw
 tmux -L {srv} send-keys -t "$1" -l {launch}
 tmux -L {srv} send-keys -t "$1" Enter
 claude-acct trust {srv} "$1" {shlex.quote(CLAUDE_SAID)} >&2 || {{ echo "its pane never showed the answer {CLAUDE_SAID}" >&2; exit 1; }}
-s=$(jq -r --arg n "$n" --arg p "$1" 'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' \\
-  "$HOME"/.claude/sessions/*.json 2>/dev/null | head -n 1)
+s=$(live_session_files | xargs -r -d '\\n' jq -r --arg n "$n" --arg p "$1" \\
+  'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' 2>/dev/null | head -n 1)
 [ -n "$s" ] || {{ echo "its claude in $1 wrote no session registry entry" >&2; exit 1; }}
 printf '%s %s %s\\n' "$1" "$2" "$s"
-"""
+""")
 
 
 def claude_undo_script(name):
@@ -297,7 +299,7 @@ class Claude:
             if isinstance(e.code, int):
                 raise
             print(f"agent-web-shot: --walk: could not remove its claude {CLAUDE_SERVER}/{self.name} ({e}): on agent-web's"
-                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, and remove its ~/.agent/parked entry",
+                  f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, and remove its ledger from the parked store (store_dir parked)",
                   file=sys.stderr)
             return False
         return True
