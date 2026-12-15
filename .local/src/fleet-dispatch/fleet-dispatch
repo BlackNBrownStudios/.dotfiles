@@ -395,9 +395,9 @@ def rank_fields($today):
                 (if .fault then "fault" else empty end),
                 .stage,
                 (if .age > 0 then "\(.age)d old" else empty end)] | join(", "))};
-# area_key: the area picks holds one row to; a gated row has no verdict to name one, so it is its own,
-# and so is a tier-3 row (worker tier3, t3_picks): no area holds one.
-def area_key: if (.area // "") == "" or .worker == "tier3" then "row:\(.key)" else .area end;
+# area_key: the area picks holds one row to; a row with no area (a gated row no verdict named one for) is its own.
+# A tier-3 row holds its area as any other (plan plsea-look-at-all-composed-chipmunk P4).
+def area_key: if (.area // "") == "" then "row:\(.key)" else .area end;
 def pool_term($pi): if $pi then [((.frank // 1e15) / 1000000 | floor), (if (.pool_idle // "") != "" then 0 else 1 end)] else [] end;
 def rank: any(.[]; (.pool_idle // "") != "") as $pi
   | sort_by((.sprint // 1), (.uncommitted // 0), (.cleanup // 1), pool_term($pi), (.frank // 1e15), (.wrank // 0), (.krank // 1), ({"prod": 0, "beta": 1}[.stage] // 2), (.t3rank // []));
@@ -515,12 +515,10 @@ def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_do
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
 # area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
 # ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
-# ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
-def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
-# t3_path($d): a row the tier-3 gate takes (t3_ready), which no area holds: one of tier 3, a tier3 worker'"'"'s copy, or a
-# row not gated that its verdict $d read as tier 3. A gated row picks takes by its own tier, whatever $d says. picks
-# needs no t3_path: UNATTENDED_TIER_CEILING (2) already drops every such row; raising it to 3 means picks reads t3_path.
-def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier == 3);'
+# ready (plan why-is-rest-of-floating-cascade P7, ar-7854). A tier-3 row is held too: 118 tasks changed fleet-dispatch in
+# the week of 2026-12-07 while tier-3 rows skipped this rule, and the guessed start deadline of #5454 failed 264 starts
+# (plan plsea-look-at-all-composed-chipmunk P4).
+def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;'
 
 # triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
