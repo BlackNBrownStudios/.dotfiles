@@ -252,6 +252,11 @@ held_slot() {
   assert_output --partial 'not merged'
   run grep -c 'fetch lazy' "$BATS_TEST_TMPDIR/gc.trace"
   assert_output '0'
+  # a merged head the clone holds still lands the tree with lazy fetch off
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
 }
 
 @test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
