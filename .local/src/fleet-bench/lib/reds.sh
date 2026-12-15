@@ -83,14 +83,23 @@ triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUAR
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
 bench_red_items() {
-  prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null | jq -r '.data.result[]?.metric.item // empty'
+  local out
+  out=$(prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null) || return 1
+  jq -r '.data.result[]?.metric.item // empty' <<<"$out"
 }
 
 # triage_red_rows -> a row for each cc:red_now item with no state on this machine: reds another host
 # watches, such as the voice pucks. A watch or runner with local state already has its own row
-# (the binary's triage-red-rows reads both).
+# (the binary's triage-red-rows reads both). Each title carries the day TRIAGE_RED_SINCE_FILE says the
+# item went red (red_since), so a dropped red holds only that red (ar-9641). Only `triage_red_rows keep`,
+# a triage pass that files, rewrites that file, and not when TRIAGE_RED_CMD failed: a read that failed
+# lists no reds, and keeping it would mark each one gone. A dry run and reds_live only read the file.
 triage_red_rows() {
-  $TRIAGE_RED_CMD "$(now)" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR"
+  local t items keep=(); t=$(now)
+  [ "${1:-}" = keep ] && keep=(--keep)
+  items=$($TRIAGE_RED_CMD "$t") || keep=()
+  printf '%s\n' "$items" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR" \
+    --since-file "$TRIAGE_RED_SINCE_FILE" --now "$t" --gap "$TRIAGE_RED_GAP" "${keep[@]}"
 }
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN

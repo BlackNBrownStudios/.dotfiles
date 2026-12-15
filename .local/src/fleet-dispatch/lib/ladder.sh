@@ -229,7 +229,7 @@ cmd_record_end() {
 # item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
 # canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok why
+  local slug=${1:-} it end first cause='' verdict why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   if [ "${2:-}" = --no-start ]; then
@@ -247,8 +247,11 @@ cmd_canary_close() {
     return 0
   fi
   verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
-  [ "$verdict" != fail ] || st=failed
-  agent-queue move "$slug" done --status "$st"
+  if [ "$verdict" = fail ]; then
+    agent-queue move "$slug" done --status failed --why "fleet-bench canary verdict $slug reported fail"
+  else
+    agent-queue move "$slug" done --status ok
+  fi
 }
 
 # cmd_run_log <harness> <session id>... -- the lines of the harness's opencode log (its run dir's, one file
@@ -331,7 +334,7 @@ rollup_causes() {
 
 # rollup_ends <since> <stamps json> -> the non-landings of any harness and account, Claude included: a done
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
-# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). An unrated or cancelled
+# with none reads "fail with no reason recorded", a no-pr one "close with no PR"; a no-pr row's why carries the close_why: of its close, ar-9097). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. Returns agent-queue's status when it cannot list.
 rollup_ends() {
   local items
@@ -340,7 +343,7 @@ rollup_ends() {
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
-         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
+         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end) + (if (.close_why // "") != "" then ": " + .close_why else "" end)),
          cause: (if (.end_reason // "") != "" then "end on " + .end_reason
                  elif .outcome == "failed" then "fail with no reason recorded" else "close with no PR" end | fit)}]
     | group_by(.cause)[]

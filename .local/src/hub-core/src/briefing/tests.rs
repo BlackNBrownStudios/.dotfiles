@@ -183,12 +183,12 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     let fix = w.fix.as_ref().expect("a bad area queues a fix");
     assert_eq!(fix.project, FIX_PROJECT);
     assert!(
-        fix.task
+        fix.item_text
             .starts_with("Fix what the briefing's Workers overnight area reads bad since ")
-            && fix.task.contains(w.area.line.text())
-            && fix.task.contains("#sessions/runners?rs=failed"),
+            && fix.item_text.contains(w.area.line.text())
+            && fix.item_text.contains("#sessions/runners?rs=failed"),
         "{}",
-        fix.task
+        fix.item_text
     );
     assert_eq!(n.rows[1].area.level, Level::Warn);
     assert!(n.rows[1].fix.is_none(), "only a bad area queues a fix");
@@ -201,7 +201,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     );
     assert_eq!(v["rows"][0]["level"], "bad");
     assert_eq!(v["rows"][0]["fix"]["project"], FIX_PROJECT);
-    assert_eq!(fix.queued, None);
+    assert_eq!(fix.queue_item, None);
 
     let open = |slug: &str, state, task: &str| queue::Item {
         slug: slug.into(),
@@ -210,7 +210,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
         ..Default::default()
     };
     i.queue.as_mut().unwrap().items = vec![
-        open("old", queue::State::Done, &fix.task),
+        open("old", queue::State::Done, &fix.item_text),
         open(
             "other",
             queue::State::Queued,
@@ -224,14 +224,14 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     ];
     let n = night(&i);
     assert_eq!(
-        n.rows[0].fix.as_ref().unwrap().queued.as_deref(),
+        n.rows[0].fix.as_ref().unwrap().queue_item.as_deref(),
         Some("fix-1"),
         "an open item for this area and window, whatever its line, is the fix already queued"
     );
     i.since -= 86_400;
     let n = night(&i);
     assert_eq!(
-        n.rows[0].fix.as_ref().unwrap().queued,
+        n.rows[0].fix.as_ref().unwrap().queue_item,
         None,
         "a new window offers it again"
     );
@@ -313,7 +313,7 @@ fn a_blocked_run_is_not_ok_in_workers_or_nightly() {
 fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
     let mut i = green();
     let mut w = watch("source-pace", "TRIP", NOW - 3600);
-    w.severity = "high".into();
+    w.severity = "urgent".into();
     i.watches.as_mut().unwrap().push(w);
     let inf = area(&build(&i), "Infra").clone();
     assert_eq!(inf.level, Level::Bad);
@@ -556,9 +556,9 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(d[3].starts_with("Reply once: Take all picks"), "{d:?}");
     // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
-        b.overview.starts_with(&format!(
+        b.overview.full().starts_with(&format!(
             "As of {}: 2 things need you, plus 3 daily decisions.",
-            day_clock(i.now)
+            When::day_clock(i.now).text()
         )),
         "{}",
         b.overview
@@ -779,7 +779,9 @@ fn an_urgent_fix_outranks_a_feature_and_the_fleets_own_tooling_is_one_count_line
         ]
     );
     assert!(
-        b.overview.ends_with("Yesterday 5 PRs, 2 urgent, 2 fixes."),
+        b.overview
+            .full()
+            .ends_with("Yesterday 5 PRs, 2 urgent, 2 fixes."),
         "{}",
         b.overview
     );
@@ -811,7 +813,7 @@ fn no_record_for_yesterday_says_so_in_landed_and_money() {
         "{:?}",
         b.money
     );
-    assert!(!b.overview.contains("Yesterday"), "{}", b.overview);
+    assert!(!b.overview.full().contains("Yesterday"), "{}", b.overview);
     assert!(b
         .money
         .iter()
@@ -1328,7 +1330,7 @@ fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
     let mut i = green();
     i.host = vec!["Disk usage is high".into()];
     i.watches.as_mut().unwrap()[0].since = Some(NOW - 60);
-    i.mail_stats = Some("3 messages need review".into());
+    i.mail_stats = Some(Shown::note("3 messages need review"));
     i.errors = vec![Shown::note("Could not read the calendar")];
     i.runs
         .as_mut()

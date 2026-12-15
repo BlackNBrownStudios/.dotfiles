@@ -60,7 +60,8 @@ struct RawApp {
 #[serde(default)]
 pub struct Link {
     pub app: String,
-    pub label: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub label: Shown,
     pub url: String,
     #[serde(deserialize_with = "crate::display::read::note")]
     pub note: Shown,
@@ -82,8 +83,12 @@ pub struct Raw {
 #[serde(deny_unknown_fields)]
 pub struct Set {
     pub app: String,
-    pub name: String,
-    pub value: String,
+    /// The flag's `NAME` in its flags file.
+    #[serde(rename = "name")]
+    pub flag: String,
+    /// `true` or `false`.
+    #[serde(rename = "value")]
+    pub setting: String,
     /// The page's confirmation, for a flag that guards auth or compliance.
     #[serde(default)]
     pub confirm: bool,
@@ -109,26 +114,26 @@ fn flag<'a>(r: &'a Raw, app: &str, name: &str) -> Result<&'a RawFlag, String> {
 /// true or false, and a guarded flag has the confirmation. The CLI checks the same against the file
 /// it commits to; this keeps a bad body from reaching its argv.
 pub fn set_argv(r: &Raw, req: &Set) -> Result<Vec<String>, String> {
-    let f = flag(r, &req.app, &req.name)?;
-    if !matches!(req.value.as_str(), "true" | "false") {
+    let f = flag(r, &req.app, &req.flag)?;
+    if !matches!(req.setting.as_str(), "true" | "false") {
         return Err(format!(
             "{} takes true or false, not '{}'",
-            req.name, req.value
+            req.flag, req.setting
         ));
     }
     if !matches!(f.value.as_str(), "true" | "false") {
         return Err(format!(
             "{} is '{}', not true or false: change it by a PR",
-            req.name, f.value
+            req.flag, f.value
         ));
     }
     if f.confirm && !req.confirm {
         return Err(format!(
             "{}/{} guards auth or compliance: confirm it",
-            req.app, req.name
+            req.app, req.flag
         ));
     }
-    let mut a = argv_of(&[CLI, "set", &req.app, &req.name, &req.value]);
+    let mut a = argv_of(&[CLI, "set", &req.app, &req.flag, &req.setting]);
     if f.confirm {
         a.push("--confirm".into());
     }
@@ -144,8 +149,12 @@ pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
 /// One flag as the page draws it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
-    pub name: String,
-    pub value: String,
+    /// The flag's `NAME` in its flags file.
+    #[serde(rename = "name")]
+    pub flag: String,
+    /// Its value as the file holds it.
+    #[serde(rename = "value")]
+    pub setting: String,
     /// The value as a switch, when it is true or false: None is shown read-only.
     pub on: Option<bool>,
     #[serde(deserialize_with = "crate::display::read::note")]
@@ -165,8 +174,10 @@ pub struct App {
     pub rollout_text: Shown,
     /// `ok`, `warn` or `muted`, for the pill.
     pub level: Cow<'static, str>,
-    /// The commit that last changed the file: `cbfce520c, kblack0610, 2026-11-30`.
-    pub commit_text: String,
+    /// The commit that last changed the file: `cbfce520c, kblack0610, 2026-11-30`, its sha, author
+    /// and date.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub commit_text: Shown,
     #[serde(deserialize_with = "crate::display::read::note")]
     pub commit_what: Shown,
     pub items: Vec<Item>,
@@ -175,7 +186,8 @@ pub struct App {
 /// What the Apps group draws; `error` says so when `app-flags` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
-    pub error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub repo: String,
     pub git_ref: String,
     pub apps: Vec<App>,
@@ -199,7 +211,7 @@ pub fn page(raw: Result<Raw, String>) -> Page {
         Ok(r) => r,
         Err(error) => {
             return Page {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 ..Page::default()
             }
         }
@@ -216,19 +228,21 @@ pub fn page(raw: Result<Raw, String>) -> Page {
                 rollout: a.rollout.clone(),
                 rollout_text,
                 level: level.into(),
-                commit_text: [c.sha.as_str(), c.by.as_str(), c.at.get(..10).unwrap_or("")]
-                    .iter()
-                    .filter(|s| !s.is_empty())
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                commit_text: Shown::note(
+                    &[c.sha.as_str(), c.by.as_str(), c.at.get(..10).unwrap_or("")]
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
                 commit_what: Shown::note(&c.what),
                 items: a
                     .flags
                     .iter()
                     .map(|f| Item {
-                        name: f.name.clone(),
-                        value: f.value.clone(),
+                        flag: f.name.clone(),
+                        setting: f.value.clone(),
                         on: match f.value.as_str() {
                             "true" => Some(true),
                             "false" => Some(false),
@@ -315,14 +329,14 @@ pub struct Count {
     pub flags: usize,
     /// `13 flags`, `11 flags, in-app flags`, `in-app flags` or `no flags`; `, shared` when another
     /// of the project's apps pins the same flag file, so a flip there changes both.
-    pub text: String,
+    pub text: Shown,
 }
 
 /// The counts of every app the project's Releases tab lists (`version_page::owned`), or why the
 /// flags did not read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     pub apps: Vec<Count>,
 }
 
@@ -360,7 +374,7 @@ pub fn counts(p: &Page, rel: &Releases, project: &str) -> Counts {
             Count {
                 app: a.project.clone(),
                 flags,
-                text,
+                text: Shown::note(&text),
             }
         })
         .collect();
@@ -385,8 +399,8 @@ mod tests {
     fn req(name: &str, value: &str, confirm: bool) -> Set {
         Set {
             app: "a".into(),
-            name: name.into(),
-            value: value.into(),
+            flag: name.into(),
+            setting: value.into(),
             confirm,
         }
     }
@@ -517,12 +531,12 @@ mod tests {
         let c = counts(&page(Ok(raw())), &rel(), "game");
         assert_eq!(c.error, None);
         assert_eq!(c.apps.len(), 1);
-        assert_eq!((c.apps[0].flags, c.apps[0].text.as_str()), (3, "3 flags"));
+        assert_eq!((c.apps[0].flags, c.apps[0].text.full()), (3, "3 flags"));
         let pmp = counts(&page(Ok(raw())), &rel(), "pmp");
         let texts: Vec<_> = pmp
             .apps
             .iter()
-            .map(|a| (a.app.as_str(), a.text.as_str()))
+            .map(|a| (a.app.as_str(), a.text.full()))
             .collect();
         assert_eq!(
             texts,
@@ -534,7 +548,7 @@ mod tests {
             "two apps pinning one flag file say so; game's file is its own"
         );
         let down = counts(&page(Err("no token".into())), &rel(), "game");
-        assert_eq!(down.error.as_deref(), Some("no token"));
+        assert_eq!(down.error.as_ref().map(Shown::full), Some("no token"));
         assert!(down.apps.is_empty());
     }
 
@@ -542,7 +556,7 @@ mod tests {
     fn an_unread_cli_is_an_error_page_not_an_empty_one() {
         let p = page(Err("no token".into()));
         crate::assert_reads_back(&p);
-        assert_eq!(p.error.as_deref(), Some("no token"));
+        assert_eq!(p.error.as_ref().map(Shown::full), Some("no token"));
         assert!(p.apps.is_empty());
     }
 }

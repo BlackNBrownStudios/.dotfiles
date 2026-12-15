@@ -74,10 +74,6 @@ load 'fleet_dispatch_kick'
   assert_success
   assert_output --partial 'kick: another kick is starting beside the pass'
   [ -n "$(qitem queued mine)" ] || fail "a second kick started beside the pass"
-  # The next pass waits for a kick still starting beside the last one, and stands down past KICK_WAIT_S.
-  KICK_WAIT_S=0 run flock "$FLEET_DISPATCH_DIR/.beside" "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'a kick is still starting beside the last pass'
-  [ -n "$(qitem queued mine)" ] || fail "a pass started beside a kick"
   # The holder's mark names a live fleet-dispatch: the kick itself, exec'd under the held lock.
   run flock "$FLEET_DISPATCH_DIR/.lock" bash -c 'echo $$ > "$1/.beside-open"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
@@ -124,6 +120,30 @@ load 'fleet_dispatch_kick'
   assert_called 'wt new'
   assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting ('   # the words are the reap's close
   assert_called 'agentctl start fleet-dispatch-kick --no-block'
+}
+
+
+# ar-5747: a pass that found a kick still starting beside the last pass stood down before its reap, and its exits
+# still wrote the row state, so the rows of items cancelled meanwhile read unowned on pass after pass.
+@test "a pass beside a kick still starting from the last pass reaps and triages, and only its starts wait on the kick (ar-5747)" {
+  two_items
+  export KICK_WAIT_S=0
+  stub fleet-triage 'echo "fleet-triage $*" >> "$NOTES_FIXTURE/calls.log"'
+  # A started row whose item was cancelled as done: the reap drops it.
+  local d; d=$(date +%F)
+  row game agent 'fix crash' '- [/] fix crash'
+  started_item fix-crash lab:game-agent-9 run '' 'board:game:fix crash' "done/$d"
+  sed -i "s/^lane: human/lane: agent/; /^---$/i status: cancelled\nfinished: ${d}T10:00:00Z\ncancel_why: already fixed by #12\ncancel_as: done" \
+    "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-crash.md"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  run flock "$FLEET_DISPATCH_DIR/.beside" "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'dropped game: fix crash (queue item fix-crash cancelled'
+  assert_called 'fleet-triage triage'
+  # NEGATIVE CONTROL: its starts still wait on the kick, and stand down past KICK_WAIT_S.
+  assert_output --partial 'a kick is still starting beside this pass'
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-game)" ] || fail "the pass started beside a kick still holding .beside"
 }
 
 

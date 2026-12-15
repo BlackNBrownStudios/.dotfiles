@@ -164,17 +164,7 @@ mod tests {
 
     #[test]
     fn the_view_narrows_the_rows_and_not_the_window_counts() {
-        let row = |at, actor: &str| Action {
-            at,
-            actor: actor.into(),
-            verb: "nudge".into(),
-            text: "t".into(),
-            priority: None,
-            failed: false,
-            reference: None,
-            source: "shepherd".into(),
-            triage: None,
-        };
+        let row = |at, actor: &str| Action::new(at, actor, "nudge", "t", "shepherd");
         let actions = vec![row(2, "shepherd"), row(1, "dispatch")];
         let g = Gathered {
             counts: actions::counts(&actions),
@@ -197,17 +187,7 @@ mod tests {
     fn past_one_page_it_sends_the_asked_page_and_its_pager() {
         let per = layout::page_rows("actions");
         let actions: Vec<Action> = (0..per as i64 + 3)
-            .map(|at| Action {
-                at,
-                actor: "shepherd".into(),
-                verb: "nudge".into(),
-                text: "t".into(),
-                priority: None,
-                failed: false,
-                reference: None,
-                source: "shepherd".into(),
-                triage: None,
-            })
+            .map(|at| Action::new(at, "shepherd", "nudge", "t", "shepherd"))
             .collect();
         let g = Gathered {
             actions,

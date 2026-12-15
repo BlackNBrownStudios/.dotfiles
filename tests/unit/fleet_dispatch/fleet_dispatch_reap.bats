@@ -559,6 +559,9 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
+  # a file kept as proof goes in the evidence store, which the pass makes (ar-9787)
+  assert_output --partial "saved as ${AGENT_STORE_DIR:-$HOME/.agent}/evidence/gm-5-<what>-<date>-<time>.<ext>, its path named in the proof."
+  assert [ -d "${AGENT_STORE_DIR:-$HOME/.agent}/evidence" ]
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
   assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
   assert_output --partial 'Every gap row carries both the goal: and the check: line'
@@ -574,6 +577,17 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # a returned item keeps the slug spent
   agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
   reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+}
+
+@test "reap queues no verify item when the evidence store does not resolve, never one with an empty brief (ar-9787)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  jq 'del(.stores.evidence)' "$REPO_ROOT/.config/agent-stores/stores.json" >"$SANDBOX/stores.json"
+  AGENT_STORES_REGISTRY="$SANDBOX/stores.json" run reconcile_epics
+  assert_failure
+  assert_output --partial 'the evidence store did not resolve'
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }
 

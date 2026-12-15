@@ -894,17 +894,44 @@ impl Task {
 /// in its order, each as its live row stands, then the interrupts that entered since. One row
 /// per key, an open copy ahead of a closed one.
 pub(crate) fn tasks(dir: &Path, cur: V) -> Option<Vec<Task>> {
-    open_window(dir, cur).map(|(tasks, _)| tasks)
+    open_window(dir, cur).map(|w| w.tasks)
 }
 
-/// The open version `cur`'s [`tasks`], and the ids of its rows a sprint moves through without
-/// committing them ([`uncommitted`]): one read of the sheets for both.
-pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)> {
+/// The open version's window as the board reads it ([`open_window`]): one read of the sheets.
+#[derive(Debug, Default)]
+pub(crate) struct WindowRows {
+    /// The rows it holds ([`tasks`]).
+    pub tasks: Vec<Task>,
+    /// The ids of the version's rows a sprint moves through without committing them
+    /// ([`uncommitted`]).
+    pub uncommitted: Vec<String>,
+    /// How many of the version's closed rows it does not hold ([`closed_uncommitted`]).
+    pub closed_uncommitted: usize,
+}
+
+/// The open version `cur`'s [`WindowRows`], `None` when it was never recorded.
+pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
     let snap = read(dir, cur)?;
     let rows = rows_for(dir, cur, &Index::of(dir, Some(cur)), &snap);
     let tasks = window_tasks(&snap, &rows);
-    let rest = uncommitted(&tasks, &rows);
-    Some((tasks, rest))
+    Some(WindowRows {
+        uncommitted: uncommitted(&tasks, &rows),
+        closed_uncommitted: closed_uncommitted(&snap, &rows),
+        tasks,
+    })
+}
+
+/// How many of the version's closed rows (both lanes, the agent note's Done rows included, never
+/// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
+/// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
+/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
+    rows.closed
+        .iter()
+        .filter(|l| !md::is_dropped(l) && !holds(&snap.keys, l))
+        .map(|l| key(l))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,
