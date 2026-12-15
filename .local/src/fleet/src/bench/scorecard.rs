@@ -763,12 +763,12 @@ fn bottleneck_stalled(w: &[Value], max: &Value) -> String {
 }
 
 /// bottleneck_check_pools' line: every pool past `max`, the longest first, each with its row's
-/// detail (jobs, mean wait, the workflow whose finished jobs waited most), or nothing; an error when a row has no hours
-/// (Prometheus gave no pool series).
+/// detail (jobs, mean wait, the workflow whose finished jobs waited most), or nothing (no rows, an empty
+/// finished-job list, is nothing); an error when a row has no hours (the Prometheus pool query failed).
 fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
     let rows = d.at("rows").items();
     if rows.iter().any(|r| *r.at("h") == Value::Null) {
-        return Err("Prometheus gave no pool series".into());
+        return Err("the Prometheus pool query failed".into());
     }
     let mut past: Vec<&Value> = rows
         .iter()
@@ -1325,6 +1325,9 @@ mod tests {
             "pool waits past 1.5 job-hours over the last 24h: b 4h (finished jobs' waits over 24h), a 2h (finished jobs' waits over 24h)\n"
         );
         assert_eq!(bottleneck_pools(&d, &v("9"), "24").unwrap(), "");
+        // An empty finished-job list is no rows, so no wait and no error (ar-9658).
+        let d = bottleneck("pools", "{}", "null", "");
+        assert_eq!(bottleneck_pools(&d, &v("1"), "24").unwrap(), "");
         // The cause each tripped pool carries: its jobs and mean wait, and the workflow whose jobs
         // waited the most of its hours.
         let d = bottleneck_with(

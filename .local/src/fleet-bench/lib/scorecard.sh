@@ -258,13 +258,13 @@ epics_section() {
 # cc:pool_waiting gauge summed to 7,308 personal job-hours a day on 2026-12-12 against 4,298 the
 # job archive held (ar-9454). Its detail counts those jobs and names the workflow whose jobs waited
 # the most of those hours. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
-# `pools` reads only the pool rows (no series is as unreadable as no answer: the exporter writes a row
-# for every pool that ran a job, so an empty read means the exporter or Prometheus is gone).
+# `pools` reads only the pool rows. An answer with no series ({}) is zero waited hours, not an unreadable
+# source: the exporter lists only jobs that finished in the last 24h, so a restart or a pool idle that long
+# leaves it empty (ar-9658). Only a failed query (Prometheus down or an error reply) leaves the rows null.
 bottleneck_data() {
   local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null jobs=null top=null low=null
   if [ "$scope" = all ] || [ "$scope" = pools ]; then
     pool=$(prom_map pool "sum by (pool) ($W (github_job_queue_seconds_sum)) / 3600" "$t") || pool=null
-    [ "$pool" != '{}' ] || pool=null
     jobs=$(prom_map pool "sum by (pool) ($W (github_job_queue_seconds_count))" "$t") || jobs=null
     top=$(pool_top "$t") || top=null
   fi
@@ -317,8 +317,8 @@ POOL_WAIT_WINDOW_H=24   # the runner exporter's finished-job list, which the poo
 # bottleneck_check_pools <now>: every pool's waited job-hours (its finished jobs' queue waits over the
 # last 24h, bottleneck_data) against the one bound pool_wait_hours_max. One line naming each pool past
 # it, the longest first, with its jobs, their mean wait and the workflow that waited most, and exit 1;
-# exit 2 when the bound is unset or Prometheus gave no pool series. A pool under 0.1 job-hours has no row, so a
-# bound under 0.1 would never trip for it.
+# exit 2 when the bound is unset or the Prometheus query failed; an empty finished-job list is no wait, exit 0.
+# A pool under 0.1 job-hours has no row, so a bound under 0.1 would never trip for it.
 bottleneck_check_pools() {
   local t="$1" max data out rc
   max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
@@ -327,7 +327,7 @@ bottleneck_check_pools() {
   # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
   out=$(bench_store bottleneck-pools --data <(printf '%s\n' "$data") --max "$max" --win "$POOL_WAIT_WINDOW_H" 2>&1)
   rc=$?
-  [ "$rc" != 1 ] || { say "bottleneck --check pools: Prometheus gave no pool series"; return 2; }
+  [ "$rc" != 1 ] || { say "bottleneck --check pools: the Prometheus pool query failed"; return 2; }
   [ "$rc" = 0 ] || { say "bottleneck --check pools: fleet-bench store bottleneck-pools failed (exit $rc): $out"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
