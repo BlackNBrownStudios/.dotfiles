@@ -41,11 +41,11 @@ item_restarted() {
 # closed check share it); each read was its own `agent-queue show`, 5 for every gone item (ar-9667).
 reap_settle() {
   local it why
+  why=$(lost_why "${6:-}" "$1" "$4")
   it=$(agent-queue show "$1" --json 2>/dev/null)
   if item_restarted "$it" "$2" "$3" "$4"; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
-  why=$(lost_why "${6:-}" "$1" "$4")
   settle_item "$1" "$5" "${6:-}" "$why" "$it"
   it=$(agent-queue show "$1" --json 2>/dev/null)
   settle_row "$1" "$it"
@@ -724,8 +724,10 @@ settle_partial() {
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
 # reap_item <slug> -> the item's json as reap_once's active snapshot read it (REAP_ITEM, the read its state came
-# from), else as the queue has it now. Only within reap_once, whose REAP_ITEM it is. The per-item reads of a pass
-# took one `agent-queue show` each, about 0.1 s, for every review item every pass (ar-9667).
+# from), else as the queue has it now. reap_once fills its own; the empty global keeps a call from anywhere else on
+# the fallback, where an unset name would read a slug as an arithmetic index. The per-item reads of a pass took one
+# `agent-queue show` each, about 0.1 s, for every review item every pass (ar-9667).
+declare -gA REAP_ITEM=()
 reap_item() {
   if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
 }
@@ -740,7 +742,8 @@ reap_item() {
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
-  tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
+  # Closing a live session is read again first: the snapshot is minutes old, and a run started since is not handed off.
+  awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
 }
 

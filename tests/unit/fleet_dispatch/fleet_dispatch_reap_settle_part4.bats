@@ -207,7 +207,6 @@ load 'common'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b.md)" status)" failed
 }
 
-
 # Each read of an item is an `agent-queue show`, about 0.1 s: a gone item took 5 (restart check, state, fields, row,
 # closed check), and 76 gone items a pass on razer spent most of 'reap sessions' (ar-9667). NEGATIVE CONTROL: before
 # reap_settle shared its reads this counted 5.

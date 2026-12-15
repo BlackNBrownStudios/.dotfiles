@@ -13,15 +13,19 @@ CONNECT_TIMEOUT_S=10
 
 # How long an idle shared ssh connection to a store remote stays open for the next call (ssh_cmd).
 MUX_PERSIST_S=60 # mechanism: a connection cache lifetime, not a wait; a call after it connects again
-# ServerAlive bounds a shared connection whose link died: the master gives up after 3 missed 5 s probes,
-# so a call through it fails as a fresh connect would, never hangs (net's promise).
-MUX_ALIVE="-o ServerAliveInterval=5 -o ServerAliveCountMax=3"
+# ServerAlive bounds a shared connection whose link died: the master gives up after 3 missed 3 s probes (9 s,
+# under CONNECT_TIMEOUT_S), so a call through it fails as a fresh connect would, never hangs (net's promise).
+MUX_ALIVE="-o ServerAliveInterval=3 -o ServerAliveCountMax=3"
 
-# mux_path -> the ControlPath of the shared ssh connection: one per systemd unit run (INVOCATION_ID), since
-# the unit's cgroup kills a master it started when the run ends, and a call of another unit then sharing it
-# would lose its fetch mid-transfer; a caller outside any unit shares one per user.
+# mux_path -> the ControlPath of the shared ssh connection, one per cgroup: a master lives in the cgroup of the
+# call that started it, and systemd kills it with that unit or scope, so only calls in the same cgroup share it
+# (INVOCATION_ID is not that: a tmux server a unit starts passes it on to every session it runs). Fails with no
+# XDG_RUNTIME_DIR (macOS, cron): /tmp is shared with other users, so each call then connects on its own.
 mux_path() {
-  printf '%s/store-ssh-%%C%s' "${XDG_RUNTIME_DIR:-/tmp}" "${INVOCATION_ID:+-${INVOCATION_ID:0:12}}"
+  local cg=''
+  [ -n "${XDG_RUNTIME_DIR-}" ] || return 1
+  [ ! -r /proc/self/cgroup ] || { cg=$(cksum </proc/self/cgroup) && cg=-${cg%% *}; }
+  printf '%s/store-ssh-%%C%s' "$XDG_RUNTIME_DIR" "$cg"
 }
 
 # ssh for one remote: the store's deploy key, when this machine has one, only for origin; backup
@@ -32,8 +36,8 @@ mux_path() {
 # holds no queue lock (fd 8); a master gone stale is replaced by the next call, and two first calls at once
 # leave one master, the other connecting on its own ("disabling multiplexing" on stderr).
 ssh_cmd() {
-  local c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
-  c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$(mux_path)") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
+  local mux c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
+  ! mux=$(mux_path) || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
   [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || c="$c -i $(printf %q "$SSH_KEY") -o IdentitiesOnly=yes"
   printf '%s' "$c"
 }
