@@ -90,10 +90,11 @@ canary_lane() {
 # back (ar-5935: a detached session tree lost its branch); a second start keeps the first one's. A start that fails
 # after its checkout puts the tree back there.
 # A base that leaves untracked a path HEAD tracks is refused and the tree put back: git could not remove a directory
-# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933, or ignored files in a
-# tracked one), which score's clean would delete, and the run would start on a tree that is not base.
+# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933), which score's clean
+# would delete, and the run would start on a tree that is not base. Files HEAD ignored in such a directory (built
+# output whose .gitignore the base removes: .local/src/fleet/target/, ar-9660) are deleted first, so they hold nothing.
 canary_start() {
-  local t top base orig from left mark
+  local t top base orig from ign left mark
   t=$(canary_task "${1:?usage: fleet-bench canary start <id>}") || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary start: not in a git worktree"; return 2; }
   base=$(jq -r .base <<<"$t")
@@ -107,19 +108,48 @@ canary_start() {
   # Written before the checkout, so a start killed between the two still knows where to go back to.
   printf '%s\t%s\n' "$orig" "$(git -C "$top" rev-parse "$base^{commit}")" >"$mark" || { say "canary start: could not record $orig in $mark"; return 1; }
   from=$(git -C "$top" rev-parse HEAD) || return 1
+  # Listed before the checkout, while the .gitignore that ignores them is still in the tree.
+  ign=$(git -C "$top" -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory) || { rm -f "$mark"; return 1; }
   git -C "$top" checkout -q --detach "$base" || { rm -f "$mark"; return 1; }
-  left=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
-           [ -z "$(git -C "$top" ls-tree --name-only "$from" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
-         done | paste -sd ' ')
+  left=$(canary_left "$top" "$from")
+  if [ -n "$left" ] && [ -n "$ign" ]; then
+    canary_clear_ignored "$top" "$left" "$ign"
+    left=$(canary_left "$top" "$from")
+  fi
+  left=$(paste -sd ' ' <<<"$left")
   if [ -n "$left" ]; then
     canary_restore "$top" "$orig" || { say "canary start: $base leaves $left untracked in $top, and $top could not be put back at $orig"; return 1; }
-    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or ignored files in it), so $top stays at $orig"; return 2
+    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or a repo in its ignored files), so $top stays at $orig"; return 2
   fi
   # Here, outside the lane sandbox, so the run can run the tests its brief names (canary_vendor).
   canary_vendor "$top" "$base" || {
     canary_restore "$top" "$orig" || say "canary start: $top could not be put back at $orig"
     say "canary start: could not link $top/tests/vendor, so the run would have no bats"; return 1; }
   printf 'canary %s: %s is at %s\n%s\n' "$1" "$top" "${base:0:10}" "$(jq -r .task <<<"$t")"
+}
+
+# canary_left <tree> <from> -> each path untracked in the tree now that commit <from> tracked, one a line
+canary_left() {
+  git -C "$1" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
+    [ -z "$(git -C "$1" ls-tree --name-only "$2" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
+  done
+}
+
+# canary_clear_ignored <tree> <left> <ignored> -> each <ignored> path (HEAD's, listed before the checkout) inside a
+# <left> path deleted, unless it holds a git repo of its own, then that left path's emptied directories, as the
+# checkout would have removed them. Start's clean check means nothing else untracked was in the tree at HEAD.
+canary_clear_ignored() {
+  local l p
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    while IFS= read -r p; do
+      p=${p%/}
+      case "$p" in "$l" | "$l"/*) ;; *) continue ;; esac
+      [ -z "$(find "$1/$p" -name .git -print -quit 2>/dev/null)" ] || continue
+      rm -rf -- "${1:?}/$p"
+    done <<<"$3"
+    [ ! -d "$1/$l" ] || find "$1/$l" -depth -type d -empty -delete
+  done <<<"$2"
 }
 
 # canary_mark <tree> -> the file in the tree's own git dir (per worktree) that holds `<place>\t<base sha>`: where

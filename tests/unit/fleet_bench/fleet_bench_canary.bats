@@ -378,6 +378,30 @@ STUB
   assert_equal "$(git rev-parse HEAD)" "$CBASE"
 }
 
+@test "canary start: built output a tracked directory's own .gitignore ignores, under a directory the base removes, is cleared and the tree pins (ar-9660); a repo in it still refuses" {
+  canary_fixture
+  git -C "$CREPO" worktree add -q -b s1 "$SANDBOX/wt1" main
+  cd "$SANDBOX/wt1"
+  # HEAD adds a crate whose own .gitignore ignores /target (as .local/src/fleet/ does); the base has neither.
+  mkdir -p crate; echo '/target' > crate/.gitignore; echo 'fn main() {}' > crate/main.rs
+  git add crate; git -c user.email=t@t -c user.name=t commit -qm 'add crate'; head=$(git rev-parse HEAD)
+  mkdir -p crate/target/release/deps; echo built > crate/target/release/bin; echo o > crate/target/release/deps/a.o
+  run "$SUBJECT" canary start greet
+  assert_success
+  assert_equal "$(git rev-parse HEAD)" "$CBASE"
+  assert_equal "$(git status --porcelain --ignored)" ''
+  [ ! -e crate ] || fail "crate/ stayed after the start"
+  # A git repo inside the ignored output is never deleted, so the start still refuses and puts the tree back.
+  git checkout -q s1
+  mkdir -p crate/target/vendored; git init -q crate/target/vendored; echo keep > crate/target/vendored/work
+  run "$SUBJECT" canary start greet
+  assert_failure 2
+  assert_output --partial 'leaves crate untracked'
+  assert_equal "$(git symbolic-ref --short HEAD)" s1
+  assert_equal "$(git rev-parse HEAD)" "$head"
+  assert_equal "$(cat crate/target/vendored/work)" keep
+}
+
 @test "canary vendor: start links the main checkout's tests/vendor in; the oracle replaces one the run made, so it can neither hide nor fake bats; no bats to carry is an oracle that could not run" {
   canary_fixture
   # The main checkout's bats (ignored, as in dotfiles) runs the PR's check; the task runs that bats.
