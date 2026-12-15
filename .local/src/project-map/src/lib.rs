@@ -334,8 +334,9 @@ impl Registry {
     }
 
     /// The checkout path the registry gives project `name`'s repo (`trackers.<name>.repo`, else
-    /// `name`), cloned here or not: `project_repo_path`'s answer, None where that is "". Two
-    /// projects share a checkout when they have the same one.
+    /// `name`), cloned here or not, None when no path names it. A repo with two paths gives the
+    /// first in key order, which may not be `project_repo_path`'s (file order): compare two
+    /// answers of this, never one with the shell's.
     pub fn repo_path(&self, name: &str) -> Option<&str> {
         let repo = self
             .tracker(name)

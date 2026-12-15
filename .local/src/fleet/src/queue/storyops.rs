@@ -251,10 +251,13 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             let dir = Path::new(c.need("--dir")?);
             let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
             if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
-                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse.
+                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse. A
+                // failed write costs only that reuse: sizing_join reads the board itself.
                 let f = v(c, "--feed");
                 if !f.is_empty() {
-                    std::fs::write(f, feed).map_err(|e| format!("{f}: {e}"))?;
+                    if let Err(e) = std::fs::write(f, feed) {
+                        eprintln!("row-prios: {f}: {e}");
+                    }
                 }
                 println!("{j}");
             }
