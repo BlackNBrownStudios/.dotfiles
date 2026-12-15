@@ -154,8 +154,12 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # keep it as an improvement (the gate),
 # and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
+# The row is linked and regated on the board it was filed on: `--project`'s, else <project>'s. Why: a line
+# in agent-runtime's inbox filed on home-config was linked as agent-runtime:hc-2138, so its item's close
+# missed the row and dispatch promoted it again (ar-9700).
 file_line() {
-  local p="$1" raw="$2" text="$3" out err errf rc; shift 3
+  local p="$1" raw="$2" text="$3" out err errf rc on; shift 3
+  on="$(opt_arg --project "$@")"; on="${on:-$p}"
   FILED_ID="" DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
@@ -168,9 +172,11 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
+    # So does the row `--dup` joined, which the CLI does not print: a blocker joined to an open row still regates.
+    [ -n "$FILED_ID" ] || FILED_ID="$(opt_arg --dup "$@")"
     FILED=$((FILED + 1))
-    link_item "$p" "$out"
-    regate_outbox "$p" "$raw" "$FILED_ID"
+    link_item "$on" "$out"
+    regate_outbox "$on" "$raw" "$FILED_ID"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -218,18 +224,35 @@ link_item() {
 
 # regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
 # waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
-# (`agent-queue outbox-filed`). A line with no `#from/` or no row (a refused or skipped one) changes nothing, and a failed
-# move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
+# (`agent-queue outbox-filed`). A line marked #why/blocks-work is passed as the blocker (`blocker=yes`): the row waits on
+# it, not on an unmarked line from the same item (ar-9166). A line with no `#from/` or no row (a refused or skipped one)
+# changes nothing, and a failed move says so and never fails the filing: the gate reads dead (agent-queue gate), so the
+# row stays unstarted until it is moved.
 regate_outbox() {
-  local p="$1" slug id="$3" prof out
+  local p="$1" slug id="$3" prof out blk=''
   slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
+  ! blocker_line "$2" || blk=blocker=yes
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
-  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} ${blk:+"$blk"} 2>&1 </dev/null)"; then
     [ -z "$out" ] || say "$p: $id filed from $slug: $(tr '\n' ' ' <<<"$out")"
   else
     say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"
   fi
+}
+
+# opt_arg <flag> <ptask file args>: the value `<flag> <value>` among them gives (the open row `--dup` joins, the
+# board `--project` files on); empty for none. A free-text value (--why, --as, --want) is skipped, so one that
+# reads as a flag is never taken for it.
+opt_arg() {
+  local flag=$1; shift
+  while [ $# -gt 1 ]; do
+    case "$1" in
+      "$flag") printf '%s\n' "$2"; return 0 ;;
+      --why | --as | --want) shift ;;
+    esac
+    shift
+  done
 }
 
 # move_out <project> <raw> <text> <why> [tagged]: one outbox line into <project>'s inbox, with <why>
@@ -374,6 +397,25 @@ keep_improvement() {
   jq -e --arg p "$dest" 'any(.projects[]; .project == $p)' <<<"$board" >/dev/null \
     || { leave "improvement of no project on the board: ${dest:-none}"; return 1; }
   improve_line "$from" "$raw" "$text" "$dest" "$why"
+}
+
+# keep_idea <from> <raw> <text> <project> <why> <board>: the `idea` verdict. Only the person's own
+# outbox line about a project on the board moves, word for word, to that project's ideas.md;
+# `notes outbox idea` is the one judge of whose line it is and refuses an agent's, a look or a plan
+# (exit 2) or an unknown project (3), and such a line is left, not counted failed. Returns 1 when
+# the line was left or could not be moved. route calls it as keep_"$action", beside keep_improvement.
+keep_idea() {
+  local from="$1" raw="$2" dest="$4" board="$6" rc=0
+  [ "$from" = outbox ] || { leave "idea verdict on a line that is not in the outbox"; return 1; }
+  jq -e --arg p "$dest" 'any(.projects[]; .project == $p)' <<<"$board" >/dev/null \
+    || { leave "idea of no project on the board: ${dest:-none}"; return 1; }
+  if [ "$DRY" = 1 ]; then printf 'would keep idea [%s] %s\n' "$dest" "$raw"; return 0; fi
+  notes outbox idea --project "$dest" -- "$raw" >/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2 | 3) leave "idea refused by notes outbox idea (exit $rc)"; return 1 ;;
+    *) say "outbox: idea not moved, left: $raw"; FAILED=$((FAILED + 1)); return 1 ;;
+  esac
 }
 
 # ask_context <n> <text>: what the person wrote around outbox line <n>, so an answer to the

@@ -40,12 +40,14 @@ const settingsLivePath = () => {
   return "/api/settings/live" + (p ? "?" + p : "");
 };
 
-// The two tables are drawn by settingsRender from the one read; these keep their views and their
-// repaints around a search or dropdown in use.
-const liveTable = (id, pre, part, hint, body) => tblTab({
-  tab: "settings", id, el: "settings", pre, hint, refresh: () => settingsLiveRefresh(), table: () => slive.data?.[part].table,
-  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(slive.data[part]), render: () => settingsRender(),
+// A Settings table, drawn by settingsRender from its source's one read (`src`, a getter of its
+// {rows, table}); it keeps its view and its repaints around a search or dropdown in use. Fleet's and
+// Bars' (settings.js) take it too.
+const settingsTbl = (id, pre, hint, src, refresh, body) => tblTab({
+  tab: "settings", id, el: "settings", pre, hint, refresh, table: () => src()?.table,
+  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(src()), render: () => settingsRender(),
 });
+const liveTable = (id, pre, part, hint, body) => settingsTbl(id, pre, hint, () => slive.data?.[part], () => settingsLiveRefresh(), body);
 const liveHoldT = liveTable("set-holds", LIVE_HOLDS_PRE, "holds", "search, or kind:claim", (h) => liveHoldsBody(h));
 const liveWatchT = liveTable("set-watches", LIVE_WATCHES_PRE, "watches", "search, or system:fleet", (w) => liveWatchesBody(w));
 

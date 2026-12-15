@@ -18,37 +18,6 @@ SUPERSEDED='[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pul
 QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]'
 
 
-# pick_fixture: a checkout whose tests/pick.sh answers from files, so the head's pick (mine.<tier>) and
-# the base's new files' pick (theirs.<tier>, read when PICK_CHANGED is set) are named by the case.
-# pick.fail: the picker exits 1; picked.yes: a test file the base added is picked by the head's changes; theirs.full: the base's pick is the whole tier ("(full: ...)" on stderr).
-pick_fixture() {
-  local top="$SANDBOX/pickrepo" t
-  mkdir -p "$top/tests"
-  cat >"$top/tests/pick.sh" <<'EOS'
-#!/usr/bin/env bash
-d=$(dirname "$0")
-[ ! -f "$d/pick.fail" ] || exit 1
-# The base's side is the call whose PICK_CHANGED is the base's files (base.files, else diff.status).
-if [ -n "${PICK_CHANGED+x}" ] && [ "$PICK_CHANGED" = "$(cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null)" ]; then
-  [ ! -f "$d/theirs.full" ] || echo "$1: all 9 files (full: the change touches the test harness)" >&2
-  cat "$d/theirs.$1" 2>/dev/null
-else cat "$d/mine.$1" 2>/dev/null; fi
-exit 0
-EOS
-  chmod +x "$top/tests/pick.sh"
-  printf '%s\n' '# broad' 'unit/smoke.bats # the harness' >"$top/tests/broad.txt"
-  for t in unit integ rust ui notes; do : >"$top/tests/mine.$t"; : >"$top/tests/theirs.$t"; done
-  # test_picked: a base test file reaches the head's changed files when picked.yes exists
-  mkdir -p "$top/.local/lib"
-  printf '%s\n' 'test_picked() { [ -f "'"$top"'/tests/picked.yes" ]; }' >"$top/.local/lib/test-pick.sh"
-  printf '%s\n' unit/a.bats >"$top/tests/mine.unit"
-  printf '%s\n' "$top" >"$NOTES_FIXTURE/toplevel"
-  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
-  printf 'x\n' >"$NOTES_FIXTURE/diff.status"
-  PICKDIR="$top/tests"
-}
-
-
 # foreign_fixture: real git, no stubs. A PR branch cut from main merges a mirror's main (its own root,
 # like GitHub's main before the catch-up), then main moves on and the branch merges it up, so the
 # catch-up merge sits under a merge-up. HEAD is that merge-up.

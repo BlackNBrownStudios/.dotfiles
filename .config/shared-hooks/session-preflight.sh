@@ -125,6 +125,39 @@ if [ -n "$HOOK_SID" ]; then
 fi
 startup_mark setup
 
+# The fleet state document's reader, for a hold's setter below and the open-session count further
+# down: one staleness rule (state_stale_secs). Guarded as the libs above: without it, said on
+# stderr, neither is shown.
+FLEET_STATE_DOC_LIB="${FLEET_STATE_DOC_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/fleet-state-doc.sh}"
+FLEET_STATE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+if [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
+  # shellcheck source=../../.local/lib/fleet-state-doc.sh
+  . "$FLEET_STATE_DOC_LIB" 2>/dev/null || echo "session-preflight: no $FLEET_STATE_DOC_LIB, so open sessions and a hold's live setter are not shown" >&2
+fi
+
+# hold_setter_live <by> -> " (setter live: <target>, message it ...)" when a hold's by: name is a
+# live Claude session on this host, else nothing. A by: is a tmux target (hub/dotfiles:1, or
+# dotfiles:1 without the server), a Claude session id or a label (coordinator). Rows are read as
+# the open-session count reads them: a finished bucket or PARKED is gone, a row with a host is
+# another machine's, and this session is not its own setter. A document older than
+# state_stale_secs or a missing one says nothing, so a stale row never claims a live setter.
+hold_setter_live() {
+  local by="$1" live
+  { [ -n "$by" ] && [ "$by" != human ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null \
+    && command -v jq >/dev/null 2>&1; } || return 0
+  # bounded: an epoch second, a count and one name
+  live="$(jq -r --arg by "$by" --arg me "${HOOK_SID:-}" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
+    select($now - (.generated_epoch // 0) <= $age)
+    | ((.vocab.finished // []) + ["PARKED"]) as $gone
+    | [.sessions[]? | select((.harness // "claude") == "claude" and .host == null
+                             and (.session_id // "") != $me and (.target | type) == "string"
+                             and ((.bucket // "") as $b | $gone | index($b) | not))
+        | select(.session_id == $by or .target == $by or (.target | sub("^[^/]*/"; "")) == $by
+                 or ((.labels // []) | index($by)))
+        | .target] | .[0:3] | join(", ")' "$FLEET_STATE" 2>/dev/null || true)"
+  [ -z "$live" ] || printf ' (setter live: %s - message it with SendMessage; ListAgents shows its name)' "$live"
+}
+
 HEADER=$(
   echo "=== Session Preflight: $PROJECT_NAME ==="
 
@@ -195,8 +228,9 @@ HEADER=$(
         # Its grants, as `agent-hold list` shows them: a session, row, epic or plan named there
         # may run while the hold stays (a human's narrowing is a grant, not reason text).
         granted="$(sed -n 's/^granted: //p' "$hold")"
-        HOLD_SHOWN+=("$(printf '  %s since %s%s by %s: %s%s' "$res" "$since" "$age" \
-          "$(sed -n 's/^by: //p' "$hold")" "$reason" "${granted:+ (granted: $granted)}")")
+        by="$(sed -n 's/^by: //p' "$hold")"
+        HOLD_SHOWN+=("$(printf '  %s since %s%s by %s: %s%s%s' "$res" "$since" "$age" \
+          "$by" "$reason" "${granted:+ (granted: $granted)}" "$(hold_setter_live "$by")")")
       else
         HOLD_OTHER=$((HOLD_OTHER + 1))
       fi
@@ -296,14 +330,8 @@ startup_mark facts
 # root resolves by branch, so a sibling on another app's branch is missed: a count, not a lock),
 # and the reserved `_unscoped` matches by checkout only, since its sessions are unrelated. No
 # session id (a manual run): no line, since the session could not leave itself out.
-# Guarded as the libs above: a missing fleet-state-doc.sh skips this block, said on stderr.
-FLEET_STATE_DOC_LIB="${FLEET_STATE_DOC_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/fleet-state-doc.sh}"
-FLEET_STATE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+# Guarded as the libs above: a missing fleet-state-doc.sh skips this block (sourced once, near the top).
 SEC_OPEN=""
-if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
-  # shellcheck source=../../.local/lib/fleet-state-doc.sh
-  . "$FLEET_STATE_DOC_LIB" 2>/dev/null || echo "session-preflight: no $FLEET_STATE_DOC_LIB, so open sessions are not counted" >&2
-fi
 if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null; then
   # bounded: an epoch second or a count
   SEC_OPEN=$(jq -r --arg cwd "$(realpath "$PROJECT_DIR" 2>/dev/null || printf '%s' "$PROJECT_DIR")" \

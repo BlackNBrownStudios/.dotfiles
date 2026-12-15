@@ -31,7 +31,7 @@ function snapLine() {
   const names = !v ? ["spin-down", "spin-up"] : v.down ? ["spin-up"] : ["spin-down"];
   const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
-  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(v.text)}"` : ""}>${esc(said)}</span> ${bar}</div>`;
+  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
 // A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.

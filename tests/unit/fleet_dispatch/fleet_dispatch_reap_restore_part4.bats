@@ -236,14 +236,14 @@ load 'common'
   assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/game#12, so no PR holds its row'
   refute_output --partial 'closed game: fix crash'
   # a repo no checkout here holds is missing too
-  agent-queue set fix-crash pr=o/gone#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/gone#12 >/dev/null
   gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/gone. (repository)" >&2; exit 1'
   run cmd_reap
   assert_output --partial 'land_orphan: fix-crash: the forge has no PR o/gone#12'
   # NEGATIVE CONTROLS: GitHub says the same of a repo the token cannot see, so one a checkout here has as
   # a remote is not missing; nor is a forge that did not answer.
   git -C "$SANDBOX/repos/game" remote add mirror https://github.com/O/Game.git
-  agent-queue set fix-crash pr=o/game#12 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set fix-crash pr=o/game#12 >/dev/null
   gh_script 'echo "GraphQL: Could not resolve to a Repository with the name o/game. (repository)" >&2; exit 1'
   run cmd_reap
   assert_success

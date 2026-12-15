@@ -9,11 +9,12 @@
 //!   unique and sorted, one a line: what red_titles hands `notes row parse` and routed_titles
 //!   hands `triage-routed`.
 //! - `reds-json --live FILE --watch-state DIR --holds FILE --parsed FILE --routed FILE
-//!   --quarantined FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows, one compact
-//!   row a line, from the queue items' array on stdin. `--live` is a file of keys, one a line;
-//!   `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each title, in
-//!   reds-titles' order; `--routed` `<route> TAB <title>` lines and `--quarantined` `<epoch> TAB
-//!   <watch>` lines; each watch's last trip is read from its `.since` in DIR.
+//!   --quarantined FILE --rowed FILE --now EPOCH --hold-s SECONDS --samples N`: reds_json's rows,
+//!   one compact row a line, from the queue items' array on stdin. `--live` is a file of keys, one
+//!   a line; `--holds` the hold records, one a line; `--parsed` `notes row parse`'s line for each
+//!   title, in reds-titles' order; `--routed` `<route> TAB <title>` lines, `--quarantined` `<epoch>
+//!   TAB <watch>` lines and `--rowed` `<id> TAB <lowercased text>` lines of the open or started agent-board
+//!   rows; each watch's last trip is read from its `.since` in DIR.
 //! - `reds-counts --fix EPOCH --partial RC` and `reds-table --days N --backs B`: those rows, read
 //!   on stdin, as the reds KPI lines (`?` for reds_unfixed when RC is not 0) and as cmd_reds' text
 //!   (naming each red queued again after B or more closes).
@@ -26,8 +27,11 @@
 //! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
 //!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
 //!   unit with nothing left to fix but its failed state.
-//! - `triage-red-rows --watch-state DIR --conf-dir DIR`: of the cc:red_now items on stdin, one a
-//!   line, a row for each with no watch state in the one DIR and no runner conf in the other.
+//! - `triage-red-rows --watch-state DIR --conf-dir DIR --since-file FILE --now EPOCH --gap S
+//!   [--keep]`: of the cc:red_now items on stdin, one a line, a row for each with no watch state in
+//!   the one DIR and no runner conf in the other, titled with the day FILE says it went red
+//!   (`red_since`); `--keep` rewrites FILE, which only a triage pass that files and read its reds
+//!   does, and never over a FILE it could not read.
 //! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line; `reds-items`: the queue
 //!   items on stdin, one a line, as one compact array.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
@@ -241,6 +245,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
             "--parsed",
             "--routed",
             "--quarantined",
+            "--rowed",
             "--now",
             "--hold-s",
             "--samples",
@@ -258,6 +263,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     let live = lines_flag(c, "--live")?;
     let holds = board::values(Path::new(need(c, "--holds")?)).map_err(Fail::Read)?;
     let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
+    let rowed = reds::rowed(&lines_flag(c, "--rowed")?);
     let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
     let items = stdin_value()?;
     let titles = reds::titles(&items).map_err(Fail::Read)?;
@@ -268,6 +274,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&routed),
         quarantined: reds::quarantined(&quarantined),
+        rowed,
         now: now as f64,
         hold_s,
         samples,
@@ -355,6 +362,66 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
     print(&text.map_err(Fail::Read)?)
 }
 
+/// Replace the red since file whole (a temp file renamed over it), so a reader never sees half.
+fn keep_since(file: &str, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = Path::new(file).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = format!("{file}.{}.tmp", std::process::id());
+    let wrote = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file));
+    if wrote.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    wrote
+}
+
+/// triage-red-rows: the rows for the cc:red_now items on stdin, each dated from the since file,
+/// which `--keep` rewrites after reading it (red_since).
+fn red_rows_op(c: &Call) -> Result<String, Fail> {
+    flags_only(
+        c,
+        &[
+            "--watch-state",
+            "--conf-dir",
+            "--since-file",
+            "--now",
+            "--gap",
+            "--keep",
+        ],
+    )?;
+    let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
+    let (file, now, gap) = (
+        need(c, "--since-file")?,
+        whole(c, "--now")?,
+        whole(c, "--gap")?,
+    );
+    let items = text_of(None)?;
+    // only a missing file is empty: rewriting one it could not read would restart every red
+    let (prior, keep) = match std::fs::read_to_string(file) {
+        Ok(t) => (t, c.flag("--keep").is_some()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (String::new(), c.flag("--keep").is_some())
+        }
+        Err(e) => {
+            super::routes::say(&format!("triage-red-rows: cannot read {file}: {e}"));
+            (String::new(), false)
+        }
+    };
+    let (text, since) = triage::red_since(&prior, &items, now, gap);
+    if keep {
+        if let Err(e) = keep_since(file, &text) {
+            // the rows still go out; the next pass dates its reds from then
+            super::routes::say(&format!("triage-red-rows: cannot write {file}: {e}"));
+        }
+    }
+    Ok(triage::red_rows(
+        &items,
+        Path::new(state),
+        Path::new(confs),
+        &since,
+    ))
+}
+
 fn triage_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
         op @ ("triage-log-rows" | "triage-log-recent") => {
@@ -376,11 +443,7 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             flags_only(c, &[])?;
             triage::units_gone(&text_of(None)?)
         }
-        "triage-red-rows" => {
-            flags_only(c, &["--watch-state", "--conf-dir"])?;
-            let (state, confs) = (need(c, "--watch-state")?, need(c, "--conf-dir")?);
-            triage::red_rows(&text_of(None)?, Path::new(state), Path::new(confs))
-        }
+        "triage-red-rows" => red_rows_op(c)?,
         "triage-watch-since" => {
             flags_only(c, &["--watch-state", "--watch"])?;
             let (state, w) = (need(c, "--watch-state")?, need(c, "--watch")?);

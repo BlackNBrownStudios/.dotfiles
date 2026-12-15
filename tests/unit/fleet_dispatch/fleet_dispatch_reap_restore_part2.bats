@@ -56,6 +56,22 @@ DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HA
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" status)" failed
 }
 
+@test "reap: a Codex run on a fleet worker in which codex named no thread ends refused, as agent-codex recorded, not on an older run's rollout" {
+  # th-old is an earlier run's thread, its rollout a clean stop; this run's codex had no login on the worker.
+  codex_end_item th-old '{"type":"task_complete","error":null}'
+  worker '2.0 16 1 50'
+  sed -i 's/^session: .*/&\nhost: razer-laptop/' "$(qitem running cx)"
+  mkdir -p "$SANDBOX/worker"; mv "$HOME/.codex" "$SANDBOX/worker/codex"
+  stub fleet-dispatch "echo \"fleet-dispatch \$*\" >> \"\$NOTES_FIXTURE/calls.log\"
+DISPATCH_CODEX_SESSIONS='$SANDBOX/worker/codex/sessions' DISPATCH_HARNESSES='$HARNESSES' exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
+  agent-queue set cx end_reason=refused >/dev/null
+  run cmd_reap
+  assert_output --partial 'end_reason refused'
+  assert_not_called 'fleet-dispatch item-end'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)
+  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed refused'
+}
+
 @test "reap: a Codex run that ended its turn clean and never closed is stopped, still failed, and still reported to model-lane (negative control)" {
   codex_end_item th-stop '{"type":"task_complete","error":null}'
   run cmd_reap

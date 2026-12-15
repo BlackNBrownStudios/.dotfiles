@@ -86,10 +86,15 @@ fi
 # fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
 # Set before the in-place branch below, which passes nothing through. A caller's own value stays,
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
+# RUST_JOBS_MIN: the crate gate runs at least this many crates at once, so a pool pod that books
+# 1000m (cpus.sh gives 1) does not gate its crates one after another past the rust job's guard
+# (ar-8963). That is 4 cores on a pod that books 1, until the job books what it uses (the row tagged
+# #from/ar-8963 removes this floor).
+RUST_JOBS_MIN=4
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
-    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS="$cpus"
+    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((cpus > RUST_JOBS_MIN ? cpus : RUST_JOBS_MIN))
     [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
     export RUST_JOBS
   else

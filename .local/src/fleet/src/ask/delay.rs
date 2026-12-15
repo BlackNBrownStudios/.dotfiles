@@ -121,9 +121,11 @@ pub fn delay_of(cells: &[Cell], rule: &str, level: &str) -> Option<i64> {
 }
 
 /// The answer the judge gives this ask when its rule is live. None on anything else: an
-/// approval, a human-only ask, a human or error call, a shadow rule. The one place that decides.
+/// approval, a human-only ask, a human or error call, a shadow rule, and an ask with a check,
+/// which its check passing answers (`check::settle`) or the human does, so it holds as a gate
+/// (ar-9091). The one place that decides.
 pub fn live_answer(cells: &[Cell], ask: &Ask) -> Option<String> {
-    if ask.get("kind") == "approval" || ask.get("judge_human_only") == "true" {
+    if ask.get("kind") == "approval" || ask.get("judge_human_only") == "true" || has_check(ask) {
         return None;
     }
     let judge = ask.get("judge");
@@ -154,6 +156,12 @@ pub fn due(env: &Env, cells: &[Cell], file: &Path, ask: &Ask, ans: &str) -> bool
     fm_set(file, &[("assume_answer", ans), ("assume_at", &at)]);
     env.changed();
     false
+}
+
+/// The ask carries a check: its proof answers it, never a verdict, a standing order or a join. The
+/// field `check::settle` runs, so an ask gated here is one its check can answer.
+pub fn has_check(ask: &Ask) -> bool {
+    !ask.get("check").is_empty()
 }
 
 /// The line that tells a session the judge answered and why.
@@ -300,6 +308,10 @@ mod tests {
         );
         assert_eq!(
             live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\njudge_human_only: true\n"),
+            None
+        );
+        assert_eq!(
+            live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\ncheck: false\n"),
             None
         );
     }

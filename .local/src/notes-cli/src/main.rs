@@ -250,6 +250,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
+        /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
+        /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["agent", "version", "done_days", "later", "ids"])]
+        epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
         /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
         /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
@@ -814,6 +819,12 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
+        /// in the row's marker with the writer's name, out of reach of a title edit: an open row
+        /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
+        /// Only a named writer (a runner, a vouched --origin) may key a row by cause
+        #[arg(long, value_name = "ID")]
+        cause: Option<String>,
         /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
         /// owner). The sheet it lands on is still the lane's
         #[arg(long, value_name = "WHO")]
@@ -859,6 +870,11 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
+    /// Close the open rows a writer filed with --cause whose cause is no longer live: each open
+    /// row whose marker names `origin:<writer>` and a cause not given to --keep is checked off
+    /// with --proof. Only that writer may run it; a started row stays. Call it only after a
+    /// complete read of the source: an unreadable source keeps everything, so do not call it then
+    Retire(project_tasks::RetireArgs),
     /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
     /// picked by its id and must already be closed with a `done:` day
     Redate {

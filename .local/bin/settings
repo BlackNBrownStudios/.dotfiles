@@ -161,7 +161,7 @@ cmd_list() {
                    value: ($f[1] | typed($m.type)), default: ($f[3] | typed($m.type)),
                    source: ($f[2] | split(" ")[0]), until: ($f[2] | split(" ")[1] // "" | num),
                    min: $m.min, max: $m.max, values: $m.values, scope: $m.scope, reader: $m.reader,
-                   description: $m.description, why: ($f[4] // "" | if . == "" then null else gsub("\u001e"; "\n") end), who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
+                   description: $m.description, detail: $m.detail, why: ($f[4] // "" | if . == "" then null else gsub("\u001e"; "\n") end), who: $m.who, rule: $m.rule, file: $m.file, reason: $m.reason}] as $settings
             | {now: $now, window_max_days: $reg[0].window_max_days, stale_days: $stale, overrides: $file, settings: $settings,
                schedule: [$rows | split("\n")[] | select(. != "") | split("|")
                  | select($group == "" or (.[0] | startswith($group + ".")))

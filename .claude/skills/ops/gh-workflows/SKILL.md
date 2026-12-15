@@ -17,9 +17,10 @@ metadata:
       unless: '#\s*infra:\s*[A-Za-z]'
       why: "a blind rerun hides a real red or a broken runner slot (PR #2095 reran twice on a slot missing its job-end hook, 2026-11-18)"
     - match: '(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+cancel(?![\w-])|api\s(?:[^;&|\n]*actions/runs/[^/\s]+/(?:force-)?cancel(?![\w-])))'
-      use: "a lander never cancels another PR's run to jump the runner queue: queue order is the pool's job (ci.md). Cancel only a superseded run of your own PR (`# own: <pr>`) or a hung job whose live step you read (`# stuck: <step>`), and say which on the command: `gh run cancel <id>  # own: #<N> superseded`"
+      use: "a lander never cancels another PR's run to jump the runner queue: queue order is the pool's job (ci.md). Cancel only a superseded run of your own PR (`# own: <pr>`), a hung job whose live step you read (`# stuck: <step>`), or a merge_group run whose queue ref is gone (`gh run cancel <id> -R <owner>/<repo>  # dead-queue-ref: gh-readonly-queue/<base>/pr-<n>-<sha>`, one run per command, passed once git ls-remote shows that ref absent and the run is that ref's merge_group run), and say which on the command: `gh run cancel <id>  # own: #<N> superseded`"
       mode: deny
       unless: '#\s*(?:own|stuck):\s*[A-Za-z0-9#]'
+      unless_live: dead-queue-ref
       why: "the #2526 session cancelled 19 other PRs' runs in two rounds on 2026-11-18 (#2530 twice), their landers re-pushed and the pool churned (ar-3299)"
 ---
 
@@ -40,11 +41,13 @@ Use whenever the user asks to interact with GitHub. Prefer this over any GitHub 
 gh pr list -L 10
 gh pr list --state all --author @me
 
-# View a PR (diff, checks, comments)
-gh pr view <number>
-gh pr view <number> --json state,statusCheckRollup,reviewDecision
-gh pr diff <number>
-gh pr checks <number>
+# Read a PR: name the fields you use and project them. A bare `gh pr view` prints the body and
+# every comment, and `--json` with no `--jq` prints each field whole; statusCheckRollup, body,
+# files and commits are the kilobytes (a raw read averaged 3.8 KB, 2026-12-08).
+gh pr view <number> --json state,mergeStateStatus,reviewDecision --jq '[.state,.mergeStateStatus,.reviewDecision]|@tsv'
+gh pr view <number> --json body --jq .body | rg '^(Item|Task):'   # one line of the body
+gh pr checks <number>                                                # check state, one line a check
+gh pr diff <number>                                                  # a review needs the whole diff
 
 # Create a PR - always pass body via HEREDOC for multi-line content
 gh pr create --title "short title under 70 chars" --body "$(cat <<'EOF'

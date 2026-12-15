@@ -151,6 +151,48 @@ load 'common'
   assert_not_called "tag --add ask/"
 }
 
+# ar-8774: agent-queue return takes every queued item `after:` the returned one back to its own row, and a returned
+# root reads dead to a follower left behind, so an asking item with followers waits in waiting/ and moves alone.
+@test "reap: a gone session's item on its own ask with queued items after it waits in waiting/ and returns none of them" {
+  project game beta "$SANDBOX/repos/game"
+  started_item p lab:game-agent-1 '' '' human
+  id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
+  agent-queue set p ask="$id" row=game:gm-4 >/dev/null
+  for f in f1 f2; do agent-queue add --project game --slug "$f" --after p "follows p" >/dev/null; agent-queue set "$f" row=game:gm-1${f#f} >/dev/null; done
+  agent-queue add --project game --slug g1 --after f1 "follows f1" >/dev/null
+  agent-queue add --project game --slug other "unrelated" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial "queue item p waiting on ask $id (game-agent-1 ended)"
+  assert_equal "$(agent-queue show p --json | jq -r .state)" waiting
+  # Only the asking item moved: every item that follows it, however deep, is still queued with its row untouched.
+  for s in f1 f2 g1 other; do [ -n "$(qitem queued "$s")" ] || fail "$s left queued/"; done
+  assert_not_called "tag --add ask/"
+  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -qE 'gm-(11|12)'; then fail "a follower's row was touched"; fi
+  # The next pass leaves it parked.
+  run cmd_reap
+  assert_equal "$(agent-queue show p --json | jq -r .state)" waiting
+  [ -n "$(qitem queued f1)" ] || fail "the next pass returned a follower"
+}
+
+@test "reap: a queued item held on a pending ask with a follower (after: a comma list) waits in waiting/ and returns neither" {
+  project game beta "$SANDBOX/repos/game"
+  id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
+  agent-queue add --project game --slug root "work root" >/dev/null
+  agent-queue set root row=game:gm-5 >/dev/null
+  sed -i "1a tags: ask:$id=yes+no" "$(qitem queued root)"
+  agent-queue add --project game --slug other "other work" >/dev/null
+  agent-queue add --project game --slug multi --after other,root "follows both" >/dev/null
+  agent-queue set multi row=game:gm-6 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show root --json | jq -r .state)" waiting
+  [ -n "$(qitem queued multi)" ] || fail "its follower was returned with it"
+  assert_not_called "tag --add ask/"
+}
+
 # ar-7309: the items `requeue --ask` held in queued/ go where a wait on the human lives, once, in reap.
 @test "reap: a queued item held on a pending ask goes back to its row gated on it, one with a PR waits in waiting/, an answered one stays queued" {
   project game beta "$SANDBOX/repos/game"

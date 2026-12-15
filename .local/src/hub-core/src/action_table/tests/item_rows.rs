@@ -131,3 +131,144 @@ fn item_link_wires_an_item_to_its_board_row_and_refuses_another_form() {
         assert!(r.is_err() && said.is_empty(), "{kv:?} ran: {said:?}");
     }
 }
+
+/// Answers `agent-queue show` with one item in `state`, and records every argv.
+struct Shown(&'static str, RefCell<Vec<String>>);
+
+impl Runner for Shown {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.1.borrow_mut().push(argv.join(" "));
+        if argv.get(1).map(String::as_str) == Some("show") {
+            if self.0 == "unreadable" {
+                return Err("agent-queue show: locked".into());
+            }
+            return Ok(format!(r#"{{"slug":"a-1","state":"{}"}}"#, self.0));
+        }
+        Ok(String::new())
+    }
+}
+
+/// One session on server `lab`, pane `%4`, that works `a-1`; `parked` and its `status` vary.
+fn session(parked: bool, status: &str) -> sa::Session {
+    sa::Session {
+        target: "lab/x:1".into(),
+        server: "lab".into(),
+        pane: "%4".into(),
+        parked,
+        status: status.into(),
+        items: vec!["a-1".into()],
+        ..sa::Session::default()
+    }
+}
+
+fn one_session(parked: bool, status: &str) -> Snapshot {
+    snapshot(vec![session(parked, status)])
+}
+
+fn snapshot(sessions: Vec<sa::Session>) -> Snapshot {
+    Snapshot {
+        agents: sessions
+            .into_iter()
+            .map(|s| (agent_core::agent::Agent::default(), s))
+            .collect(),
+        accounts: vec![],
+    }
+}
+
+fn live(_: &dyn Runner) -> Snapshot {
+    one_session(false, "busy")
+}
+fn parked(_: &dyn Runner) -> Snapshot {
+    one_session(true, "busy")
+}
+fn at_a_dialog(_: &dyn Runner) -> Snapshot {
+    one_session(false, "waiting")
+}
+fn two_panes(_: &dyn Runner) -> Snapshot {
+    snapshot(vec![session(false, "busy"), session(false, "idle")])
+}
+
+fn comment(
+    state: &'static str,
+    gather: fn(&dyn Runner) -> Snapshot,
+    kv: &[(&str, &str)],
+) -> (Result<String, String>, Vec<String>) {
+    let fake = Shown(state, RefCell::new(vec![]));
+    let ctx = Ctx {
+        gather,
+        ..Ctx::new(&fake)
+    };
+    let r = run(&find("item-comment").unwrap(), &args(kv), false, &ctx).map_err(String::from);
+    // `show` is the build's read, not a step: only what the row ran after it is compared.
+    let said = fake
+        .1
+        .borrow()
+        .iter()
+        .filter(|s| !s.contains(" show "))
+        .cloned()
+        .collect();
+    (r, said)
+}
+
+const NOTE: &[(&str, &str)] = &[("target", "a-1"), ("text", "use the new flag")];
+
+/// The record comes first, so a send that fails loses nothing; the send goes to the pane the item
+/// runs in, and only when the item is running.
+#[test]
+fn a_comment_is_recorded_and_a_running_items_session_is_typed_it() {
+    let (r, said) = comment("running", live, NOTE);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        said,
+        [
+            "agent-queue comment a-1 --by human -- use the new flag",
+            "agent-panel send --pane lab/%4 -- Comment from the human on a-1: use the new flag",
+        ]
+    );
+    assert_eq!(
+        audit_action(&find("item-comment").unwrap()),
+        "item.commented"
+    );
+}
+
+#[test]
+fn a_comment_on_an_item_that_is_not_running_is_only_recorded() {
+    let record = ["agent-queue comment a-1 --by human -- use the new flag"];
+    for state in ["queued", "review", "waiting"] {
+        let (r, said) = comment(state, live, NOTE);
+        assert!(r.is_ok() && said == record, "{state}: {r:?} {said:?}");
+    }
+    // A running item with no one pane to type into: parked, at a dialog, in two panes, or in none.
+    for gather in [parked, at_a_dialog, two_panes, |_: &dyn Runner| Snapshot {
+        agents: vec![],
+        accounts: vec![],
+    }] {
+        let (r, said) = comment("running", gather, NOTE);
+        assert!(r.is_ok() && said == record, "{r:?} {said:?}");
+    }
+}
+
+/// The record stands on agent-queue alone: a `show` that fails drops only the send.
+#[test]
+fn a_comment_is_recorded_when_the_item_cannot_be_read() {
+    let (r, said) = comment("unreadable", live, NOTE);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        said,
+        ["agent-queue comment a-1 --by human -- use the new flag"]
+    );
+}
+
+#[test]
+fn a_comment_with_no_text_or_a_flag_for_text_or_slug_runs_nothing() {
+    for kv in [
+        &[("target", "a-1")][..],
+        &[("target", "a-1"), ("text", "")],
+        &[("target", "a-1"), ("text", "--by")],
+        &[("target", "--all"), ("text", "x")],
+        &[("text", "x")],
+    ] {
+        let (r, said) = comment("running", live, kv);
+        assert!(r.is_err() && said.is_empty(), "{kv:?}: {r:?} {said:?}");
+    }
+}

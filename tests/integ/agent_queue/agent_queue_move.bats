@@ -205,6 +205,33 @@ load 'common'
   assert_equal "$(field "$(done_item other)" end_reason)" ""
 }
 
+# 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
+@test "a failed close records why: --why as the note, an observed line when it has no reason, an existing end_reason or note left as it is" {
+  "$AQ" add --running --project game --from session --slug w1 "w1" >/dev/null
+  run "$AQ" move w1 done --status failed --why "the PR was abandoned"
+  assert_success
+  assert_equal "$(field "$(done_item w1)" note)" "the PR was abandoned"
+  "$AQ" add --running --project game --from session --slug w2 "w2" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=w2 run "$AQ" move w2 done --status failed
+  assert_success
+  [[ "$(field "$(done_item w2)" note)" == "closed failed with no reason given"*"(w2)" ]] || fail "note: $(field "$(done_item w2)" note)"
+  "$AQ" add --running --project game --from session --slug w3 "w3" >/dev/null
+  run "$AQ" move w3 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item w3)" note)" ""
+  "$AQ" add --running --project game --from session --slug w4 "w4" >/dev/null
+  "$AQ" set w4 "note=session x ended before it closed the item" >/dev/null
+  run "$AQ" move w4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item w4)" note)" "session x ended before it closed the item"
+  "$AQ" add --running --project game --from session --slug w5 "w5" >/dev/null
+  run "$AQ" move w5 done --status failed --why $'two\nlines'
+  assert_failure; assert_output --partial "--why is one line"
+  "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
+  run "$AQ" move w6 done --status ok --why "nope"
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"
@@ -696,10 +723,11 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .pr, .handoffs, (.salvage // "")] | join("|")' <<<"$it")" "review|handoff|o/game#12|o/game#12|1|"
   # An item that already records PRs keeps them; the awaited one is added once.
   "$AQ" move a running >/dev/null
-  "$AQ" set a pr=o/game#7 >/dev/null
+  "$AQ" set a pr=o/game#7 merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
   assert_success
-  assert_equal "$(jq -r '.pr' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12"
+  # merged: goes with the open PR's add, so the lists never read two refs and one merge (ar-9229).
+  assert_equal "$(jq -r '[.pr, (.merged // "")] | join("|")' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12|"
   # NEGATIVE CONTROL: two handoffs spent, a third is refused, awaiting or not, and the item stays running.
   "$AQ" move a running >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
@@ -709,10 +737,11 @@ notes --profile bnb ptask game --agent run gm-9"
   # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial awaits_checks). It was
   # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
-  "$AQ" set pt partial=yes >/dev/null
+  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await repairs it (ar-9229).
+  "$AQ" set pt partial=yes 'pr=o/game#7 o/game#13' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
   assert_success
-  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes"
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // "")] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes|o/game#7 o/game#13|"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success
@@ -743,6 +772,68 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_success
   assert_output --partial 'm2: running -> done'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)" status)" = ok ]
+}
+
+# ci-cleanup-dotfiles-p1 closed ok 87 s after agent-land queued its validate item: stamped no-pr, the
+# verdict had no item to land and #5194 sat 18 h (ar-8576).
+@test "done ok refuses an item whose open_pr: waits on an active validate item, and closes once it is done or pr: is set (ar-8576)" {
+  "$AQ" add --project game --running --slug p "p" >/dev/null
+  "$AQ" add --project game --slug validate-p-abc12345 "review p" >/dev/null
+  "$AQ" set validate-p-abc12345 review_pr=O/game#9999 >/dev/null
+  "$AQ" set p open_pr=o/game#9999 validate=validate-p-abc12345 >/dev/null
+  run "$AQ" move p done --status ok
+  assert_failure 7
+  assert_output --partial 'p has open_pr:o/game#9999 waiting on its validate item validate-p-abc12345 (queued)'
+  [ -f "$(item running p)" ]
+  # failed and cancelled are no landing claim: they still close.
+  "$AQ" add --project game --running --slug f "f" >/dev/null
+  "$AQ" set f open_pr=o/game#9998 validate=validate-p-abc12345 >/dev/null
+  "$AQ" move f done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-f.md)" status)" = failed ]
+  # The validate item done, the same move closes it.
+  "$AQ" move validate-p-abc12345 done --status ok >/dev/null
+  run "$AQ" move p done --status ok
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = ok ]
+  # pr: set (the landing agent-land records) closes it while the validate item is still queued.
+  "$AQ" add --project game --running --slug q "q" >/dev/null
+  "$AQ" add --project game --slug validate-q-abc12345 "review q" >/dev/null
+  "$AQ" set q open_pr=o/game#9997 validate=validate-q-abc12345 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_failure 7
+  "$AQ" set q pr=o/game#9997 merged=abc123 >/dev/null
+  run "$AQ" move q done --status ok
+  assert_success
+  # A validate item that reviews another PR is not this PR's verdict: it closes.
+  "$AQ" add --project game --running --slug r "r" >/dev/null
+  "$AQ" add --project game --slug validate-r-abc12345 "review r" >/dev/null
+  "$AQ" set validate-r-abc12345 review_pr=o/private#5 >/dev/null
+  "$AQ" set r open_pr=o/game#9996 validate=validate-r-abc12345 >/dev/null
+  run "$AQ" move r done --status ok
+  assert_success
+}
+
+# ar-9063: 15 ok closes in 7 days read no-pr though their kind ends in an answer carried out, a merge or a hand task.
+@test "done ok with no PR reads unrated for an item from an ask, a merge train's runner or a session, no-pr for any other source (ar-9063)" {
+  for f in ask:vmz4th auto:train session; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = unrated ] || fail "$f: no PR did not read unrated"
+  done
+  # A PR it landed still reads landed, and a failed close stays failed: the source only decides the no-PR close.
+  "$AQ" add --project game --running --slug o-landed --from session "o" >/dev/null
+  "$AQ" set o-landed pr=o/game#1 merged=abc123 >/dev/null
+  "$AQ" move o-landed done --status ok >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-landed.md)" outcome)" = landed ]
+  "$AQ" add --project game --running --slug o-failed --from auto:train "o" >/dev/null
+  "$AQ" move o-failed done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-failed.md)" outcome)" = failed ]
+  # NEGATIVE CONTROL: another source closed clean with no PR is still a miss.
+  for f in human item:o-landed; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = no-pr ] || fail "$f: no PR did not read no-pr"
+  done
 }
 
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
@@ -1008,4 +1099,43 @@ EOS
   assert_failure 75
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
+}
+
+@test "a close ok whose work a merged PR did reads unrated as landed_by_other, and an untyped phase ticked (no PR: ...) closes as kind check (ar-8838)" {
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  for s in lb nr; do "$AQ" add --project game --running --slug "$s" "fix(game): $s" >/dev/null; done
+  "$AQ" set lb note="its row" >/dev/null
+  # No PR named, a bare number, an open PR, or --why on a plain ok close: refused, the item stays running.
+  run "$AQ" move lb done --status ok --end landed_by_other
+  assert_failure; assert_output --partial "--why names the merged PR that landed it"
+  run "$AQ" move lb done --status ok --end landed_by_other --why "already done, see Org/game#8"
+  assert_failure; assert_output --partial 'landed by <owner>/<repo>#N'
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by Org/game#7"
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  run "$AQ" move lb done --status ok --why "landed by Org/game#8"
+  assert_failure; assert_output --partial "record a cancel"
+  [ -f "$(item running lb)" ]
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by https://github.com/Org/game/pull/8: its P2 did it"
+  assert_success
+  f="$(done_item lb)"
+  assert_equal "$(field "$f" outcome)" unrated
+  assert_equal "$(field "$f" end_reason)" landed_by_other
+  assert_equal "$(field "$f" note)" "landed by https://github.com/Org/game/pull/8: its P2 did it; was: its row"
+  assert_equal "$(field "$f" pr)" ''
+  # NEGATIVE CONTROL: the same fix closed ok with no PR and no end is still the miss.
+  "$AQ" move nr done --status ok >/dev/null
+  assert_equal "$(field "$(done_item nr)" outcome)" no-pr
+  # A phase ticked "(no PR: ...)" is a check; one ticked with its PR (its text naming "no PR" mid-line), or a typed one, keeps kind pr.
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/np.md"
+  printf '# P\n\n## Phases\n\n- [ ] the change\n' > "$SANDBOX/wp.md"
+  printf '# P\n\n## Phases\n\n- [ ] the fix\n' > "$SANDBOX/tp.md"
+  for p in np wp tp; do AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/$p.md" --project game >/dev/null || fail "add $p"; done
+  "$AQ" set tp-p1 type=fix >/dev/null
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/np.md"
+  sed -i 's/- \[ \] the change/- [x] the change for items with no PR (Org\/game#8)/' "$SANDBOX/wp.md"
+  sed -i 's/- \[ \] the fix/- [x] the fix (no PR: done by hand)/' "$SANDBOX/tp.md"
+  for p in np wp tp; do "$AQ" move "$p-p1" done --status ok >/dev/null || fail "close $p-p1"; done
+  assert_equal "$(for p in np wp tp; do printf '%s/%s ' "$(field "$(done_item "$p-p1")" type)" "$(field "$(done_item "$p-p1")" outcome)"; done)" 'check/unrated /no-pr fix/no-pr '
 }

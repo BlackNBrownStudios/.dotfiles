@@ -102,6 +102,18 @@ pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
     strip_suffix(name, ext).unwrap_or(name)
 }
 
+/// The folders directly under `dir`, any name, a symlink to one included; none when it cannot be
+/// read.
+pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

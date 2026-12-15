@@ -35,7 +35,7 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         };
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
-        c = c.part(&upper_first(&n.label), value, level);
+        c = c.part(&crate::reading::upper_first(&n.label), value, level);
     }
     // The stage registry or the snapshot unread is said, never Flowing.
     let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
@@ -50,15 +50,8 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     c.rows("Flow", head.into_iter().collect())
 }
 
-/// `agent backlog` as a part's label, `Agent backlog`.
-fn upper_first(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-}
-
 /// The worst of `levels`: red, then amber, then no data, then green; no data when there are none.
-fn worst_of(levels: &[Level]) -> Level {
+pub(super) fn worst_of(levels: &[Level]) -> Level {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn => 1,

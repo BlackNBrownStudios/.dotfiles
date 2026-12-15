@@ -3,12 +3,13 @@
 //! (stage, version, done share, version ETA); per row, the words beside it (its
 //! queue state, its forecast day, an epic's leaf rollup). Every number comes from `notes`
 //! (`board --json`, `projects --stats --json`) or `projects::forecast`; this module only says
-//! them, so the sheet and the hub print the same words.
+//! them, so the sheet and the hub print the same words. Each line is a [`Shown`] sub, the muted
+//! line beside a record, so `hub ui-text` grades it as the other pages' texts.
 
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::projects::{self, Card, Stats};
 use crate::tasks::{self, Feed, Row};
 
@@ -18,7 +19,7 @@ pub struct Head {
     pub profile: String,
     pub project: String,
     pub dir: String,
-    pub text: String,
+    pub text: Shown,
 }
 
 /// The words beside one row of a sheet (`line` is 1-based).
@@ -26,28 +27,27 @@ pub struct Head {
 pub struct Hint {
     pub sheet: String,
     pub line: usize,
-    pub text: String,
+    pub text: Shown,
 }
 
-/// `v2.1.0 #alpha  window 21/84 due 11-22`: the mockup's head, minus the project name a sheet
-/// already shows.
-pub fn head_line(c: &Card) -> String {
-    let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
-    if !c.stage.is_empty() {
-        s += &format!(" #{}", c.stage);
-    }
-    s += &match &c.window {
-        Some(_) => format!("  window {}", projects::window_short(c)),
-        None => format!("  {}", projects::NO_WINDOW),
+/// `v2.1.0, stage alpha, window 21/84 due 11-22`: the mockup's head, minus the project name a
+/// sheet already shows. The stage is named in words, not as a `#tag`: the renderer takes tags out.
+pub fn head_line(c: &Card) -> Shown {
+    let version = c.version.as_deref().unwrap_or("no version");
+    let window = match &c.window {
+        Some(_) => format!("window {}", projects::window_short(c)),
+        None => projects::NO_WINDOW.to_string(),
     };
-    s
+    let mut parts = vec![version.to_string()];
+    if !c.stage.is_empty() {
+        parts.push(format!("stage {}", c.stage));
+    }
+    parts.push(window);
+    Shown::sub(&parts.join(", "))
 }
 
-/// How much of the next child's text an epic's words carry, in chars, so the line fits beside
-/// the row.
-const NEXT_MAX: usize = 48;
-
-/// The epic's words: `40% leaves, 3 open, next db-12 <text>`.
+/// The epic's words: `40% leaves, 3 open, next db-12 <title>`, the next child named by its
+/// [`Shown::title`], the few words every table names a row by.
 fn epic_text(e: &projects::EpicRollup, rows: &[&Row]) -> String {
     let total = e.open_weight + e.done_weight;
     let mut s = match total {
@@ -60,24 +60,27 @@ fn epic_text(e: &projects::EpicRollup, rows: &[&Row]) -> String {
         .collect();
     s += &format!(", {} open", kids.len());
     if let Some(k) = kids.first() {
-        let words: Vec<&str> = k
-            .text
-            .split_whitespace()
-            .filter(|w| !w.starts_with('#'))
-            .collect();
-        let title = crate::text::cap(&words.join(" "), NEXT_MAX);
+        let title = Shown::title(&k.text);
         s += &format!(", next {} {title}", k.id.as_deref().unwrap_or(""));
     }
     s
 }
 
-/// Each row's words, in the feed's sheet order: an epic its rollup; a row a queue item works its
-/// item's state; a Next up row its forecast day.
+/// Each row's words, in the feed's sheet order: a row a queue item works its item's state; a
+/// Next up row its forecast day; an epic its rollup, last, so a line past the cap loses the next
+/// child's title, never the state.
 pub fn hints(feed: &Feed, stats: &[Stats]) -> Vec<Hint> {
     let rows = feed.open_rows(None);
     let mut out = Vec::new();
     for r in &rows {
         let mut words: Vec<String> = Vec::new();
+        // A forecast is drawn on Next up only: Now is under way, and Board's and Backlog's
+        // are far guesses.
+        let next = r.section.as_deref() == Some("next");
+        let when = r.when_with(r.forecast.as_deref().filter(|_| next));
+        if !when.is_empty() {
+            words.push(when);
+        }
         if r.section.as_deref() == Some("epics") {
             let e = stats
                 .iter()
@@ -88,18 +91,11 @@ pub fn hints(feed: &Feed, stats: &[Stats]) -> Vec<Hint> {
                 words.push(epic_text(e, &rows));
             }
         }
-        // A forecast is drawn on Next up only: Now is under way, and Board's and Backlog's
-        // are far guesses.
-        let next = r.section.as_deref() == Some("next");
-        let when = r.when_with(r.forecast.as_deref().filter(|_| next));
-        if !when.is_empty() {
-            words.push(when);
-        }
         if !words.is_empty() {
             out.push(Hint {
                 sheet: r.sheet.clone(),
                 line: r.line,
-                text: words.join("  "),
+                text: Shown::sub(&words.join(", ")),
             });
         }
     }
@@ -395,17 +391,25 @@ mod tests {
         forecast_of(&mut feed, 28);
         let got: Vec<(usize, String)> = hints(&feed, &[stats(28, 0)])
             .into_iter()
-            .map(|h| (h.line, h.text))
+            .map(|h| {
+                assert_eq!(h.text.role(), crate::display::Role::Sub);
+                (h.line, h.text.to_string())
+            })
             .collect();
         assert_eq!(
             got,
             [
                 (1, "40% leaves, 1 open, next db-3 row db-3".to_string()),
                 (5, "running".to_string()),
-                (9, "queued  ~11-11".to_string()),
+                (9, "queued ~11-11".to_string()),
             ],
             "a backlog row with no item gets no words"
         );
+        // `hub ui-text` grades every hint: the page walk reads each Shown by its own role.
+        let page = json!({"hints": hints(&feed, &[stats(28, 0)])});
+        let graded = crate::display::walk("board", &page);
+        assert_eq!(graded.len(), 3, "{graded:?}");
+        assert!(graded.iter().all(|t| t.path.starts_with("board.hints[")));
     }
 
     #[test]
@@ -421,12 +425,20 @@ mod tests {
             }),
             ..Card::default()
         };
-        assert_eq!(head_line(&c), "v2.1.0 #alpha  window 21/84 due 11-22");
+        assert_eq!(head_line(&c), "v2.1.0, stage alpha, window 21/84 due 11-22");
+        assert_eq!(head_line(&c).role(), crate::display::Role::Sub);
         let none = Card {
             window: None,
             ..c.clone()
         };
-        assert_eq!(head_line(&none), "v2.1.0 #alpha  no window");
+        assert_eq!(head_line(&none), "v2.1.0, stage alpha, no window");
+        // Negative control: no version and no stage still says so, with no empty part.
+        let bare = Card {
+            version: None,
+            stage: String::new(),
+            ..none.clone()
+        };
+        assert_eq!(head_line(&bare), "no version, no window");
         let feed = Feed {
             projects: vec![Project {
                 profile: "personal".into(),

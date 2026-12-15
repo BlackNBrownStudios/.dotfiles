@@ -259,3 +259,159 @@ fn recent_changes_sort_by_the_second_not_the_weekday_they_show() {
         ["Tue 10:00", "Wed 11:00", "Fri 09:00"]
     );
 }
+
+fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static str) -> SettingRow {
+    let (label, desc) = key
+        .rsplit_once('.')
+        .map_or((key, ""), |(_, n)| (n, "caps the fleet"));
+    SettingRow {
+        item: crate::settings_page::Item {
+            key: key.into(),
+            label: label.into(),
+            kind: if value.is_number() { "int" } else { "bool" }.into(),
+            value_text: crate::settings::text(&value),
+            value,
+            source: source.into(),
+            overridden: source != "default",
+            description: desc.into(),
+            detail: Shown::note(&format!("{key} is read by fleet-dispatch every pass")),
+            by: if source == "default" {
+                "-"
+            } else {
+                "agent-web"
+            }
+            .into(),
+            ..Default::default()
+        },
+        section: Shown::name(section),
+    }
+}
+
+fn settings() -> Vec<SettingRow> {
+    use serde_json::json;
+    let mut stale = setting("pace.RESERVE_PCT", "Capacity", json!(10), "override");
+    stale.item.stale = true;
+    stale.item.since = "Mon 09:00".into();
+    stale.item.since_at = Some(100);
+    let mut win = setting("hook.locate-read-nudge.ON", "Hooks", json!(true), "window");
+    win.item.since = "Sun 22:00".into();
+    win.item.since_at = Some(200);
+    let mut human = setting("human.IN_LOOP", "Human in loop", json!(false), "default");
+    human.item.who = "human".into();
+    let mut locked = setting("locked.DESTRUCTIVE", "Locked", json!(null), "locked");
+    locked.item.kind = "locked".into();
+    locked.item.overridden = false;
+    vec![
+        stale,
+        win,
+        human,
+        setting("pace.SLOTS", "Capacity", json!(9), "default"),
+        locked,
+    ]
+}
+
+fn keys(v: &View) -> Vec<String> {
+    names(v, &settings(), |r: &SettingRow| r.item.key.clone())
+}
+
+#[test]
+fn a_setting_chip_keeps_what_it_names() {
+    let on = |chip: &str| keys(&View::new::<SettingRow>("", chip, "", ""));
+    assert_eq!(
+        on("changed"),
+        ["pace.RESERVE_PCT", "hook.locate-read-nudge.ON"]
+    );
+    assert_eq!(on("window"), ["hook.locate-read-nudge.ON"]);
+    assert_eq!(on("stale"), ["pace.RESERVE_PCT"]);
+    assert_eq!(on("human"), ["human.IN_LOOP"]);
+    assert_eq!(on("locked"), ["locked.DESTRUCTIVE"]);
+    assert_eq!(on("").len(), 5);
+}
+
+#[test]
+fn a_word_finds_a_setting_by_its_key_description_or_detail_and_section_filters() {
+    let q = |q: &str| keys(&View::new::<SettingRow>(q, "", "", ""));
+    assert_eq!(q("SLOTS"), ["pace.SLOTS"], "the key");
+    assert_eq!(
+        q("\"read by fleet-dispatch\" locate"),
+        ["hook.locate-read-nudge.ON"],
+        "the detail"
+    );
+    assert_eq!(q("caps").len(), 5, "the description");
+    assert_eq!(q("section:hooks"), ["hook.locate-read-nudge.ON"]);
+    assert_eq!(q("section:\"human in loop\""), ["human.IN_LOOP"]);
+    assert_eq!(q("source:window"), ["hook.locate-read-nudge.ON"]);
+    assert!(
+        q("nowhere-in-any-row").is_empty(),
+        "a word in no row keeps none"
+    );
+}
+
+#[test]
+fn a_setting_value_sorts_as_a_number_and_since_by_its_second() {
+    let by =
+        |col: &str, dir: &str| keys(&View::new::<SettingRow>("section:capacity", "", col, dir));
+    assert_eq!(
+        by("value", "asc"),
+        ["pace.SLOTS", "pace.RESERVE_PCT"],
+        "9 before 10"
+    );
+    let since = keys(&View::new::<SettingRow>("", "", "since", "asc"));
+    assert_eq!(
+        since[..2],
+        ["pace.RESERVE_PCT", "hook.locate-read-nudge.ON"],
+        "Mon 09:00 is the earlier second, though Sun sorts first as a word"
+    );
+}
+
+#[test]
+fn a_setting_row_serializes_as_its_item_plus_its_section() {
+    let v = serde_json::to_value(&settings()[0]).unwrap();
+    assert_eq!(v["key"], "pace.RESERVE_PCT");
+    assert_eq!(
+        v["section"]["text"], "Capacity",
+        "a Shown, as every text a person reads"
+    );
+    assert_eq!(v["since_at"], 100);
+    assert!(
+        v.get("item").is_none(),
+        "the item's fields are the row's own"
+    );
+}
+
+#[test]
+fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
+    let group =
+        |id: &str, title: &str, inner: &'static str, keys: &[&str]| crate::settings_page::Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items: keys
+                .iter()
+                .map(|k| crate::settings_page::Item {
+                    key: (*k).into(),
+                    ..Default::default()
+                })
+                .collect(),
+        };
+    let groups = [
+        group("capacity", "Capacity", "fleet", &["pace.A", "pace.B"]),
+        group("kpi", "KPI bars", "bars", &["kpi.x"]),
+        group("hooks", "Hooks", "fleet", &["hook.y"]),
+        group("queue", "Queue", "intake", &["queue.z"]),
+    ];
+    let rows = setting_rows(&groups, "fleet");
+    let got: Vec<_> = rows
+        .iter()
+        .map(|r| (r.item.key.as_str(), r.section.full()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("pace.A", "Capacity"),
+            ("pace.B", "Capacity"),
+            ("hook.y", "Hooks")
+        ]
+    );
+    assert_eq!(setting_rows(&groups, "bars").len(), 1);
+}

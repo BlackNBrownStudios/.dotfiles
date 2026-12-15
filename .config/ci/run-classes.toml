@@ -141,3 +141,13 @@ steps = ["set up job", "set up runner", "initialize containers", "run actions/ch
          "post run actions/checkout@*", "run ./.github/actions/bats-vendor", "upload junit", "stop containers",
          "complete job"]
 verdict = ["every gating job passed"]
+
+# ---- a red that is only a wait (ar-8879) ----
+# A step that is red by design until something else finishes: unity-core-playground's Checks fails
+# "Merge gate line" until the PR body names a green gate for its tree. A failed run whose every failed or
+# cancelled step of every failed job matches `steps` is stamped `pending_only`, and fleet-bench's pr-ci
+# rows do not count it as a red (577 of 1972 reds on PRs merged in the 7 days to 2026-12-11). ci-failures.py
+# reads the same list for its pending bucket. Any other failed step, the Checks summary over cancelled
+# siblings included, keeps the run red. Globs as above.
+[pending]
+steps = ["merge gate line"]

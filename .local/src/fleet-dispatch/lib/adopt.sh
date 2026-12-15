@@ -126,20 +126,66 @@ regate_wait() {
   [[ "$t" =~ ^[0-9]+$ ]] && [ $((now - t)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ]
 }
 
+# queue_stall_held <slug> <item var> <head> -- whether own_parked_pr leaves a green PR parked for its merge queue:
+# true while the item's last land try timed out in a stalled queue (agent-land queue_stall_stamp:
+# `queue_stall: <head> <base> <tip> <epoch>`), the base tip has not moved and the stamp is younger than
+# DISPATCH_REGATE_HOURS (a PR that left the queue with nothing else merging is not held for good). Once the tip
+# moves, the stamp clears and the try it spent is given back, once per head (`queue_stall_given: <head>`), so a
+# slow queue that times a PR out again still counts toward its escalation. False with no stamp for this head, an
+# expired one, or a tip read that fails: the try counts as before. A stall is the queue's red (ar-9179), never
+# one land try and one board row per PR: on 2026-12-12 it filed 12 "land it or close it" rows for one cause.
+queue_stall_held() {
+  local -n qit=$2
+  local h b t e pr project dir now n=1 rest="" give=()
+  read -r h b t e < <(jq -r '.queue_stall // ""' <<<"$qit")
+  [ -n "$t" ] && [ "$h" = "$3" ] || return 1
+  IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$qit")
+  if [[ "$pr" == */*#* ]]; then dir=$(so_pr_dir "$pr" "$project"); else dir=$(project_repo_path "$project"); fi || return 1
+  # measured: 20 ls-remote reads of the GitHub origin from the workstation, 2026-12-15, p99 1.3s
+  now=$(timeout 10 git -C "$dir" ls-remote origin "refs/heads/$b" 2>/dev/null | awk -v r="refs/heads/$b" '$2 == r { print $1 }')
+  [ -n "$now" ] || return 1
+  if [ "$now" = "$t" ]; then
+    [[ "$e" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - e)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ] && return 0
+  elif [ "$(jq -r '.queue_stall_given // ""' <<<"$qit")" != "$3" ]; then
+    read -r n rest < <(jq -r '.land_tries // ""' <<<"$qit")
+    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || n=1
+    give=("land_tries=$((n - 1))${rest:+ $rest}" "queue_stall_given=$3")
+  fi
+  agent-queue set "$1" queue_stall= "${give[@]}" >/dev/null || return 1
+  qit=$(jq -c --arg v "$((n - 1))${rest:+ $rest}" --arg h "$3" --arg g "${#give[@]}" \
+    'del(.queue_stall) | if $g != "0" then .land_tries = $v | .queue_stall_given = $h else . end' <<<"$qit")
+  logline "queue item $1: PR $pr's queue stall at ${t:0:12} ended (${#give[@]} fields given back)"
+  return 1
+}
+
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
-# reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
+# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
+# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
+# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
+# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
 pr_twin_owner() {
-  local refs
+  local refs twin
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  if [ -n "${REAP_SNAP+x}" ]; then
+    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
+    [ -n "$twin" ] || return 0
+    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
+  fi
+  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
+}
+
+# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
+pr_twin_pick() {
+  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "${LAND_STEP_JQ:?land-step.jq not loaded}"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
+      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
@@ -183,6 +229,27 @@ stack_held() {
   return 0
 }
 
+# stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
+# .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
+# the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
+# so_gh_pr_files (the files API, a too-big diff read from the project's checkout), one gh call a requeue, never a
+# pass; a list it cannot read, or an item it could not read, stamps nothing and says why in the log (so_gh_pr_files names its reason).
+stamp_workflow_scope() {
+  local pr=$2 n=${2##*#} repo dir files
+  local -n into=$3
+  workflow_scope_item "$1" && return 0
+  [ -z "$(pr_fj "$1" "$pr")" ] || return 0
+  jq -e '.slug // empty' >/dev/null 2>&1 <<<"$1" || { logline "stamp_workflow_scope: no item read for PR $pr, so needs:workflow-scope is not stamped"; return 0; }
+  dir=$(so_pr_dir "$pr" "$(jq -r '.project // ""' <<<"$1")" 2>/dev/null) || dir=''
+  if [[ "$pr" == */*#* ]]; then repo=${pr%#*}
+  else repo=$(url_repo "$(git -C "${dir:-/nonexistent}" remote get-url origin 2>/dev/null)"); fi
+  [[ "$repo" == */* ]] || { logline "stamp_workflow_scope: PR $pr names no repo here, so needs:workflow-scope is not stamped"; return 0; }
+  files=$(so_gh_pr_files "$repo" "$n" "$dir" "$(so_repo_remote "$dir" "$repo")") ||
+    { logline "stamp_workflow_scope: the files of PR $pr could not be read (${files##*$'\n'}), so needs:workflow-scope is not stamped"; return 0; }
+  grep -q '^\.github/workflows/' <<<"$files" || return 0
+  into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
+}
+
 # pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
 # merge between the pass's read of it and the escalation's filing: #5147 merged at 09:26:17Z and its row was filed at 09:30:37Z
 # (ar-8797). A PR no longer open at this head, or one gh cannot read, files nothing: the next pass settles the merge or
@@ -193,6 +260,75 @@ pr_open_at_filing() {
   read -r lstate _ lhead _ <<<"$live"
   [ "$lstate" = OPEN ] && [ -n "${lhead#-}" ] && [ "${lhead#-}" = "${3#-}" ] && return 0
   logline "queue item $1: PR read ${lstate:-unreadable} at ${lhead:0:12} just before its escalation, not filed (the pass read it OPEN at ${3:0:12})"
+  return 1
+}
+
+# parked_twin <slug> <item json> <pr> <note> <color> <head> -- own_parked_pr's one owner per PR: rc 0 when another live
+# item outranks this one on its PR (pr_twin_owner), which then stays in review, said once in its note.
+parked_twin() {
+  local twin
+  twin=$(pr_twin_owner "$1" "$2")
+  [ -n "$twin" ] || return 1
+  [ "$4" = "PR $3 is worked by queue item $twin" ] || {
+    agent-queue set "$1" "note=PR $3 is worked by queue item $twin" >/dev/null
+    logline "queue item $1: PR $3 $5 at ${6:0:12}, left to queue item $twin, which owns it"
+  }
+  return 0
+}
+
+# REAP_PR_JOBS: the PR reads reap_prs runs at once. One at a time, about 0.7 s each, the reads of 53 parked
+# PRs took 41 s of a 159 s reap sessions step on razer-laptop (2026-12-14, ar-9642).
+: "${REAP_PR_JOBS:=8}"   # mechanism: enough reads at once to take a reap's PRs in seconds, few enough for one gh token
+
+# reap_prs <queue list> -> "<ref>\t<PR_STATE line>" for the PR of each review item that names one (owner/repo#N, no
+# merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for settle_item's read
+# alone (pr_snap_line); every other reader of a PR reads it live (item_pr_state). A read that fails prints nothing, so its item reads live.
+reap_prs() {
+  local d i n=0 refs=()
+  mapfile -t refs < <(jq -r 'select(.state == "review" and (.merged // "") == "" and ((.pr // "") | test("^[^/ ]+/[^/# ]+#[0-9]+$")))
+    | [.pr, .project // ""] | @tsv' <<<"$1" 2>/dev/null | awk -F'\t' '!seen[$1]++')
+  [ ${#refs[@]} -gt 0 ] && d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-reap-prs.XXXXXX") || return 0
+  # In a subshell, so wait -n waits on these reads alone, never on a job of the caller's.
+  (
+    for i in "${!refs[@]}"; do
+      if [ "$n" -ge "$REAP_PR_JOBS" ]; then wait -n; n=$((n - 1)); fi
+      pr_snap_read "${refs[i]%%$'\t'*}" "${refs[i]#*$'\t'}" >"$d/$i" </dev/null 2>/dev/null &
+      n=$((n + 1))
+    done
+    wait
+  )
+  cat "$d"/* 2>/dev/null
+  rm -rf "$d"
+}
+
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
+pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
+
+# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails.
+pr_snap_read() {
+  local line
+  line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
+  printf '%s\t%s\n' "$1" "$line"
+}
+
+# pr_snap_line <ref> -> the reap's prefetched line for <ref> (reap_prs) when it reads OPEN or MERGED, rc 1 otherwise.
+# A merge is final; a CLOSED PR is read live, since one reopened since would fail its item.
+pr_snap_line() {
+  [ -n "$1" ] && [[ "${PR_SNAP[$1]:-}" == OPEN\ * || "${PR_SNAP[$1]:-}" == MERGED\ * ]] || return 1
+  printf '%s\n' "${PR_SNAP[$1]}"
+}
+
+# pr_snap_live <slug> <item json> -- rc 0 when the item's PR reading did not come from the reap's prefetch, or a live
+# read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
+# requeues an item or reruns its jobs, since the prefetch is up to one reap old. A confirmed reading leaves PR_SNAP, so a
+# second ask for the same PR in this reap reads live once, not twice.
+pr_snap_live() {
+  local pr project snap live
+  IFS=$'\t' read -r pr project < <(jq -r '[.pr // "", .project // ""] | @tsv' <<<"$2" 2>/dev/null)
+  snap=$(pr_snap_line "$pr") || return 0
+  live=$(pr_live_line "$pr" "$project" 2>/dev/null) || live=''
+  [ "$live" != "$snap" ] || { unset 'PR_SNAP[$pr]'; return 0; }
+  logline "queue item $1: PR $pr read ${live:-unreadable} live, ${snap} at the reap's start; left for the next pass"
   return 1
 }
 
@@ -221,13 +357,13 @@ pr_open_at_filing() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 # The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
   # head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
   if [ "$5" = INFRA ] || { [ "$5" = FAIL ] && [ "$2" != unrecorded ] && unstarted_cut "$slug" "$it" "$head" "${8:--}"; }; then
-    [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
+    [ "$2" = unrecorded ] || { pr_snap_live "$slug" "$it" && ! infra_rerun "$slug" "$it" "$head" "${7:--}"; } || return 0
     set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"
   fi
   # cause: the requeue's cause on the run's outcome (MOVE_CAUSES): a green PR's lander merges the run's
@@ -245,7 +381,7 @@ own_parked_pr() {
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
-  [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
+  case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
@@ -255,21 +391,15 @@ own_parked_pr() {
     [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 0
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
-  elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
+  elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
   fi
-  # One owner per PR: an item another live item outranks on this PR stays in review, said once.
-  twin=$(pr_twin_owner "$slug" "$it")
-  if [ -n "$twin" ]; then
-    [ "$note" = "PR $pr is worked by queue item $twin" ] || {
-      agent-queue set "$slug" "note=PR $pr is worked by queue item $twin" >/dev/null
-      logline "queue item $slug: PR $pr $color at ${head:0:12}, left to queue item $twin, which owns it"
-    }
-    return 0
-  fi
+  # One owner per PR (parked_twin); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
+  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
+  pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
-    [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude)
+    [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
     agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
@@ -359,6 +489,7 @@ cmd_adopt_prs() {
     # A tier-3 lander runs on claude, as own_parked_pr's does: agent-land asks it for /code-review high.
     as=()
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
+    stamp_workflow_scope "$it" "$ref" as
     AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
       "note=PR $ref stranded with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
@@ -422,4 +553,80 @@ unpark_pr_waits() {
     fi
   done <<<"$ledgers"
   return 0
+}
+
+# partial_own_open_pr <slug> <session> <item json> -- settle_partial's parked item with a PR still open is a
+# parked PR like any other: own_parked_pr gives it fix-ci on a red and a lander on a green or a conflict, then
+# its own escalation row. The open PR is the first of partial_waits_on's list that reads OPEN (agent-land
+# --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its PR in open_pr:).
+# own_parked_pr rewrites the note, so partial_parked (that list, partial_owned) is what holds the item parked.
+# own_parked_pr reads pr: from the item it is given, so it gets a view with pr: set to the open ref; the
+# stored item records that ref as own_pr, which fix_ci_brief and land_brief read. A pending PR waits for its
+# checks, as any parked PR does. An unreadable ref is skipped. Fails (1) when no PR of the list reads OPEN,
+# for settle_partial's park note and row.
+partial_own_open_pr() {
+  local refs ref view info state='' oid head ci mergeable reruns redjobs
+  refs=$(partial_waits_on "$3") || return 1
+  for ref in $refs; do
+    view=$(jq -c --arg r "$ref" '.pr = $r' <<<"$3")
+    info=$(item_pr_state "$1" "$view") || continue
+    read -r state oid head ci mergeable reruns redjobs <<<"$info"
+    [ "$state" != OPEN ] || break
+  done
+  [ "$state" = OPEN ] || return 1
+  reap_unstuck "$1"
+  partial_owned "$3" || agent-queue set "$1" "partial_parked=$refs" >/dev/null || return 0
+  [ "$(jq -r '.own_pr // ""' <<<"$3")" = "$ref" ] || agent-queue set "$1" "own_pr=$ref" >/dev/null || return 0
+  own_parked_pr "$1" "$2" "$view" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
+}
+
+# partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it
+# parked on (partial_waits_on; an older stamp of the raw pr: also counts). A later --partial landing changes
+# that list (agent-land), and that stage gets its own one requeue.
+partial_owned() {
+  local refs; refs=$(partial_waits_on "$1") || return 1
+  jq -e --arg r "$refs" '(.partial_parked // "") != "" and (.partial_parked == $r or .partial_parked == (.pr // ""))' <<<"$1" >/dev/null
+}
+
+# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
+# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
+# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` item's) stays.
+partial_unpark() {
+  local clear=(partial_parked= own_pr= fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
+  agent-queue set "$1" "${clear[@]}" >/dev/null || :
+}
+
+# partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
+# pr: and open_pr: name that landed_by does not (agent-land records each landing there). partial_rest_merged
+# reads when they have merged, partial_own_open_pr and partial_owned read which one is open, so the three
+# agree on one list, and area_holders reads its partial_rest def (PARTIAL_REST_JQ) to free a parked partial
+# with none left. Fails when there are none.
+PARTIAL_REST_JQ='def partial_rest: ((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
+    | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | reduce .[] as $x ([]; if index($x) then . else . + [$x] end)
+    | map(select((ascii_downcase | IN($landed[])) | not));'
+partial_waits_on() {
+  local refs
+  refs=$(jq -r "$PARTIAL_REST_JQ"' partial_rest | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
+  echo "$refs"
+}
+
+# partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
+# one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
+# already acted on never sends it back twice). Those are partial_waits_on's; fails when there are none, one
+# is not merged or its forge cannot be read (so_pr_view), or a ref names no repo.
+partial_rest_merged() {
+  local refs ref line st at last=0 n project
+  [ -n "$2" ] || return 1   # date -d "" reads as today's midnight
+  project=$(jq -r '.project // ""' <<<"$1")
+  refs=$(partial_waits_on "$1") || return 1
+  for ref in $refs; do
+    [[ "$ref" == */*#* ]] || return 1
+    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+    read -r st at <<<"$line"
+    [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
+    [ "$n" -le "$last" ] || last=$n
+  done
+  n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
+  echo "$refs"
 }

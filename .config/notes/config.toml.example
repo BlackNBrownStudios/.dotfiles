@@ -34,6 +34,7 @@ default_profile = "personal"
 # done_days = 7         # days a closed row stays in ### Done
 # done_max = 30         # the most closed rows ### Done keeps
 # agent_board_floor = 3 # the fewest unpinned rows a release window commits, so a sprint has rows
+# sweep_grace_hours = 6 # hours into a day before a row aged out at midnight counts as done_old (the sweep runs 04:30)
 
 # --- Project types ------------------------------------------------------------
 # The defaults ship in notes (notes-cli/templates/project_types.toml). Declare a

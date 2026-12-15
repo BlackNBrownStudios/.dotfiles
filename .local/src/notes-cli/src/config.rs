@@ -104,6 +104,10 @@ pub struct SheetShape {
     /// The fewest unpinned rows a release window commits whatever they weigh
     /// (`window::record`), so a project that shipped nothing this week still gets a sprint.
     pub agent_board_floor: usize,
+    /// Hours into a day before a row that left the Done window at midnight counts as old
+    /// ([`crate::project_sweep::swept_day`]): only the nightly sweep (project-index, 04:30) rolls
+    /// it, so until then it is not a fault (ar-9049).
+    pub sweep_grace_hours: i64,
 }
 
 impl Default for SheetShape {
@@ -112,6 +116,7 @@ impl Default for SheetShape {
             done_days: 7,
             done_max: 30,
             agent_board_floor: 3,
+            sweep_grace_hours: 6,
         }
     }
 }

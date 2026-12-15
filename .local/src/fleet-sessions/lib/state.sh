@@ -64,6 +64,7 @@ mark() {
     ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
     return
   fi
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
   case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
   mkdir -p "$LEDGER"
   (
@@ -86,7 +87,10 @@ release_left() {
   done <<<"$1"
 }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
+escalate() {
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
+  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
+}
 
 # finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
 # the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
@@ -639,23 +643,35 @@ held_pr_now() {
                    + ($why | split("; ") | map(select(. != ""))))' <<<"$row"
 }
 
-# held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads closed. agent-land moves the item done
-# here, and the holder reads the queue store only once it has synced, so its row still held the session on the
-# item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
-# waiting or in review, keeps the blocker.
+# held_item_now <holder row> -> the row without an item blocker ("its item <slug> is running here", "is still
+# open with every phase done or queued", "waits until watch <w> reads OK, ...", "failed: its PR <refs> closed
+# without merging") whose item this worker's queue no longer reads running here. agent-land moves the item done
+# here, `agent-queue move <slug> queued` requeues it and `move <slug> waiting` parks it, while the holder reads the queue store only
+# once it has synced, so its row still held the session on the item it had just closed (hc-1550: hc-1547 after
+# home-config#1996), requeued (ar-8986: ar-8865) or parked waiting on an ask (ar-8936: verify-tr-605-3-t2 moved its
+# item to waiting and close --self still read it running here). Every one of those blockers comes from an item
+# running in this session (item_of's own:), so only an item this worker's queue reads running keeps it, and only
+# while it is this run's: host: unset or FLEET_HOST, or this session the newest in its sessions: (a host: that
+# names a peer while this session still claims it last is a name that differs, never a hand-off). Waiting,
+# review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
+# are unique queue ids. A read that fails keeps the blocker.
 held_item_now() {
-  local row="$1" slug st
-  local -a done_slugs=()
+  local row="$1" slug st host last
+  local -a moved_slugs=()
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
-    st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
-    [ "$st" = "done" ] && done_slugs+=("$slug")
+    IFS=$'\t' read -r st host last < <("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null \
+      | jq -r '[.state, .host, (.sessions // "" | split(" ") | map(select(. != "")) | last)]
+               | map(. // "" | if . == "" then "-" else . end) | @tsv' 2>/dev/null) || continue
+    # Empty fields read "-": a tab IFS folds an empty field and shifts the later ones left.
+    [ "$st" != - ] || continue
+    [ "$st" = running ] && { [ "$host" = - ] || [ "$host" = "${FLEET_HOST:-}" ] || [ "$last" = "${CLOSE_SELF:-}" ]; } \
+      || moved_slugs+=("$slug")
   done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s' <<<"$row" 2>/dev/null)
-  [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
+  [ ${#moved_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
     | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s // "") as $s
-                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+                     | $s | IN($d[]) | not)]' "${moved_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
 # worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
@@ -771,7 +787,7 @@ json_rows() {
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} end),
+      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) end),
       # The human is looking at it (attached in agent-panel: the active window of an attached tmux
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
@@ -782,7 +798,7 @@ json_rows() {
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
       # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
-      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end),
+      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
       # A run whose log names no model has none: hub-core takes the model of its queue item, and shortens either (costs::alias).
       model: (if (.[69] // "-") == "-" then null else .[69] end),

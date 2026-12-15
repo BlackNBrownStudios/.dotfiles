@@ -63,6 +63,9 @@ pub struct Setting {
     pub scope: Option<String>,
     pub reader: Option<String>,
     pub description: Option<String>,
+    /// The longer text behind the one-line `description`, shown on hover and in the opened row.
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub detail: Option<Shown>,
     /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
     pub why: Option<String>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
@@ -313,18 +316,6 @@ pub fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// `settings set`: its line, or why it refused.
-pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
-    let argv = set_argv(&read(runner)?, req)?;
-    runner.run(&argv)
-}
-
-/// `settings end`: its line, or why it refused.
-pub fn end(runner: &dyn Runner, e: &End) -> Result<String, String> {
-    let argv = end_argv(&read(runner)?, e)?;
-    runner.run(&argv)
-}
-
 /// The burn allowance in force, what it lets through and when it changes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Allowance {
@@ -421,24 +412,6 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-
-    /// A runner that answers `settings --json` with a fixed document and records the rest.
-    struct Fake {
-        json: String,
-        ran: RefCell<Vec<String>>,
-    }
-
-    impl Runner for Fake {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.ran.borrow_mut().push(argv.join(" "));
-            Ok(if argv.last().map(String::as_str) == Some("--json") {
-                self.json.clone()
-            } else {
-                "ok".into()
-            })
-        }
-    }
 
     #[test]
     fn human_in_loop_reads_the_value_in_force_and_only_on_is_on() {
@@ -549,7 +522,6 @@ mod tests {
             read(&Dies).unwrap_err(),
             "settings: cannot read the settings registry /x"
         );
-        assert!(set(&Dies, &set_of(B, "300", "", "")).is_err());
     }
 
     #[test]
@@ -646,34 +618,6 @@ mod tests {
         assert!(end_argv(&c, &e("NOPE", None))
             .unwrap_err()
             .contains("not a setting"));
-    }
-
-    #[test]
-    fn set_and_end_read_the_list_first_and_run_only_a_checked_argv() {
-        let fake = Fake {
-            json: JSON.into(),
-            ran: RefCell::new(vec![]),
-        };
-        set(&fake, &set_of(B, "250", "", "2026-11-24T22:00")).unwrap();
-        assert!(set(&fake, &set_of("pace.RESERVE_PCT", "1", "", "")).is_err());
-        end(
-            &fake,
-            &End {
-                key: B.into(),
-                from: Some(1795516000),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            fake.ran.borrow().as_slice(),
-            [
-                "settings --json",
-                "settings set pace.BURN_OVER_PCT 250 --until 2026-11-24T22:00",
-                "settings --json",
-                "settings --json",
-                "settings end pace.BURN_OVER_PCT @1795516000",
-            ]
-        );
     }
 
     #[test]

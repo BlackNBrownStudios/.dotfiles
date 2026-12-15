@@ -46,6 +46,10 @@ case "$*" in
   "board --json") cat "$FX/board.json" ;;
   "projects --stats --json") [ -e "$FX/nostats" ] && exit 1; cat "$FX/stats.json" ;;
   "--profile p projects --version-of game") cat "$FX/ver" 2>/dev/null || echo v1.2.0 ;;
+  # Opens the window: logs the call, fails with $FX/commit.fail, else the board becomes $FX/board.opened.
+  "--profile p projects --commit game") echo "$*" >> "$FX/committed"
+    [ -e "$FX/commit.fail" ] && { echo "error: game has no Version: line, so no open window" >&2; exit 1; }
+    cp "$FX/board.opened" "$FX/board.json"; echo "game v1.2.0: 2 row(s) committed of capacity 3, due 2026-11-20" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -110,7 +114,8 @@ with_gh_wrapper() {
 
 # board CUT TASK...: the game's v1.2.0 sprint, due 2026-11-20, with `cut=` CUT (- for none) and
 # each TASK as id:state[:priority[:commit[:i[:pr_repo]]]], `i` for a row that entered as an
-# interrupt, pr_repo the owner/name its `pr:` names. The game is not a #prio/focus project, so
+# interrupt, pr_repo the owner/name its `pr:` names. CLOSED (default 0) is the count of the
+# version's closed rows the window does not hold. The game is not a #prio/focus project, so
 # `.sprints` is empty and only `.windows` holds its window: the cut never waits on a focus (ar-6978).
 board() {
   local cut="$1" t id st pr cm it rp tasks=() ; shift
@@ -119,8 +124,8 @@ board() {
     tasks+=("{\"id\":\"$id\",\"text\":\"row $id\",\"state\":\"$st\",\"interrupt\":$([ "$it" = i ] && echo true || echo false)${pr:+,\"priority\":\"$pr\"}${cm:+,\"commit\":\"$cm\"}${rp:+,\"pr_repo\":\"$rp\"}}")
   done
   local c=""; [ "$cut" = - ] || c="\"cut\":\"$cut\","
-  printf '{"sprints":[],"windows":[{"profile":"p","project":"game","version":"v1.2.0","due":"2026-11-20",%s"tasks":[%s]}]}\n' \
-    "$c" "$(IFS=,; echo "${tasks[*]}")" > "$F/board.json"
+  printf '{"sprints":[],"windows":[{"profile":"p","project":"game","version":"v1.2.0","due":"2026-11-20","closed_uncommitted":%s,%s"tasks":[%s]}]}\n' \
+    "${CLOSED:-0}" "$c" "$(IFS=,; echo "${tasks[*]}")" > "$F/board.json"
 }
 
 @test "past its cut time, a window with a plain open row cuts at the newest green full run's tested commit and names the carried row" {
@@ -135,6 +140,28 @@ board() {
   RELEASE_CUT_NOW=2026-11-20T22:30 run "$BIN"
   assert_output --partial 'already dispatched at ccc'
   assert_equal "$(wc -l < "$F/dispatched")" 1
+}
+
+@test "a project with no window on the board gets its open version's window opened and cut in the same pass; a dry run opens none and a failed open cuts nothing (ar-9113)" {
+  board 2026-11-20T21:59 g-1:done g-2:open
+  mv "$F/board.json" "$F/board.opened"
+  echo '{"sprints":[],"windows":[]}' > "$F/board.json"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN" --dry-run
+  assert_success
+  assert_output --partial 'game: no window on the board, would open its window, nothing to cut'
+  [ ! -e "$F/committed" ]
+  [ ! -e "$F/dispatched" ]
+  touch "$F/commit.fail"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure 1
+  assert_output --partial 'FAILED game: no window on the board, and notes projects --commit could not open one: error: game has no Version: line'
+  [ ! -e "$F/dispatched" ]
+  rm "$F/commit.fail"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'game: no window on the board, opened one: game v1.2.0: 2 row(s) committed'
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at ccc'
+  assert_equal "$(cat "$F/committed")" "$(printf '%s\n' '--profile p projects --commit game' '--profile p projects --commit game')"
 }
 
 @test "the tested commit is the store's tested-sha; a run with no pin is cut at its head, and a store that is not declared or cannot be read cuts nothing (ar-5734)" {
@@ -190,6 +217,35 @@ board() {
   assert_failure
   assert_output --partial 'FAILED notes board --json has no .windows'
   assert [ ! -e "$F/dispatched" ]
+}
+
+@test "a board whose windows lack closed_uncommitted (a notes binary older than it) fails the pass and cuts nothing, never reading it as 0 (ar-8891)" {
+  board 2026-11-20T21:59
+  jq -c '.windows[] |= del(.closed_uncommitted)' "$F/board.json" > "$F/board.old" && mv "$F/board.old" "$F/board.json"
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED notes board --json has no .windows[].closed_uncommitted'
+  assert [ ! -e "$F/dispatched" ]
+}
+
+@test "a window that committed no rows cuts on time when its version closed rows, never early, and never with none closed (ar-8891, black-dev v1.0.3)" {
+  # No row committed and none closed in the version: nothing to cut, even past its time.
+  board 2026-11-20T21:59
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: the window commits no rows, nothing to cut'
+  [ ! -e "$F/dispatched" ]
+  # Closed rows in the version, before its time: not ready, and no early cut on its first closed row.
+  CLOSED=3 board 2026-11-20T21:59
+  RELEASE_CUT_NOW=2026-11-20T21:58 run "$BIN"
+  assert_success
+  assert_output --partial 'not ready: the window commits no rows, 3 closed in the version; cuts at 2026-11-20T21:59'
+  [ ! -e "$F/dispatched" ]
+  # The same window past its time cuts.
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at ccc (on time: cut time 2026-11-20T21:59, no row committed, 3 closed in the version)'
+  assert_equal "$(cat "$F/dispatched")" 'workflow run cut.yml -R acme/game --ref main -f version=1.2.0 -f sha=ccc'
 }
 
 @test "an open #urgent row holds no cut: past its time the window cuts and carries it" {

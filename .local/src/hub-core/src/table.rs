@@ -38,6 +38,20 @@ impl From<Option<f64>> for Val {
 }
 
 impl Val {
+    /// A word as a cell where `-` is no value too: a column that draws `-` for nothing.
+    pub fn dash(s: &str) -> Val {
+        if s == "-" {
+            Val::None
+        } else {
+            Val::word(s)
+        }
+    }
+
+    /// A count or an epoch as a cell; none is no value.
+    pub fn int(v: Option<i64>) -> Val {
+        v.map_or(Val::None, |v| Val::Num(v as f64))
+    }
+
     /// A word as a cell: a blank one is no value, so it sorts last and draws as `-`.
     pub fn word(s: &str) -> Val {
         if s.is_empty() {
@@ -475,7 +489,7 @@ fn fleet_tables() -> [PhoneTable; 9] {
 
 /// The phone layout of every `Row` table.
 fn row_tables() -> Vec<PhoneTable> {
-    vec![
+    let mut all = vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
@@ -527,6 +541,15 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
+    ];
+    all.extend(settings_tables());
+    all
+}
+
+/// The Settings tab's tables, and Flow's project switch tables served from the same read.
+fn settings_tables() -> Vec<PhoneTable> {
+    vec![
+        phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),

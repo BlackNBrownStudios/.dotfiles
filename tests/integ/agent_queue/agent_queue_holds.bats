@@ -415,6 +415,9 @@ load 'common'
   assert_success
   run "$AQ" set cl-a tags="needs:cpu"
   assert_failure; assert_output --partial 'a needs tag is needs:cluster'
+  # needs:workflow-scope (ar-8572): dispatch's mark for an item whose PR changes .github/workflows.
+  run "$AQ" set cl-a tags="size/s needs:workflow-scope"
+  assert_success
 }
 
 @test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
@@ -479,6 +482,8 @@ load 'common'
     "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/rbw-fake"
   chmod +x "$SANDBOX/rbw-fake"
   export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
+  # Each read below sees a changed rbw, so none answers from the listing's TTL file (ar-9143).
+  export AGENT_QUEUE_PR_TTL=0
   printf 'trading\tkalshi-key\nother\tmanifold-key\n' > "$SANDBOX/rbw.list"
   for t in "rbw:" "rbw:trading" "rbw:trading/" "rbw:/"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
@@ -534,7 +539,10 @@ load 'common'
   run "$AQ" next --json
   assert_failure
   printf '\tfreellmapi-key\n' >> "$SANDBOX/rbw.list"
+  # Within the TTL a read answers from the listing's file, so the key added just now shows one window late (ar-9143).
   run "$AQ" next --json
+  assert_failure
+  run env AGENT_QUEUE_PR_TTL=0 "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = llm-key ]
 }
 

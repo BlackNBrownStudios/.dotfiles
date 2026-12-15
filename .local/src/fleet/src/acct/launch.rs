@@ -349,32 +349,43 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
     Command::new("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            unit,
-            "fail",
-            "3",
-            "PIDs",
-            "au",
-            "1",
-            &pid.to_string(),
-            "Description",
-            "s",
-            d,
-            "CollectMode",
-            "s",
-            "inactive-or-failed",
-            "0",
-        ])
+        .args(scope_args(unit, pid, d))
         .stdout(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)
+/// fails only that command, where the default `stop` fails the scope and ends the session with it.
+fn scope_args(unit: &str, pid: u32, d: &str) -> Vec<String> {
+    [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unit,
+        "fail",
+        "4",
+        "PIDs",
+        "au",
+        "1",
+        &pid.to_string(),
+        "Description",
+        "s",
+        d,
+        "CollectMode",
+        "s",
+        "inactive-or-failed",
+        "OOMPolicy",
+        "s",
+        "continue",
+        "0",
+    ]
+    .map(String::from)
+    .into()
 }
 
 #[cfg(test)]
@@ -468,5 +479,15 @@ mod tests {
     fn note_floors_a_literal_written_with_a_fraction() {
         let r = json::parse(r#"{"five_hour":null,"week_used":32.0}"#).unwrap();
         assert_eq!(note(&r), "5h -, 7d 32%");
+    }
+
+    #[test]
+    fn the_scope_keeps_running_past_a_kernel_oom_kill_of_one_child() {
+        let a = scope_args("agent-x-y-1.scope", 42, "d");
+        let props = a.iter().position(|s| s == "fail").unwrap() + 1;
+        assert_eq!(a[props], "4", "the property count matches the list");
+        let oom = a.iter().position(|s| s == "OOMPolicy").unwrap();
+        assert_eq!(a[oom + 1..oom + 3], ["s", "continue"]);
+        assert_eq!(a.last().map(String::as_str), Some("0"), "no aux units");
     }
 }

@@ -6,8 +6,8 @@
 use super::*;
 use crate::settings_live::HoldReq;
 
-/// The seven rows.
-pub(super) fn rows() -> [Def; 7] {
+/// The eight rows.
+pub(super) fn rows() -> [Def; 8] {
     [
         item_place(),
         item_return(),
@@ -15,6 +15,7 @@ pub(super) fn rows() -> [Def; 7] {
         item_requeue(),
         item_reopen(),
         item_link(),
+        item_comment(),
         hold_repo(),
     ]
 }
@@ -54,6 +55,53 @@ fn item_place() -> Def {
             (Some(after), None) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--after", after])]),
             (None, Some(_)) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--first"])]),
             _ => Err("item-place: name the item it goes after, or first, not both".into()),
+        }),
+    }
+}
+
+/// The human's note on an item. agent-queue owns the record (its `comment` writes the item's
+/// `## Comments` block, which the next run reads), so the row writes it first: a send that fails
+/// loses nothing, and its failure is not the action's, or a retry would record the note twice. A
+/// running item's session is then typed the note through `agent-panel send`, the call the page's
+/// pane input makes, so it reads it now. Only one unparked session that is not `waiting` is typed:
+/// a pane at a plan, permission or question dialog would take the line as its answer, and two
+/// panes that both list the item leave no telling which one runs it. A comment is additive and
+/// reversible by another comment, so no confirm. The author is `human`: a script's `--by` is
+/// required, and the hub and agent-web run with no session of their own.
+fn item_comment() -> Def {
+    Def {
+        name: "item-comment",
+        label: "Comment",
+        describe: "leave a comment on this item: its next run reads it, and a running item's session is typed it now",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Item,
+        noun: "item",
+        verb: "comment",
+        params: &[NAME, TEXT],
+        cli: &["agent-queue comment"],
+        build: Build::Do(|_, a, ctx| {
+            let (slug, text) = (&a["target"], &a["text"]);
+            let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
+            // A failed read only drops the send: the record above stands on agent-queue alone.
+            let running = crate::queue::show(ctx.runner, slug)
+                .is_ok_and(|i| i.state == crate::queue::State::Running);
+            if running {
+                let sessions = (ctx.gather)(ctx.runner).sessions();
+                let mut live = sessions.iter().filter(|s| {
+                    !s.parked && s.status != "waiting" && s.items.iter().any(|i| i == slug)
+                });
+                if let (Some(s), None) = (live.next(), live.next()) {
+                    let pane = format!("{}/{}", s.server, s.pane);
+                    let said = format!("Comment from the human on {slug}: {text}");
+                    steps.push(Step {
+                        argv: sa::argv(&["agent-panel", "send", "--pane", &pane, "--", &said]),
+                        check: false,
+                        ok: &[],
+                    });
+                }
+            }
+            Ok(steps)
         }),
     }
 }

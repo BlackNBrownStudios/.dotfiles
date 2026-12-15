@@ -104,11 +104,11 @@ cmd_place() {
   echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
 }
 
-# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= a queue item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
-    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")"; [ -n "${AGENT_QUEUE_ITEM:-}" ] || check_pr_known "$(pr_list "$2")" "$3" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -210,14 +210,18 @@ cmd_set() {
 }
 
 # check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
-# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
-# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
+# on it. A queue item's session ($AGENT_QUEUE_ITEM set, the item's own or another's) adds a PR to pr: or open_pr: only when its
+# body has the line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
 # refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
 # AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
 # then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+# The own session too: ar-8864's found its work merged by ar-8855's PR, set pr= to it with a repo that does not exist,
+# then merged= and done ok, so reap could prove no merge and its row sat started for days (ar-5747). Work another
+# item's merged PR did is agent-queue drop --done-by.
 check_pr_claim() {
-  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
-  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body drop=
+  [ -n "$me" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ "$me" != "$slug" ] || drop=". Another item's merged PR that did this work: agent-queue drop $slug --done-by <its ref> --why \"<what it did>\""
   f="$(find_item "$slug" any)"
   [ -n "$f" ] || return 0
   old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
@@ -226,9 +230,31 @@ check_pr_claim() {
     [[ "${old,,}" != *" ${ref,,} "* ]] || continue
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
-      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; check the <owner>/<repo> (gh repo view) and retry, or land it with agent-land --item $slug$drop"
     tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    [ "$me" != "$slug" ] ||
+      die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
+}
+
+# check_pr_known <pr list> [slug] -- a pr: written outside a queue item's session (set pr= with $AGENT_QUEUE_ITEM unset,
+# and add --pr) names a PR its forge knows; inside one, check_pr_claim's body read already fails on it (ar-5747). A ref whose
+# repo name has a checkout here (so_pr_dir), or one the item already lists, passes with no read: close_row proves by that
+# name, and GitHub redirects a moved owner. Any other is read once, and one gh says does not exist (so_pr_view rc 3; a
+# Forgejo 404 reads as a failed read there) is refused: no merge proof can find it, so close_row holds its row on
+# reap_stuck for DISPATCH_ORPHAN_HOURS. A failed read passes, since a forge that did not answer proves nothing.
+# agent-land and fleet-dispatch prove their own refs (AQ_PR_PROVEN). Why: a session recorded ar-8864's pr: as
+# kblack0610/dotfiles#5473 (the repo is BlackNBrownStudios/.dotfiles), and its row read as open work for 2h22m, the
+# chain KPI merged_open_rows red (2026-12-11, ar-6521); ar-77's kblack0610/dotfiles#802 was the same (ar-4702).
+check_pr_known() {
+  local ref old="" f rc
+  [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  [ -z "${2-}" ] || ! f="$(find_item "$2" any)" || [ -z "$f" ] || old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) "
+  for ref in $1; do
+    [[ "$ref" == */*#* ]] && [[ "${old,,}" != *" ${ref,,} "* ]] && [ -z "$(so_pr_dir "$ref")" ] || continue
+    rc=0; so_pr_view "$ref" "" number .number >/dev/null 2>&1 || rc=$?
+    [ "$rc" != 3 ] || die "pr=$ref: gh says there is no such PR or repo (or this token cannot see it), so no merge proof can find it and the item's row stays open; record the <owner>/<repo>#<N> of the PR's URL (gh pr view <N> -R <owner>/<repo> --json url)"
   done
 }
 
@@ -260,7 +286,7 @@ repoint_takes() {
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
 # open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
 # or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
-# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
+# refuses only a PR a queue item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2
@@ -382,14 +408,24 @@ cmd_rehome() {
 # unstart_row <row> <profile> <lane> [<why>] -- un-start that board row through notes, the rows' one
 # writer (the agent lane's flag and the profile as mark_row gives them); given a why, drop it
 # undelivered instead (return --drop). Fails when notes does, with the command to run by hand in
-# UNSTART_HINT. The caller has let the queue lock go.
+# UNSTART_HINT. The caller has let the queue lock go. The row a shaped-in-place return hands back (AQ_SHAPED_ROW,
+# cmd_return) is cleaned first (clear_shaping_row), and one that cannot be stays started, so no pass reads it open with
+# "Change no code" on it (ar-8899).
 unstart_row() {
   local row=$1 prof=$2 flag=() verb=unstart why=()
   case "$3" in '' | agent) flag=(--agent) ;; esac
   [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
+  [ "$row" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$row" "$prof" "$3" || return 1
   command -v notes >/dev/null &&
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
+}
+
+# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
+# `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
+takes_feed() {
+  jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
+    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
 }
 
 # unstart_takes <board>:<id>... -- each taken row un-started on its own sheet and lane, unless a live item still

@@ -1,5 +1,5 @@
 {
-  "fix": {"rank": 0, "core": true, "label": "bug", "cleanup": true, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
+  "fix": {"rank": 0, "core": true, "cleanup": true, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
   "perf": {"rank": 1, "core": true, "trainee": false, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
   "feat": {"rank": 1, "core": false, "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},
   "refactor": {"rank": 1, "core": true, "cleanup": "\\b(delete|deletes|remove|removes|drop|drops|retire|retires|prune|prunes|strip|strips)\\b", "entry": "/one-shot", "rung": "build", "exit": "pr", "enabled": true},

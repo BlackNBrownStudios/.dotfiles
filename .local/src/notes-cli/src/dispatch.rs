@@ -222,6 +222,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. })
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -275,6 +276,11 @@ fn cmd_ptask(
             project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
         PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
+        // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
+        PtaskCmd::Retire(a) => {
+            let by = project_tasks::Writer::from_env(Some(&a.origin));
+            project_tasks::retire(prof, log, &name, lane, &a, &by)
+        }
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -477,6 +483,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        epics,
         weigh: _,
     } = cmd
     else {
@@ -486,6 +493,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if epics {
+        board::print_epics()
     } else if json {
         board::print_json(done_days, later)
     } else if agent {
@@ -512,6 +521,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         }
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
+        }
+        Some(OutboxCmd::Idea { project, raw }) => {
+            outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
         Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),

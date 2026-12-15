@@ -28,7 +28,7 @@ enable_screen_saver() {
 # Get current hour (24-hour format)
 hour=$(date +%H)
 
-# Day time is considered from 7 AM (7) to 8 PM (20)
+# Day time is considered from 5 AM (5) to 10:59 PM (22)
 if [ $hour -ge 5 ] && [ $hour -lt 23 ]; then
     disable_screen_saver
 else

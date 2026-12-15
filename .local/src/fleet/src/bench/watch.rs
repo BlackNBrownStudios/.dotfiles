@@ -150,17 +150,26 @@ impl Sed {
         ])
     }
 
-    /// watch_red_key: a red line as a quarantine compares it, a leading timestamp dropped and each
-    /// number N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
+    /// watch_red_key: a red line as a quarantine compares it and triage keys its cause on
+    /// (routes watch_red_sig), a leading timestamp dropped, each hex id (a sha) H and each number
+    /// N. Lighter than log_norm on purpose: a unit, path or quoted name stays, so
     /// `b.service failed` is not covered by a quarantine taken on `a.service failed`.
     pub fn red_key() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
+            (r"\b[0-9a-f]{7,}\b", "H", true),
             ("[0-9]+", "N", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
         ])
     }
+}
+
+/// A `RED` line of a probe that prints one OK or RED line a stage: `RED` and a blank.
+pub fn is_stage_red(l: &str) -> bool {
+    l.strip_prefix("RED")
+        .and_then(|r| r.chars().next())
+        .is_some_and(is_space)
 }
 
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
@@ -170,15 +179,7 @@ impl Sed {
 /// non-blank line, usually the error. None for a missing file.
 pub fn red_lines(path: &str) -> Vec<String> {
     let lines = lines_of(path);
-    let red: Vec<String> = lines
-        .iter()
-        .filter(|l| {
-            l.strip_prefix("RED")
-                .and_then(|r| r.chars().next())
-                .is_some_and(is_space)
-        })
-        .cloned()
-        .collect();
+    let red: Vec<String> = lines.iter().filter(|l| is_stage_red(l)).cloned().collect();
     if !red.is_empty() {
         return red;
     }
@@ -338,6 +339,10 @@ mod tests {
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),
             "RED b.service N failed"
+        );
+        assert_eq!(
+            k.run("RED soak on a1b2c3d run 48724962381 at 2026-12-10"),
+            "RED soak on H run H at N-N-N"
         );
     }
 

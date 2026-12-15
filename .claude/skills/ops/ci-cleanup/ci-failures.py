@@ -20,7 +20,8 @@ nothing but an exit code, its `--log-failed` output. Each failed job gets:
   test (a test step or a FAIL/Failed line), check (any other step: lint, docs, build), or
   derived (failed only because an earlier job in the run did; listed, never counted), or
   pending (a check that waits for another run, such as the gate line on a PR pushed before its
-  gate; listed, and a run red only on those is pending, not red);
+  gate: a failed step the [pending] steps of the run class rules name, the file schedules-sync
+  stamps a run's `pending_only` from; listed, and a run red only on those is pending, not red);
 - main: the same signature is red on the base branch in the window, so every branch inherits it;
 - green@sha: the same job (exact name) went green on the same commit in the same workflow
   (another run or attempt). A lead, not a verdict: the PR body, a variable, the tests a dispatch
@@ -36,9 +37,12 @@ itself concluded success, is listed in unserved and read again by the next pass:
 holds no red job, so every red count stays exact and only a green@sha lead from it can be missing.
 On any other gh error, an archive that cannot be read,
 or a ledger that is stale or does not sync the repo, the script stops fetching, reports what it has, says PARTIAL with the first read that failed (`partial_why` in --json) and exits 3.
+A ledger down for every repo (schedules-sync exit 5) prints that read on stderr as `unreadable: <why>`, so a Sentinel probe reads it as no reading.
 """
 import argparse
 import datetime
+import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -59,12 +63,24 @@ INFRA = [
     (r"Could not resolve host|Temporary failure in name resolution", "dns"),
     (r"early EOF|RPC failed|unexpected disconnect|Connection reset by peer", "network dropped mid-transfer"),
 ]
-# Steps that are red until something else finishes, by design: unity-core-playground's Checks
-# fails "Merge gate line" until the PR body names a green gate for its tree. Matched against the
-# signature. Counted as red, they buried the real Checks reds (pass 1: 73 of 112).
-PENDING = [
-    (r" / Merge gate line :: ", "waits for the PR's gate (pushed before it)"),
-]
+# Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
+# "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
+# class rules, read through their one parser, so fleet-bench's pr-ci rows skip the same runs (ar-8879).
+# Counted as red, they buried the real Checks reds (pass 1: 73 of 112). SCHEDULES_RUN_CLASSES points a
+# test at another rule file, as it does schedules-sync.
+ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../../..")
+PENDING_WHY = "waits for another run (a [pending] step: the PR's gate line, pushed before its gate)"
+
+
+def pending_steps():
+    """-> the [pending] step globs, lowercase, from the run class rules."""
+    spec = importlib.util.spec_from_file_location("ci_run_classes", os.path.join(ROOT, ".local/lib/ci-run-classes.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    path = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(ROOT, ".config/ci/run-classes.toml")
+    return mod.RunClasses(path).pending["steps"]
+
+
 TIMEOUT = r"exceeded the maximum execution time|timed out after|Timeout of \d+"
 # Case matters: "traceback" inside a Python ResourceWarning is noise, "Traceback (most recent" is not.
 ERROR = re.compile(r"::error::|\b[Ee]rror\b|\bERROR\b|\bFAIL(ED)?\b|\bFailed\b|\bfatal\b|^Traceback \(most|\w(Error|Exception)\b|\bKilled\b")
@@ -75,6 +91,10 @@ ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 WORKSPACE = re.compile(r"\S*?/(?:_work|work)/[^/\s]+/[^/\s]+/")
 # The one reader of the run ledger; a test points it at a stand-in.
 SCHEDULES_SYNC = os.environ.get("SCHEDULES_SYNC", "schedules-sync")
+# schedules-sync's exit when its ledger is down for every repo (the GitHub REST budget, the exporter
+# feed, no sync pass): it read nothing about this repo. playground-gate-spread tripped on it with no
+# failure spread (2026-12-11, ar-9126).
+LEDGER_DOWN = 5
 # An attempt's jobs per page read from gh: GitHub's default. A bigger page can be one GitHub never
 # serves: kblack0610-lab/.dotfiles run 47977256956 attempt 2 (65 jobs) answered 502 to every
 # per_page=65 or 100 read and served pages of 50 and 30 (ar-2940). schedules-sync's JOBS_PAGE is the
@@ -129,10 +149,12 @@ class Source:
         self.unserved = []  # each "gh <args>: <error>" of a green attempt's jobs list GitHub would not serve
         os.makedirs(cache, exist_ok=True)
 
-    def fail(self, why):
-        """Print a failed read and keep the first one as the partial reason, on one line."""
+    def fail(self, why, unreadable=False):
+        """Print a failed read and keep the first one as the partial reason, on one line. An
+        unreadable one is printed as `unreadable: <why>`, which a Sentinel probe's loop reads as no
+        reading (watch-companion-loop UNREADABLE_RE), never a trip."""
         why = " ".join(why.split())
-        print(why, file=sys.stderr)
+        print(f"unreadable: {why}" if unreadable else why, file=sys.stderr)
         self.partial = self.partial or why
 
     def gh(self, *args, skippable=None):
@@ -205,13 +227,15 @@ class Source:
 
     def sync(self, label, verb, *args):
         """`schedules-sync <verb> <repo> args` parsed, or None (PARTIAL) when it fails."""
+        down = False
         try:
             got = subprocess.run([SCHEDULES_SYNC, verb, self.repo, *args], capture_output=True, text=True)
-            why = "" if got.returncode == 0 else (got.stderr or got.stdout).strip()[:200]
+            why = "" if got.returncode == 0 else ((got.stderr or got.stdout).strip()[:200] or f"exit {got.returncode}")
+            down = got.returncode == LEDGER_DOWN
         except OSError as e:
             why = str(e)
         if why:
-            self.fail(f"{label}: {why}")
+            self.fail(f"{label}: {why}", unreadable=down)
             return None
         return json.loads(got.stdout)
 
@@ -309,8 +333,9 @@ def record(src, run, attempt, job):
     }
 
 
-def finish_buckets(records):
-    """Derived first (needs the whole attempt), then test or check for what is left."""
+def finish_buckets(records, pending):
+    """Derived first (needs the whole attempt), then pending (a `pending` glob names the failed
+    step), then test or check for what is left."""
     by_attempt = {}
     for r in records:
         by_attempt.setdefault((r["run"], r["attempt"]), []).append(r)
@@ -323,15 +348,14 @@ def finish_buckets(records):
             if earlier:
                 r["bucket"], r["why"] = "derived", "failed after " + ", ".join(sorted({o["job"] for o in earlier}))
     for r in records:
-        hit = None if r["bucket"] else next((w for p, w in PENDING if re.search(p, r["signature"])), None)
-        if hit:
-            r["bucket"], r["why"] = "pending", hit
+        if not r["bucket"] and any(fnmatch.fnmatchcase(r["step"].lower(), g) for g in pending):
+            r["bucket"], r["why"] = "pending", PENDING_WHY
         elif not r["bucket"]:
             test = TEST_STEP.search(r["step"]) or any(re.search(r"\bFAIL\b|\bFailed\b", e) for e in r["errors"])
             r["bucket"] = "test" if test else "check"
 
 
-def collect(src, runs):
+def collect(src, runs, pending):
     red = [r for r in runs if r["conclusion"] not in ("success", "cancelled", "skipped", "neutral", "action_required") or r.get("attempt", 1) > 1]
     red_ids = {r["databaseId"] for r in red}
     red_shas = {(r["workflowKey"], r["headSha"]) for r in red}
@@ -353,7 +377,7 @@ def collect(src, runs):
                     greens.add(key)
                 elif is_red and job.get("conclusion") in ("failure", "timed_out"):
                     records.append(record(src, run, attempt, job))
-    finish_buckets(records)
+    finish_buckets(records, pending)
     for r in records:
         r["green_sha"] = (r["workflow_key"], r["sha"], r["job"]) in greens
     return records
@@ -446,6 +470,11 @@ def main(argv):
     p.add_argument("--json", action="store_true")
     p.add_argument("--top", type=int, default=25)
     args = p.parse_args(argv[1:])
+    try:
+        pending = pending_steps()
+    except (ValueError, OSError, ImportError) as e:  # ClassRules, a missing rule file or lib, or a python without tomllib
+        print(f"ci-failures: {e}", file=sys.stderr)
+        return 2
     until = parse_time(args.until) if args.until else datetime.datetime.now(datetime.timezone.utc)
     since = until - datetime.timedelta(days=args.days)
     # a Sentinel probe's fix watermark (watch-companion-loop resolve): the runs before the fix are not its red
@@ -458,7 +487,7 @@ def main(argv):
     if args.workflow:
         want = set(args.workflow)
         runs = [r for r in runs if r["workflowName"] in want or r["workflowKey"] in want]
-    records = collect(src, runs)
+    records = collect(src, runs, pending)
     a = analyse(runs, records, args.base, set(args.branch))
     if args.json:
         json.dump({"repo": args.repo, "since": stamp(since), "until": stamp(until), "partial": bool(src.partial),
