@@ -1010,6 +1010,32 @@ EOF
   assert_output --partial "COMPLETE"
 }
 
+@test "join reports the origin clone's real error, not 'origin unreachable', when origin answered and only its clone failed" {
+  # Origin answers (a real clone of it would work), but cloning it fails with an
+  # invalid pack, so join falls back to backup and must report the clone's real
+  # stderr line instead of saying origin is unreachable.
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/git" <<SH
+#!/bin/bash
+for a; do
+  if [ "\$a" = clone ]; then
+    for u; do
+      [ "\$u" = "$ORIGIN" ] && { echo 'fatal: invalid index-pack output' >&2; exit 128; }
+    done
+  fi
+done
+exec "$real" "\$@"
+SH
+  chmod +x "$SANDBOX/bin/git"
+  PATH="$SANDBOX/bin:$PATH" run on new join
+  assert_success
+  assert_output --partial "fatal: invalid index-pack output"
+  refute_output --partial "origin unreachable"
+  [ -d "$SANDBOX/new/.git" ]
+  assert_equal "$(git -C "$SANDBOX/new" remote get-url origin)" "$ORIGIN"
+}
+
 @test "the notes store syncs with no join and logs where notes doctor reads it" {
   notes_clone n
   echo 'a note' > "$SANDBOX/n/today.md"
@@ -1132,6 +1158,33 @@ EOF
   assert_output --partial "COMPLETE: origin at"
   assert_output --partial "first big.bin (0 MB); not pushed"
   [ ! -e "$R/backup-tries" ]
+}
+
+@test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
+  peer a
+  local tried="$SANDBOX/a/.sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # A bulk sync starts the streak: its own backup push fails, so backup is behind from here on.
+  echo 'state: open' > "$SANDBOX/a/queue/one.md"
+  on a >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  # Past the half hour the retry is due, but a --now sync (a write hook's) never waits on it: each
+  # try holds the lock for its whole upload, and a worker's queue item queued behind one reached
+  # the fleet home 7 minutes after the notes sync had carried its started row (2026-12-11).
+  touch -d '-31 minutes' "$tried"
+  echo 'state: running' > "$SANDBOX/a/queue/one.md"
+  run on a --now
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min by the bulk pass"
+  assert_equal "$(show "$ORIGIN" queue/one.md)" "state: running"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # The stamp was left untouched, so the retry is still due: the timer's bulk pass tries backup.
+  [ -z "$(find "$tried" -mmin -30)" ]
+  echo 'state: done' > "$SANDBOX/a/queue/one.md"
+  on a >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {
