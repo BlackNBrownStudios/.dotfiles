@@ -21,7 +21,8 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | `work-deploy` | the deployer: links the manifest, removes everything else |
 | `dotfiles-deploy`, `skill-deploy` | refuse to run (exit 2) and name `work-deploy` |
 | `dotfiles-autopull` | pulls only `~/.dotfiles`, then runs `work-deploy --apply --quiet`; no private overlay, skills, Rust builds, runners or timers |
-| `cl` | plain `claude` in plan mode on the one logged-in account; no `claude-acct`, no Lazer |
+| `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
+| Claude hooks | the global config runs only large-read-guard; this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 
 The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts) and `.ai-rc` (the shell). No file means a personal machine, and nothing changes.
