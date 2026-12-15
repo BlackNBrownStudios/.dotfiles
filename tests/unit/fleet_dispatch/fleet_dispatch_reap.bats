@@ -552,7 +552,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # the brief is several lines, so the add is matched across them
   tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
-  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
+  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
   # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)

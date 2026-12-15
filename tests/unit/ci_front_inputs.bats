@@ -29,7 +29,7 @@ PY
 # project-map's project_for_path_matches_the_shell), reach a test alone, never the build.
 outside_inputs() {
   python3 -I - "$1" "$2" <<'PY'
-import sys, yaml
+import fnmatch, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 inputs = next(s for s in jobs["weights"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
 crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet")
@@ -39,7 +39,7 @@ for line in open(sys.argv[2]):
     if len(f) < 2 or f[0] not in crates:
         continue
     p = f[1].rstrip("/")
-    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") for i in inputs):
+    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") or fnmatch.fnmatch(p, i) for i in inputs):
         continue
     out.add(p)
 print("\n".join(sorted(out)))
@@ -61,8 +61,9 @@ PY
   run outside_inputs "$WF" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_success
   assert_output ''
-  # Negative control: a conf dropped from FRONT_INPUTS is named.
-  sed "s# .config/agent-panel/edit-tools.conf # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
+  # Negative control: the confs' glob dropped from FRONT_INPUTS names each conf it covered.
+  sed 's# .config/agent-panel/[*].conf # #' "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
   run outside_inputs "$BATS_TEST_TMPDIR/inputs.yml" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
-  assert_output '.config/agent-panel/edit-tools.conf'
+  assert_line '.config/agent-panel/edit-tools.conf'
+  assert_line '.config/agent-panel/time-use.conf'
 }

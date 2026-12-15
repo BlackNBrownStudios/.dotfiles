@@ -1130,16 +1130,17 @@ queue_safe() {
 
 # run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
 # a stub gh that fails its first [fails] reads (0) and then answers from <queue json>, the queue in order
-# ([{number, repo}], repo null for a deleted one): each entry's ref gh-readonly-queue/main/pr-<n>-base
-# heads commit c<n>, the compare of main to c42 lists c<n> for each entry up to #42 (c42 itself when #42
-# has no ref) with status QG_STATUS (ahead), and pulls/<n> has head.repo.full_name <repo>. sleep logs its seconds.
+# ([{number, repo, ref}], repo null for a deleted one, ref false for one whose ref the queue deleted):
+# each entry's ref gh-readonly-queue/main/pr-<n>-base (the run's own is pr-42-base) heads commit c<n>, the
+# compare of main to c42 lists c<n> for each entry up to #42 (c42 itself when #42 is not in the queue)
+# with status QG_STATUS (ahead), and pulls/<n> has head.repo.full_name <repo>. sleep logs its seconds.
 run_queue_guard() {
   local d=$BATS_TEST_TMPDIR/qg
   rm -rf "$d" && mkdir -p "$d/bin"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-guard"]["steps"]
 print([s for s in steps if s.get("id") == "guard"][0]["run"])' "$1" >"$d/step.sh"
-  jq -c '[.[] | {ref: "refs/heads/gh-readonly-queue/main/pr-\(.number)-base", object: {sha: "c\(.number)"}}]' <<<"$2" >"$d/refs.json"
+  jq -c '[.[] | select(.ref != false) | {ref: "refs/heads/gh-readonly-queue/main/pr-\(.number)-base", object: {sha: "c\(.number)"}}]' <<<"$2" >"$d/refs.json"
   jq -c --arg st "${QG_STATUS:-ahead}" '(map(.number) | index(42)) as $i
     | [if $i == null then .[].number, 42 else .[:$i + 1][].number end | {sha: "c\(.)"}]
     | {status: $st, total_commits: length, commits: .}' <<<"$2" >"$d/compare.json"
@@ -1161,7 +1162,7 @@ esac
 EOF
   printf '%s\n' '#!/bin/bash' "echo \"sleep \$1\" >&2" >"$d/bin/sleep"
   chmod +x "$d/bin/gh" "$d/bin/sleep"
-  (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-abc123 \
+  (cd "$d" && PATH="$d/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP=$d HEAD_REF=refs/heads/gh-readonly-queue/main/pr-42-base \
     HEAD_SHA=c42 BASE_REF=refs/heads/main bash -e step.sh)
 }
 
@@ -1194,10 +1195,17 @@ assert not bad, "root jobs not behind queue-guard: %s" % bad' "$1"
   run run_queue_guard "$wf" '[{"number":41,"repo":null},{"number":42,"repo":"o/r"}]'
   assert_failure
   assert_output --partial 'fork head in the group: #41 (a deleted repo)'
-  # Fail closed: a commit in the group that no queue ref heads (here #42's own) runs nothing.
+  # A run of a group the queue dropped (its own ref gone, as when an entry ahead left: ar-9445) says the
+  # group is stale, before it reads the compare.
   run run_queue_guard "$wf" '[{"number":41,"repo":"o/r"}]'
   assert_failure
-  assert_output --partial 'commit c42 in the group heads no queue ref'
+  assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-base is gone (the queue dropped or merged this group)'
+  run grep -c compare "$BATS_TEST_TMPDIR/qg/calls"
+  assert_output 0
+  # Fail closed: a commit in the group that no queue ref heads (here #41's) runs nothing.
+  run run_queue_guard "$wf" '[{"number":41,"repo":"o/r","ref":false},{"number":42,"repo":"o/r"}]'
+  assert_failure
+  assert_output --partial 'commit c41 in the group heads no queue ref (an entry ahead may have left the queue'
   # A head not ahead of the base (a rebuilt group's stale run) runs nothing either.
   QG_STATUS=diverged run run_queue_guard "$wf" '[{"number":42,"repo":"o/r"}]'
   assert_failure

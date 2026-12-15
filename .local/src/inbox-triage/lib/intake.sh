@@ -198,7 +198,7 @@ intake_apply_pass() {
 }
 
 # intake_change <hash> <answer json>: the human's answer for one kept line, in place of the model's:
-# file (rows: other words; project: another), dup (id), skip or improvement, with a why. Writes only
+# file (rows: other words; project: another), dup (id), skip, improvement or idea, with a why. Writes only
 # the cache; `apply --only <hash>` files it. A new project drops the model's own-words pick, and a new
 # action or id its dup of a line above, so neither overrides the change. A typed line changed becomes
 # a file of its own words unless the change gives others, so route files it as changed.
@@ -206,9 +206,9 @@ intake_change() {
   local f
   # shellcheck disable=SC2016 # jq source, not shell
   jq -e 'type == "object" and ((keys - ["action", "project", "lane", "rows", "id", "why", "plan"]) == [])
-    and ((.action // "file") | IN("file", "dup", "skip", "improvement"))
+    and ((.action // "file") | IN("file", "dup", "skip", "improvement", "idea"))
     and ((.rows // []) | type == "array" and all(type == "string"))' <<<"$2" >/dev/null 2>&1 \
-    || { say "--change takes a JSON object of action (file, dup, skip, improvement), project, lane, rows, id, why, plan"; return 2; }
+    || { say "--change takes a JSON object of action (file, dup, skip, improvement, idea), project, lane, rows, id, why, plan"; return 2; }
   f="$(intake_find "$1")" || { say "no kept answer $1; --report lists them"; return 1; }
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cR --arg h "$1" --slurpfile c <(printf '%s\n' "$2") 'fromjson? | if .hash != $h then . else . as $e |

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# agent-web-exit - one JSON line per agent-web start and stop, so a restart's cause outlives the journal.
+# agent-web.service runs it as ExecStartPre (start) and ExecStopPost (stop); only the fleet lease's holder
+# runs agent-web, so the lines are the holder's. The record is <unit>.jsonl in the unit-exits store, which
+# store-sync carries to every machine (a .jsonl merges as a union), so a peer reads the holder's lines.
+#
+#   agent-web-exit start   append {at, host, event: "start"}
+#   agent-web-exit stop    append {at, host, event: "stop", result, code, status, reason}
+#
+# result, code and status are systemd's $SERVICE_RESULT, $EXIT_CODE and $EXIT_STATUS (null when unset).
+# reason is the first line of the unit's stop-reason file (.local/lib/unit-stop-reason.sh), which a
+# planner writes just before its systemctl call; the file is removed once read, and one older than
+# REASON_SECS is a planned stop that never reached the unit, so it is dropped unread. A null reason is a
+# stop nobody planned: result "signal" for a kill, "oom-kill" for the kernel's. A stop whose result is
+# exec-condition is a start the unit's ExecCondition skipped (a machine without the lease) and is not
+# recorded. The record keeps its last 500 lines. AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the
+# unit name. It always exits 0 on a known verb: a record it cannot write must never fail or block the unit.
+
+set -uo pipefail
+
+LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
+# shellcheck source=../lib/unit-stop-reason.sh
+. "$LIB/unit-stop-reason.sh"
+# shellcheck source=../lib/stat.sh
+. "$LIB/stat.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$LIB/agent-store.sh"
+UNIT="${AGENT_WEB_UNIT:-agent-web.service}"
+KEEP=500
+REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent-web's stop timeout
+
+unrecorded() { printf 'agent-web-exit: %s, so this %s is not recorded\n' "$1" "$verb" >&2; exit 0; }
+
+verb="${1:-}"
+case "$verb" in start | stop) ;; *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;; esac
+LOG="${AGENT_WEB_EXITS:-$(store_dir unit-exits --write)/$UNIT.jsonl}" || unrecorded "the unit-exits store has no path"
+host=$(uname -n | cut -d. -f1)
+now=$(date +%s)
+at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ)
+case "$verb" in
+  start) line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}') ;;
+  stop)
+    [ "${SERVICE_RESULT:-}" != exec-condition ] || exit 0
+    f=$(stop_reason_file "$UNIT") reason=""
+    if [ -f "$f" ]; then
+      mtime=$(stat_mtime "$f")
+      [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -le "$REASON_SECS" ] && { IFS= read -r reason <"$f" || true; }
+      rm -f "$f"
+    fi
+    line=$(jq -nc --arg at "$at" --arg host "$host" --arg result "${SERVICE_RESULT:-}" --arg code "${EXIT_CODE:-}" \
+      --arg status "${EXIT_STATUS:-}" --arg reason "$reason" \
+      'def n: if . == "" then null else . end;
+       {at: $at, host: $host, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
+    ;;
+esac
+[ -n "$line" ] || unrecorded "jq gave no line"
+
+mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
+printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
+if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
+  # The copy is made outside the synced store, so store-sync never commits it; one unit's start and stop
+  # hooks run one after the other, so no append lands between the tail and the rewrite.
+  tmp=$(mktemp "${UNIT_STOP_REASON_DIR%/*}/agent-web-exit.XXXXXX" 2>/dev/null || mktemp) &&
+    tail -n "$KEEP" "$LOG" >"$tmp" && cat "$tmp" >"$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
+  rm -f "${tmp:-}"
+fi
+exit 0

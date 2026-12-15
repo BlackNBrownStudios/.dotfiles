@@ -130,16 +130,30 @@ regate_wait() {
 # or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A validate item
-# reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
+# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
+# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
+# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
+# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
+# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
 pr_twin_owner() {
-  local refs
+  local refs twin
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  if [ -n "${REAP_SNAP+x}" ]; then
+    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
+    [ -n "$twin" ] || return 0
+    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
+  fi
+  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
+}
+
+# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
+pr_twin_pick() {
+  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "${LAND_STEP_JQ:?land-step.jq not loaded}"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
+      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
@@ -217,6 +231,75 @@ pr_open_at_filing() {
   return 1
 }
 
+# parked_twin <slug> <item json> <pr> <note> <color> <head> -- own_parked_pr's one owner per PR: rc 0 when another live
+# item outranks this one on its PR (pr_twin_owner), which then stays in review, said once in its note.
+parked_twin() {
+  local twin
+  twin=$(pr_twin_owner "$1" "$2")
+  [ -n "$twin" ] || return 1
+  [ "$4" = "PR $3 is worked by queue item $twin" ] || {
+    agent-queue set "$1" "note=PR $3 is worked by queue item $twin" >/dev/null
+    logline "queue item $1: PR $3 $5 at ${6:0:12}, left to queue item $twin, which owns it"
+  }
+  return 0
+}
+
+# REAP_PR_JOBS: the PR reads reap_prs runs at once. One at a time, about 0.7 s each, the reads of 53 parked
+# PRs took 41 s of a 159 s reap sessions step on razer-laptop (2026-12-14, ar-9642).
+: "${REAP_PR_JOBS:=8}"   # mechanism: enough reads at once to take a reap's PRs in seconds, few enough for one gh token
+
+# reap_prs <queue list> -> "<ref>\t<PR_STATE line>" for the PR of each review item that names one (owner/repo#N, no
+# merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for settle_item's read
+# alone (pr_snap_line); every other reader of a PR reads it live (item_pr_state). A read that fails prints nothing, so its item reads live.
+reap_prs() {
+  local d i n=0 refs=()
+  mapfile -t refs < <(jq -r 'select(.state == "review" and (.merged // "") == "" and ((.pr // "") | test("^[^/ ]+/[^/# ]+#[0-9]+$")))
+    | [.pr, .project // ""] | @tsv' <<<"$1" 2>/dev/null | awk -F'\t' '!seen[$1]++')
+  [ ${#refs[@]} -gt 0 ] && d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-reap-prs.XXXXXX") || return 0
+  # In a subshell, so wait -n waits on these reads alone, never on a job of the caller's.
+  (
+    for i in "${!refs[@]}"; do
+      if [ "$n" -ge "$REAP_PR_JOBS" ]; then wait -n; n=$((n - 1)); fi
+      pr_snap_read "${refs[i]%%$'\t'*}" "${refs[i]#*$'\t'}" >"$d/$i" </dev/null 2>/dev/null &
+      n=$((n + 1))
+    done
+    wait
+  )
+  cat "$d"/* 2>/dev/null
+  rm -rf "$d"
+}
+
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
+pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
+
+# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails.
+pr_snap_read() {
+  local line
+  line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
+  printf '%s\t%s\n' "$1" "$line"
+}
+
+# pr_snap_line <ref> -> the reap's prefetched line for <ref> (reap_prs) when it reads OPEN or MERGED, rc 1 otherwise.
+# A merge is final; a CLOSED PR is read live, since one reopened since would fail its item.
+pr_snap_line() {
+  [ -n "$1" ] && [[ "${PR_SNAP[$1]:-}" == OPEN\ * || "${PR_SNAP[$1]:-}" == MERGED\ * ]] || return 1
+  printf '%s\n' "${PR_SNAP[$1]}"
+}
+
+# pr_snap_live <slug> <item json> -- rc 0 when the item's PR reading did not come from the reap's prefetch, or a live
+# read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
+# requeues an item or reruns its jobs, since the prefetch is up to one reap old. A confirmed reading leaves PR_SNAP, so a
+# second ask for the same PR in this reap reads live once, not twice.
+pr_snap_live() {
+  local pr project snap live
+  IFS=$'\t' read -r pr project < <(jq -r '[.pr // "", .project // ""] | @tsv' <<<"$2" 2>/dev/null)
+  snap=$(pr_snap_line "$pr") || return 0
+  live=$(pr_live_line "$pr" "$project" 2>/dev/null) || live=''
+  [ "$live" != "$snap" ] || { unset 'PR_SNAP[$pr]'; return 0; }
+  logline "queue item $1: PR $pr read ${live:-unreadable} live, ${snap} at the reap's start; left for the next pass"
+  return 1
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -242,13 +325,13 @@ pr_open_at_filing() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 # The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
   # head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
   if [ "$5" = INFRA ] || { [ "$5" = FAIL ] && [ "$2" != unrecorded ] && unstarted_cut "$slug" "$it" "$head" "${8:--}"; }; then
-    [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
+    [ "$2" = unrecorded ] || { pr_snap_live "$slug" "$it" && ! infra_rerun "$slug" "$it" "$head" "${7:--}"; } || return 0
     set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"
   fi
   # cause: the requeue's cause on the run's outcome (MOVE_CAUSES): a green PR's lander merges the run's
@@ -278,15 +361,9 @@ own_parked_pr() {
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
   fi
-  # One owner per PR: an item another live item outranks on this PR stays in review, said once.
-  twin=$(pr_twin_owner "$slug" "$it")
-  if [ -n "$twin" ]; then
-    [ "$note" = "PR $pr is worked by queue item $twin" ] || {
-      agent-queue set "$slug" "note=PR $pr is worked by queue item $twin" >/dev/null
-      logline "queue item $slug: PR $pr $color at ${head:0:12}, left to queue item $twin, which owns it"
-    }
-    return 0
-  fi
+  # One owner per PR (parked_twin); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
+  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
+  pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
