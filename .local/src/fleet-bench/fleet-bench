@@ -298,6 +298,8 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/prom.sh"
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
+# shellcheck source=../lib/claude-transcript.sh
+. "$BENCH_BIN/../lib/claude-transcript.sh"   # session_transcript: canary score's opened paths
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -585,8 +587,9 @@ def tally: map({reason: ., n: 1}) | top;
 def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .ask_pending != true);   # on items_owned items (lib/chain.sh): ask_pending marks a waiting item whose ask: tag names a pending ask
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
-# A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in.
-def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "";
+# A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
+# nor is a run under a context condition (canary queue --context: less text loaded than a dispatched start).
+def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "" and (.context // "full") == "full";
 # canary_control($t): a lane (score row) running task $t is the positive control: the claude baseline on opus
 # doing a 1-point known-answer task, which the instrument must see pass. A row with no model is not one: its
 # harness record was lost (a free lane run has scored as bare claude), so it vouches for nothing.

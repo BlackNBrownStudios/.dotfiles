@@ -151,11 +151,12 @@ fn canary_batch(r: &Value) -> String {
     }
 }
 
-/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort.
+/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
 fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
     let none = Value::Str(String::new());
-    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none
+    let full = Value::Str("full".into());
+    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none && r.or("context", &full) == &full
 }
 
 /// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
@@ -865,6 +866,16 @@ mod tests {
     }
 
     const T: i64 = 1_765_000_000;
+
+    #[test]
+    fn the_canary_baseline_is_claude_at_no_pinned_effort_on_the_full_context() {
+        for row in [r#"{}"#, r#"{"harness":"claude","effort":"","context":"full"}"#, r#"{"context":null}"#] {
+            assert!(canary_base(&v(row)), "{row} is the baseline");
+        }
+        for row in [r#"{"harness":"codex"}"#, r#"{"effort":"high"}"#, r#"{"context":"domain"}"#, r#"{"context":"minimal"}"#] {
+            assert!(!canary_base(&v(row)), "{row} is a lane of its own");
+        }
+    }
 
     #[test]
     fn a_key_list_splits_as_jq_splits_it() {

@@ -560,7 +560,11 @@ echo "$2: room"; exit 0
   rm "$BENCH_CANARY_DIR/big.json" "$BENCH_CANARY_DIR/nopts.json"
   mv "$SANDBOX/canary.before" "$FLEET_BENCH_DIR/canary.jsonl"
   # Both codex sessions leave the human KPIs too (an eval is not work), but only the claude baseline scores canary_:
-  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run.
+  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run; so is a claude run on a context
+  # condition, whose failed run moves no canary_ KPI and lists as a lane of its own.
+  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "m", id: "greet", session_id: "c9", context: "minimal", pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary list --by harness,model
+  assert_line --partial $'claude/-#minimal\t'
   run "$SUBJECT" kpi --json
   run jq -c '[.sessions["7d"], .canary_runs["7d"], .canary_pass_rate["7d"], .canary_cost_per_task["7d"]]' <<<"$output"
   assert_output '[1,1,1,3]'
@@ -764,4 +768,30 @@ echo "$2: room"; exit 0
   assert_failure 2
   run "$SUBJECT" canary matrix --days x
   assert_failure 2
+}
+
+@test "canary lanes: queue --context makes a claude lane of the condition, its item carries the context and its brief ends the session; full is the plain lane" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context minimal
+  assert_success
+  assert_output "fleet-bench: canary: 1 queued, 0 already queued for $week (claude#minimal)"
+  assert_equal "$(jq -c '[.agent, .context, .title]' "$CQ/canary-greet-$week-claude-min.json")" "[\"claude\",\"minimal\",\"check(canary): greet $week claude#minimal\"]"
+  grep -q "canary-close canary-greet-$week-claude-min (it closes the item by the score: ok when the oracle passed, failed when it did not), then end the session." "$CQ/add.log"
+  run grep -c 'the wind-down skill' "$CQ/add.log"
+  assert_output 0
+  # A second condition is a lane of its own; full adds no condition, so it is the plain claude lane.
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --model opus --effort high --context domain
+  assert_success
+  assert_equal "$(jq -c '[.model, .effort, .context]' "$CQ/canary-greet-$week-opus-hi-dom.json")" '["opus","high","domain"]'
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context full
+  assert_success
+  assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude.json")" null
+  # Refusals: another harness has no flag for it, and only the three conditions are one.
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol --context minimal
+  assert_failure 2
+  assert_output --partial '--context needs --harness claude'
+  run "$SUBJECT_TRIAGE" canary queue --harness claude --context bare
+  assert_failure 2
+  assert_output --partial '--context takes full, domain or minimal'
 }

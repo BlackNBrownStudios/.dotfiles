@@ -447,6 +447,31 @@ load 'common'
 }
 
 
+@test "a claude item's context reaches claude as its launch flags; an unknown context, or one under a lane sandbox, refuses the start" {
+  game_ready
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue set fix-menu agent=claude model=haiku effort=low context=bare >/dev/null
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_failure 2
+  assert_output --partial "context 'bare' is not one a claude start takes (full, domain, minimal)"
+  agent-queue set fix-menu context=minimal >/dev/null
+  # Every hook off would drop the sandbox's own hooks, so a sandboxed fleet refuses the condition.
+  DISPATCH_SANDBOX_PROFILE=strict run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_failure 2
+  assert_output --partial "turns every hook off, which lane sandbox 'strict' would not survive"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
+  # full is the normal launch: no flag at all.
+  assert_equal "$(claude_context '{"context": "full"}')$(claude_context '{}')" ''
+  assert_equal "$(claude_context '{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
+}
+
+
 @test "start --resume of a claude item resumes on the model its start ran, at the item's effort" {
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-9 run

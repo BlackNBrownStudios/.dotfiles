@@ -255,6 +255,33 @@ class Requests:
         return sp + r["parts"], tools
 
 
+def first_request(path):
+    """The first recorded request of one transcript: {"parts": {part: chars}, "tools": n}, or None when it
+    recorded none. `agent-usage session` shows it, so a launch's loaded text (a canary context condition,
+    a trim) is read back from what the session actually sent. The whole file is read first, since a
+    request's shape line may come after it."""
+    reqs, first = Requests(), None
+    try:
+        fh = open(path, errors="ignore")
+    except OSError:
+        return None
+    with fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("type") in ("api-request-shape", "api-request-blob", "api-request"):
+                reqs.line(d)
+                if first is None and d.get("type") == "api-request" and d.get("id"):
+                    first = d["id"]
+    got = reqs.parts(first) if first else None
+    if got is None:
+        return None
+    parts, tools = got
+    return {"parts": dict(sorted(((k, v) for k, v in parts.items() if v), key=lambda kv: -kv[1])), "tools": len(tools)}
+
+
 def ts(s):
     try:
         return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
@@ -1455,6 +1482,11 @@ def print_burn_sessions(out, top, sort):
 
 
 def main():
+    if sys.argv[1:2] == ["--first-request"]:  # agent-usage session: one transcript, no window
+        if len(sys.argv) != 3:
+            sys.exit("usage: agent-usage-burn.py --first-request <transcript>")
+        print(json.dumps(first_request(sys.argv[2])))
+        return
     ap = burn_parser()
     a = ap.parse_args()
     start, end = burn_window(ap, a)

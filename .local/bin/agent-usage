@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-usage - what a Claude session actually cost: tokens, models, wall time, USD.
 #
-#   agent-usage session <id> [--json]        one session's rollup
+#   agent-usage session <id> [--json]        one session's rollup, with its first request's loaded parts
 #   agent-usage rows <project> [--since E]   TSV for the cockpit (registry, no recompute)
 #   agent-usage rollup [--project P] [--since E] [--until E]   per-project totals + TOTAL
 #   agent-usage changelog <project> --since E [--until E]   markdown for a version note
@@ -231,6 +231,8 @@ cmd_session() {
   fi
 
   local total=$(( in + out + cw + cr ))
+  # The first request's parts in chars (agent-usage-burn.py --first-request): what the launch loaded.
+  local first; first=$(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-usage-burn.py" --first-request "${t:-/nonexistent}" 2>/dev/null) || first=null
 
   if [ "$json" -eq 1 ]; then
     # bounded: a number, flag or timestamp; a number or flag with a null or zero default
@@ -239,14 +241,15 @@ cmd_session() {
       --arg cost "${cost:-}" --argjson partial "$partial" \
       --arg by_model "$by_model" \
       --argjson i "$in" --slurpfile o <(printf '%s\n' "$out") --argjson cw "$cw" --slurpfile cr <(printf '%s\n' "$cr") \
-      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" \
+      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" --argjson first "${first:-null}" \
       '{session_id:$id,
         cost_usd:(if $cost == "" then null else ($cost | tonumber) end),
         usage_source:$src, usage_partial:$partial, duration_s:$d, requests:$n,
         models:($models | split(",") | map(select(. != "-"))),
         cost_by_model:(if $by_model == "-" then null
                        else $by_model | split(",") | map(split("=") | {key: .[0], value: (.[1] | tonumber * 10000 | round / 10000)}) | from_entries end),
-        tokens:{input:$i, output:$o[0], cacheCreation:$cw, cacheRead:$cr[0], total:$total}}'
+        tokens:{input:$i, output:$o[0], cacheCreation:$cw, cacheRead:$cr[0], total:$total},
+        first_request:$first}'
     return 0
   fi
 
@@ -256,6 +259,8 @@ cmd_session() {
     "$(human "$in")" "$(human "$out")" "$(human "$cw")" "$(human "$cr")" "$(human "$total")"
   printf 'requests  %s\n' "$nreq"
   printf 'duration  %s\n' "$(dur "$duration")"
+  [ "${first:-null}" = null ] ||
+    printf 'first req %s\n' "$(jq -r '"\([.parts | to_entries[] | "\(.key) \(.value)"] | join(", ")) chars; \(.tools) tools"' <<<"$first")"
   if [ "$partial" = true ]; then
     printf 'cost      -  (no telemetry for this session; tokens above are main thread only)\n'
   else
