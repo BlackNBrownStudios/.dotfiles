@@ -127,6 +127,26 @@ claude_effort() {
   esac
 }
 
+# claude_context <item json> -- the launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
+# full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md. --setting-sources drops the files on the
+# subscription, so no --bare (API key only). Every hook goes, the project's too: here the project settings hold the fleet's
+# hooks. A lane sandbox is refused, as its --settings and this one would replace each other, and so is an unknown
+# condition (rc 2), so a typo never scores as full.
+claude_context() {
+  local c src
+  [[ ${1:-} == *'"context"'* ]] || return 0   # most items: no jq on the start path
+  c=$(jq -r '.context // empty' <<<"$1")
+  case "$c" in
+    '' | full) return 0 ;;
+    domain) src=project,local ;;
+    minimal) src=local ;;
+    *) say "start: context '$c' is not one a claude start takes (full, domain, minimal)"; return 2 ;;
+  esac
+  [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: context '$c' turns every hook off, which lane sandbox '$DISPATCH_SANDBOX_PROFILE' would not survive; nothing started"; return 2; }
+  printf ' --setting-sources %s' "$src"
+  printf ' --disable-slash-commands --settings %q' '{"disableAllHooks":true}'
+}
+
 # compact_arm <slug> -- set cmd_start's carm, the item's arm of the compaction A/B (plan
 # pasted-content-id-515a-efficiency-tidy-seal P3, ar-8580): DISPATCH_COMPACT_WINDOW for the items whose slug
 # cksum is odd, `control` for the rest, empty when the knob is 0 (the A/B is off). A window under 100000,
