@@ -292,7 +292,7 @@ fn setting_cells(r: &SettingRow, p: Palette) -> Vec<Cell> {
     };
     vec![
         cell(i.label.clone(), p.head()),
-        cell(r.section.clone(), p.dim()),
+        cell(r.section.full(), p.dim()),
         value,
         cell(
             i.source_text.clone(),
