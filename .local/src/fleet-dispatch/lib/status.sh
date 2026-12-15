@@ -550,16 +550,21 @@ stall_reads() {
 # own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
 # child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
-# no worker takes (`nobody`), a row dispatch no longer lists. Each line names the reason and the row's last
-# verdict, so the row is started or reported, never silent (ar-6888). The age is the row's own
+# no worker takes (`nobody`), a row dispatch does not list, a row behind an item that holds its area. Each line names the reason and the row's last
+# verdict, so the row is started or reported, never silent (ar-6888). A row candidates does not list has its gates read
+# from its board tags as candidates reads them (load_extras), and its project's reason (unlisted_projects): al-12 and
+# mkt-42 tripped on asks still pending, and five rows read only "dispatch does not list it" (ar-9843). A held area names
+# its holder (held_areas, area_holders), not "runnable". The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
-  local linked board facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  local linked board items facts stalled now n out='' max_h=72 project key h listed tags why g gates gw p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  local -a rows=() unl_p=()
+  local -A unl=()
   if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
-  stall_reads linked board || return 2
+  stall_reads linked board '' items || return 2
   asker_map
   now=$(date +%s)
   # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
@@ -567,7 +572,7 @@ cmd_requested_stalled() {
   stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
       .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and (.owner // "agent") == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
         and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
-      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
+      | {project, key: .id, since, tags: ((.tags_cased // .tags // []) | join(" ")), h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
@@ -576,20 +581,47 @@ cmd_requested_stalled() {
   REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
+  # Each held area as "<project>/<area>" to its holders, "<slug> (<state>)", the holder's state from the queue read.
+  held_areas "$facts/cands.jsonl" > "$facts/held.json" && area_holders > "$facts/holders.tsv" &&
+    jq -Rn --slurpfile st <(jq -sc 'map({key: .slug, value: .state}) | from_entries' <<<"$items") '
+      [inputs | select(. != "") | split("\t") | {a: (.[1] | ascii_downcase), h: "\(.[0]) (\($st[0][.[0]] // "active"))"}]
+      | group_by(.a) | map({key: .[0].a, value: (map(.h) | join(", "))}) | from_entries' "$facts/holders.tsv" > "$facts/holders.json" ||
+    { echo "unreadable: the queue items holding an area could not be read"; return 2; }
   jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
-  while IFS=$'\t' read -r project key h why; do
+  readarray -t rows < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" \
+      --slurpfile hd "$facts/held.json" --slurpfile ho "$facts/holders.json" '
+      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r | ($hd[0][$k] // null) as $a
+      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
+      # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty field into the next.
+      | "\(.project)\u001f\(.key)\u001f\(.h)\u001f\(if $r == null then 0 else 1 end)\u001f\(.tags)\u001f"
+        + (if $r == null then "" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
+           elif $r.plan == true then $pw
+           elif $a != null then ("\(.project | ascii_downcase)/\($a)" as $pa | "waits on area \($pa), which \($ho[0][$pa] // "a queue item") holds")
+           else "listed and runnable, no pass started it" end)
+        + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
+  # Why dispatch does not list each project a row of which candidates left out, read once for them all.
+  for r in "${rows[@]}"; do IFS=$'\x1f' read -r p _ _ listed _ <<<"$r"; [ "$listed" = 1 ] || unl_p+=("$p"); done
+  if [ "${#unl_p[@]}" -gt 0 ]; then
+    readarray -t unl_p < <(printf '%s\n' "${unl_p[@]}" | sort -u)
+    r=$(unlisted_projects "${unl_p[@]}") || { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
+    while IFS=$'\t' read -r p why; do [ -z "$p" ] || unl[$p]=$why; done <<<"$r"
+  fi
+  for r in "${rows[@]}"; do
+    IFS=$'\x1f' read -r project key h listed tags why <<<"$r"
     grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
     [ -z "$(off_project "$project")" ] || continue
+    if [ "$listed" = 0 ]; then
+      # Its gates as candidates reads them (load_extras: the row's tags that are gates): one not clear, or a #hold/, is on purpose.
+      gates=''; for g in $tags; do [ -z "${GATE_ST[$g]+x}" ] || gates+="${gates:+ }$g"; done
+      gw=''; [ -z "$gates" ] || gw=$(gate_wait "$gates" "$key")
+      [ -z "$gw" ] && [[ " $gates" != *" hold/"* ]] || continue
+      if [ -n "${unl[$project]:-}" ]; then why="dispatch does not list project $project: ${unl[$project]}$why"
+      else why="dispatch does not list it, though it lists its project$why"; fi
+    fi
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
-  done < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
-      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
-      | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
-      | "\(.project)\t\(.key)\t\(.h)\t"
-        + (if $r == null then "dispatch does not list it" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
-           elif $r.plan == true then $pw else "listed and runnable, no pass started it" end)
-        + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
+  done
   [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
@@ -1002,13 +1034,12 @@ row_state_facts() {
       | map(.[0] as $h | ($h | floors) as $hf | .[1:][] | select(floors - $hf == [])
           | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' <<<"$ranked" > "$1/ahead.json" ||
     { echo "unreadable: picks over the candidates did not parse"; return 2; }
-  # bounded: each project's game names and the active items' areas
-  jq -sc --argjson games "$(game_areas < "$1/cands.jsonl")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) --slurpfile ahead "$1/ahead.json" "$ROW_JQ"'
-    ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | map($by[[.project, .lane, .key] | tostring] as $d | (. + {area: row_area($d; $games)}) as $a
-      | {key: "\(.project)\t\(.key)", value: ({off, nobody, plan, gated, line, dsig}
-          + (if (.nobody // "") == "" and (.gated == true or $d != null) and ($a | area_held($busy)) then {held_area: $a.area} else {} end)
-          + ($ahead[0]["\(.project)\t\(.key)"] // {}))})
+  held_areas "$1/cands.jsonl" > "$1/held.json" &&
+  jq -sc --slurpfile held "$1/held.json" --slurpfile ahead "$1/ahead.json" '
+    map("\(.project)\t\(.key)" as $k
+      | {key: $k, value: ({off, nobody, plan, gated, line, dsig}
+          + (if $held[0][$k] != null then {held_area: $held[0][$k]} else {} end)
+          + ($ahead[0][$k] // {}))})
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   echo '{}' > "$1/judged.json"
@@ -1032,6 +1063,20 @@ row_state_facts() {
   jq -Rsc 'split("\n") | map(select(. != "") | split("\u001f") | {key: .[0], value: {st: .[1], why: .[2]}}) | from_entries' "$1/gates.tsv" > "$1/gates.json"
   : > "$1/asks.txt"
   [ -z "$rbw" ] || open_asks > "$1/asks.txt" || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
+}
+
+# held_areas <candidate lines file> -> {"<project>\t<key>": "<area>"}: each candidate a day worker takes whose area an
+# active item holds, by picks' own test (ROW_JQ area_held, on the area row_area gives it from its latest verdict). Only
+# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. row_state
+# (held_area) and requested-stalled read it, so the two name the same hold.
+held_areas() {
+  # bounded: each project's game names and the active items' areas
+  jq -sc --argjson games "$(game_areas < "$1")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+    ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
+    | map($by[[.project, .lane, .key] | tostring] as $d | . + {area: row_area($d; $games)}
+      | select((.nobody // "") == "" and (.gated == true or $d != null) and area_held($busy))
+      | {key: "\(.project)\t\(.key)", value: .area})
+    | from_entries' "$1"
 }
 
 # headroom [--json] [--live] -- the window over the limits: how many more queue items a start could take now
