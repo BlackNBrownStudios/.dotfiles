@@ -81,8 +81,26 @@ canary_lane() {
     def nz: if . == "" then null else . end;
     ($eh | nz // $it[0].agent // (if $cx != "" then "codex" else "claude" end)) as $h
     | {harness: $h, model: ($em | nz // $it[0].model // null | nz), effort: ($it[0].effort // null | nz), end_reason: ($it[0].end_reason // null | nz),
+       context: ($it[0].context // null | nz),
        session_id: ((if $h == "claude" then $cl elif $h == "codex" then $cx else "" end | nz)
                     // ($it[0].sessions // "" | split(" ") | map(select(length > 0)) | last))}'
+}
+
+# canary_opened <lane json> -> a JSON array of the instruction text a claude run opened, from its transcript
+# so far (score runs inside the session): each .md path a Read named or a Bash command line named (no glob or regex), and `skill:<name>`
+# for each Skill call, sorted and unique; null for another harness or a transcript not found. A line still being written is skipped, not the audit. The leak audit of the
+# context conditions (plan pasted-content-id-454e-post-lauren-memoized-sky P3): a domain or minimal run that opened a
+# skill or the global CLAUDE.md read text its condition left out, and across full runs it names the text never opened.
+# The main thread only: a subagent's reads are in its own file.
+canary_opened() {
+  local h sid tr
+  IFS=$'\t' read -r h sid < <(jq -r '[.harness, .session_id // ""] | @tsv' <<<"$1")
+  [ "$h" = claude ] && [ -n "$sid" ] && tr=$(session_transcript "$sid") && [ -n "$tr" ] || { echo null; return 0; }
+  jq -Rcn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
+      | if .name == "Read" then (.input.file_path // "" | select(endswith(".md")))
+        elif .name == "Skill" then "skill:\(.input.skill // "?")"
+        elif .name == "Bash" then (.input.command // "" | scan("[^\\s\"\u0027`;|&()<>=]+\\.md(?![\\w.])"))
+        else empty end | select(test("[*\\\\]") | not)] | unique' "$tr" 2>/dev/null || echo null
 }
 
 # canary start <id>: the session's own worktree, clean, moved to the task's base (detached), tests/vendor linked in.
@@ -90,10 +108,12 @@ canary_lane() {
 # back (ar-5935: a detached session tree lost its branch); a second start keeps the first one's. A start that fails
 # after its checkout puts the tree back there.
 # A base that leaves untracked a path HEAD tracks is refused and the tree put back: git could not remove a directory
-# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933, or ignored files in a
-# tracked one), which score's clean would delete, and the run would start on a tree that is not base.
+# that is not empty (a populated submodule at a base before it was one, muxpoon in ar-5933), which score's clean
+# would delete, and the run would start on a tree that is not base. Files HEAD ignored in such a directory (built
+# output whose .gitignore the base removes: .local/src/fleet/target/, ar-9660) are moved aside first (canary_clear_ignored),
+# and canary_restore moves them back.
 canary_start() {
-  local t top base orig from left mark
+  local t top base orig from left mark ign=()
   t=$(canary_task "${1:?usage: fleet-bench canary start <id>}") || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) || { say "canary start: not in a git worktree"; return 2; }
   base=$(jq -r .base <<<"$t")
@@ -107,19 +127,78 @@ canary_start() {
   # Written before the checkout, so a start killed between the two still knows where to go back to.
   printf '%s\t%s\n' "$orig" "$(git -C "$top" rev-parse "$base^{commit}")" >"$mark" || { say "canary start: could not record $orig in $mark"; return 1; }
   from=$(git -C "$top" rev-parse HEAD) || return 1
+  # Listed before the checkout, while the .gitignore that ignores them is still in the tree.
+  mapfile -d '' -t ign < <(git -C "$top" ls-files -z --others --ignored --exclude-standard --directory)
   git -C "$top" checkout -q --detach "$base" || { rm -f "$mark"; return 1; }
-  left=$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
-           [ -z "$(git -C "$top" ls-tree --name-only "$from" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
-         done | paste -sd ' ')
+  left=$(canary_left "$top" "$from")
+  if [ -n "$left" ] && [ "${#ign[@]}" -gt 0 ] && canary_clear_ignored "$top" "$left" "${ign[@]}"; then
+    left=$(canary_left "$top" "$from")
+  fi
+  left=$(paste -sd ' ' <<<"$left")
   if [ -n "$left" ]; then
     canary_restore "$top" "$orig" || { say "canary start: $base leaves $left untracked in $top, and $top could not be put back at $orig"; return 1; }
-    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or ignored files in it), so $top stays at $orig"; return 2
+    say "canary start: $base leaves $left untracked in $top (git could not remove a tracked directory that is not empty: a submodule's copy, or a repo in its ignored files), so $top stays at $orig"; return 2
   fi
   # Here, outside the lane sandbox, so the run can run the tests its brief names (canary_vendor).
   canary_vendor "$top" "$base" || {
     canary_restore "$top" "$orig" || say "canary start: $top could not be put back at $orig"
     say "canary start: could not link $top/tests/vendor, so the run would have no bats"; return 1; }
   printf 'canary %s: %s is at %s\n%s\n' "$1" "$top" "${base:0:10}" "$(jq -r .task <<<"$t")"
+}
+
+# canary_left <tree> <from> -> each path untracked in the tree now that commit <from> tracked, one a line
+canary_left() {
+  git -C "$1" -c core.quotePath=false ls-files --others --exclude-standard --directory | while IFS= read -r p; do
+    [ -z "$(git -C "$1" ls-tree --name-only "$2" -- "${p%/}")" ] || printf '%s\n' "${p%/}"
+  done
+}
+
+# canary_kept <tree> -> the directory in the tree's own git dir that holds what canary_clear_ignored moved aside, at
+# its path in the tree; <dir>.list names each moved path, NUL-separated
+canary_kept() { git -C "$1" rev-parse --path-format=absolute --git-path fleet-bench-canary-kept; }
+# canary_kept_note <tree> -> "; the ignored files ... wait in <canary_kept>" when canary start moved some aside, else
+# nothing: canary start writes its mark before it moves any, so this rides on the marked tree's line
+canary_kept_note() {
+  local k; k=$(canary_kept "$1") && [ -s "$k.list" ] || return 0
+  printf '; the ignored files canary start moved aside wait in %s' "$k"
+}
+
+# canary_clear_ignored <tree> <left> <ignored>... -> each <ignored> path (HEAD's, listed before the checkout) inside a
+# <left> path moved to canary_kept, then the left paths' emptied directories removed, as the checkout would have
+# removed them. A .git anywhere under a left path (a submodule's copy, a repo) moves nothing, rc 1, so the refusal
+# leaves the tree as it found it. Start's clean check means nothing else untracked was in the tree at HEAD.
+canary_clear_ignored() {
+  local top=$1 left=$2 l p kept moved=()
+  shift 2
+  while IFS= read -r l; do
+    [ -z "$(find "$top/$l" -name .git -print -quit 2>/dev/null)" ] || return 1
+    for p in "$@"; do
+      p=${p%/}
+      case "$p" in "$l" | "$l"/*) moved+=("$p") ;; esac
+    done
+  done <<<"$left"
+  [ "${#moved[@]}" -gt 0 ] || return 1
+  kept=$(canary_kept "$top") || return 1
+  for p in "${moved[@]}"; do
+    mkdir -p "$kept/$(dirname -- "$p")" && mv -- "$top/$p" "$kept/$p" && printf '%s\0' "$p" >>"$kept.list" ||
+      { say "canary start: could not move $top/$p aside to $kept"; return 1; }
+  done
+  while IFS= read -r l; do
+    [ ! -d "$top/$l" ] || find "$top/$l" -depth -type d -empty -delete
+  done <<<"$left"
+}
+
+# canary_unkeep <tree> -> each path canary_clear_ignored moved aside moved back into the tree, and canary_kept
+# removed; a path the tree holds again is left in canary_kept, said
+canary_unkeep() {
+  local kept p left=0
+  kept=$(canary_kept "$1") && [ -s "$kept.list" ] || return 0
+  while IFS= read -r -d '' p; do
+    if [ -e "$1/$p" ] || ! { mkdir -p "$1/$(dirname -- "$p")" && mv -- "$kept/$p" "$1/$p"; }; then
+      say "canary: could not move $p back into $1, so it stays in $kept"; left=1
+    fi
+  done <"$kept.list"
+  [ "$left" = 1 ] || rm -rf -- "$kept" "$kept.list"
 }
 
 # canary_mark <tree> -> the file in the tree's own git dir (per worktree) that holds `<place>\t<base sha>`: where
@@ -135,10 +214,12 @@ canary_marked() {
 }
 
 # canary_restore <tree> <place> -> the tree checked out at <place> (a branch it attaches, else a commit,
-# detached), and its canary_mark removed; rc 1 when the checkout fails, the mark kept
+# detached), what canary start moved aside back in it (canary_unkeep), and its canary_mark removed; rc 1 when the
+# checkout fails, the mark kept
 canary_restore() {
   if git -C "$1" show-ref --verify -q "refs/heads/$2"; then git -C "$1" checkout -q "$2" --
   else git -C "$1" checkout -q --detach "$2" --; fi || return 1
+  canary_unkeep "$1"
   rm -f "$(canary_mark "$1")"
 }
 
@@ -209,10 +290,10 @@ canary_score() {
   control=$(jq -n --argjson t "$t" --argjson l "$lane" "$JQ_LIB"'$l | canary_control($t)')
   # bounded: a number, flag or timestamp; the finding limits, one number per key; one config object, a few KB
   jq -nc --argjson t "$t" --argjson e "$(now)" --arg run "$run" --argjson rc "$rc" --argjson l "$lane" \
-    --argjson pass "$pass" --arg end "$end" --slurpfile control <(printf '%s\n' "$control") \
+    --argjson pass "$pass" --arg end "$end" --slurpfile control <(printf '%s\n' "$control") --slurpfile opened <(canary_opened "$lane") \
     --argjson cfg "$cfg" '{epoch: $e, run: $run, id: $t.id, project: $t.project, pr: ($t.pr // null),
       session_id: $l.session_id, harness: $l.harness, model: $l.model, effort: $l.effort, pass: $pass, rc: $rc,
-      end_reason: (if $end == "" then null else $end end), config: $cfg} + (if $control[0] then {control: true} else {} end)' >>"$CANARY" ||
+      end_reason: (if $end == "" then null else $end end), config: $cfg, opened: $opened[0]} + ($l | if .context then {context} else {} end) + (if $control[0] then {control: true} else {} end)' >>"$CANARY" ||
     { say "canary score: could not record $run in $CANARY"; return 1; }
   printf 'canary %s: %s (exit %s), log %s\n' "$id" "$verdict" "$rc" "$log"
   [ "$control" != true ] || [ "$pass" != false ] ||
@@ -220,7 +301,7 @@ canary_score() {
     say "canary score: the positive control failed, so every run of $(jq -rn --arg r "$run" --argjson e "$(now)" "$JQ_LIB"'{run: $r, epoch: $e} | canary_batch') reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"
   # The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
   if [ -z "$reset" ]; then
-    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it"
+    ! orig=$(canary_marked "$top") || say "canary score: canary start found $top at $orig, and it stays where the run left it$(canary_kept_note "$top")"
     return 0
   fi
   { git -C "$top" reset -q --hard "$base" && git -C "$top" clean -fdq; } ||
@@ -331,8 +412,9 @@ canary_lanes() {
     | ($ts | split("\n") | map(select(length > 0) | fromjson | {key: .id, value: .pts}) | from_entries) as $pts
     | [$k[] | select(canary_base and canary_ran)] as $base
     | ($base | map(.id) | unique) as $bt
-    | $k | group_by([.harness // "claude", .model // "", .effort // ""] + (if $by == "pts" then [$pts[.id // ""] // 0] else [] end)) | map(
+    | $k | group_by([.harness // "claude", .model // "", .effort // "", (.context // "" | if . == "full" then "" else . end)] + (if $by == "pts" then [$pts[.id // ""] // 0] else [] end)) | map(
         (.[0] | {harness: (.harness // "claude"), model: (.model // null), effort: (.effort // null)}
+          + (if .context and .context != "full" then {context: .context} else {} end)
           + (if $by == "pts" then {pts: $pts[.id // ""]} else {} end)) as $lane
         | any(.[]; canary_base) as $isbase
         | length as $all | map(select(.instrument)) as $inst
@@ -356,7 +438,7 @@ canary_lanes() {
            cost_per_run: ($rs | mean(.o.cost_usd) | if . then round1 else . end),
            tokens_per_run: ($rs | mean(.o.tokens_total) | if . then round else . end)}) | .[]' |
     if [ -n "$1" ]; then cat; else
-      jq -r "$JQ_LIB"'"\(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end)\(if has("pts") then "\t\(.pts // "-") pts" else "" end)\t\(.runs) runs\(if .not_run > 0 then " (+\(.not_run) not run)" else "" end)\(if .instrument > 0 then " (+\(.instrument) instrument)" else "" end)\t\(.tasks) tasks\tpass \(ci_cell(.pass_rate; .pass_ci; .runs))\(if .same_tasks == null then "" else "\tsame \(.same_tasks): pass \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) vs claude \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks))\(if .vs_claude then ", \(.vs_claude)" else "" end)" end)\t\(.joined) joined\t\(.min_per_run // "-") min\t\(.turns_per_run // "-") turns\t$\(.cost_per_run // "-")\t\(.tokens_per_run // "-") tokens"'
+      jq -r "$JQ_LIB"'"\(lane_label)\(if has("pts") then "\t\(.pts // "-") pts" else "" end)\t\(.runs) runs\(if .not_run > 0 then " (+\(.not_run) not run)" else "" end)\(if .instrument > 0 then " (+\(.instrument) instrument)" else "" end)\t\(.tasks) tasks\tpass \(ci_cell(.pass_rate; .pass_ci; .runs))\(if .same_tasks == null then "" else "\tsame \(.same_tasks): pass \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) vs claude \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks))\(if .vs_claude then ", \(.vs_claude)" else "" end)" end)\t\(.joined) joined\t\(.min_per_run // "-") min\t\(.turns_per_run // "-") turns\t$\(.cost_per_run // "-")\t\(.tokens_per_run // "-") tokens"'
     fi
 }
 
@@ -372,7 +454,7 @@ canary_lanes_section() {
   echo "| Lane | Runs | Not run | Instrument | Tasks | Pass | Same | Pass on same | Claude on same | Vs claude | Min | Turns | Cost | Tokens |"
   echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
   jq -r "$JQ_LIB"'def d: if . == null then "-" else tostring end;
-    "| \(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
+    "| \(lane_label) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
 }
 
 canary_matrix() {
@@ -423,7 +505,7 @@ canary_matrix() {
           | $t[$i] + if $p[$i][3] == "1" then {type: $p[$i][0], area: ($p[$i][1] | if . == "-" then null else . end)} else {} end end') ||
       { say "canary matrix: notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)"; return 1; }
   fi
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CANARY" --since "$since" 2>/dev/null | jq -c 'if type == "array" then .[] else . end') ||
     { say "canary matrix: the done items could not be read"; return 1; }
   forgejo=$(jq -r --slurpfile is <(printf '%s\n' "$items") '($is | map(.project) | unique) as $ps
               | .paths // {} | to_entries[] | select(.value as $p | $ps | index($p)) | "\(.key)\t\(.value)"' "$BENCH_PROJECT_MAP" 2>/dev/null |
@@ -550,6 +632,43 @@ canary_shepherd() {
     fi
 }
 
+# canary ablate [--json]: the context ablation's score (plan pasted-content-id-454e-post-lauren-memoized-sky P4), by the prune rule
+# registered in BENCH_CANARY_ABLATION before any run: the first `reps` graded runs of each task under each condition (full,
+# domain, minimal: the rows `fleet-triage canary ablate` queued, which carry a context), a pass rate a condition, and the verdict
+# by walking up from minimal: a larger condition replaces the smaller one kept so far only when its pass rate is at least
+# `min_gain_pts` points higher; a tie goes to less text. A run not run or an instrument fault is no run. The verdict is `pending`
+# until every condition has all its runs. `opened` is each condition's leak audit: the paths its runs read, with the runs that did.
+canary_ablate() {
+  local json=''
+  case "${1:-}" in '') ;; --json) json=1 ;; *) say "usage: fleet-bench canary ablate [--json]"; return 2 ;; esac
+  [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
+  jq -e '(.tasks | type == "array" and length > 0) and (.reps | type == "number" and . >= 1) and (.min_gain_pts | type == "number")' "$BENCH_CANARY_ABLATION" >/dev/null 2>&1 ||
+    { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks, reps and min_gain_pts"; return 2; }
+  jq -n --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'
+    $a[0] as $cfg | (($cfg.tasks | length) * $cfg.reps) as $want
+    | ["minimal", "domain", "full"] as $order
+    | ($k | canary_graded | map(select((.harness // "claude") == "claude" and (.id | IN($cfg.tasks[])) and (.context // "" | IN($order[]))))) as $rows
+    | [$order[] as $c | ($rows | map(select(.context == $c))) as $cr
+       | ([$cr[] | select(canary_ran)] | group_by(.id) | map(sort_by(.epoch) | .[:$cfg.reps]) | add // []) as $ran
+       | {condition: $c, runs: ($ran | length), passes: ($ran | map(select(.pass == true)) | length), want: $want,
+          not_run: ($cr | map(select(canary_ran | not)) | length),
+          rate: (if ($ran | length) == 0 then null else (($ran | map(select(.pass == true)) | length) / ($ran | length) * 100 | round) end),
+          opened: ([$ran[] | .opened // [] | .[]] | group_by(.) | map({key: .[0], value: length}) | from_entries)}] as $cells
+    | ($cells | map(select(.runs < .want)) | length == 0) as $complete
+    | (reduce $cells[1:][] as $c ($cells[0] | {kept: .condition, p: .passes, n: .runs, steps: []};
+        if .n > 0 and $c.runs > 0 and ($c.passes * .n - .p * $c.runs) * 100 >= $cfg.min_gain_pts * .n * $c.runs
+        then {kept: $c.condition, p: $c.passes, n: $c.runs, steps: (.steps + [$c.condition])}
+        else . end)) as $w
+    | {rule: "a larger condition is kept over the smaller one kept so far only at \($cfg.min_gain_pts) points or more; ties go to less text",
+       tasks: ($cfg.tasks | length), reps: $cfg.reps, conditions: $cells, complete: $complete,
+       verdict: (if $complete then $w.kept else "pending" end), provisional: $w.kept}' |
+    if [ -n "$json" ]; then cat; else
+      jq -r '"canary ablate: \(.tasks) tasks x \(.reps) reps a condition; \(.rule)",
+        (.conditions[] | "\(.condition)\t\(.passes)/\(.runs) of \(.want) runs\tpass \(.rate // "-")%\t\(.not_run) not run\t\(.opened | length) paths opened"),
+        (if .complete then "verdict: keep \(.verdict)" else "verdict: pending (provisional \(.provisional))" end)'
+    fi
+}
+
 cmd_canary() {
   case "${1:-}" in
     list) shift; canary_list "$@" ;;
@@ -561,7 +680,8 @@ cmd_canary() {
     score) shift; canary_score "$@" ;;
     verdict) shift; canary_verdict "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
+    ablate) shift; canary_ablate "$@" ;;
     harvest) shift; canary_harvest "$@" ;;
-    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
+    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
   esac
 }

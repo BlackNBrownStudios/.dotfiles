@@ -477,6 +477,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        epics,
         weigh: _,
     } = cmd
     else {
@@ -486,6 +487,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if epics {
+        board::print_epics()
     } else if json {
         board::print_json(done_days, later)
     } else if agent {
@@ -512,6 +515,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         }
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
+        }
+        Some(OutboxCmd::Idea { project, raw }) => {
+            outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
         Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),
