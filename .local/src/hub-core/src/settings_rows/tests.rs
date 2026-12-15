@@ -368,7 +368,10 @@ fn a_setting_value_sorts_as_a_number_and_since_by_its_second() {
 fn a_setting_row_serializes_as_its_item_plus_its_section() {
     let v = serde_json::to_value(&settings()[0]).unwrap();
     assert_eq!(v["key"], "pace.RESERVE_PCT");
-    assert_eq!(v["section"]["text"], "Capacity", "a Shown, as every text a person reads");
+    assert_eq!(
+        v["section"]["text"], "Capacity",
+        "a Shown, as every text a person reads"
+    );
     assert_eq!(v["since_at"], 100);
     assert!(
         v.get("item").is_none(),
