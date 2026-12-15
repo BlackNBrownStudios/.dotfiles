@@ -736,6 +736,26 @@ quietrun() {
   [ ! -s "$PLOG" ]
 }
 
+# ar-9796: an error-looking info line seen in two runs filed a fix(logs) row of its own
+@test "triage: info lines that look like errors are no row; inbox-triage refusing another row still is one" {
+  log_triage_setup
+  local n
+  for n in 1 2; do
+    errlog kick $((n * -600)) \
+      "fleet-dispatch-kick: kick: started $n queue item(s), then one launch failed" \
+      "inbox-triage: agent-runtime: left in place, the board's intake refused it: #from/fleet-bench fix(logs): x error 1a2b3c4d: failed" \
+      "HEAD is now at 1a2b3c$n fix(x): a failed run retries" \
+      "inbox-triage: agent-runtime: left in place, the board's intake refused it: #from/ar-9180 fix(x): build failed"
+  done
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_line --partial 'then one launch failed'
+  refute_line --partial 'HEAD is now at'
+  # the echo and the refusal differ past the sample's cut, so one kick row is the refusal alone
+  assert_line --regexp '^fix\(logs\): kick error [0-9a-f]{8}: inbox-triage: agent-runtime: left in place, '
+  assert_equal "$(grep -c '^fix(logs): kick ' <<<"$output")" 1
+}
+
 @test "triage: a stderr error none of the runner's newest two readable runs logs is no row" {
   log_triage_setup
   # one clean run is an intermittent gap, two are the fix gone live; quiet runs count, and a

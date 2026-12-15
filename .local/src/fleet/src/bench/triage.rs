@@ -988,8 +988,8 @@ mod tests {
                  {{\"name\":\"d\",\"finished\":300,\"err\":[{n},{m}]}}\n"
             ),
         );
-        // fleet-bench's TRIAGE_INFO_RE default
-        let info = "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at )";
+        // an info ERE of this test's own; fleet_bench_triage_rows.bats drives fleet-bench's default
+        let info = "started [0-9]+ queue item|#from/fleet-bench |^HEAD is now at ";
         let out = log_lines(&s.0, 100, "error|fatal|traceback|failed", info).unwrap();
         let sig = log_sig(
             b"d",
