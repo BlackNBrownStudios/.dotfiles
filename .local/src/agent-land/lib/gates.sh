@@ -483,7 +483,7 @@ split_gate() {
   local hits open
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
+    { pair_held_requeue "the search for open PRs naming $item"; die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"; }
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
     | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
@@ -511,17 +511,49 @@ pair_branch_gate() {
   esac
   is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
   out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
-    die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"
+    { pair_held_requeue "listing the branches of $pair"; die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"; }
   while read -r _ ref; do
     # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
     [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
     b=${ref#refs/heads/}
-    prs=$(so_branch_prs "$pair" "$b") || die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"
+    prs=$(so_branch_prs "$pair" "$b") || { pair_held_requeue "reading the PRs of $pair's branch $b"; die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"; }
     [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
   done <<<"$out"
   [ "${#bare[@]}" -eq 0 ] && return 0
   # gate: al-split-gate
   die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
+}
+
+# PAIR_HOLD: the agent-hold resource set while the private forge cannot be read (agent-hold set forgejo).
+PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
+
+# pair_held_requeue WHAT: a read of a dotfiles landing's forges (WHAT names it) failed. While PAIR_HOLD is in
+# force for the item, that is the outage the hold names and a re-run cannot pass, so a dispatched session's item
+# goes back to the queue behind the hold (agent-queue requeue --hold; dispatch restarts it on release) with this
+# PR in open_pr:, which the next run's brief continues, and agent-land exits 6: end with /wind-down, not auto. A
+# hand session or a dry run is refused with the requeue command. No hold in force (or a requeue that fails)
+# returns, and the caller refuses as before. Why: on 2026-12-13 sessions died here on the private forge's 403 under
+# the forgejo hold with "re-run", held green PRs for hours and tripped fleet-bottleneck each day (ar-9614).
+pair_held_requeue() {
+  local names held rc=0 out
+  case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) ;; *) return 0 ;; esac
+  [ -n "${item:-}" ] || return 0
+  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  held=$("$HOLD_BIN" check "$PAIR_HOLD" --no-caller --for $names 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || return 0
+  held=$(lastline "$held")
+  if [ "$dry" -eq 0 ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ]; then
+    # Requeue first, so a failed requeue leaves the item as it was; open_pr: then names the PR for the next run's brief.
+    if out=$(aq_retry requeue "$item" --hold "$PAIR_HOLD" 2>&1); then
+      out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) || echo "agent-land: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
+      echo "agent-land: $1 failed while ${held#held: }, so no re-run can pass: $item is requeued behind hold $PAIR_HOLD with $pr_ref in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)" >&2
+      exit 6
+    fi
+    echo "agent-land: requeueing $item behind hold $PAIR_HOLD failed: $(lastline "$out")" >&2
+    return 0
+  fi
+  die "$1 failed while ${held#held: }, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
 }
 
 # split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way
@@ -552,7 +584,7 @@ plan_pr_gate() {
   refs=$(plan_pr_refs "${files[@]}")
   [ -n "$refs" ] || return 0
   all=$(pr_open_listed "$1") ||
-    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+    { pair_held_requeue "listing open PRs for the refs ${files[*]} names"; die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"; }
   open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
     | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
     | ($full | sub("^[^/]*/"; "")) as $short

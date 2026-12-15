@@ -88,7 +88,10 @@ def free_port():
 
 @contextlib.contextmanager
 def scratch_firefox(tool, width=1400, height=900, prefs=None, script_timeout_ms=20000):
-    """A Marionette session on a new headless Firefox with a scratch profile (m.profile); both go on exit."""
+    """A Marionette session on a new headless Firefox with a scratch profile (m.profile); both go on exit.
+    Started with MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1, without which Firefox refuses Marionette:SetContext
+    to the chrome context (the browser's own code, which can see and cancel the requests a page makes):
+    only a Marionette client on this loopback port can switch to it, never a page."""
     exe = firefox_bin(tool)
     root = os.path.expanduser(f"~/.cache/{tool}")
     os.makedirs(root, exist_ok=True)
@@ -109,8 +112,9 @@ def scratch_firefox(tool, width=1400, height=900, prefs=None, script_timeout_ms=
             for k, v in {**base, **(prefs or {})}.items():
                 f.write(f'user_pref("{k}", {json.dumps(v)});\n')
         with open(f"{prof}/firefox.log", "w") as log:
+            env = dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1")
             ff = subprocess.Popen([exe, "--headless", "--no-remote", "--marionette", "--profile", prof],
-                                  stdout=log, stderr=log, start_new_session=True)
+                                  stdout=log, stderr=log, start_new_session=True, env=env)
         # A guard on one reply, past the longest script a caller lets a page run.
         m = Marionette(port, tool, script_timeout_ms / 1000 + 30, proc=ff)
         m.profile = prof  # scratch space a caller can write into; removed with the profile

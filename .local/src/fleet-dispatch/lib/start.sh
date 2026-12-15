@@ -320,7 +320,7 @@ start_load_item() {
   return 0
 }
 
-# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, model and target, and START_PANE. Returns 1 or 2 with the reason
+# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, ctx, model and target, and START_PANE. Returns 1 or 2 with the reason
 start_resumed() {
   [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
   [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
@@ -345,10 +345,11 @@ start_resumed() {
   else
     launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
     eff=$(claude_effort "$it") || return 2
+    ctx=$(claude_context "$it") || return 2
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     lane_sandbox "$cwd" || return 1
     # A resume keeps the compaction arm its start recorded (compact_arm), whatever the knob reads now.
-    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$(printf '%q' "$resume") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff$ctx${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
@@ -370,18 +371,21 @@ start_resumed() {
   return 0
 }
 
-# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
+# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run.
   [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
   eff=$(claude_effort "$it") || return 2
+  ctx=$(claude_context "$it") || return 2
   acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
   sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
   lane_sandbox "$cwd" "$host" || return 1
   compact_arm "$item"
-  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
+  # AGENT_QUEUE_SID names this run's own id, which start_record claims only once the pane is open and the round
+  # pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is an older run's (ar-9389).
+  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$sid $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$ctx$(dropped_tools "$it") --session-id $sid$sbx_flags"
   [ "$mode" = plan ] || mode=bypassPermissions
   launch_mode claude "$mode"
   cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
@@ -435,7 +439,16 @@ start_hand_host_check() {
   [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
 }
 
-# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
+# start_wt_failed <item> <cwd> <host> <wt exit> -- say why wt new opened no session for <item>. wt's EX_TEMPFAIL, here or
+# carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
+# (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
+start_wt_failed() {
+  local repo=${2##*/}
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued${3:+ (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)}"; return 1; }
+  say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
+}
+
+# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
   # A placed start's checkout is the worker's (start_host_checks), so the lease holder needs none: razer-laptop
@@ -468,8 +481,11 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
+  # A worker's wt new runs under the measured start deadline (DISPATCH_START_SSH_S), set by env past no_inherit's
+  # unset: a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE.
+  local wrc=0
+  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit ${host:+env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S"} wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
+  [ -n "$session" ] || { exec 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -529,7 +545,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -819,10 +835,11 @@ lost_line() {
 # that PR, or after a partial landing makes the rest, never a second PR for the same work.
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  local pr co fj; pr=$(jq -r '.pr // "" | split(" ")[0] // ""' <<<"$1")
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  local pr co fj; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
-    echo "An earlier run of this item merged $(jq -r .pr <<<"$1") as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
+    echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
   else
     fj=$(pr_fj "$1" "$pr")
     if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"

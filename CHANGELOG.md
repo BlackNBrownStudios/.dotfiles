@@ -34,6 +34,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `fleet-bench canary start` moves the files HEAD ignored inside a directory the pinned base removes (built Cargo output whose `.gitignore` the base lacks, `.local/src/fleet/target/`) into the worktree's git dir, and the put-back (`canary score`, or a refused start) moves them back, so such a worktree pins instead of refusing; a git repo there, or a submodule's copy, still refuses and moves nothing (ar-9660).
 - `fleet-node install` puts Firefox on every fleet node (Arch `firefox`, Debian `firefox-esr`), and `agent-web-shot` and `binks-demo check` start `FIREFOX_BIN`, `firefox` or `firefox-esr`, so they run on the agent-web lease holder (razer-laptop raised FileNotFoundError) and say what to install when none is there (ar-7862).
 - agent-web Infra > Machines, Space: on a phone each class shows its cores used and mem used without a tap (it showed only the class name); `agent-web-shot` grows the window by what `#scroll` hides, so a shot holds the whole page below the fold too (ar-7406).
 - `schedules-sync`: PyYAML is imported only where a workflow file is parsed, so `sync-prs` (agent-land's PR-store refresh) runs on a host without it and a merged PR no longer reads open to `fleet-sessions close --self` (tr-469).
