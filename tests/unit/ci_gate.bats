@@ -1326,10 +1326,9 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The pool expression sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT.
+  # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
   run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
   assert_output 1
-  # SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
   run grep -c "^      SHARD_FORK: \${{ github.event_name == 'pull_request' &&" "$wf"
   assert_output 1
   # Negative controls: a cancel on the ref alone, and a cache save that skips only a pull request, are each caught.
