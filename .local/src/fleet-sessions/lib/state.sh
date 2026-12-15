@@ -9,7 +9,17 @@
 # question, not a reason to send it again. A NEEDS fact is what the human owes, so it drops the
 # branch and head: a session holding an ask that switched branch or pushed paged again (ar-233). A
 # LANDED fact is the same: its "next phase: queued:<slugs>" tail shrinks as the items start (ar-1576).
-fact_key() { case "$1" in DONE\ *) echo DONE ;; LANDED\ *) echo LANDED ;; NEEDS\ *) printf '%s\n' "${1%% @*}" ;; *) printf '%s\n' "$1" ;; esac; }
+# A NIGHTLY fact drops pr_stuck's newest run id, which every new PR the workflow fails to start on moves
+# (ar-9632): the red is one fact until it clears.
+fact_key() {
+  case "$1" in
+    DONE\ *) echo DONE ;;
+    LANDED\ *) echo LANDED ;;
+    NEEDS\ *) printf '%s\n' "${1%% @*}" ;;
+    NIGHTLY\ *) sed -E 's/(fails to start on PRs \([0-9]+ branches), newest run [0-9]+\)/\1)/g' <<<"$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
 nudged() { [ "$(fact_key "$(sed -n 's/^fact: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }

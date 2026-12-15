@@ -144,6 +144,23 @@ main_state() {
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
 
+# pr_stuck: every branch's main_runs JSON on stdin -> "workflow \t newest run id \t branches" per PR-only
+# workflow (every run in view a pull_request* event) whose newest completed run on each of its
+# FLEET_PR_STUCK_RUNS most recent branches ended startup_failure, the conclusion GitHub gives a run that
+# starts no job (the ledger keeps no job count). One branch's later run that started clears it, and so
+# does MAIN_LIVE dropping a workflow that ran no more. ar-9630: a PR-only, unrequired workflow failing to
+# start on every PR read on no row, since main_state reads the default branch alone.
+pr_stuck() {
+  # bounded: a number
+  jq -r --argjson n "$FLEET_PR_STUCK_RUNS" \
+    "$MAIN_LIVE"' | group_by(.workflowPath)[]
+     | select(all(.[]; .event // "" | startswith("pull_request")))
+     | [group_by(.headBranch)[] | map(select(.status == "completed")) | max_by(.createdAt) // empty]
+     | sort_by(.createdAt) | reverse | .[:$n]
+     | select(length == $n and all(.[]; .conclusion == "startup_failure"))
+     | [.[0].workflowName, (.[0].id | tostring), (length | tostring)] | @tsv'
+}
+
 # main_health <dir> -> "RED \t <detail> \t <red sha>", "OK" or "UNKNOWN", cached per repo per
 # pass. The cache line adds the repo name, and for an UNKNOWN whose ledger is down for a shared cause
 # (branch_runs rc 4) a fifth field `ledger`: main_rows folds those repos into one run ledger row.
@@ -154,6 +171,8 @@ main_state() {
 # A red workflow's range is last-green..red on this clone, and its (#N) squash subjects are
 # its suspects only when there are FLEET_SUSPECTS_MAX or fewer, kept per workflow for main_blame.
 # No green in the window, a range the clone lacks, or a FLEET_DEPLOY_PROBES workflow names nobody.
+# A PR-only workflow that fails to start on every PR (pr_stuck, over every branch's runs) is red here
+# too, naming its newest run: it names no suspect, its sha is - when it is the only red, and it is due at once.
 main_health() {
   local dir="$1" url key h
   url="$(git -C "$dir" remote get-url origin 2>/dev/null)" || { echo OK; return; }
@@ -197,6 +216,11 @@ main_health_fill() {
     wfs="${wfs:+$wfs, }$one"
     for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
   done <<<"$st"
+  while IFS=$'\t' read -r wf red green; do
+    [ -n "$wf" ] || continue
+    wfs="${wfs:+$wfs, }$wf fails to start on PRs ($green branches, newest run $red)"; settle=-
+  done < <(pr_stuck < "$(runs_all "$dir")" 2>/dev/null)
+  [ -n "$sha" ] || sha=-
   # Every field non-empty: read with a tab IFS folds an empty field into the next.
   if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle"
   else echo OK; fi

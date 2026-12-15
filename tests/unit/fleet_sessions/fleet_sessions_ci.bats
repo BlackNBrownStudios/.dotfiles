@@ -214,6 +214,61 @@ load 'common'
   [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = "nightly red after PR #4187: Tests @${red:0:8} (#4187)" ]
 }
 
+# pr <branch> <conclusion> <id> <minute> [event] [workflow]: one PR run of the gate guard, as main_runs gives it
+pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --argjson id "$3" --arg e "${5:-pull_request_target}" '. + {headBranch: $b, id: $id, event: $e}'; }
+
+@test "pr_stuck names a PR-only workflow whose newest run on each of N branches failed to start (ar-9632)" {
+  FLEET_PR_STUCK_RUNS=3
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3)]"
+  assert_output "$(printf 'Gate guard\t13\t3')"
+  # a branch's later run that started clears it: that branch's newest run decides
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4)]"
+  assert_output ''
+  # more runs on one branch are one branch
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/a startup_failure 12 2),$(pr feat/a startup_failure 13 3)]"
+  assert_output ''
+  # a workflow that runs on the default branch too is main_state's, not this
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr main startup_failure 14 4 push)]"
+  assert_output ''
+  # NEGATIVE CONTROL: a single failed PR run raises nothing
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
+  assert_output ''
+  # a new PR the workflow fails to start on moves the newest run, not the fact: the shepherd escalates it once
+  assert_equal "$(fact_key 'NIGHTLY o red: Gate guard fails to start on PRs (3 branches, newest run 14)')" \
+    "$(fact_key 'NIGHTLY o red: Gate guard fails to start on PRs (3 branches, newest run 13)')"
+  [ "$(fact_key 'NIGHTLY o red: Tests @abcd1234 (#5)')" = 'NIGHTLY o red: Tests @abcd1234 (#5)' ]
+}
+
+@test "end to end: a PR-only workflow failing to start on every PR is one NIGHTLY row naming it and its newest run, one failed PR run none (ar-9632)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x
+  phases_plan '- [ ] Phase 1: x'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  gh_script 'exit 1'
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
+  ledger main "[$(r Tests success "$green" 1)]"
+  # 2026-12-03..08: dotfiles gate guard ended startup_failure on every PR, unseen for 4 days (ar-9630)
+  ledger feat/a "[$(pr feat/a startup_failure 11 2)]"
+  ledger feat/b "[$(pr feat/b startup_failure 12 3)]"
+  ledger feat/c "[$(pr feat/c startup_failure 13 4)]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  main="$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")"
+  [ "$(jq -sr 'length' <<<"$main")" = 1 ]
+  [ "$(jq -r .reason <<<"$main")" = "origin red: Gate guard fails to start on PRs (3 branches, newest run 13)" ]
+  # NEGATIVE CONTROL: a single failed PR run raises nothing
+  rm "$LEDGER_DIR/feat_b.json" "$LEDGER_DIR/feat_c.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json --fresh
+  assert_success
+  [ -z "$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")" ]
+}
+
 @test "end to end: a nightly red after a merge names the merging session as owner" {
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
