@@ -273,7 +273,8 @@ cmd_run_log() {
     rid() in keep' "$log" "$log"
 }
 
-# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
+# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, or the `stopped`
+# agent-queue records for a failed close that named none (close_default, ar-9764), each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
@@ -290,11 +291,11 @@ cmd_backfill_end() {
     mode=$(run_type_item_mode "$it") || return
     [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
-    [ -n "$why" ] || continue
+    [ -n "$why" ] && [ "$why" != "$(jq -r '.end_reason // ""' <<<"$it")" ] || continue
     file=$(jq -r '.file // ""' <<<"$it")
     agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || { refused=$((refused + 1)); continue; }
     echo "$slug end_reason=$why"; n=$((n + 1))
-  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
+  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") | . == "" or . == "stopped"))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
   [ "$refused" -eq 0 ] || echo "backfill-end: $refused item(s) left as they are: agent-queue set --file refused them (its error is above)"
 }

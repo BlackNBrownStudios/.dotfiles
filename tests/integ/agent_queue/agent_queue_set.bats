@@ -66,7 +66,7 @@ load 'common'
   assert_failure
   assert_output --partial 'reads the slug'"'"'s own item'
   [ -z "$(field "$old" pr)" ]
-  [ -z "$(field "$(done_item other)" end_reason)" ]
+  [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
 }
 
 # ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.

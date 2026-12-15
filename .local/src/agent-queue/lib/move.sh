@@ -219,11 +219,14 @@ close_why_check() {
   die "$slug is a $(fm_get "$1" type || true) item with no pr:, so done ok stamps it no-pr: say why it opened no PR, one line: agent-queue move $slug done --status ok --why \"<what made a PR unneeded, and what proves it>\"; a PR's work closes through agent-land <N>"
 }
 
-# close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
-# of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
-# close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
-close_end() {
-  if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
+# close_default <status> <end> <item file> -> `stopped` for a failed close with no <end> and no reason already on the
+# item, whoever closes it (a session, a merge train's runner, ask-resume), else nothing: every failed close says how its run
+# ended (ar-8501: 18 train closes, ar-9764: hc-2137 and 10 more counted uncaused by fleet-bench). A canary's failure is its
+# oracle's verdict, so it records none. Only the item takes it: lane_outcome still reads the caller's --end, so the
+# model-lane why stays the close's own. fail_stamp has noted a close that gave no --why either, and fleet-dispatch
+# backfill-end may refine a `stopped` from the harness's record.
+close_default() {
+  [ "$1:$2:$(fm_get "$3" end_reason)" = failed:: ] && [ "$(fm_get "$3" from)" != canary ] && echo stopped || true
 }
 
 # fail_stamp <file> <end> <why> -> the reason a failed close records, in note: (the field reap's note_add writes, which
@@ -250,7 +253,7 @@ lane_note() { local n; n="$(fm_get "$1" note)"; case "$n" in "$AQ_NO_REASON"*) ;
 # moment ago never undoes a move made since (a requeue, the session's own close).
 cmd_move() {
   local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
-  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags
+  local status="" end="" dflt="" cause="" expect="" why="" ask="" as="" f from dest run tags
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -328,11 +331,11 @@ cmd_move() {
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
-    done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      close_stamp "$f" "$status" "$why" "$as" "$end"
+    done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
+      close_stamp "$f" "$status" "$why" "$as" "$end"; dflt="$(close_default "$status" "$end" "$f")"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
-  [ -z "$end" ] || fm_set "$f" end_reason "$end"
+  [ -z "$end$dflt" ] || fm_set "$f" end_reason "${end:-$dflt}"
   [ "$to" != done ] || stamp_outcome "$f"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
