@@ -64,6 +64,7 @@ mark() {
     ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
     return
   fi
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
   case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
   mkdir -p "$LEDGER"
   (
@@ -86,7 +87,10 @@ release_left() {
   done <<<"$1"
 }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
+escalate() {
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
+  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
+}
 
 # finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
 # the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
@@ -794,7 +798,7 @@ json_rows() {
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
       # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
-      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end),
+      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
       # A run whose log names no model has none: hub-core takes the model of its queue item, and shortens either (costs::alias).
       model: (if (.[69] // "-") == "-" then null else .[69] end),

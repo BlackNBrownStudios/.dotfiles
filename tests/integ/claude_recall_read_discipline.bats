@@ -3,7 +3,8 @@
 # grep in an earlier response of the last 8 calls printed (locate then read, two round trips), a read of
 # lines already read with no write between, and the files whose reads cost the most. Negative
 # controls: a slice no grep touched, a re-read after an edit or a run, a growing log, a locate
-# that has left the window, and the greps that show no hit in the file read.
+# that has left the window, and the greps that show no hit in the file read. A locate-read-nudge fire is counted
+# by the read it names, with the located share of the reads around it.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -121,6 +122,31 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,["/home/u/proj/src/a.py"]]'
 }
 
+@test "negative control: pages that share their boundary line are no re-read; one line read again is" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T13:30:00Z\",\"message\":{\"content\":\"page\"}}"
+    A p1 10 01 "$(B u1 'sed -n 1,40p src/p.py')"
+    R u1 'code'
+    A p2 20 02 "$(B u2 'sed -n 40,80p src/p.py')"
+    R u2 'code'
+    A p3 30 03 "$(B u3 'sed -n 80p src/p.py')"
+    R u3 'code'
+    # Read pages: lines 1-40, then 40 to the end share line 40 only; a third page from 60 is all old
+    A p4 40 04 "$(T u4 Read '{"file_path":"/home/u/proj/src/q.py","limit":40}')"
+    R u4 'code'
+    A p5 50 05 "$(T u5 Read '{"file_path":"/home/u/proj/src/q.py","offset":40}')"
+    R u5 'code'
+    A p6 60 06 "$(T u6 Read '{"file_path":"/home/u/proj/src/q.py","offset":60,"limit":10}')"
+    R u6 'code'
+    A p7 70 07 ''
+  } > "$D/projects/p/s4.jsonl"
+  run jq -c '.buckets.all | [.reads, .reread_same_lines // 0, .reread_same_lines_ctx // 0]' <<<"$(out)"
+  # p2 shares line 40 with p1 and reads 41-80 new; p3 prints line 80 only, which p2 printed; p5 is
+  # p2's case for Read with an open end; p6 sits inside p5: re-reads p3 (priced 40) and p6 (priced 70)
+  assert_output '[6,2,110]'
+}
+
 @test "negative control: a grep that shows no numbered hit in the file read is no locate pair" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {
@@ -184,6 +210,20 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,20]'
 }
 
+@test "rgs over a tree prints numbered hits, so a read near one is a locate pair" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T15:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A h1 10 01 "$(B y1 'rgs foo src')"
+    R y1 'src/a.py:12:foo'
+    A h2 20 02 "$(B y2 'sed -n 1,40p src/a.py')"
+    R y2 'code'
+    A h3 30 03 ''
+  } > "$D/projects/p/srgs.jsonl"
+  run jq -c '[.buckets.all.locate_then_read, .buckets.all.locate_then_read_ctx]' <<<"$(out)"
+  assert_output '[1,20]'
+}
+
 @test "a quoted alternation pattern and a valued flag still leave the grep's one path" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {
@@ -198,10 +238,10 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,20]'
 }
 
-@test "causes: located reads and re-reads are ranked by what located, what read, the file class and the skill, with shares" {
+@test "causes: located reads and re-reads are ranked by kind, what located, what read, the file class and the skill, with shares" {
   run jq -c '.causes.locate_then_read | [.total, (.by | map_values(map([.key,.calls,.ctx,.share])))]' <<<"$(out)"
-  # m2 and m3 are read by sed -n from a.py after the grep -rn at m1, in no skill
-  assert_output '[2,{"located_by":[["Bash grep",2,500,1.0]],"read_shape":[["sed -n",2,500,1.0]],"file_class":[["code",2,500,1.0]],"skill":[["(no skill)",2,500,1.0]]}]'
+  # m2 and m3 are read by sed -n from a.py after the grep -rn at m1, in no skill, in a hand session
+  assert_output '[2,{"kind":[["hand",2,500,1.0]],"located_by":[["Bash grep",2,500,1.0]],"read_shape":[["sed -n",2,500,1.0]],"file_class":[["code",2,500,1.0]],"skill":[["(no skill)",2,500,1.0]]}]'
   run jq -c '.causes.reread_same_lines | [.total, (.by | map_values(map([.key,.calls,.ctx,.share])))]' <<<"$(out)"
   # re-reads: m3 (sed -n of a.py), m9 (Read of b.md), e2 (sed -n of a.py after a Read); no locating call
   assert_output '[3,{"read_shape":[["sed -n",2,495,0.667],["Read",1,1000,0.333]],"file_class":[["code",2,495,0.667],["doc",1,1000,0.333]],"skill":[["(no skill)",3,1495,1.0]]}]'
@@ -229,7 +269,7 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   } > "$D/projects/p/s8.jsonl"
   run jq -c '.causes.locate_then_read | [.total, (.by | map_values(map([.key,.calls,.share])))]' <<<"$(out)"
   # equal calls rank by ctx, so the later, larger read comes first
-  assert_output '[2,{"located_by":[["Bash rg",1,0.5],["Grep tool",1,0.5]],"read_shape":[["head",1,0.5],["Read",1,0.5]],"file_class":[["lesson",1,0.5],["skill",1,0.5]],"skill":[["(no skill)",1,0.5],["debug",1,0.5]]}]'
+  assert_output '[2,{"kind":[["hand",2,1.0]],"located_by":[["Bash rg",1,0.5],["Grep tool",1,0.5]],"read_shape":[["head",1,0.5],["Read",1,0.5]],"file_class":[["lesson",1,0.5],["skill",1,0.5]],"skill":[["(no skill)",1,0.5],["debug",1,0.5]]}]'
 }
 
 @test "causes: --top cuts each dimension's rows and --project keeps one project's causes" {
@@ -246,4 +286,43 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output --regexp '2 +100\.0% +500  Bash grep'
   assert_output --regexp 're-reads of 3, by read shape'
   assert_output --regexp '1 +33\.3% +1,000  Read'
+}
+
+@test "nudge: fires, located reads that drew none, and the located share of the reads before and after a fire" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  N() { echo "{\"type\":\"attachment\",$cwd,\"timestamp\":\"2026-10-20T17:00:00Z\",\"attachment\":{\"type\":\"$1\",\"hookName\":\"PostToolUse:Bash\",\"toolUseID\":\"$2\",$3}}"; }
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T17:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A n1 10 01 "$(B w1 'rg -n foo src/a.py')"
+    R w1 '12:foo'
+    A n2 20 02 "$(B w2 'sed -n 1,40p src/a.py')"
+    R w2 'code'
+    # negative controls on w2: the hook_success record of a fire, and another hook's context, are no fire
+    N hook_success w2 '"stdout":"{\"additionalContext\": \"locate-read-nudge: an earlier grep\"}"'
+    N hook_additional_context w2 '"content":["other-hook: locate-read-nudge: quoted"]'
+    A n3 30 03 "$(T w3 Read '{"file_path":"/home/u/proj/b.md"}')"
+    R w3 'doc'
+    A n4 40 04 "$(B w4 'rg -n bar src/c.py')"
+    R w4 '5:bar'
+    A n5 50 05 "$(B w5 'sed -n 1,20p src/c.py')"
+    R w5 'code'
+    N hook_additional_context w5 '"content":["locate-read-nudge: an earlier numbered grep already printed a hit"]'
+    A n6 60 06 "$(T w6 Read '{"file_path":"/home/u/proj/d.md"}')"
+    R w6 'doc'
+    A n7 70 07 "$(T w7 Read '{"file_path":"/home/u/proj/e.md"}')"
+    R w7 'doc'
+    A n8 80 08 ''
+  } > "$D/projects/p/s9.jsonl"
+  # reads w2 (pair), w3, w5 (pair, fired), w6, w7: before the fire 1 of 2 located, after it 0 of 2
+  run jq -c '.buckets.all | [.reads, .locate_then_read, .nudge_fires, .locate_unnudged, .nudge_before_pairs, .nudge_before_reads, .nudge_after_pairs, .nudge_after_reads]' <<<"$(out)"
+  assert_output '[5,2,1,1,1,2,0,2]'
+  run "$RECALL" tool-calls --since 2026-10-01 --top 0
+  assert_success
+  assert_output --regexp 'locate-read-nudge: 1 fires; 1 of 2 located reads drew none \(hook off, not shipped yet, or missed\); located share of the 20 reads before a fire 50\.0%, of the 20 after 0\.0%'
+  assert_output --regexp 'located reads of 2, by kind'
+  assert_output --regexp '2 +100\.0% +[0-9,]+  hand, 0\.400 located per read of its 5'
+  # with no fire there is no share to compare: n/a, never 0.0%
+  rm "$D/projects/p/s9.jsonl"
+  run "$RECALL" tool-calls --since 2026-10-01 --top 0
+  assert_output --regexp 'locate-read-nudge: 0 fires; .* before a fire n/a, of the 20 after n/a'
 }

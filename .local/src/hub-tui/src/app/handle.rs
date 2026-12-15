@@ -598,6 +598,9 @@ impl App {
         if self.tab == Tab::Log && self.log_key(k) {
             return true;
         }
+        if self.tab == Tab::Settings && self.settings_key(k) {
+            return true;
+        }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {
             return true;
         }

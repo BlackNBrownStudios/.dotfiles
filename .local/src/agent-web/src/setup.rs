@@ -21,6 +21,7 @@ pub(crate) const PATH: &str = "/widget/setup";
 /// `?cards=` lists (`hub_core::cards::ORDER`), drawn in that order (`cards::pick`). A new view is a
 /// row here; a new domain is a card in `hub_core::cards` first.
 const WIDGETS: &[(&str, &str)] = &[
+    ("Bar", "bar"),
     ("Flow", "flow,board"),
     ("Ops", "red,ci,alerts,health"),
     ("Trader", "trader"),
@@ -66,9 +67,7 @@ fn show(signed_in: bool, base: &str, key_file: &Path) -> Response {
         }
         None => r#"<p class="err">This server has no widget key. home-config sets it: docs/credentials.md, agent-web widget key.</p>"#.into(),
     };
-    let page = PAGE
-        .replacen("{{card_css}}", crate::assets::CARD_CSS, 1)
-        .replacen("{{body}}", &body, 1);
+    let page = crate::assets::card_page(PAGE).replacen("{{body}}", &body, 1);
     ([crate::widget::NO_STORE], Html(page)).into_response()
 }
 
@@ -156,6 +155,9 @@ mod tests {
         let r = show(true, BASE, &file);
         assert_eq!(r.status(), StatusCode::OK);
         let html = body(r).await;
+        assert!(html.contains(
+            "widget.json%3Fcards%3Dbar&amp;auth=bearer&amp;key=k3y%2B%2F\">Add Bar widget</a>"
+        ));
         assert!(html.contains(
             r#"href="tilecast://add?url=https%3A%2F%2Fagents.example%2Fwidget.json&amp;auth=bearer&amp;key=k3y%2B%2F""#
         ));
