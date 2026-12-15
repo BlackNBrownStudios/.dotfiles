@@ -9,6 +9,7 @@
 use super::vals::{each, n};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::admit::land_step_refs;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -600,41 +601,100 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, by `canon_ref`), the one
-/// furthest along: running, queued, waiting, then any other; the first of equals. An item with a
-/// ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
+/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, or the PRs it lands as a land
+/// step, by `canon_ref`), the one furthest along: running, queued, waiting, then any other; the
+/// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
+/// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
+fn owners(
+    items: &[Value],
+    forgejo: &[String],
+    open: &[String],
+) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
-    let empty = Value::Str(String::new());
-    for i in items
-        .iter()
-        .filter(|i| i.at("pr").truthy() || i.at("open_pr").truthy())
-    {
+    for i in items {
+        let mut refs: Vec<String> = ["pr", "open_pr"]
+            .iter()
+            .flat_map(|f| {
+                str_at(i, f)
+                    .split([' ', ','])
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let head = headline(i);
+        refs.extend(land_step_refs(&head, &head, ""));
+        if refs.is_empty() {
+            continue;
+        }
         let rank = match i.at("state") {
-            Value::Str(s) => Ok(match s.as_str() {
+            Value::Str(s) => match s.as_str() {
                 "running" => 0,
                 "queued" => 1,
                 "waiting" => 2,
                 _ => 3,
-            }),
-            v => Err(format!("an item's state is no string: {}", v.to_json())),
+            },
+            v => return Err(format!("an item's state is no string: {}", v.to_json())),
         };
-        let who = Value::obj(vec![
+        let mut who = Value::obj(vec![
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        for f in ["pr", "open_pr"] {
-            let refs = i.or(f, &empty).text();
-            for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
-                let rank = rank.clone()?;
-                let r = canon_ref(r, forgejo);
-                if own.get(&r).is_none_or(|(k, _)| rank < *k) {
-                    own.insert(r, (rank, who.clone()));
-                }
+        if let Some(on) = stacked_on(i, items, forgejo, open) {
+            who.put("stacked", Value::Str(on));
+        }
+        for r in refs {
+            let r = canon_ref(&r, forgejo);
+            if own.get(&r).is_none_or(|(k, _)| rank < *k) {
+                own.insert(r, (rank, who.clone()));
             }
         }
     }
     Ok(own)
+}
+
+/// An item's field when it is a string, else "" (null, absent).
+fn str_at<'a>(i: &'a Value, k: &str) -> &'a str {
+    i.at(k).as_str().unwrap_or("")
+}
+
+/// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
+/// non-blank line of its task (`agent-queue add "<task>"` stores no title).
+fn headline(i: &Value) -> String {
+    let title = str_at(i, "title");
+    if !title.trim().is_empty() {
+        return title.to_owned();
+    }
+    str_at(i, "task")
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim_start()
+        .to_owned()
+}
+
+/// The `after:` item a review item waits behind, as fleet-dispatch `stack_held` holds its lander
+/// (agent-land exits 4 until that item closes ok): one queued, running or waiting, or in review
+/// with a PR (`pr:` or `open_pr:`) still open, which this report classes in its own right. So the red is the stack's head, not
+/// each PR stacked on it; a blocker in review with no open PR holds nothing, and the stack reads
+/// stranded. None for an item not in review.
+fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -> Option<String> {
+    if i.at("state").as_str() != Some("review") {
+        return None;
+    }
+    str_at(i, "after").split_whitespace().find_map(|a| {
+        let b = items.iter().find(|x| x.at("slug").as_str() == Some(a))?;
+        let live = match b.at("state").as_str()? {
+            "queued" | "running" | "waiting" => true,
+            "review" => ["pr", "open_pr"]
+                .iter()
+                .flat_map(|f| str_at(b, f).split([' ', ',']))
+                .filter(|r| !r.is_empty())
+                .any(|r| open.contains(&canon_ref(r, forgejo))),
+            _ => false,
+        };
+        live.then(|| a.to_owned())
+    })
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
@@ -660,8 +720,9 @@ fn class_pr(
         own.get(r_ref).map_or(Value::Null, |(_, w)| w.clone()),
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
-    let orphan = *p.at("owner") == Value::Null || state == "review";
-    let worked = matches!(state, "running" | "queued");
+    let stacked = p.at("owner").at("stacked").truthy();
+    let orphan = *p.at("owner") == Value::Null || state == "review" && !stacked;
+    let worked = matches!(state, "running" | "queued") || stacked;
     let checks = p.at("checks").as_str();
     let stuck = matches!(checks, Some("PENDING" | "EXPECTED"))
         || !worked
@@ -700,7 +761,12 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
     ]);
-    let own = owners(&r.items, &r.forgejo)?;
+    let open = r
+        .prs
+        .iter()
+        .filter_map(|p| p.at("ref").as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    let own = owners(&r.items, &r.forgejo, &open)?;
     let prs = r
         .prs
         .iter()
@@ -1017,10 +1083,12 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
-            .unwrap()
-            .is_empty());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[], &[]).is_err());
+        assert!(
+            owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[], &[])
+                .unwrap()
+                .is_empty()
+        );
         // a draft never reads the window, so a window that is no number still classes it aged
         let draft = PrsIn {
             prs: vals(
@@ -1046,6 +1114,66 @@ mod tests {
             r#"{"idle_h":72,"blocked_h":4,"window_d":30}"#
         );
         assert_eq!(j.at("branches").to_json(), "[]");
+    }
+
+    #[test]
+    fn a_land_step_and_a_review_item_stacked_on_a_live_one_own_their_prs() {
+        // Each PR conflicting and idle 48h, so with no owner it is stranded and with a review
+        // owner it is stranded too: the two owners dispatch counts (pr_twin_pick, stack_held).
+        let pr = |n: u32| {
+            format!(
+                r#"{{"ref":"o/a#{n}","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS"}}"#
+            )
+        };
+        let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR o/a#1 (branch b): agent-land 1\nmore","after":"x"}
+{"slug":"s2","state":"review","pr":"o/a#2","after":"gone b3"}
+{"slug":"b3","state":"running","pr":"o/a#3"}
+{"slug":"s4","state":"review","pr":"o/a#4","after":"s2"}
+{"slug":"s5","state":"review","pr":"o/a#5","after":"b6"}
+{"slug":"b6","state":"review","open_pr":"o/a#99"}
+{"slug":"s7","state":"review","pr":"o/a#7","after":"d8"}
+{"slug":"d8","state":"done"}
+{"slug":"t9","state":"queued","title":"landing o/a#9"}"#;
+        let r = PrsIn {
+            prs: vals(&(1..=9).map(pr).collect::<Vec<_>>().join("\n")),
+            items: vals(items),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+        };
+        let j = prs(1_796_688_000, &r).unwrap();
+        let Value::Arr(ps) = j.at("prs") else {
+            panic!("prs is no array")
+        };
+        let got: Vec<String> = ps
+            .iter()
+            .map(|p| {
+                format!(
+                    "{} {} {}",
+                    p.at("ref").text(),
+                    p.at("owner").to_json(),
+                    p.at("class").text()
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                r#"o/a#1 {"slug":"land-1","state":"queued"} none"#,
+                r#"o/a#2 {"slug":"s2","state":"review","stacked":"b3"} none"#,
+                r#"o/a#3 {"slug":"b3","state":"running"} none"#,
+                // stacked on s2, a review item whose own PR is open: the red is s2's, if any
+                r#"o/a#4 {"slug":"s4","state":"review","stacked":"s2"} none"#,
+                // NEGATIVE CONTROLS: a blocker in review with no open PR, or closed, holds nothing
+                r#"o/a#5 {"slug":"s5","state":"review"} stranded"#,
+                "o/a#6 null stranded",
+                r#"o/a#7 {"slug":"s7","state":"review"} stranded"#,
+                "o/a#8 null stranded",
+                // not the word land
+                "o/a#9 null stranded",
+            ]
+        );
     }
 
     #[test]
