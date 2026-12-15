@@ -723,15 +723,6 @@ settle_partial() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# reap_item <slug> -> the item's json as reap_once's active snapshot read it (REAP_ITEM, the read its state came
-# from), else as the queue has it now. reap_once fills its own; the empty global keeps a call from anywhere else on
-# the fallback, where an unset name would read a slug as an arithmetic index. The per-item reads of a pass took one
-# `agent-queue show` each, about 0.1 s, for every review item every pass (ar-9667).
-declare -gA REAP_ITEM=()
-reap_item() {
-  if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
-}
-
 # handoff_ended <slug> <state> <server> <session> <host> <live> -- exit 0 for an item in review on this host whose run
 # handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
 # it may idle at its prompt for good, and reap_once leaves a live session parked on a PR to itself, so own_parked_pr
