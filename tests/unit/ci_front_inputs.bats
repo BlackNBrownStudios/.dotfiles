@@ -24,7 +24,7 @@ PY
 }
 
 # outside_inputs <wf> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts' crates that
-# FRONT_INPUTS does not cover, one a line. That file is the one list of a crate's outside inputs
+# FRONT_INPUTS does not cover, one a line. A glob covers a path at its own depth, as hashFiles reads it. That file is the one list of a crate's outside inputs
 # (unit/pick_part3.bats holds it to the sources). A tests/ fixture, and project-name.sh (read only by
 # project-map's project_for_path_matches_the_shell), reach a test alone, never the build.
 outside_inputs() {
@@ -39,7 +39,7 @@ for line in open(sys.argv[2]):
     if len(f) < 2 or f[0] not in crates:
         continue
     p = f[1].rstrip("/")
-    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") or fnmatch.fnmatch(p, i) for i in inputs):
+    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") or (fnmatch.fnmatch(p, i) and p.count("/") == i.count("/")) for i in inputs):
         continue
     out.add(p)
 print("\n".join(sorted(out)))
@@ -55,6 +55,10 @@ PY
   sed "s# .local/src/project-map # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
   run front_inputs "$BATS_TEST_TMPDIR/inputs.yml"
   [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped input went unseen: $output"
+  # The confs' glob dropped from FRONT_INPUTS alone (the key quotes it) is caught too.
+  sed 's# .config/agent-panel/[*].conf # #' "$WF" >"$BATS_TEST_TMPDIR/glob.yml"
+  run front_inputs "$BATS_TEST_TMPDIR/glob.yml"
+  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped glob went unseen: $output"
 }
 
 @test "every outside path the fronts' crates build from is in FRONT_INPUTS (ar-8489)" {
