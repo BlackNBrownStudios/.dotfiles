@@ -235,6 +235,8 @@ _SETTINGS_LAZY=1 . "$AQ_BIN/../lib/settings.sh"; unset _SETTINGS_LAZY   # settin
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
+# The mix's window counts of each done day, one file per day under a dir named for AQ_DIR (class_window); empty is no cache.
+AQ_MIX_CACHE="${AGENT_QUEUE_MIX_CACHE-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/mix}"
 # A `nightly:<repo>` item waits on the night set's runs schedules-sync records, through its `pending` verb.
 AQ_SCHEDULES="$AQ_BIN/schedules-sync"
 # An `ask:<id>[=<option>]` item waits on that agent-ask's answer, read from its file here.
