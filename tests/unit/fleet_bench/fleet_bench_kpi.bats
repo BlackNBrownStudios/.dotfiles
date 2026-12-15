@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null],"churn_admitted_per_day":[null,null],"churn_refused_per_day":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -204,7 +204,7 @@ ask_row() {
   run jq -sc '[map(.sessions), (map(.date) | unique | length)]' <<<"$output"
   assert_output '[[0,1,1],3]'
   run "$SUBJECT" kpi --trend 3
-  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr | churn_admitted_per_day | churn_refused_per_day |'
+  assert_line '| date | sessions | merged_prs | revert_rate | interrupts_per_day | cost_per_pr | ci_red_per_pr | first_pass_share | plan_gate_deny_rate | canary_runs | canary_pass_rate | canary_cost_per_task | canary_min_per_task | canary_turns_per_task | responses_per_merged_pr | context_per_merged_pr | tool_chars_per_call | locate_read_share | reread_share | cache_write_share | start_share | start_context_median | compactions_per_session | hand_prompts_to_compact | hand_responses_to_compact | rework_candidate_7d | rework_verified_30d | churn_merges_per_day | churn_filed_per_closed | churn_reopens_per_day | churn_followups_per_pr |'
   run "$SUBJECT" kpi --trend 0
   assert_failure 2
   run "$SUBJECT" kpi --at 'not a time'
@@ -496,7 +496,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   # two projects' roadmaps; ar-9 is unsized, ar-4 sits in an older version
   cat > "$SANDBOX/bin/roadmap-stub" <<'STUB'
 #!/usr/bin/env bash
@@ -553,7 +553,7 @@ STUB
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
     "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
@@ -750,37 +750,6 @@ churn_fixture() {
   assert_output null
 }
 
-@test "kpi: churn_admitted_per_day and churn_refused_per_day are the board cap's day counts from notes ingest cap, for agent-runtime only, null when notes gives none" {
-  churn_fixture
-  { ev added a1 "$(day 3)" s1 '{"origin": "plan"}'; ev added a2 "$(day 1)" s1 '{"origin": "plan"}'; } > "$BENCH_INGEST"
-  cap() { printf '{"date":"%s","project":"%s","cap":10,"admitted":%s,"refused":%s}\n' "$(day "$1")" "$2" "$3" "$4"; }
-  {
-    cap 3 agent-runtime 2 2
-    cap 2 agent-runtime 6 0
-    cap 1 agent-runtime 10 4
-    cap 1 other-board 99 99
-  } > "$SANDBOX/cap"
-  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/cap" > "$SANDBOX/bin/intake-stub"
-  chmod +x "$SANDBOX/bin/intake-stub"
-  # 7d is the three days from the record's first day (day 3) to day 1: (2+6+10)/3 admitted, (2+0+4)/3 refused
-  BENCH_INTAKE_CMD=intake-stub run "$SUBJECT" kpi --json
-  assert_success
-  run jq -c '[.churn_admitted_per_day["7d"], .churn_refused_per_day["7d"]]' <<<"$output"
-  assert_output '[6,2]'
-  # the table: a column each, today so far with none recorded
-  BENCH_INTAKE_CMD=intake-stub run "$SUBJECT" churn --days 3 --json
-  assert_success
-  run jq -sc 'map([.admitted, .refused])' <<<"$output"
-  assert_output '[[2,2],[6,0],[10,4],[0,0]]'
-  # NEGATIVE CONTROL: a notes that gives no counts leaves both null, never 0
-  BENCH_INTAKE_CMD=false run "$SUBJECT" kpi --json
-  run jq -c '[.churn_admitted_per_day["7d"], .churn_refused_per_day["7d"]]' <<<"$output"
-  assert_output '[null,null]'
-  BENCH_INTAKE_CMD=false run "$SUBJECT" churn --days 3 --json
-  run jq -sc 'map([.admitted, .refused] | unique)' <<<"$output"
-  assert_output '[[null],[null],[null],[null]]'
-}
-
 @test "churn: --check trips only when filed exceeded closed on each of the last complete days running" {
   churn_fixture
   : > "$SANDBOX/merges"
@@ -809,6 +778,55 @@ churn_fixture() {
   assert_failure 2
   run "$SUBJECT" churn --days 0
   assert_failure 2
+}
+
+@test "churn: a row filed through the outbox (from outbox, no id, no lane) counts as filed by its #p: tag and #agent word (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  # the shape notes-cli outbox::add records: the project in the #p: tag, the row id assigned later and never logged
+  out() { jq -cn --arg day "$1" --arg text "$2" --arg key "$3" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, key: $key, by: "ar-1", stage: "intake"}'; }
+  {
+    for n in 1 2 3; do
+      out "$(day $n)" "#agent #p:agent-runtime #from/ar-1 fix(x): line $n" "fix x line $n"
+      out "$(day $n)" "#P:Agent-Runtime. #AGENT fix(x): other $n <!-- id:ar-9 -->" "fix x other $n"
+    done
+    out "$(day 1)" "#agent #p:agent-runtime #from/ar-1 fix(x): line 1" "fix x line 1"   # the same line added again counts once
+    out "$(day 1)" "#agent #p:home-config fix(x): another project" "fix x another project"
+    out "$(day 1)" "#p:agent-runtime run(x): a human-lane ask" "run x a human lane ask"
+    out "$(day 1)" "#agent fix(x): tags after the marker <!-- #p:agent-runtime -->" "fix x tags after the marker"
+    ev done r1 "$(day 2)" s1 '{}'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed])' <<<"$output"
+  assert_output '[[2,0],[2,1],[2,0]]'
+  run "$SUBJECT" churn --check
+  assert_failure 1
+  assert_line 'churn: filed exceeded closed 3 days running'
+}
+
+@test "churn: an outbox line triage files counts once under its row id, one dropped from the outbox never arrived, and a keyless line keys on its folded text (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  out() { jq -cn --arg day "$1" --arg text "$2" --argjson x "${3:-null}" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, by: "ar-1", stage: "intake"} + ($x // {})'; }
+  {
+    # triage files the line: its `filed` logs the row id and no key, so it joins the add by the folded text
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): filed by triage #size/s" '{"key": "fix x filed by triage"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "filed", from: "outbox", to: "agent-runtime", lane: "agent", id: "ar-50", text: "#agent #p:agent-runtime fix(x): filed by triage #size/s", by: "inbox-triage"}'
+    ev done ar-50 "$(day 1)" s1 '{"pr": "o/r#1"}'
+    # triage turns a line away: an outbox `dropped` with no id
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): turned away" '{"key": "fix x turned away"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "dropped", from: "outbox", to: "", lane: "", text: "#agent #p:agent-runtime fix(x): turned away", key: "fix x turned away", by: "inbox-triage"}'
+    # two lines with an empty key are two lines
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): first keyless" '{"key": ""}'
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): second keyless"
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed, .dropped])' <<<"$output"
+  assert_output '[[2,0,0],[0,0,0],[1,1,0]]'
 }
 
 @test "kpi: pool_busy_share is the busy share of the idle_pool pools over 7d and 28d from VictoriaMetrics; no knob reads none" {
@@ -843,7 +861,7 @@ close_fixture() {
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
   jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
-  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
 
 @test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
@@ -879,6 +897,27 @@ close_fixture() {
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+@test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  export FLEET_LEASE=lease-off
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON.
+  run --separate-stderr "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 2
+  assert_output --partial 'unreadable: close_to_start_p90_s counts the room log'
+  assert_output --partial 'run the check on razer-laptop'
+  # NEGATIVE CONTROL: a scope without it is untouched off the holder.
+  run "$SUBJECT" kpi --check '^startup_'
+  refute_output --partial unreadable
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

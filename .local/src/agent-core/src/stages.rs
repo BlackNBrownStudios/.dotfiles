@@ -36,8 +36,8 @@ pub struct ArrowDef {
     pub from: String,
     pub to: String,
     /// The agent-hold resource that stops the arrow while it is held. Empty: the arrow has no
-    /// fleet-wide switch (intake, whose only valves are a board's `#intake/paused`, the daily cap and the
-    /// inbox runners' `ENABLED`), so a view draws it with none.
+    /// fleet-wide switch (intake, whose only valves are a board's `#intake/paused` and the inbox runners'
+    /// `ENABLED`), so a view draws it with none.
     #[serde(default)]
     pub hold: String,
     /// The per-project tag that is the arrow's switch for one board, when it has one.

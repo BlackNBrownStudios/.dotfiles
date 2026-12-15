@@ -7,6 +7,9 @@
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
 #   dispatch_kick_start <dir> <why>    start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
+#   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
+#   dispatch_wake_worker <worker> <ns> <why>   on the holder: wake for a worker's event once (worker_wake, the above)
+#   dispatch_worker_dir                where the holder keeps each worker's record cursor and woke mark
 #
 # Rewrites ~/.agent/dispatch/.wake, which fleet-dispatch-kick.path watches: each write starts one
 # `fleet-dispatch kick` (agentctl@fleet-dispatch-kick.service), the fast start-only path. systemd drops a
@@ -15,14 +18,15 @@
 # `<epoch> <why>`, on each outcome line it logs (cmd_kick, kick_wake). A writer is anything that frees a slot
 # or adds something to start: agent-queue (an add, an item closed), agent-hold (a release),
 # agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ on the lease holder),
-# fleet-dispatch record (a worker's close or add, read on the lease holder: worker_wake), a fleet-sessions
+# a worker's close (dispatch_wake_holder, at once over ssh; the holder's minute fleet-dispatch record wakes for
+# one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions
 # write of the state document (its live count dropped: a session that just finished is live in it until a
 # write drops it), schedules-sync's PR sync (a PR merged or closed, or a red head: a session parked on it
 # resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 dispatch_wake() {
   local d
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
@@ -69,4 +73,45 @@ dispatch_kick_start() {
   IFS= read -r w < "$1/.wake" 2>/dev/null || true
   printf 'dispatch_kick_start: %s (%s); starting a kick\n' "$2" "${w:0:160}" >&2
   agentctl start fleet-dispatch-kick --no-block >/dev/null 2>&1 || true
+}
+
+# dispatch_worker_dir -> the lease holder's dir of each worker's record cursor (worker_records) and woke mark
+# (dispatch_wake_worker).
+dispatch_worker_dir() { printf '%s' "${WORKER_RECORD_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/worker-record}"; }
+
+# dispatch_wake_worker <worker> <epoch ns> <why> -- on the lease holder, wake a kick for <worker>'s close or add
+# at <epoch ns> (the worker's clock) unless one at or after it was woken for already: <worker>.woke in
+# dispatch_worker_dir keeps the newest. The worker's own call at its close (dispatch_wake_holder) marks it at
+# once, so the minute record import (worker_wake), which sees the close again, wakes only for one that call
+# did not bring here. A mark covers the worker's earlier events too, an add among them: the holder's kick
+# finds an add only once its store pulls it, and that pull wakes on its own (store-sync's wake_on_pull).
+dispatch_wake_worker() {
+  local d seen
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ && "$2" =~ ^[0-9]+$ ]] || return 0
+  d=$(dispatch_worker_dir)
+  seen=$(cat "$d/$1.woke" 2>/dev/null); [[ "$seen" =~ ^[0-9]+$ ]] || seen=0
+  [ "$2" -gt "$seen" ] || return 0
+  mkdir -p "$d" 2>/dev/null && printf '%s\n' "$2" > "$d/$1.woke" 2>/dev/null
+  dispatch_wake "$3"
+}
+
+# dispatch_wake_holder <why> -- a close on a machine another holds the fleet lease from wakes the holder's kick
+# now: dispatch_wake_worker there, over fleet-host-run, marked with this machine's clock after the close's
+# record line. Without it the close reached the holder only through its minute record import (worker_wake),
+# 31 to 111 s late for 22 of 441 closes on 2026-12-06 (ar-8320); this machine's own .wake starts no kick (the
+# kick unit's ExecCondition). The call is a transient user unit, so the caller's locks (the queue lock is
+# held through item_event) and its pipes are not held for the ssh; a holder that refuses this machine's key
+# fails the unit, said in its journal, and the import still wakes for the close.
+dispatch_wake_holder() {
+  local rc h me at
+  fleet-lease held >/dev/null 2>&1; rc=$?
+  [ "$rc" = 1 ] || return 0   # 0: this machine's .wake is the holder's; 2: no holder known
+  me=${FLEET_HOST:-${HOSTNAME%%.*}}   # the roster's name for this machine, by fleet-hosts.sh's own rule
+  h=$(fleet-lease holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$me" ] || return 0
+  at=$(date +%s%N 2>/dev/null); [[ "$at" =~ ^[0-9]+$ ]] || return 0
+  # shellcheck disable=SC2016 # the holder's shell expands these
+  # Bounded: a user bus that does not answer would hold the caller's queue lock.
+  timeout 5 systemd-run --user --quiet --collect --no-block -p RuntimeMaxSec=60 \
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
+    dispatch-wake "$me" "$at" "$me: $*" </dev/null >/dev/null 2>&1 || true
 }

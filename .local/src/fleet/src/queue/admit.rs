@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// An add the board takes instead: nothing queued (AQ_EX_HELD in the bash entry).
 pub const EX_HELD: i32 = 5; // mechanism: the exit contract agent-queue add's callers read
-/// An add whose board row the gate or the daily cap refused (AQ_EX_GATED).
+/// An add whose board row the board's intake refused (notes exit 6, AQ_EX_GATED).
 pub const EX_GATED: i32 = 6; // mechanism: the exit contract agent-queue add's callers read
 
 /// The one line every add the board takes instead prints first.
@@ -356,7 +356,7 @@ pub fn row_door(row: &str, running: &str, promote: &str) -> Option<String> {
 
 /// An add whose own story row was refused (`gated`, file_story's) queues nothing: why, exit EX_GATED.
 pub fn story_refused(story: &str, slug: &str) -> Option<String> {
-    (story == "gated").then(|| format!("agent-queue: {slug} is not queued: its board row was refused by the daily cap or the gate (the reason is above)"))
+    (story == "gated").then(|| format!("agent-queue: {slug} is not queued: its board row was refused by the board's intake (the reason is above)"))
 }
 
 /// What an add the queue does not take says once its board row was filed: lines for stderr, the

@@ -415,6 +415,9 @@ load 'common'
   assert_success
   run "$AQ" set cl-a tags="needs:cpu"
   assert_failure; assert_output --partial 'a needs tag is needs:cluster'
+  # needs:workflow-scope (ar-8572): dispatch's mark for an item whose PR changes .github/workflows.
+  run "$AQ" set cl-a tags="size/s needs:workflow-scope"
+  assert_success
 }
 
 @test "a board gate on an item is refused by add and set tags= with its queue form, and an item that has one is held, not started (ar-6837)" {
@@ -479,6 +482,8 @@ load 'common'
     "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/rbw-fake"
   chmod +x "$SANDBOX/rbw-fake"
   export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
+  # Each read below sees a changed rbw, so none answers from the listing's TTL file (ar-9143).
+  export AGENT_QUEUE_PR_TTL=0
   printf 'trading\tkalshi-key\nother\tmanifold-key\n' > "$SANDBOX/rbw.list"
   for t in "rbw:" "rbw:trading" "rbw:trading/" "rbw:/"; do
     run "$AQ" add --project game --slug nope --tags "$t" "x"
@@ -534,7 +539,10 @@ load 'common'
   run "$AQ" next --json
   assert_failure
   printf '\tfreellmapi-key\n' >> "$SANDBOX/rbw.list"
+  # Within the TTL a read answers from the listing's file, so the key added just now shows one window late (ar-9143).
   run "$AQ" next --json
+  assert_failure
+  run env AGENT_QUEUE_PR_TTL=0 "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = llm-key ]
 }
 
@@ -1079,6 +1087,35 @@ nrun() {
   run env AGENT_QUEUE_ITEM=phase CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --priority low --slug l1 "land PR 8"
   assert_failure 5
   assert_output --partial "(#after/lv-1)"
+}
+
+@test "the human's own high add --after a running item with an open PR starts no session; a plan phase also after a queued item waits on it, and one after the running item alone stacks (ar-8408)" {
+  story_notes; stack_gh
+  "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
+  "$AQ" move base running >/dev/null
+  "$AQ" set base pr=Org/game#7 >/dev/null
+  "$AQ" add --project level --slug other --from board:level:lv-2 "b" >/dev/null
+  # The human in their own interactive session: the caller whose add starts at once (caller_at_hand).
+  export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
+  printf '# P\n' > "$SANDBOX/p.md"
+  : > "$NOTES_FIXTURE/calls.log"
+  # Priority high is the default and the one that starts at add: the hold is what keeps it queued.
+  run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
+  assert_success
+  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
+  # Two live afters: one open PR to stack on is no base for the other, so the phase waits on both.
+  run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
+  assert_success
+  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after other|base=Org/game#7"
+  run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: the same phase after base alone builds on base's PR, so it starts at once (stack, ar-4537): the
+  # start path this test reaches.
+  run "$AQ" add --project level --priority high --after base --slug stacked "Phase 3 of the plan $SANDBOX/p.md: c"
+  assert_success
+  assert_equal "$("$AQ" show stacked --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
+  run grep -c "fleet-dispatch start --item stacked" "$NOTES_FIXTURE/calls.log"
+  assert_output 1
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so

@@ -201,7 +201,9 @@ fn a_stale_snapshot_is_said_in_amber() {
 fn a_failed_read_names_the_error_and_draws_no_rows() {
     let s = Releases {
         summary: hub_core::display::Shown::sub("not read"),
-        errors: vec!["release-state show: no snapshot yet".into()],
+        errors: vec![hub_core::display::Shown::note(
+            "release-state show: no snapshot yet",
+        )],
         ..Default::default()
     };
     let v = ReleasesView::default();

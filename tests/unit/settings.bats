@@ -394,6 +394,19 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   # each end is in the history, as an end of a registry key is
   run --separate-stderr "$ST" history --json
   assert_equal "$(jq -c '[.[] | select(.key == "queue.gone") | [.op, .from, .by]]' <<<"$output")" "[[\"end\",null,\"hand\"],[\"end\",$((SETTINGS_NOW - H)),\"hand\"]]"
+  # and history reads the dropped key by name, as end and stale do (ar-8582)
+  run --separate-stderr "$ST" history queue.gone --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | [.key, .op]]' <<<"$output")" '[["queue.gone","end"],["queue.gone","end"]]'
+  run "$ST" history queue.gone
+  assert_success
+  assert_line --index 0 --regexp ' end, by hand$'
+  assert_line --index 1 --regexp ' end of the window from .*, by hand$'
+  [ "${#lines[@]}" = 2 ]
+  # a key neither the registry nor the history knows is still refused
+  run "$ST" history queue.never
+  assert_failure 1
+  assert_output --partial "'queue.never' is not a setting"
   # with no row of it left, it is refused as any key the registry lacks
   run "$ST" end queue.gone
   assert_failure 1
@@ -692,10 +705,10 @@ ROWS
 }
 
 @test "a prefixed conf outside the repo names its line by prefix" {
-  assert_equal "$(settings_conf_name dispatch.RUN_FLOOR)" DISPATCH_RUN_FLOOR
+  assert_equal "$(settings_conf_name dispatch.FIX_TRIES)" DISPATCH_FIX_TRIES
   assert_equal "$(settings_conf_name kinds.feat.enabled)" feat.enabled
-  assert_equal "$(settings_default dispatch.RUN_FLOOR)" "$(sed -n 's/^DISPATCH_RUN_FLOOR=//p' "$DISPATCH_CONF")"
-  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.RUN_FLOOR")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
+  assert_equal "$(settings_default dispatch.FIX_TRIES)" "$(sed -n 's/^DISPATCH_FIX_TRIES=//p' "$DISPATCH_CONF")"
+  assert_equal "$(env -u DISPATCH_CONF bash -c ". '$REPO_ROOT/.local/lib/settings.sh'; settings_conf_file dispatch.FIX_TRIES")" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
 }
 
 @test "settings promote of a json conf changes its one line, and refuses a layout with no one line to change" {
@@ -783,7 +796,7 @@ ROWS
 
 @test "an opts conf reads <name>.<opt> from the opt= token on the line named <name>, an override lays over it, and promote refuses it" {
   export CLAUDE_ACCT_SOURCES="$BATS_TEST_TMPDIR/sources"
-  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 max_live=3\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
+  printf '# codex reserve=99 is a comment\ncodex codex ~/x reserve=15 priority=low\nnim litellm-key ~/y rpm=40 run_rpm=13\n' > "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_conf_name source.codex.reserve)" codex.reserve
   assert_equal "$(settings_conf_file source.codex.reserve)" "$CLAUDE_ACCT_SOURCES"
   assert_equal "$(settings_default source.codex.reserve)" 15
@@ -825,7 +838,7 @@ ROWS
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
   local fj="$SANDBOX/fj.git" d="$SANDBOX/fjrepo"
   mkdir -p "$d" "$SANDBOX/stubbin"
-  sed 's/^DISPATCH_RUN_FLOOR=.*/DISPATCH_RUN_FLOOR="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
+  sed 's/^DISPATCH_FIX_TRIES=.*/DISPATCH_FIX_TRIES="0"  # why/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$d/fleet-dispatch.conf"
   printf '#!/usr/bin/env bash\nc=${!#}; c=${c%%%% *}; exec git "${c#git-}" "%s"\n' "$fj" > "$SANDBOX/stubbin/fj-ssh"
   printf '#!/bin/sh\ncat > /dev/null\nprintf "%%s\\n" "$@" > "%s/curl.args"\necho "{\\"html_url\\": \\"https://forge.test/o/fjrepo/pulls/7\\"}"\n' "$SANDBOX" > "$SANDBOX/stubbin/fj-curl"
   chmod +x "$SANDBOX/stubbin/fj-ssh" "$SANDBOX/stubbin/fj-curl"
@@ -835,19 +848,19 @@ ROWS
   git -C "$d" remote add origin ssh://git@forge.test/o/fjrepo.git
   export GIT_SSH="$SANDBOX/stubbin/fj-ssh" GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=forge.test FORGEJO_TOKEN=t SO_CURL="$SANDBOX/stubbin/fj-curl" DISPATCH_CONF="$d/fleet-dispatch.conf"
   git -C "$d" push -q origin main
-  run "$ST" set dispatch.RUN_FLOOR 9
+  run "$ST" set dispatch.FIX_TRIES 9
   assert_success
-  run "$ST" promote dispatch.RUN_FLOOR
+  run "$ST" promote dispatch.FIX_TRIES
   assert_success
   assert_output --partial "in 1 PR(s), https://forge.test/o/fjrepo/pulls/7;"
-  wt="$SANDBOX/wts/fjrepo-promote-dispatch-run-floor"
-  grep -qx 'DISPATCH_RUN_FLOOR="9"  # why' "$wt/fleet-dispatch.conf"
-  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-run-floor
+  wt="$SANDBOX/wts/fjrepo-promote-dispatch-fix-tries"
+  grep -qx 'DISPATCH_FIX_TRIES="9"  # why' "$wt/fleet-dispatch.conf"
+  git -C "$fj" rev-parse --verify -q settings-promote-dispatch-fix-tries
   # the PR went to the Forgejo pulls API of that repo, with the branch, base and After deploy line
   grep -qx "https://forge.test/api/v1/repos/o/fjrepo/pulls" "$SANDBOX/curl.args"
   body=$(grep -A1 -x -- --data-binary "$SANDBOX/curl.args" | tail -1)
-  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-run-floor main"
-  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.RUN_FLOOR" ]]
+  assert_equal "$(jq -r '[.head, .base] | join(" ")' <<<"$body")" "settings-promote-dispatch-fix-tries main"
+  [[ "$(jq -r .body <<<"$body")" == *"After deploy: settings end dispatch.FIX_TRIES" ]]
   [ ! -e "$SANDBOX/gh/1" ]
 }
 

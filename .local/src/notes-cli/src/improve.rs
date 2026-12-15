@@ -6,14 +6,15 @@
 //!
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
-//! Promoting a line to work stays `notes ptask <project> --agent add`.
+//! Promoting a line to work stays `notes ptask <project> --agent add`, which leaves the line in
+//! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
 
 use crate::admission;
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::md;
 use crate::projects;
+use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::io::Write;
@@ -150,8 +151,20 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     if any(&BROKEN) {
         return Some("fixes broken behaviour");
     }
+    if words.first() == Some(&"check")
+        && words.get(1).is_some_and(|w| ALARM.contains(w))
+        && any(&TRIPPED)
+    {
+        return Some("answers an alert or watch that fires now");
+    }
     None
 }
+
+// An alert or watch's own row reporting it fired is a fault happening now (ar-9020: `check(alert):
+// NodeLoadHigh raspberrypi firing #why/fault` was shelved in improvements.md). Only that row shape
+// counts, so `fix(ui): a nicer toast when an alert fires` stays a nicety.
+const TRIPPED: [&str; 5] = ["firing", "fires", "fired", "tripped", "tripping"];
+const ALARM: [&str; 4] = ["alert", "alarm", "watch", "probe"];
 
 // A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
 // logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
@@ -307,14 +320,27 @@ pub struct Args {
     /// `#from/<item>` the row's own words may have lost: a verify gap under its epic is board work
     #[arg(long, value_name = "LINE")]
     line: Option<String>,
-    #[arg(required = true, num_args = 1..)]
+    /// Close the one line with this text (its `(YYYY-MM-DD)` stamp ignored): remove it from
+    /// `improvements.md` and log `improvement-closed` with `--proof`. Exit 1, nothing written,
+    /// when no line or more than one matches, or the proof is not one of the four kinds
+    #[arg(long, value_name = "TEXT", requires = "proof", conflicts_with_all = ["why", "check", "line", "text"])]
+    close: Option<String>,
+    /// What closes the line: `pr:<owner/repo#N>`, `row:<id>`, `commit:<sha>` or `note:<why stale>`
+    // clap skips a missing `requires` target that conflicts with a present arg (`close` conflicts
+    // with `text`), so `--proof` names `text` itself
+    #[arg(long, value_name = "REF", requires = "close", conflicts_with = "text")]
+    proof: Option<String>,
+    #[arg(required_unless_present = "close", num_args = 1..)]
     text: Vec<String>,
 }
 
-/// `notes improve`: print `improved <project>: <text>` and record it. Exit 1 on an empty text,
-/// exit 3 (nothing written) on board work, which stays on the board; a project that is not one
-/// is an error naming it.
+/// `notes improve`: print `improved <project>: <text>` and record it (`--close` removes a line
+/// instead, [`close`]). Exit 1 on an empty text, exit 3 (nothing written) on board work, which
+/// stays on the board; a project that is not one is an error naming it.
 pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
+    if let (Some(text), Some(proof)) = (a.close.as_deref(), a.proof.as_deref()) {
+        return close(p, log, &a.project, text, proof);
+    }
     let text = a.text.join(" ");
     let line = a.line.as_deref();
     if a.check {
@@ -325,7 +351,7 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
         if names_plan(&text) {
             return Ok(refused_plan());
         }
-        return Ok(board_work(p, &text, line).map_or(0, refused));
+        return Ok(board_work(p, &text, line)?.map_or(0, refused));
     }
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
@@ -338,19 +364,26 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
 
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
 /// its admission row, so a line the gate refuses is always kept here (`gate::refusal`). Health work
-/// while `notes-gate-health` is on, or a verify gap while `notes-gate-verify-gap` is
+/// while `notes-gate-health` is on, a critical `#why/` reason while `notes-gate-why` is
+/// (`gate::evidenced`; ar-9020), or a verify gap while `notes-gate-verify-gap` is
 /// (`gate::verify_gap_of` on `text` or its session `line`, read before [`one_line`] drops `#from/`).
 /// A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
-fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    admission::exempt(admission::GATE_HEALTH)
+fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Result<Option<&'static str>> {
+    if let Some(why) = admission::exempt(admission::GATE_HEALTH)
         .then(|| health_of(text))
         .flatten()
-        .or_else(|| {
-            std::iter::once(text)
-                .chain(line)
-                .any(|t| crate::gate::verify_gap_of(p, t, text))
-                .then_some("a gap a verify pass found in its epic")
-        })
+    {
+        return Ok(Some(why));
+    }
+    for t in std::iter::once(text).chain(line) {
+        if crate::gate::evidenced(t)? {
+            return Ok(Some("its #why/ reason is urgent or high"));
+        }
+    }
+    Ok(std::iter::once(text)
+        .chain(line)
+        .any(|t| crate::gate::verify_gap_of(p, t, text))
+        .then_some("a gap a verify pass found in its epic"))
 }
 
 /// Whether `text` names a plan file: a `plans` directory inside a hidden one, as every plan store is
@@ -397,12 +430,13 @@ fn save(
     if names_plan(text) {
         return Ok(refused_plan());
     }
-    if let Some(why) = board_work(p, text, line) {
+    if let Some(why) = board_work(p, text, line)? {
         return Ok(refused(why));
     }
     let text = one_line(text);
     let dir = projects::project_dir(p, project)?;
     let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
     let added = append(&dir, project, IMPROVEMENTS, &text, &day)?;
     // A repeat (a retry after a failed removal) is no second improvement in the record.
     if added {
@@ -419,6 +453,133 @@ fn save(
             "already in improvements.md,"
         }
     );
+    Ok(0)
+}
+
+/// A `--proof` value normalized to `kind:value`, or why it is not one. `pr:` takes `owner/repo#N`
+/// (a bare number is no PR across repos), `commit:` a hex sha, `row:` and `note:` any words.
+fn check_proof(proof: &str) -> Result<String, &'static str> {
+    let Some((kind, val)) = proof.trim().split_once(':') else {
+        return Err("the proof is not <kind>:<value>");
+    };
+    let (kind, val) = (kind.trim(), val.trim());
+    if val.is_empty() {
+        return Err("the proof has no value after the colon");
+    }
+    match kind {
+        "row" | "note" => {}
+        "pr" => {
+            let ok = val.split_once('#').is_some_and(|(repo, n)| {
+                repo.split_once('/')
+                    .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty())
+                    && !n.is_empty()
+                    && n.chars().all(|c| c.is_ascii_digit())
+            });
+            if !ok {
+                return Err("a pr proof is owner/repo#N");
+            }
+        }
+        "commit" => {
+            if val.len() < 7 || !val.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("a commit proof is a hex sha of 7 or more digits");
+            }
+        }
+        _ => return Err("the proof kind is not pr, row, commit or note"),
+    }
+    Ok(format!("{kind}:{val}"))
+}
+
+/// The index of the one line of `have` that `want` names, else why none does. A line is `- text`
+/// with an optional ` (YYYY-MM-DD)` stamp, which never counts. Whole-text matches come first, so a
+/// line whose words contain another's is still closed by its own; with no whole match, a text
+/// found inside exactly one line names it. Two lines either way is ambiguous.
+fn pick_line(have: &str, want: &str) -> Result<usize, String> {
+    // A line copied from the file keeps its `- ` and stamp; neither counts.
+    let want = want.trim();
+    let want = strip_stamp(want.strip_prefix("- ").unwrap_or(want)).to_lowercase();
+    let texts: Vec<(usize, String)> = have
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            l.strip_prefix("- ")
+                .map(|r| (i, strip_stamp(r.trim_end()).to_lowercase()))
+        })
+        .collect();
+    let whole: Vec<usize> = texts
+        .iter()
+        .filter(|(_, t)| *t == want)
+        .map(|(i, _)| *i)
+        .collect();
+    let hits = if whole.is_empty() {
+        texts
+            .iter()
+            .filter(|(_, t)| t.contains(&want))
+            .map(|(i, _)| *i)
+            .collect()
+    } else {
+        whole
+    };
+    match hits.as_slice() {
+        [i] => Ok(*i),
+        [] => Err("no line matches".into()),
+        many => Err(format!("{} lines match; give more of the text", many.len())),
+    }
+}
+
+/// `--close`: remove the one line `text` names from the project's `improvements.md` and log
+/// `improvement-closed` with the proof. Exit 1 with nothing written when the proof is malformed,
+/// or no line or more than one matches.
+fn close(p: &Profile, log: &Logger, project: &str, text: &str, proof: &str) -> Result<i32> {
+    let text = one_line(text);
+    if text.is_empty() {
+        eprintln!("nothing to close: the text is empty");
+        return Ok(1);
+    }
+    let proof = match check_proof(proof) {
+        Ok(v) => v,
+        Err(why) => {
+            eprintln!("not closed: {why}");
+            return Ok(1);
+        }
+    };
+    let dir = projects::project_dir(p, project)?;
+    let path = dir.join(IMPROVEMENTS);
+    let _lock = md::lock_file(&p.state_dir.join("improvements.lock"))?;
+    let have = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let i = match pick_line(&have, &text) {
+        Ok(i) => i,
+        Err(why) => {
+            eprintln!("not closed: {why} in {project}'s {IMPROVEMENTS}");
+            return Ok(1);
+        }
+    };
+    let mut kept = String::new();
+    let mut closed = "";
+    for (n, l) in have.split_inclusive('\n').enumerate() {
+        if n == i {
+            closed = l.trim_end();
+        } else {
+            kept.push_str(l);
+        }
+    }
+    md::write_atomic(&path, &kept)?;
+    let words = strip_stamp(closed.strip_prefix("- ").unwrap_or(closed)).to_string();
+    let mut ev = Event::new("improvement-closed", "", project, &words);
+    // Only a pr or commit proof names a delivery; a row or note stays in `why`.
+    if proof.starts_with("pr:") || proof.starts_with("commit:") {
+        ev = ev.proof(&proof);
+    }
+    ev.why = Some(proof.clone());
+    ingest::record(p, &ev);
+    log.info(
+        "improve",
+        &format!("{project}: closed a line of {IMPROVEMENTS} ({proof})"),
+    );
+    println!("closed {project}: {words} ({proof})");
     Ok(0)
 }
 
@@ -627,13 +788,17 @@ mod tests {
         other.item = Some("ar-6520".into());
         ingest::record(&p, &other);
         let gap = "fix(views): the tab drops its filter #of/ar-4819 #agent #from/verify-ar-4819-2";
-        assert!(board_work(&p, gap, None).is_some(), "the gap's own #from/");
+        assert!(
+            board_work(&p, gap, None).unwrap().is_some(),
+            "the gap's own #from/"
+        );
         assert!(
             board_work(
                 &p,
                 "fix(views): the tab drops its filter #of/ar-4819",
                 Some(gap)
             )
+            .unwrap()
             .is_some(),
             "a backlog row's words, its #from/ on the was: line"
         );
@@ -653,7 +818,7 @@ mod tests {
             ("a nicer tab", Some("a nicer tab #agent #from/ar-6520")),
             ("a nicer tab", None),
         ] {
-            assert_eq!(board_work(&p, text, line), None, "{text} {line:?}");
+            assert_eq!(board_work(&p, text, line).unwrap(), None, "{text} {line:?}");
         }
         let _ = fs::remove_dir_all(&root);
     }
@@ -662,6 +827,44 @@ mod tests {
     fn check_asks_without_writing() {
         assert!(health_of("meet the prod stage standard #low #agent").is_some());
         assert_eq!(health_of("a nicer empty state"), None);
+    }
+
+    #[test]
+    fn a_critical_reason_or_a_firing_alert_is_refused_and_a_plain_fault_is_kept() {
+        let (root, p, _) = project("reason");
+        // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
+        for text in [
+            "check(alert): NodeLoadHigh raspberrypi firing #why/fault",
+            "check(watch): disk-free tripped since 12-08 #why/fault",
+            "check(probe): ssh-razer firing since 12-10",
+            "fix(notes): rename the sync flag #high #why/runtime-fault",
+            "fix(ci): main is red on the bats job #why/red-main",
+            "fix(hub): the board is down #urgent #why/outage",
+        ] {
+            assert!(board_work(&p, text, None).unwrap().is_some(), "{text}");
+        }
+        let plain = "fix(notes): rename the sync flag";
+        let was = "fix(notes): rename the sync flag #high #why/runtime-fault #agent";
+        assert!(
+            board_work(&p, plain, Some(was)).unwrap().is_some(),
+            "the reason on its was: line"
+        );
+        // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
+        // improvement, as does an alert or a firing outside an alert's own row, or no reason at all.
+        for text in [
+            plain,
+            "fix(ui): a nicer toast when an alert fires",
+            "fix(dispatch): a log line says start twice #normal #why/fault",
+            "fix(ui): a typo in the footer #why/quick-fault",
+            "chore(ui): a nicer empty state #why/requested",
+            "chore(notes): tidy the help text #low #why/upkeep",
+            "an alert dialog redesign",
+            "feat(game): weapon firing feedback",
+            "feat(alerts): a probe that fires on stuck panes",
+        ] {
+            assert_eq!(board_work(&p, text, None).unwrap(), None, "{text}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -745,5 +948,134 @@ mod tests {
             .exists());
         assert!(!ingest::path(&p).exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn close_removes_the_one_line_and_logs_the_proof() {
+        let (root, p, log) = project("close");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for t in [
+            "a nicer empty state",
+            "a nicer empty state for the inbox",
+            "dark mode",
+        ] {
+            assert_eq!(save(&p, &log, "demo", None, t, None).unwrap(), 0);
+        }
+        // Whole-text match wins over a longer line that contains it.
+        assert_eq!(
+            close(&p, &log, "demo", "a nicer empty state", "row:ar-1234").unwrap(),
+            0
+        );
+        let got = fs::read_to_string(&f).unwrap();
+        assert!(
+            !got.contains("\n- a nicer empty state (")
+                && got.contains("- a nicer empty state for the inbox (")
+                && got.contains("- dark mode ("),
+            "{got}"
+        );
+        assert!(got.starts_with("# demo - improvements\n"), "{got}");
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let ev = rec
+            .lines()
+            .find(|l| l.contains("\"action\":\"improvement-closed\""))
+            .unwrap();
+        assert!(
+            ev.contains("\"why\":\"row:ar-1234\"")
+                && ev.contains("\"text\":\"a nicer empty state\""),
+            "{ev}"
+        );
+        // A pr proof lands on the event's pr field.
+        assert_eq!(
+            close(&p, &log, "demo", "dark mode", "pr:owner/repo#12").unwrap(),
+            0
+        );
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        assert!(rec.contains("\"pr\":\"owner/repo#12\""), "{rec}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_ambiguous_missing_or_unproved_close_writes_nothing_and_exits_1() {
+        let (root, p, log) = project("close-bad");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for t in ["polish the inbox page", "polish the board page"] {
+            assert_eq!(save(&p, &log, "demo", None, t, None).unwrap(), 0);
+        }
+        let before = fs::read_to_string(&f).unwrap();
+        let events = fs::read_to_string(ingest::path(&p)).unwrap();
+        for (text, proof) in [
+            ("polish", "row:ar-1"),
+            ("nothing like it", "row:ar-1"),
+            ("polish the inbox page", "pr:12"),
+            ("polish the inbox page", "whatever"),
+            ("polish the inbox page", "commit:xyz"),
+            ("polish the inbox page", "note:"),
+            ("polish the inbox page", "pr: owner/repo"),
+        ] {
+            assert_eq!(
+                close(&p, &log, "demo", text, proof).unwrap(),
+                1,
+                "{text} {proof}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&f).unwrap(), before);
+        assert_eq!(fs::read_to_string(ingest::path(&p)).unwrap(), events);
+        assert_eq!(
+            check_proof("commit:0123abc").as_deref(),
+            Ok("commit:0123abc")
+        );
+        assert_eq!(
+            check_proof(" note:stale, shipped ").as_deref(),
+            Ok("note:stale, shipped")
+        );
+        assert_eq!(
+            check_proof("pr: owner/repo#12").as_deref(),
+            Ok("pr:owner/repo#12")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_line_copied_with_its_stamp_closes_and_a_note_proof_fills_no_pr_or_sha() {
+        let (root, p, log) = project("close-copy");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        assert_eq!(save(&p, &log, "demo", None, "dark mode", None).unwrap(), 0);
+        let stamped = fs::read_to_string(&f)
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("- dark mode"))
+            .unwrap()
+            .to_string();
+        let proof = "note:stale, fixed in commit:abc1234 earlier";
+        assert_eq!(close(&p, &log, "demo", &stamped, proof).unwrap(), 0);
+        assert!(!fs::read_to_string(&f).unwrap().contains("dark mode"));
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        let ev = rec
+            .lines()
+            .find(|l| l.contains("improvement-closed"))
+            .unwrap();
+        assert!(!ev.contains("\"sha\"") && !ev.contains("\"pr\""), "{ev}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_close_flags_parse_together_and_alone_they_do_not() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            a: Args,
+        }
+        let ok = Cli::try_parse_from(["x", "demo", "--close", "dark mode", "--proof", "row:ar-1"]);
+        assert!(ok.is_ok());
+        for bad in [
+            vec!["x", "demo", "--close", "dark mode"],
+            vec!["x", "demo", "--proof", "row:ar-1", "polish"],
+            vec!["x", "demo", "--close", "a", "--proof", "row:1", "extra"],
+            vec!["x", "demo", "--close", "a", "--proof", "row:1", "--check"],
+        ] {
+            assert!(Cli::try_parse_from(bad.clone()).is_err(), "{bad:?}");
+        }
+        assert!(Cli::try_parse_from(["x", "demo", "--", "a nicety"]).is_ok());
     }
 }

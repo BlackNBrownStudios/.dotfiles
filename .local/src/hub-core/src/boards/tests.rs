@@ -143,7 +143,7 @@ fn phases_are_keyed_by_target_and_skip_a_plan_with_no_checklist() {
         Phases {
             done: 3,
             total: 6,
-            next: Some("4: weight tags".into()),
+            next: Some(crate::display::Shown::next("4: weight tags")),
             eta: Some("18:20 p150".into()),
             eta_epoch: Some(1793900000),
             overdue: Some(serde_json::json!({"phase": "phase 4/6", "age_min": 90})),

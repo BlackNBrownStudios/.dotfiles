@@ -54,12 +54,12 @@ load 'common'
 }
 
 # ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
-@test "cancel --as done or duplicate records cancel_as:, needs a why, and takes no other value" {
+@test "cancel --as done, duplicate or moot records cancel_as:, needs a why, and takes no other value" {
   "$AQ" add --project game --from shepherd --slug d1 "d1"
   "$AQ" add --project game --from shepherd --slug d2 "d2"
   "$AQ" add --project game --from shepherd --slug d3 "d3"
   run "$AQ" cancel d1 --as gone --why "x"
-  assert_failure; assert_output --partial "is done or duplicate, not gone"
+  assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" cancel d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
   [ -n "$(item queued d1)" ]
@@ -77,6 +77,34 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
   assert_success
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
+}
+
+# ar-8161: sessions cancelled moot, stale and owned-by work plainly, and agent-land so cancelled a validate item
+# whose PR head moved; reap read each as a failed run, un-started the row, and the next fill ran it again.
+@test "a session's plain cancel of a row item is refused; --as moot or a terminal cancel closes it" {
+  "$AQ" add --project game --from board:game:g2-7 --slug r1 "row work" >/dev/null
+  "$AQ" add --project game --from shepherd --slug r2 "linked row work" >/dev/null
+  "$AQ" set r2 row=game:g2-8 >/dev/null
+  "$AQ" add --project game --from board:game:g2-9 --slug r3 "row work, the human's hand" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --why "moot: the loader rewrite removed it"
+  assert_failure
+  assert_output --partial "r1 works board row game:g2-7, and a plain cancel hands that row back to run again"
+  # Owned by another item: the refusal points at a return gated on the owner's row (agent_queue_move.bats tests that gate).
+  assert_output --partial "agent-queue return r1"
+  assert_output --partial "--gate after/<that item's row id>"
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --why "stale"
+  assert_failure; assert_output --partial "r2 works board row game:g2-8"
+  [ -n "$(item queued r1)" ] && [ -n "$(item queued r2)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --as moot --why "moot: the loader rewrite removed it"
+  assert_success
+  [ "$(field "$(done_item r1)" cancel_as)" = moot ]
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --as moot --why "stale: the watch it fixed is gone"
+  assert_success
+  [ "$(field "$(done_item r2)" cancel_as)" = moot ]
+  # NEGATIVE CONTROL: the human at a terminal is not held, and records no canceller.
+  run "$AQ" cancel r3
+  assert_success
+  [ -z "$(field "$(done_item r3)" cancel_as)" ]
 }
 
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".
@@ -290,6 +318,106 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "fz "
+}
+
+# ar-9661: land-pr-...-5827 sat behind failed ar-8489 for good while ar-9635 landed ar-8489's PR #5830.
+@test "a failed blocker whose PR a live item took over re-gates the items after it onto that item, with no return and no ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fc)" after)" = fb ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  assert_called "--stage queue --action item-set --from game --item fb"
+  assert_called "after=ft: fa failed, ft took over its PR"
+  [ -z "$(asks)" ]
+  run grep -c "ptask game --agent unstart" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # It is held on ft now, and the hold clears when ft lands.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output "after ft"
+  "$AQ" set ft merged=aaa111
+  run "$AQ" move ft done --status ok
+  assert_success
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output ""
+  # A later tick finds nothing to settle.
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued fb)" ]
+}
+
+@test "a live item that names #of/<failed> in its brief and lists a PR takes over too (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  "$AQ" add --project game --running --slug ft "redo the work #of/fa"
+  "$AQ" set ft pr=o/game#9
+  "$AQ" move fa running >/dev/null
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ -z "$(asks)" ]
+}
+
+# Negative controls: the same failure, each with a taker the search must not take.
+@test "a failed blocker with no taker, an unrelated live item, or a taker with no PR still returns or asks (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  # Unrelated live item with its own PR, one in another project on the same PR, and an #of/ taker with no PR.
+  "$AQ" add --project game --running --slug fu "unrelated"
+  "$AQ" set fu pr=o/game#3
+  "$AQ" add --project app --running --slug fo "other project"
+  "$AQ" set fo pr=o/game#7
+  "$AQ" add --project game --running --slug fn "redo the work #of/fa"
+  # A phase sibling on a PR that lists partial: yes shares it by design.
+  "$AQ" add --project game --running --slug fp "phase of a shared PR"
+  "$AQ" set fp pr=o/game#7
+  sed -i '0,/^pr: /s//partial: yes\npr: /' "$(item running fp)"
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  refute_output --partial "re-gated"
+  # The old path ran: fb went back to its row.
+  [ "$(field "$(done_item fb)" end_reason)" = returned ]
+  [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+@test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fb)" after_by_hand)" = yes ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" after_by_hand)" ]
 }
 
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {
@@ -606,11 +734,12 @@ EOF
   [ -n "$(item queued p5)" ]
 }
 
-@test "human-work names the human's items an ask could take off the queue, and no other (ar-5962)" {
+@test "human-work names the human's items an ask or its answer could take off the queue, and no other (ar-5962)" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   # ask <id> <options> <resume> [<question>]
   ask() { printf 'id: %s\nstatus: pending\noptions: %s\nresume: %s\nquestion: %s\n' "$1" "$2" "$3" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
   hw() { run "$AQ" human-work "$1"; assert_success; assert_output "$2"; }
+  hwa() { run "$AQ" human-work "$1" --answer "$2"; assert_success; assert_output "$3"; }
   "$AQ" add --project game --slug mine "the human's own add" >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --tags requested --slug asked "row the human asked for" >/dev/null
   "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
@@ -639,6 +768,19 @@ EOF
   hw o1 asked
   ask o2 'a|b' '' 'drop asked?'
   hw o2 ''
+  # Given the answer, a named item counts only on a cancel or drop: keep, park or return drops nothing
+  # (2cwwjk, Wx4WhQ waited on the human). A resume's item counts on any answer.
+  hwa o1 keep ''
+  hwa o1 drop asked
+  hwa o1 'cancel it' asked
+  hwa o1 'Keep.' ''
+  # An answer that is no non-cancel option word for word is held: cancel_guard reads a worded one through
+  # answer-names, so "dropping it" or an option's note may cancel (validate-fix-agent-ask-t-70589c-eec25cb4).
+  hwa o1 'dropping it' asked
+  hwa o1 'keep, then drop it' asked
+  hwa o1 'remove the row' asked
+  hwa o1 '' asked
+  hwa r1 keep mine
   run "$AQ" human-work nope
   assert_failure; assert_output --partial "no such ask"
 }
@@ -771,4 +913,75 @@ already"
   assert_success
   run "$AQ" show next --json
   assert_equal "$(jq -r '.hold // ""' <<<"$output")" ''
+}
+
+# ar-8459: 14 of 43 approvals in 7 days asked whether to drop a duplicate or an item another PR already did.
+@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence it refuses" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine "the human's phase" >/dev/null
+  "$AQ" add --project game --from human --slug mine2 "the human's other phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  # The plain cancel stays guarded: the item is the human's.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mine --why "done by Org/game#8"
+  assert_failure; assert_output --partial "mine is work the human asked for"
+  # A PR that is open, a twin that is not live, itself, both flags and neither: refused, the item stays.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7 --why x
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of ghost --why x
+  assert_failure; assert_output --partial "ghost is not a live item"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of mine --why x
+  assert_failure; assert_output --partial "cannot duplicate itself"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8 --why x
+  assert_failure; assert_output --partial "not both"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
+  assert_failure; assert_output --partial "usage: agent-queue drop"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin
+  assert_failure; assert_output --partial "drop needs --why"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by 8 --why x
+  assert_failure; assert_output --partial "takes owner/repo#N"
+  # A twin of another project is no duplicate.
+  "$AQ" add --project app --from human --slug other "another project's item" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of other --why x
+  assert_failure; assert_output --partial "is no duplicate"
+  [ -n "$(item queued mine)" ]
+  # A merged PR closes it: cancelled, cancel_as: done, and the evidence is the recorded reason.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#8 --why "its P3 did the change"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine.md)"
+  [ "$(field "$f" status)" = cancelled ]
+  [ "$(field "$f" cancel_as)" = done ]
+  [ "$(field "$f" cancel_why)" = "done by Org/game#8: its P3 did the change" ]
+  [ "$(field "$f" cancelled_by)" = sess-9 ]
+  # A live twin closes the other one as a duplicate.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine2 --dup-of twin --why "same change"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mine2.md)"
+  [ "$(field "$f" cancel_as)" = duplicate ]
+  [ "$(field "$f" cancel_why)" = "duplicate of twin: same change" ]
+  [ -n "$(item queued twin)" ]
+}
+
+@test "drop-evidence names the live twin and the merged PR an ask's words give, and nothing else" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --from human --slug mine-p6 "the human's phase" >/dev/null
+  "$AQ" add --project game --from shepherd --slug twin-p3 "the same work" >/dev/null
+  run "$AQ" drop-evidence mine-p6
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6, a duplicate of twin-p3, which Org/game#7 ships?"
+  assert_success; assert_output "dup-of twin-p3"
+  run "$AQ" drop-evidence mine-p6 --text "Drop mine-p6: Org/game#8 did it, see https://github.com/Org/game/pull/7"
+  assert_success; assert_output "done-by Org/game#8"
+  # A twin of another project, or one that is not live, is no evidence.
+  "$AQ" add --project app --from human --slug app-p1 "another project" >/dev/null
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of app-p1"
+  assert_failure; assert_output ""
+  "$AQ" cancel twin-p3
+  run "$AQ" drop-evidence mine-p6 --text "a duplicate of twin-p3"
+  assert_failure; assert_output ""
+  run "$AQ" drop-evidence no-such --text "Org/game#8"
+  assert_failure
 }

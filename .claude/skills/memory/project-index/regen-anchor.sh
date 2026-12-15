@@ -184,6 +184,7 @@ lab_section() {
     echo "- _(no lab project; \`project-map add\` scaffolds one)_"
     return
   fi
+  # bounded: one type per canonical project
   rows="$(jq -r --arg today "$(date +%F)" --arg home "$HOME" --argjson types "$LAB_TYPES" \
     --slurpfile hub <(printf '%s' "$HUB_JSON") '
     def day: strptime("%Y-%m-%d") | mktime;

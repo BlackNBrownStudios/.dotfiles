@@ -2,7 +2,7 @@
 //! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes). The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
 //! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
@@ -81,11 +81,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/apps/set", routing::post(flip))
 }
 
-/// The overrides file changed, or a write was made: the next read is afresh.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read_fleet(&System));
@@ -98,13 +93,14 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
     PROJECTS.get_if((), read, |g| g.error.is_none()).await
 }
 
-/// The view keys' prefixes of the four switch tables, the same in each page's URL and here:
-/// Flow's intake link (flow-intake.js) and dispatch link (flow-dispatch.js), Settings' Holds and
-/// Watches (settings-live.js).
+/// The view keys' prefixes of the four switch tables and the history, the same in each page's URL
+/// and here: Flow's intake link (flow-intake.js) and dispatch link (flow-dispatch.js), Settings'
+/// Holds and Watches (settings-live.js) and Recent changes (settings.js).
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
 const WATCHES_PRE: &str = "w";
+const RECENT_PRE: &str = "ch";
 
 /// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
 /// it keeps and the controls that drew it.
@@ -125,6 +121,7 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     json!({
         "error": g.error,
         "focus_hours": g.focus_hours,
+        "dispatch_words": projects::dispatch_words(),
         "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
@@ -151,18 +148,20 @@ pub async fn projects_get(Query(q): Query<HashMap<String, String>>) -> ApiResult
     Ok(Json(projects_shown(&g, &q)))
 }
 
-#[derive(Deserialize)]
-pub struct HistoryQuery {
-    pub key: Option<String>,
-}
-
-/// Every set and end of one key, newest first; with no key, the newest of every key.
-pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>>> {
-    off(move || settings_page::history(&System, q.key.as_deref()))
+/// Every set and end of one key (`key`), newest first; with no key, the newest of every key. Cut to
+/// the view the `ch` keys ask for: `{ rows, table }`, as the other tables answer.
+pub async fn history(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let key = q.get("key").cloned();
+    let events = off(move || settings_page::history(&System, key.as_deref()))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(history_shown(&events, &q)))
+}
+
+/// The history cut to the view the `ch` keys ask for.
+fn history_shown(events: &[Event], q: &HashMap<String, String>) -> Value {
+    cut(events, q, RECENT_PRE, "settings/recent")
 }
 
 /// A standing override or a window for a registry key: answers with the key's item as the store now holds it.
@@ -443,8 +442,38 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
+        assert_eq!(
+            g["dispatch_words"],
+            serde_json::json!(["on", "core", "backfill", "off"])
+        );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
         assert_eq!(g["intake"]["table"]["total"], 2);
+    }
+
+    #[test]
+    fn the_history_is_a_table_cut_to_the_ch_view() {
+        let ev = |at: i64, key: &str, op: &str| Event {
+            when: at,
+            at: format!("t{at}"),
+            key: key.into(),
+            op: op.into(),
+            by: "agent-web".into(),
+            what: Shown::note(op),
+        };
+        let events = vec![
+            ev(3, "pace.A", "set"),
+            ev(2, "pace.B", "end"),
+            ev(1, "pace.A", "refused"),
+        ];
+        let all = history_shown(&events, &q(&[]));
+        assert_eq!(names(&all, "key"), ["pace.A", "pace.B", "pace.A"]);
+        assert_eq!(all["table"]["total"], 3);
+        let cut = history_shown(&events, &q(&[("chs", "refused"), ("hq", "ignored")]));
+        assert_eq!(
+            names(&cut, "key"),
+            ["pace.A"],
+            "the ch keys cut it, another table's keys do not"
+        );
     }
 }

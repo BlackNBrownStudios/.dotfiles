@@ -63,6 +63,7 @@ mem0_curl_auth() {
 mem0_search() {
   local q="$1" k="${2:-5}" auth body tmp code try=1 wait
   auth="$(mem0_curl_auth)" || return 1
+  # bounded: a number, flag or timestamp
   body="$(jq -cn --arg q "$q" --arg u "$MEM0_USER_ID" --argjson k "$k" '{query: $q, filters: {user_id: $u}, top_k: $k}')" || return 1
   tmp="$(mktemp -d)" || return 1
   while :; do

@@ -40,11 +40,13 @@ KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
 # The repo's own quarantine reader and list, at their repo paths; a repo whose base has both has a lane.
 QUARANTINE_FILES = ("scripts/test/quarantine.py", "config/ci/quarantine.txt")
-# What quarantine.py imports or reads (config_paths places each config file from the repo root
-# two levels above itself), cached when the base has them.
-QUARANTINE_WITH = ("scripts/test/config_paths.py", "scripts/test/flake_patterns.py", "config/ci/flake-causes.json")
-# The directories listed for them, the reader's first: a base without it costs one call.
-QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FILES + QUARANTINE_WITH))
+# The directories listed for them, the reader's first: a base without it costs one call. From the reader's
+# the cache keeps the modules it imports at any depth (nightly.import_closure); from the list's, every file,
+# as the reader opens its config by path (config_paths places each from the repo root two levels above itself).
+QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FILES))
+# What import_closure keeps from the reader's directory; bump it when that changes, so a lane cached under
+# the old rule drops its etags and lists again (2: the files a module names by a string literal, ar-9503).
+QUARANTINE_CLOSURE = 2
 QUARANTINE_RECHECK = timedelta(days=1)  # how often a repo with no quarantine is asked again
 NIGHT_FILE = "config/ci/nightly.json"  # the repo's night set: which workflows the nightly runs (night, then wide) or holds
 NIGHT_BROKEN = f"{NIGHT_FILE}: not a JSON object"  # the error a broken file keeps until its sha moves
@@ -89,7 +91,7 @@ FJ_DONE = ("success", "failure", "cancelled", "skipped")
 # the next pass, ten minutes on, is the backoff.
 FJ_JOB_CALLS = int(os.environ.get("SCHEDULES_FJ_JOB_CALLS", "150"))
 # A plain-text 403 "Forbidden" comes from the proxy in front of Forgejo, whose own API errors are JSON:
-# the CrowdSec bouncer, as so_forgejo_get in lib/session-outcomes.sh says. fj() sends such a GET again,
+# the CrowdSec bouncer, as so_forgejo_get in lib/forge-pr.sh says. fj() sends such a GET again,
 # FJ_GATE_TRIES in all, waits doubling from FJ_GATE_WAIT seconds, the rule so_forgejo_get keeps. Once
 # one call runs out of tries the bouncer is still refusing, so FJ_GATED makes the rest of the pass try once.
 FJ_GATE_TRIES = 4

@@ -91,6 +91,9 @@ pub struct Holds {
     /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
     /// the Flow tab's connector, so Settings names them and links there.
     pub on_flow: Vec<String>,
+    /// `human.in_loop` is `on` (`settings::human_in_loop`), set by `read_at` (the Settings switches read)
+    /// and left false by `holds_of`, the pure file read.
+    pub human_in_loop: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -235,7 +238,7 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
 
 /// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
 /// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
-/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
     let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');
@@ -338,6 +341,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
         holds.on_flow = flow.into_iter().map(|r| r.resource).collect();
         holds.rows = rest;
     }
+    holds.human_in_loop = crate::settings::human_in_loop(runner);
     Live {
         holds,
         mode: mode_of(runner),
@@ -350,7 +354,7 @@ pub fn read(runner: &dyn Runner) -> Live {
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
-    let r = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let r = agent_core::lines::one_line(raw);
     if r.chars().count() > REASON_MAX {
         return Err(format!("the reason is at most {REASON_MAX} characters"));
     }
@@ -549,7 +553,7 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
             QUARANTINE_HOURS.map(|h| h.to_string()).join(", ")
         ));
     }
-    let why = req.why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = agent_core::lines::one_line(&req.why);
     if why.is_empty() {
         return Err("say what the red waits on".into());
     }

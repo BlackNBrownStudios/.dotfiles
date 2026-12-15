@@ -65,7 +65,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from agent_store import store_dir  # noqa: E402
+from agent_store import load_json, store_dir  # noqa: E402
 
 ENV = os.environ
 DIR = Path(ENV.get("TOKENS_DIR") or store_dir("token-usage", write=True))
@@ -352,16 +352,9 @@ def snapshots():
     return sorted(p for p in DIR.glob("????-??-??.json"))
 
 
-def load(p):
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def langfuse_check(files, newest):
     """check --langfuse: the snapshots of two consecutive days both carry an explicit null, the reader's failure."""
-    prev = load(files[-2]) if len(files) > 1 else None
+    prev = load_json(files[-2]) if len(files) > 1 else None
     nights = prev and dt.date.fromisoformat(newest["date"]) - dt.date.fromisoformat(prev["date"]) == dt.timedelta(days=1)
     # a missing key is a snapshot from before the reader, not a failed read
     if not nights or not all("langfuse" in x and x["langfuse"] is None for x in (newest, prev)):
@@ -417,7 +410,7 @@ def check(drift=False, langfuse=False, gateway_errors=False):
     if not files:
         print(f"no token-usage snapshot in {DIR} (agent-usage tokens snapshot)")
         return 2
-    newest = load(files[-1])
+    newest = load_json(files[-1])
     if newest is None:
         print(f"{files[-1]} is unreadable")
         return 2
@@ -446,7 +439,7 @@ def check(drift=False, langfuse=False, gateway_errors=False):
 
 def drift_check(files, newest):
     """check --drift: the newest day's watched ratios against the median of the days before."""
-    base = [x for x in (load(p) for p in files[-1 - BASELINE_DAYS:-1]) if x]
+    base = [x for x in (load_json(p) for p in files[-1 - BASELINE_DAYS:-1]) if x]
     drift, suspect, said = [], [], []
     for key, label, worse in WATCHED:
         now = newest.get(key)
@@ -495,7 +488,7 @@ def main():
         print(out["line"])
         return 1 if out["totals"] is None else 0
     if a.verb == "json":
-        s = load(DIR / f"{a.date}.json")
+        s = load_json(DIR / f"{a.date}.json")
         if not s:
             print(f"agent-usage tokens: no snapshot for {a.date} in {DIR}", file=sys.stderr)
             return 1
@@ -503,7 +496,7 @@ def main():
         return 0
     if a.verb == "line":
         p = DIR / f"{a.date}.json" if a.date else (snapshots() or [None])[-1]
-        s = load(p) if p else None
+        s = load_json(p) if p else None
         if not (s and s.get("line")):
             print(f"agent-usage tokens: no snapshot{' for ' + str(a.date) if a.date else ''} in {DIR}", file=sys.stderr)
             return 1

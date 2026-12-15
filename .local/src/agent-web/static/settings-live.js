@@ -147,7 +147,7 @@ function settingsHolds(h) {
 // hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
 // keeps the one line that says so and names the held ones.
 function settingsStages(h) {
-  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
+  const held = (h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "") + (h.human_in_loop ? " Human in loop: on." : "");
   return `<div class="panel muted">Each stage's switch and its hold are on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
 }
 

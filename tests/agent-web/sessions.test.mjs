@@ -58,9 +58,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
-  { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
-  { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ name: "LIVE", value: "38", sub: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
+  { name: "DISPATCH", value: "on", sub: "next 13:01", text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
+  { name: "SHEPHERD", value: "stopped", sub: "", text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -85,12 +85,15 @@ function setup() {
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
 }
 
-test("the header is hub-core's parts: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
+test("the header is hub-core's parts as typed tiles: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /38 live: 14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span> \| <span class="">dispatch on, next 13:01/);
-  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="kb-tiles roomy stats">/);
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">LIVE<\/span><span class="tv">38<\/span><span class="ts1">14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span><\/div>/);
+  assert.match(html, /<span class="tl">DISPATCH<\/span><span class="tv">on<\/span><span class="ts1">next 13:01<\/span>/);
+  assert.doesNotMatch(html, / \| /, "no run-on line of parts");
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-stalled\)"><span class="tl">SHEPHERD<\/span><span class="tv">stopped<\/span><span class="ts1"> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");

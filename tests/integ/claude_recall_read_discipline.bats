@@ -121,6 +121,31 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,["/home/u/proj/src/a.py"]]'
 }
 
+@test "negative control: pages that share their boundary line are no re-read; one line read again is" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T13:30:00Z\",\"message\":{\"content\":\"page\"}}"
+    A p1 10 01 "$(B u1 'sed -n 1,40p src/p.py')"
+    R u1 'code'
+    A p2 20 02 "$(B u2 'sed -n 40,80p src/p.py')"
+    R u2 'code'
+    A p3 30 03 "$(B u3 'sed -n 80p src/p.py')"
+    R u3 'code'
+    # Read pages: lines 1-40, then 40 to the end share line 40 only; a third page from 60 is all old
+    A p4 40 04 "$(T u4 Read '{"file_path":"/home/u/proj/src/q.py","limit":40}')"
+    R u4 'code'
+    A p5 50 05 "$(T u5 Read '{"file_path":"/home/u/proj/src/q.py","offset":40}')"
+    R u5 'code'
+    A p6 60 06 "$(T u6 Read '{"file_path":"/home/u/proj/src/q.py","offset":60,"limit":10}')"
+    R u6 'code'
+    A p7 70 07 ''
+  } > "$D/projects/p/s4.jsonl"
+  run jq -c '.buckets.all | [.reads, .reread_same_lines // 0, .reread_same_lines_ctx // 0]' <<<"$(out)"
+  # p2 shares line 40 with p1 and reads 41-80 new; p3 prints line 80 only, which p2 printed; p5 is
+  # p2's case for Read with an open end; p6 sits inside p5: re-reads p3 (priced 40) and p6 (priced 70)
+  assert_output '[6,2,110]'
+}
+
 @test "negative control: a grep that shows no numbered hit in the file read is no locate pair" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {
@@ -184,6 +209,20 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   assert_output '[1,20]'
 }
 
+@test "rgs over a tree prints numbered hits, so a read near one is a locate pair" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T15:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A h1 10 01 "$(B y1 'rgs foo src')"
+    R y1 'src/a.py:12:foo'
+    A h2 20 02 "$(B y2 'sed -n 1,40p src/a.py')"
+    R y2 'code'
+    A h3 30 03 ''
+  } > "$D/projects/p/srgs.jsonl"
+  run jq -c '[.buckets.all.locate_then_read, .buckets.all.locate_then_read_ctx]' <<<"$(out)"
+  assert_output '[1,20]'
+}
+
 @test "a quoted alternation pattern and a valued flag still leave the grep's one path" {
   rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
   {
@@ -196,4 +235,54 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   } > "$D/projects/p/s7.jsonl"
   run jq -c '[.buckets.all.locate_then_read, .buckets.all.locate_then_read_ctx]' <<<"$(out)"
   assert_output '[1,20]'
+}
+
+@test "causes: located reads and re-reads are ranked by what located, what read, the file class and the skill, with shares" {
+  run jq -c '.causes.locate_then_read | [.total, (.by | map_values(map([.key,.calls,.ctx,.share])))]' <<<"$(out)"
+  # m2 and m3 are read by sed -n from a.py after the grep -rn at m1, in no skill
+  assert_output '[2,{"located_by":[["Bash grep",2,500,1.0]],"read_shape":[["sed -n",2,500,1.0]],"file_class":[["code",2,500,1.0]],"skill":[["(no skill)",2,500,1.0]]}]'
+  run jq -c '.causes.reread_same_lines | [.total, (.by | map_values(map([.key,.calls,.ctx,.share])))]' <<<"$(out)"
+  # re-reads: m3 (sed -n of a.py), m9 (Read of b.md), e2 (sed -n of a.py after a Read); no locating call
+  assert_output '[3,{"read_shape":[["sed -n",2,495,0.667],["Read",1,1000,0.333]],"file_class":[["code",2,495,0.667],["doc",1,1000,0.333]],"skill":[["(no skill)",3,1495,1.0]]}]'
+}
+
+@test "causes: a Grep tool hit read as a SKILL.md inside a skill, then a lesson read after a typed prompt" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T16:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A k1 10 01 "$(T z1 Skill '{"skill":"plug:debug"}')"
+    R z1 'Launching skill: debug'
+    A k2 20 02 "$(T z2 Grep '{"pattern":"foo","path":"/home/u/proj/.claude/skills/debug/SKILL.md","output_mode":"content"}')"
+    R z2 '12:foo'
+    A k3 30 03 "$(T z3 Read '{"file_path":"/home/u/proj/.claude/skills/debug/SKILL.md","offset":1,"limit":30}')"
+    R z3 'body'
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T16:04:00Z\",\"message\":{\"content\":\"next, the lessons\"}}"
+    # a Skill call that fails opens no span
+    A k0 5 01 "$(T z0 Skill '{"skill":"typo-name"}')"
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T16:00:30Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"z0\",\"is_error\":true,\"content\":\"Unknown skill\"}]}}"
+    A k4 40 05 "$(B z4 'rg -n foo /home/u/.agent/lessons/proj.md')"
+    R z4 '7:foo'
+    A k5 50 06 "$(B z5 'head -n 20 /home/u/.agent/lessons/proj.md')"
+    R z5 'lesson'
+    A k6 60 07 ''
+  } > "$D/projects/p/s8.jsonl"
+  run jq -c '.causes.locate_then_read | [.total, (.by | map_values(map([.key,.calls,.share])))]' <<<"$(out)"
+  # equal calls rank by ctx, so the later, larger read comes first
+  assert_output '[2,{"located_by":[["Bash rg",1,0.5],["Grep tool",1,0.5]],"read_shape":[["head",1,0.5],["Read",1,0.5]],"file_class":[["lesson",1,0.5],["skill",1,0.5]],"skill":[["(no skill)",1,0.5],["debug",1,0.5]]}]'
+}
+
+@test "causes: --top cuts each dimension's rows and --project keeps one project's causes" {
+  run jq -c '.causes.reread_same_lines.by.read_shape | map(.key)' <<<"$(out --top 1)"
+  assert_output '["sed -n"]'
+  run jq -c '.causes' <<<"$(out --project nomatch)"
+  assert_output '{}'
+}
+
+@test "causes: the text report prints each row with its share of the total" {
+  run "$RECALL" tool-calls --since 2026-10-01 --top 0
+  assert_success
+  assert_output --regexp 'located reads of 2, by located by'
+  assert_output --regexp '2 +100\.0% +500  Bash grep'
+  assert_output --regexp 're-reads of 3, by read shape'
+  assert_output --regexp '1 +33\.3% +1,000  Read'
 }

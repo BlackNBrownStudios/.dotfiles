@@ -255,7 +255,7 @@ sandbox_detach_env() {
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
   # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -330,7 +330,7 @@ sandbox_stubs() {
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
-  # `settings` too: the real notes binary reads `settings get intake.daily_cap` by name, on the fixture
+  # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
@@ -597,6 +597,18 @@ assert_called() {
     } >&2
     return 1
   fi
+}
+
+# assert_called_soon <substring> -- assert_called for a call a backgrounded child makes after its caller returned
+# (a peer's `nohup ... &` over the ssh stub): polls one cadence, ASSERT_CALLED_SOON_SECS (10s), because no event
+# says when that child has run. assert_called reads the log once and loses that race on a loaded runner.
+assert_called_soon() {
+  local deadline=$((SECONDS + ${ASSERT_CALLED_SOON_SECS:-10}))
+  while (( SECONDS < deadline )); do
+    grep -qF -- "$1" "$NOTES_FIXTURE/calls.log" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
 }
 
 # assert_not_called <substring>

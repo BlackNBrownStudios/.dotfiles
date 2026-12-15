@@ -23,6 +23,7 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("human", "Human in loop", &["human"]),
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
     ("hooks", "Hooks", &["hook"]),
@@ -35,7 +36,6 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ),
     ("models", "Models and CI", &["model", "ci"]),
     ("kpi", "KPI bars", &["kpi"]),
-    ("intake", "Intake", &["intake"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     ("classes", "Class mix", &["classes"]),
@@ -44,9 +44,9 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the daily cap and the admission window). agent-web
-/// and hub-tui both read it from `Group::inner`.
-pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+/// The registry groups Flow's intake link draws (the queue settings). agent-web and hub-tui both
+/// read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["queue"];
 
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
@@ -104,6 +104,9 @@ pub struct Item {
     /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
     pub range: String,
     pub description: String,
+    /// The longer text behind the one-line description; empty when the registry gives none.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub detail: Shown,
     /// The human's dated reason for its default, from its conf (`settings why`); empty when none.
     pub why: String,
     pub reader: String,
@@ -217,8 +220,9 @@ pub struct ProjectRow {
     pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: Cow<'static, str>,
-    /// `on`, `backfill` or `off`: dispatch starts none of an off project's rows, and a backfill
-    /// project's only once no other board has a row that qualifies.
+    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows, only the
+    /// core rows of a core project, and a backfill project's only once no other board has a row
+    /// that qualifies.
     pub dispatch: Cow<'static, str>,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
@@ -422,6 +426,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
         description: k.description.clone().unwrap_or_default(),
+        detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
         why: k.why.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
@@ -553,12 +558,12 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 } else {
                     "on".into()
                 },
-                dispatch: match s.dispatch.as_str() {
-                    "off" => "off",
-                    "backfill" => "backfill",
-                    _ => "on",
-                }
-                .into(),
+                dispatch: crate::projects::dispatch_words()
+                    .iter()
+                    .find(|w| **w == s.dispatch)
+                    .copied()
+                    .unwrap_or("on")
+                    .into(),
                 share: s.share,
                 prio: if s.prio == "focus" {
                     "focus".into()
@@ -639,8 +644,7 @@ pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, S
     fresh_item(runner, &group, &e.key)
 }
 
-/// Read the registry and the projects, and word the page. Today's intake cap counts are on Flow's
-/// intake link (`pipeline::CapToday`), not here: Settings keeps the controls.
+/// Read the registry and the projects, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
     let mut p = page(crate::settings::read(runner));
     p.projects = projects_group(crate::projects::stats(runner));
@@ -792,7 +796,6 @@ mod tests {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
@@ -814,7 +817,6 @@ mod tests {
                 ("capacity", "fleet"),
                 ("models", "fleet"),
                 ("kpi", "bars"),
-                ("intake", "intake"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),
@@ -1284,6 +1286,20 @@ mod tests {
             ("focus", "12-01 14:30")
         );
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
+        // Each dispatch word notes sends is shown as it is, and a word it does not know reads `on`.
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"a","dispatch":"core"},
+                {"profile":"bnb","name":"b","dispatch":"backfill"},
+                {"profile":"bnb","name":"c","dispatch":"off"},
+                {"profile":"bnb","name":"d","dispatch":"paused"}]"#,
+        )
+        .unwrap();
+        let words: Vec<_> = projects_group(Ok(stats))
+            .rows
+            .iter()
+            .map(|r| r.dispatch.to_string())
+            .collect();
+        assert_eq!(words, ["core", "backfill", "off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
     }

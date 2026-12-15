@@ -546,7 +546,9 @@ test("a failed proposals read does not say nothing is proposed", () => {
 });
 
 const night = (o) => ({ at: now(), since: now() - 3600, since_label: "Thu 18:00", rows: [], ok_line: "all 6 areas ok", errors: [], ...o });
-const area = (name, level, o) => ({ name, level, line: `${name} line`, details: [], link: "#fleet?s=failed", fix: null, ...o });
+// An area's line and details are display::Shown notes, as hub_core::briefing sends them.
+const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
+const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
 function drawNight(n) {
   ctx.input = n;
   vm.runInContext("hst.night = input; hst.nightErr = null; hst.fix = {}", ctx);
@@ -557,15 +559,15 @@ test("Since last night shows only what is not ok, links each row and folds the o
   assert.match(drawNight(night()), /<h2 class="sec" id="sec-night">Since last night<\/h2><div class="cline muted">all 6 areas ok<\/div><div class="cline muted"><b>Since<\/b> Thu 18:00<\/div>/);
   const html = drawNight(night({
     rows: [
-      area("Workers overnight", "bad", { details: ["wave-roll failed 02:10"], fix: { project: "agent-runtime", task: "Fix it" } }),
+      area("Workers overnight", "bad", { details: [note("wave-roll failed 02:10")], fix: { project: "agent-runtime", task: "Fix it" } }),
       area("Sessions", "warn", { link: "#sessions" }),
     ],
     ok_line: "Infra, Nightly, Delivery, Costs ok",
     errors: ["watches: no such dir"],
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");
-  assert.match(html, /<a href="#fleet\?s=failed">Workers overnight<\/a> <span class="cchip bad">bad<\/span> Workers overnight line <button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/div><div class="cline muted">wave-roll failed 02:10<\/div>/);
-  assert.match(html, /<a href="#sessions">Sessions<\/a> <span class="cchip warn">warn<\/span> Sessions line <\/div>/, "a warn row has no fix");
+  assert.match(html, /<a href="#fleet\?s=failed">Workers overnight<\/a> <span class="cchip bad">bad<\/span> <span title="Workers overnight line">Workers overnight line<\/span> <button class="btn sm" data-fix="Workers overnight" data-pending="fix:Workers overnight">Queue a fix<\/button><\/div><div class="cline muted"><div class="c2" title="wave-roll failed 02:10">wave-roll failed 02:10<\/div><\/div>/);
+  assert.match(html, /<a href="#sessions">Sessions<\/a> <span class="cchip warn">warn<\/span> <span title="Sessions line">Sessions line<\/span> <\/div>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
   // A red one leads the sections after Needs you, ahead of Parked; the cards and the Needs
@@ -581,6 +583,18 @@ test("Since last night shows only what is not ok, links each row and folds the o
   const warn = drawNight(night({ rows: [area("Sessions", "warn")] }));
   assert.ok(warn.indexOf("Parked <span") > -1 && warn.indexOf("Parked <span") < warn.indexOf("Since last night") && warn.indexOf("Since last night") < warn.indexOf("Proposals"), "a warn night stays after Parked");
   vm.runInContext("pkd.data = null", ctx);
+});
+
+test("an area's cut line and each detail draw as clamped notes, the whole on hover", () => {
+  const whole = "ar-1 (orbit) failed: " + "long words ".repeat(300);
+  const html = drawNight(night({
+    rows: [area("Delivery", "warn", { line: note("5 merged; 9 failed", "5 merged; 9 failed in full"), details: [note(whole.slice(0, 197) + "...", whole), note("and 6 more")] })],
+  }));
+  assert.ok(html.includes(`<div class="c2" title="${whole}">`), "the whole is the hover");
+  assert.match(html, /<span title="5 merged; 9 failed in full">5 merged; 9 failed<\/span>/);
+  assert.match(html, /<div class="cline muted"><div class="c2" title="and 6 more">and 6 more<\/div><\/div>/);
+  assert.ok(!html.includes(whole.slice(0, 198) + " "), "no run-on is drawn as text");
+  assert.equal(html.match(/<div class="cline muted"><div class="c2"/g).length, 2, "one row per detail, not one joined line");
 });
 
 test("a failed briefing read says why instead of an all-clear", () => {

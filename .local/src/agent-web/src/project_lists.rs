@@ -191,13 +191,13 @@ mod tests {
         let d = Dept {
             checks: vec![
                 Check {
-                    item: "icon",
-                    state: "ok",
+                    item: "icon".into(),
+                    state: "ok".into(),
                     ..Default::default()
                 },
                 Check {
-                    item: "privacy",
-                    state: "gap",
+                    item: "privacy".into(),
+                    state: "gap".into(),
                     ..Default::default()
                 },
             ],

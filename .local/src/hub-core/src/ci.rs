@@ -130,14 +130,16 @@ pub struct Queued {
     pub n: u32,
     /// Seconds the oldest has waited.
     pub wait: i64,
-    /// The labels it needs, less `COMMON`.
-    pub needs: Vec<String>,
+    /// The labels it needs, less `COMMON`: runner labels, no words.
+    #[serde(rename = "needs")]
+    pub labels: Vec<String>,
     /// Hosts with an online runner holding every label, and the pools holding them, free ones
     /// first. Empty: nobody can.
     pub can: Vec<Fit>,
     /// The labels no online runner or pool holds, when nobody can take it.
     pub missing: Vec<String>,
-    /// No online runner can take it: a label none of them holds, or no one runner holding all.
+    /// No online runner can take it: a label none of them holds, or no one runner holding all. A hosted
+    /// job is stuck only when it asks for a label GitHub's runners do not name.
     pub stuck: bool,
     /// GitHub runs it on its own runners (the exporter's `hosted="true"`), so none of ours can
     /// take it and none need to.
@@ -164,7 +166,7 @@ impl Queued {
         } else {
             format!("no online runner holds {}", self.missing.join(", "))
         };
-        format!("{what} needs [{}]: {has}", self.needs.join(", "))
+        format!("{what} needs [{}]: {has}", self.labels.join(", "))
     }
 }
 

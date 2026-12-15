@@ -130,7 +130,7 @@ impl ReviewCache {
             .await
             .unwrap_or_else(|e| {
                 std::sync::Arc::new(Review {
-                    errors: vec![e],
+                    errors: vec![hub_core::display::Shown::note(&e)],
                     ..Review::default()
                 })
             })

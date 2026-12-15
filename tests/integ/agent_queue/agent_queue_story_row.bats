@@ -329,6 +329,35 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item running late)" row)" = level:lv-7 ]
 }
 
+@test "an item closed ok leaves its row open once the row moved to the human lane, and closes it while it is on the agent lane (ar-8755)" {
+  story_notes
+  "$AQ" add --project game --from board:game:gm-7 --running --slug handed "fix(x): y" >/dev/null
+  printf '{"rows":[{"project":"game","lane":"human","id":"gm-7","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move handed done --status ok
+  assert_success
+  assert_line 'handed: board row gm-7 left open, it moved to the human lane'
+  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # NEGATIVE CONTROL: the same row still on the agent lane closes on the item
+  "$AQ" add --project game --from board:game:gm-8 --running --slug kept "fix(x): z" >/dev/null
+  printf '{"rows":[{"project":"game","lane":"agent","id":"gm-8","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" move kept done --status ok
+  assert_success
+  assert_line 'kept: board row gm-8 closed'
+  grep -q -- '--agent done gm-8 --proof item:kept' "$NOTES_FIXTURE/calls.log"
+  # the row's own profile is the one read: a human-lane row on profile bnb stays open too
+  "$AQ" add --project level --epic lv-3 --running --slug bnbrow "feat(menu): d" >/dev/null
+  printf '{"rows":[{"project":"level","profile":"bnb","lane":"human","id":"lv-9","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move bnbrow done --status ok
+  assert_success
+  assert_line 'bnbrow: board row lv-9 left open, it moved to the human lane'
+  grep -q -- '--profile bnb board --json' "$NOTES_FIXTURE/calls.log" || fail "the feed was not read on the row's profile"
+  run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null
@@ -757,15 +786,15 @@ notes ptask game --agent done gm-20 --proof item:p2'
   assert_output 0
 }
 
-# ar-6158: a row the board's intake gate or daily cap refuses (notes exit 6) is no row, and an item with no row would run past the cap.
-@test "a story row the board's cap refuses queues no item; any other failed write still does (the next test)" {
+# ar-6158: a row the board's intake refuses (notes exit 6: the gate or a pause) is no row, and an item with no row would run past the board.
+@test "a story row the board's intake refuses queues no item; any other failed write still does (the next test)" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
-  echo 'level has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap), so nothing was added' > "$NOTES_FIXTURE/story.out"
+  echo 'level is paused for intake (#intake/paused on its project page), so nothing was added' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
-  assert_output --partial "no story row filed on level: level has taken its 10 new agent rows for today"
-  assert_output --partial "capped is not queued: its board row was refused"
+  assert_output --partial "no story row filed on level: level is paused for intake"
+  assert_output --partial "capped is not queued: its board row was refused by the board's intake"
   [ -z "$(item queued capped)" ]
 }
 
@@ -1171,7 +1200,7 @@ OUT
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
   assert_called "ptask level --agent add --detail=item: own --origin agent-queue -- feat(menu): own row"
-  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the daily cap judges it by its writer
+  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the pause judges it by its writer
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug later --from human "feat(menu): later row"
   assert_success

@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::builds::{self, Run};
+use crate::display::Notes;
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
@@ -190,7 +191,7 @@ pub struct Pipelines {
     pub red: usize,
     pub rows: Vec<Pipeline>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// An opened pipeline: what it is for, what it is made of, and its last runs.
@@ -272,7 +273,7 @@ pub struct Sources {
     /// A repo's slug to the runner that starts its night set (`Registry::night_runner`).
     pub runners: BTreeMap<String, String>,
     pub starts: Vec<Starts>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     pub at: i64,
     /// The local zone, seconds east of UTC.
     pub off: i32,
@@ -293,7 +294,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
         .and_then(|t| schedules::ci_state(&t))
     {
         Ok(ci) => s.ci = ci,
-        Err(e) => s.errors.push(format!("schedules-sync: {e}")),
+        Err(e) => s.errors.note(format!("schedules-sync: {e}")),
     }
     let night: Vec<&CiRepo> = s.ci.repos.iter().filter(|r| r.night.is_some()).collect();
     if night.is_empty() {
@@ -305,7 +306,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
             Some(n) => {
                 s.runners.insert(r.repo.clone(), n);
             }
-            None => s.errors.push(format!(
+            None => s.errors.note(format!(
                 "registry: {} has a night set but no nightRunner",
                 r.repo
             )),
@@ -314,7 +315,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
     let names: Vec<&str> = s.runners.values().map(String::as_str).collect();
     let (starts, e) = schedules::runner_starts(&crate::fleet::Paths::from_env(), runner, &names);
     s.starts = starts;
-    s.errors.extend(e);
+    s.errors.extend(crate::display::Shown::notes(e));
     s
 }
 
@@ -501,7 +502,8 @@ fn step_end(s: &Sources, slug: &str, base: &str, files: &[(File, Vec<&Run>)]) ->
 /// `step_end`) is `LATE_SECS` past with no run since, or
 /// its newest base run stopped before a verdict (cancelled), or it is scheduled and nothing
 /// finished on the base in the window; `ok` its newest base run passed, or it runs only on
-/// branches; `off` nothing ran it.
+/// branches; `off` nothing ran it. A run that failed only in setup (`Run::setup_only`) is no red
+/// and no ok either (`standing`): the row stays `amber`.
 fn one<'a>(
     s: &Sources,
     slug: &str,
@@ -615,30 +617,17 @@ fn one<'a>(
     });
     let scheduled = start.is_some() || !crons.is_empty();
     let held = f.night.is_some_and(|(w, _)| w == "held");
-    let verdict = on_base.map(|r| builds::verdict(r.conclusion.as_deref()));
-    let (state, why) = match (verdict, late) {
-        _ if held && crons.is_empty() => ("off", "held from the night".to_string()),
-        (Some(Some(false)), _) => {
-            let r = on_base.expect("a verdict is a run's");
-            (
-                "red",
-                format!("last run on {base} failed {}", when(r.started)),
-            )
-        }
-        (_, Some(d)) => ("amber", format!("no run since the start due {}", when(d))),
-        (Some(None), _) => {
-            let r = on_base.expect("a verdict is a run's");
-            let c = r.conclusion.as_deref().unwrap_or("stopped");
-            (
-                "amber",
-                format!("last run on {base} {c} {}", when(r.started)),
-            )
-        }
-        (Some(Some(true)), _) => ("ok", format!("last run on {base} passed")),
-        (None, _) if scheduled => ("amber", format!("no finished run on {base} in the window")),
-        (None, _) if !runs.is_empty() => ("ok", format!("runs only on branches, none on {base}")),
-        (None, _) => ("off", "no run in the window".to_string()),
-    };
+    let (state, why) = standing(
+        &finished,
+        &Standing {
+            base,
+            off: held && crons.is_empty(),
+            late,
+            scheduled,
+            any_runs: !runs.is_empty(),
+        },
+        &when,
+    );
     row.state = state.into();
     row.why = why;
     if on && start.is_none() {
@@ -649,6 +638,70 @@ fn one<'a>(
         wf: f.wf,
         title: f.night.map(|(_, t)| t.to_string()),
         runs,
+    }
+}
+
+/// What `standing` reads of a row besides its finished runs.
+struct Standing<'a> {
+    base: &'a str,
+    /// Held from the night with no cron of its own.
+    off: bool,
+    /// The start it was due and has not had since (`LATE_SECS` past).
+    late: Option<i64>,
+    scheduled: bool,
+    any_runs: bool,
+}
+
+/// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
+/// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
+/// before it decides a red, as main-state.sh's MAIN_STREAKS passes over it; but nothing has tested
+/// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
+/// cancelled one does, and never at ok.
+fn standing(
+    finished: &[&Run],
+    st: &Standing,
+    when: &dyn Fn(i64) -> String,
+) -> (&'static str, String) {
+    let base = st.base;
+    let newest = finished.iter().copied().find(|r| r.branch == base);
+    let decided = finished
+        .iter()
+        .copied()
+        .find(|r| r.branch == base && !r.setup_only);
+    let verdict = decided.map(|r| builds::verdict(r.conclusion.as_deref()));
+    if st.off {
+        return ("off", "held from the night".to_string());
+    }
+    if let (Some(r), Some(false)) = (decided, verdict.flatten()) {
+        return (
+            "red",
+            format!("last run on {base} failed {}", when(r.started)),
+        );
+    }
+    if let Some(d) = st.late {
+        return ("amber", format!("no run since the start due {}", when(d)));
+    }
+    if let Some(r) = newest.filter(|r| r.setup_only) {
+        return (
+            "amber",
+            format!(
+                "last run on {base} failed only in setup {}",
+                when(r.started)
+            ),
+        );
+    }
+    match (decided, verdict) {
+        (Some(r), Some(None)) => {
+            let c = r.conclusion.as_deref().unwrap_or("stopped");
+            (
+                "amber",
+                format!("last run on {base} {c} {}", when(r.started)),
+            )
+        }
+        (_, Some(Some(true))) => ("ok", format!("last run on {base} passed")),
+        _ if st.scheduled => ("amber", format!("no finished run on {base} in the window")),
+        _ if st.any_runs => ("ok", format!("runs only on branches, none on {base}")),
+        _ => ("off", "no run in the window".to_string()),
     }
 }
 
@@ -663,7 +716,7 @@ fn one_title(runs: &[&Run]) -> Option<String> {
 
 /// Every pipeline in `s` against the ledger's `runs`, red first.
 pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
-    let mut errors = s.errors.clone();
+    let mut errors: Vec<String> = s.errors.iter().map(|e| e.full().to_string()).collect();
     let mut rows: Vec<Pipeline> = built(s, runs, &mut errors)
         .into_iter()
         .map(|b| b.row)
@@ -693,7 +746,7 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
         )),
         red,
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -1179,6 +1232,38 @@ mod tests {
             ("", None, "ok")
         );
         assert!(t.why.ends_with(", no night runner read"), "{}", t.why);
+    }
+
+    #[test]
+    fn a_red_that_failed_only_in_setup_is_not_a_red_row_and_the_run_before_it_decides() {
+        let night = 14 * H - 60;
+        let at = sources(NOW - 14 * H);
+        let mut r = runs(night);
+        // Negative control: the same red, not stamped, is the red row it always was.
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = true;
+        let p = pipelines(&at, &r);
+        let t = row(&p, "Tests (all)");
+        assert_eq!(t.state, "amber");
+        assert!(
+            t.why.starts_with("last run on main failed only in setup"),
+            "{}",
+            t.why
+        );
+        assert_eq!((t.last_id, t.last_result.as_str()), (Some(1), "failure"));
+        assert_eq!(p.red, 0);
+        // An older green does not make it ok: nothing has tested the code since, as after a cancelled run.
+        let mut old = r.iter().find(|r| r.id == 1).unwrap().clone();
+        old.id = 9;
+        old.setup_only = false;
+        old.conclusion = Some("success".into());
+        old.started -= 20 * H;
+        r.push(old);
+        let p = pipelines(&at, &r);
+        assert_eq!(row(&p, "Tests (all)").state, "amber");
+        // A real red newer than that green is red again.
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
     }
 
     /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;

@@ -508,7 +508,7 @@ fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let g = gather(&p, 0, &[]);
     assert!(g.actions.is_empty());
     assert_eq!(g.errors.len(), 1, "{:?}", g.errors);
-    assert!(g.errors[0].contains("notify"));
+    assert!(g.errors[0].full().contains("notify"));
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -547,7 +547,7 @@ fn the_digest_counts_per_actor_and_lists_the_headlines_oldest_first() {
     let g = Gathered {
         counts: counts(&actions),
         actions,
-        errors: vec!["runs.jsonl: denied".into()],
+        errors: vec![Shown::note("runs.jsonl: denied")],
         ..Gathered::default()
     };
     let text = digest_in(&g, &pst());

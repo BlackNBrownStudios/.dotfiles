@@ -35,17 +35,18 @@ function snapLine() {
 }
 // A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
+// The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
 function capPart(p, i) {
   const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
-  return `<span class="${p.warn ? "capwarn" : ""}">${esc(p.text)}</span>${act}`;
+  return statTile(p, act);
 }
 
 function sessionsHead() {
   const c = sst.cap;
-  const line = c ? c.parts.map(capPart).join(" | ") : '<span class="muted">Reading capacity.</span>';
+  const line = c ? `<div class="kb-tiles roomy stats">${c.parts.map(capPart).join("")}</div>` : '<div class="capline muted">Reading capacity.</div>';
   const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
   const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
-  return `<div class="capline">${line}</div>${unlinked}` + snapLine() + errPanels(bad);
+  return `${line}${unlinked}` + snapLine() + errPanels(bad);
 }
 
 // New output: a session that wrote since this browser last had it open carries an accent dot. Per

@@ -6,8 +6,12 @@ resolves a name against it, so a store nobody registered has no path, and a writ
 that writer. How to add a store: ARCHITECTURE.md, "Stores".
 
     root()                        the store: $AGENT_STORE_DIR, else ~/.agent
+    store_under(home, name)       <home>/.agent/<name>, for a caller holding a home other than this
+                                  process's (agent-core's `store::under`); reads no $AGENT_STORE_DIR
     store_dir(name, write=False)  <root>/<name>; StoreError for a name the registry lacks, or for
                                   write=True from a file the store does not name as its writer
+    load_json(path)               the parsed JSON file (a str or Path), None when it is missing, unreadable
+                                  or not JSON: the read of a snapshot or a record in a store
 
 The writer is the file whose code calls store_dir, matched by its path inside its repo, as in the
 shell helper: `private:<path>` names one in the private overlay, and `skill:<name>` no script.
@@ -32,6 +36,13 @@ def root():
     return os.environ.get("AGENT_STORE_DIR") or os.path.join(os.path.expanduser("~"), ".agent")
 
 
+def store_under(home, name):
+    """The store `name` under a given home: a scratch or copied tree names its own home, and
+    $AGENT_STORE_DIR belongs to this process, so it is not read."""
+    _writers(name)
+    return os.path.join(str(home), ".agent", name)
+
+
 def _writers(name):
     reg = registry_path()
     try:
@@ -54,3 +65,11 @@ def store_dir(name, write=False):
         if not any(caller.endswith("/" + w) for w in mine):
             raise StoreError(f"{caller} does not write '{name}'; its writer is {','.join(ws) or 'none'} ({registry_path()})")
     return os.path.join(root(), name)
+
+
+def load_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None

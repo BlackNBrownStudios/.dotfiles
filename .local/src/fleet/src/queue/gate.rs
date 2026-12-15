@@ -194,7 +194,7 @@ pub fn after_fix(w: &World, id: &str) -> String {
             continue;
         }
         prev = a;
-        if asks::find(&w.asks, a).is_some() {
+        if agent_core::asks::find(&w.asks, a).is_some() {
             return format!("; {a} is an agent-ask, its gate is #ask/{a}");
         }
     }

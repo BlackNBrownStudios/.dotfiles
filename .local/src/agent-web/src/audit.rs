@@ -22,8 +22,8 @@ use crate::{hosts, phone, Shared};
 /// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
 /// note save is up to 1 MB of text.
 pub const BODY_MAX: usize = 2 * 1024 * 1024;
-/// The largest failed answer whose words go into the outcome.
-const ERROR_BODY_MAX: usize = 64 * 1024;
+/// The largest failed answer whose words go into the outcome (and into reqlog's line).
+pub const ERROR_BODY_MAX: usize = 64 * 1024;
 
 /// The entry a route builds itself from its fields (path parameters, then body keys): None when
 /// the body is not one it reads, which is then recorded as `<METHOD> <path>`.

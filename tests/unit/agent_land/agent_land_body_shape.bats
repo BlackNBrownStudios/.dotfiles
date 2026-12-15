@@ -66,7 +66,7 @@ shape-grow --body - 5eedbase5eedbase HEAD
 gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
-gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt
+gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt
 git fetch -q origin
 git rev-list --count HEAD..origin/main
 git log -1 --format=%B HEAD

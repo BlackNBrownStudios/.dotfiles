@@ -16,6 +16,7 @@
     "globex_bot": { "client": "globex", "lab": "globex" },
     "typo-client": { "client": "acmee" },
     "number-client": { "client": 5 },
+    "false-client": { "client": false },
     "finance": { "lab": "personal" }
   }
 }

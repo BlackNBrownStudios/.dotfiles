@@ -12,7 +12,7 @@ const covst = tblTab({
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
   got: (t) => pCountSet("coverage", t.data?.failing),
   head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : null) +
-    errPanels(t.data.says),
+    errPanels((t.data.says || []).map(shownFull)),
   body: (t) => cBody(t.data),
 });
 

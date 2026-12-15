@@ -92,7 +92,7 @@ impl Entry {
 
 /// `failed: <why>`, on one line and clipped.
 pub fn failed(why: &str) -> String {
-    let one: String = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one: String = agent_core::lines::one_line(why);
     format!("failed: {}", cut(&one))
 }
 
@@ -174,6 +174,8 @@ pub fn past(verb: &str) -> String {
         "park-cancel-ci" => "parked-ci-canceled".into(),
         "spin-down" => "spun-down".into(),
         "spin-up" => "spun-up".into(),
+        // A row's lane change (`ptask lane`): `board.lane-moved`, not "laned".
+        "lane" => "lane-moved".into(),
         // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
         v if v == "run" || v.ends_with("-run") => "ran".into(),
         v => match v.rsplit_once('-') {

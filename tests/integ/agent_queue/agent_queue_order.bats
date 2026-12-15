@@ -79,6 +79,45 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_output --partial "red item keeps its own place"
 }
 
+@test "ar-8544: place --up and --down move a queued row one step in the order list gives, and stop at the ends" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug b-high "b"
+  "$AQ" add --project game --slug c-high "c"
+  "$AQ" add --project game --slug r-red --priority low --tags "red cause:x" "r"
+  assert_equal "$(queued_order)" 'r-red a-high b-high c-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place c-high --up
+  assert_success
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  # The head of the unred rows has nowhere to go; a red does not count as the row above.
+  run "$AQ" place c-high --up
+  assert_success
+  assert_output --partial "already at the head"
+  assert_equal "$(queued_order)" 'r-red c-high a-high b-high '
+  run "$AQ" place c-high --down
+  assert_success
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+  run "$AQ" place b-high --down
+  assert_success
+  assert_output --partial "already at the tail"
+  assert_equal "$(queued_order)" 'r-red a-high c-high b-high '
+}
+
+@test "ar-8544: place --up and --down refuse a red row, a slug that is not queued, and a second slug" {
+  "$AQ" add --project game --slug a-high "a"
+  "$AQ" add --project game --slug r-red --tags "red cause:x" "r"
+  run "$AQ" place r-red --up
+  assert_failure
+  assert_output --partial "red item keeps its own place"
+  run "$AQ" place nothing --down
+  assert_failure
+  assert_output --partial "nothing queued with slug nothing"
+  run "$AQ" place a-high --up other
+  assert_failure
+}
+
 @test "ar-8246: a start deletes the place, so a requeued item does not jump the queue again" {
   "$AQ" add --project game --slug a-high "a"
   "$AQ" add --project game --slug b-high "b"
@@ -520,6 +559,65 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_equal "$(listed 12d)" "$in7"
   assert_equal "$(listed 7d)" "$in7"
   assert_equal "$(listed 3d)" "$in7"
+}
+
+@test "ar-9164: the mix keeps each done day's counts in a cache file: a cold, a warm and an uncached listing give one order, and an item moved into or out of a kept day is counted" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" AGENT_QUEUE_MIX_CACHE="$SANDBOX/mix-cache"
+  two="$(date -d '2 days ago' +%F)" five="$(date -d '5 days ago' +%F)" old="$(date -d '10 days ago' +%F)"
+  # In the window: 1 requested on day two, 3 bugs on day five, 1 feature running. Bug is at 3/15 of its share, feature at 1/10.
+  mix_done "$two" dr1 human "do thing 1" 1
+  for i in 1 2 3; do mix_done "$five" "db$i" shepherd "fix: bug $i" 1; done
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
+    "$two" "$two" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
+  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" > "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
+  "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
+  mix_classes true
+  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  live() { AGENT_QUEUE_MIX_CACHE='' queued; }
+  # A day changed in the last second is never kept; these were written just now, so they are aged first.
+  age() { touch -d '1 hour ago' "$AGENT_QUEUE_DIR/done/$two" "$AGENT_QUEUE_DIR/done/$five"; }
+  kept() { sed -n 3p "$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$1"; }
+  age
+  assert_equal "$(live)" 'f1 b1'
+  [ ! -e "$AGENT_QUEUE_MIX_CACHE" ] || fail "an uncached listing wrote the cache"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  assert_equal "$(kept "$two")" '{"requested":1}'
+  assert_equal "$(queued)" 'f1 b1'
+  # NEGATIVE CONTROL: a warm listing reads the kept counts, so a kept file that says no bug started puts the bug first.
+  f="$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$five"
+  sed -i '3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'b1 f1'
+  rm "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  # A kept file whose counts line is not a flat object of counts, or that holds another class config, is read live and rewritten.
+  sed -i '3s/.*/{"bug":/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  sed -i '2s/.*/{}/;3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  # Into a kept day: two more features finish on day two, feature is at 3/10 and goes after bug.
+  for i in 2 3; do mix_done "$two" "dfd$i" shepherd "feat: done $i" 1; done
+  assert_equal "$(live)" 'b1 f1'
+  # A day changed in the last second (here a minute ahead, so a slow run cannot age it) is counted and not kept.
+  touch -d '1 minute' "$AGENT_QUEUE_DIR/done/$two"
+  assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"requested":1}'
+  age
+  assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"feature":2,"requested":1}'
+  # Out of a kept day: both move to a day before the window, and feature leads again.
+  mkdir -p "$AGENT_QUEUE_DIR/done/$old"
+  mv "$AGENT_QUEUE_DIR/done/$two"/x-dfd*.md "$AGENT_QUEUE_DIR/done/$old/"
+  assert_equal "$(live)" 'f1 b1'
+  assert_equal "$(queued)" 'f1 b1'
+  # A day that left the window, and a temp file of one, are removed.
+  touch "${f%/*}/$old" "${f%/*}/.$old.abc123"
+  assert_equal "$(queued)" 'f1 b1'
+  [ ! -e "${f%/*}/$old" ] && [ ! -e "${f%/*}/.$old.abc123" ] || fail "an old day's cache files were kept"
 }
 
 @test "a done item whose after: closed before --since still gets that finish as its ready time: the done index reads the slugs a listed item waits on (ar-7521, ar-7706)" {

@@ -38,7 +38,7 @@ const workRow = (r, today) => { const st = workState(r); return `<tr><td class="
 
 function workHead(t) {
   const d = t.data;
-  return pageHead("work", "Work", tblCount(d.table)) + errPanels(d.errors.map((e) => `unread: ${e}`));
+  return pageHead("work", "Work", tblCount(d.table)) + errPanels(d.errors.map((e) => `unread: ${errText(e)}`));
 }
 
 function workBody(d) {

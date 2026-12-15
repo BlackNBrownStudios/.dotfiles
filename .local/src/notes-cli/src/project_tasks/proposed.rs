@@ -7,6 +7,9 @@ use super::*;
 /// its key every pass would burn a judgement each time.
 pub(super) const DROPPED_DAYS: i64 = 7;
 
+// The ledger keeps a verdict a day past the window, so another host's drop is there for all of it.
+const _: () = assert!(crate::intake_ledger::KEEP_DAYS > DROPPED_DAYS);
+
 /// Whether `text` holds `key` as whole words: `check(watch): x` is not `check(watch): x-extra`,
 /// but is `check(watch): x: cause` (punctuation ends the key as a space does).
 pub(super) fn names_key(text: &str, key: &str) -> bool {
@@ -20,7 +23,10 @@ pub(super) fn names_key(text: &str, key: &str) -> bool {
 
 /// Whether the row keyed `key` for project `name` is already proposed: an open outbox line for
 /// `name` carries the key, or triage dropped one within [`DROPPED_DAYS`] (a `dropped` event from
-/// the outbox or `name` whose text holds it). An unkeyed line needs no lookup: `outbox::append`
+/// the outbox or `name` whose text holds it, but not a page edit's, nor the close of a board
+/// row: a row done, dup or dropped after it was filed holds nothing), or a sweep left it waiting
+/// in the project's Inbox (a `moved` event with [`INBOXED_WHY`]), on this host or another (its
+/// verdicts are in the intake ledger). An unkeyed line needs no lookup: `outbox::append`
 /// writes an identical line once.
 pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<bool> {
     let tag = format!("#p:{name}");
@@ -31,12 +37,19 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str) -> Result<boo
         return Ok(true);
     }
     let cut = chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS);
-    Ok(crate::ingest::matching(p, |l| l.contains("dropped"))
+    let held = |e: &crate::ingest::Event| {
+        crate::outbox::turned_away(e, name)
+            && names_key(&e.text, key)
+            && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
+    };
+    let local = crate::ingest::matching(p, |l| l.contains("dropped") || l.contains("moved"));
+    if local.iter().any(held) {
+        return Ok(true);
+    }
+    // Another host's triage keeps its verdicts in the synced intake ledger, not in this record.
+    let today = chrono::Local::now().date_naive();
+    let from = cut.date_naive();
+    Ok(crate::intake_ledger::verdicts_elsewhere(p, from, today)
         .iter()
-        .any(|e| {
-            e.action == "dropped"
-                && (e.from == name || e.from == "outbox")
-                && names_key(&e.text, key)
-                && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
-        }))
+        .any(held))
 }

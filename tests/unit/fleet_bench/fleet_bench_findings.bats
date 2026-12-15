@@ -187,7 +187,7 @@ live_samples() {
     printf 'cc:pool_slots\theavy\t%s\t6\ncc:pool_busy\theavy\t%s\t6\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity oldest job waited 1.1h with 6/6 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
+  assert_output "capacity oldest job waited 1h06m with 6/6 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # No pool slots series: the rule is blind and says so, never a guess from the kind's jobs.
   grep -v '^cc:pool_slots	' "$FX/prom.tsv" > "$SANDBOX/noslots.tsv"
@@ -201,7 +201,7 @@ live_samples() {
   { cat "$FX/prom.tsv"; printf 'cc:pool_busy\tgates\t%s\t4\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  assert_output "capacity oldest job waited 1h06m with 5/6 slots busy: demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # The matching-slots wording prints the pool total too: 5 of 6, never the gates' 4 on top.
   { cat "$SANDBOX/prom.tsv"
@@ -218,28 +218,28 @@ live_samples() {
   { cat "$FX/prom.tsv"; printf 'cc:pool_slots\tforgejo\t%s\t177\ncc:pool_busy\tforgejo\t%s\t0\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.busy)/\(.evidence.numbers.slots) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "5/6 oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  assert_output "5/6 oldest job waited 1h06m with 5/6 slots busy: demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # A waiting pool with no slots row of its own falls back to the fleet's, and says so.
   { cat "$SANDBOX/prom.tsv"
     printf 'cc:pool_oldest_wait_seconds\tunity-build\t%s\t7200\ncc:pool_waiting\tunity-build\t%s\t3\n' "$(clock 09:30)" "$(clock 09:30)"; } > "$SANDBOX/norow.tsv"
   BENCH_PROM_TSV="$SANDBOX/norow.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity-build") | .conclusion' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "oldest job waited 2h with 5/183 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
+  assert_output "oldest job waited 2h00m with 5/183 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # ar-3729: the pool has its slots row and none of its own jobs running, every slot taken by another kind.
   # Its share is not demand and not proven labels: the conclusion says the rest is unread, the bind stays capacity.
   { grep -v '^cc:pool_busy	unity' "$FX/prom.tsv"; printf 'cc:pool_busy\tunity\t%s\t0\n' "$(clock 09:30)"; } > "$SANDBOX/kinds.tsv"
   BENCH_PROM_TSV="$SANDBOX/kinds.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity oldest job waited 1.1h with 0/6 slots busy: its own jobs hold 0 of its 6 slots; jobs of other kinds may hold the rest, or labels bind, unread"
+  assert_output "capacity oldest job waited 1h06m with 0/6 slots busy: its own jobs hold 0 of its 6 slots; jobs of other kinds may hold the rest, or labels bind, unread"
 }
 
 @test "findings: a starved pool says what binds it; pool other is always labels" {
   use_fixture
   eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity oldest job waited 1.1h with 5/6 slots busy: demand is over the pool's capacity"
+  assert_output "capacity oldest job waited 1h06m with 5/6 slots busy: demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # 2026-11-05: jobs pinned to one host carry no pool label, so the exporter files them under other.
   { cat "$FX/prom.tsv"
@@ -255,7 +255,7 @@ live_samples() {
     printf 'cc:pool_match_labels\tother/host-razer-laptop\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/pinned.tsv"
   BENCH_PROM_TSV="$SANDBOX/pinned.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:other") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "labels oldest job waited 2h with 2/2 slots busy among those matching its labels (host-razer-laptop), 2/2 in the pool: the jobs are pinned to a host, so the slots of the pin bind, not the pool"
+  assert_output "labels oldest job waited 2h00m with 2/2 slots busy among those matching its labels (host-razer-laptop), 2/2 in the pool: the jobs are pinned to a host, so the slots of the pin bind, not the pool"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # A pin that also asks for runner labels is still a pin.
   sed 's|other/host-razer-laptop|other/host-razer-laptop,linux,self-hosted|' "$SANDBOX/pinned.tsv" > "$SANDBOX/pinned-more.tsv"
@@ -285,7 +285,7 @@ live_samples() {
     printf 'cc:pool_match_labels\tunity/self-hosted,linux,unity-full\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "capacity oldest job waited 1.1h with 2/2 slots busy among those matching its labels (self-hosted,linux,unity-full), 5/6 in the pool: demand is over the matching slots' capacity"
+  assert_output "capacity oldest job waited 1h06m with 2/2 slots busy among those matching its labels (self-hosted,linux,unity-full), 5/6 in the pool: demand is over the matching slots' capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # Matching slots sit idle: the labels or admission bind, whatever the pool total says.
   { cat "$FX/prom.tsv"
@@ -317,7 +317,7 @@ live_samples() {
     printf 'cc:pool_match_labels\tunity/unity,unity-gate\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.evidence.numbers.runners) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "admission 13 oldest job waited 1.1h with 3/3 slots busy among those matching its labels (unity,unity-gate), 5/6 in the pool: only 3 of the 13 runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand"
+  assert_output "admission 13 oldest job waited 1h06m with 3/3 slots busy among those matching its labels (unity,unity-gate), 5/6 in the pool: only 3 of the 13 runners with its labels take jobs, the rest parked or offline: admission or host health binds, not demand"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   # One pinned slot out of 13 (the workstation under machine-mode) is still demand over capacity.
   sed 's/^\(cc:pool_match_slots\tunity\t[0-9]*\t\)3$/\112/; s/^\(cc:pool_match_busy\tunity\t[0-9]*\t\)3$/\112/' "$SANDBOX/prom.tsv" > "$SANDBOX/most.tsv"
@@ -380,7 +380,7 @@ report"
   { cat "$FX/prom.tsv"; printf 'cc:pool_match_unread\t-\t%s\t1\n' "$(clock 09:30)"; } > "$SANDBOX/prom.tsv"
   BENCH_PROM_TSV="$SANDBOX/prom.tsv" eval_at 09:30
   run jq -r 'select(.scope == "pool:unity") | "\(.evidence.numbers.match_unread) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output "1 oldest job waited 1.1h with 5/6 slots busy (the slots matching its labels unread): demand is over the pool's capacity"
+  assert_output "1 oldest job waited 1h06m with 5/6 slots busy (the slots matching its labels unread): demand is over the pool's capacity"
   # Negative control: read and matching nothing is not unread.
   rm "$FLEET_BENCH_DIR/findings.jsonl"
   eval_at 09:30

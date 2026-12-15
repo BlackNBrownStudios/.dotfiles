@@ -127,7 +127,7 @@ version() {
 }
 
 @test "fleet-close-diff: a version that reads keep_hand_open gets the setting in force, and a registry without its row leaves the program's own default (ar-8242)" {
-  local prog='.close = (if ($ARGS.named.keep_hand_open // "true") == "false" then {verdict: "now", why: "released"} else {verdict: "keep", why: "held"} end)'
+  local prog='.close = (if ($ARGS.named.keep_hand_open // "false") == "false" then {verdict: "now", why: "released"} else {verdict: "keep", why: "held"} end)'
   version "$BATS_TEST_TMPDIR/a" "$KEEP"
   version "$BATS_TEST_TMPDIR/b" "$prog"
   # The env wins: false releases both sessions in b, true keeps them, and a already differs from b only there.
@@ -136,7 +136,7 @@ version() {
   FLEET_KEEP_HAND_OPEN=false run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
   assert_failure 1
   assert_output --partial "keep -> now"
-  # A registry with no such row (the missing key makes `settings get` exit 1) is no read error: b reads its own true.
+  # A registry with no such row (the missing key makes `settings get` exit 1) is no read error: b reads its own default, false.
   echo '{"settings": [], "pending": [], "confs": {}}' >"$BATS_TEST_TMPDIR/empty.json"
   SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/empty.json" run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/b" "$BATS_TEST_TMPDIR/b"
   assert_success

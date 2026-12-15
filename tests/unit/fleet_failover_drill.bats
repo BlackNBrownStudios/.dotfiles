@@ -44,9 +44,9 @@ exec env -u AGENT_STORE_DIR ${RAZER_STORE:+"AGENT_STORE_DIR=$RAZER_STORE"} HOME=
 EOF
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/pgrep"
   printf '#!/bin/sh\necho 192.0.2.9\n' >"$SANDBOX/bin/kubectl"
-  printf '#!/bin/sh\necho "10.0.0.1 192.0.2.9"\n' >"$SANDBOX/bin/hostname"
+  printf '#!/bin/sh\nprintf "2: eth0    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth0\\n3: wlan0    inet 192.0.2.9/24 scope global wlan0\\n"\n' >"$SANDBOX/bin/ip"
   printf '#!/bin/sh\necho "$*" >>"%s/notify.log"\n' "$SANDBOX" >"$SANDBOX/bin/agent-notify"
-  chmod +x "$SANDBOX/bin/"{fleet-lease,fleet-node,ssh,pgrep,kubectl,hostname,agent-notify}
+  chmod +x "$SANDBOX/bin/"{fleet-lease,fleet-node,ssh,pgrep,kubectl,ip,agent-notify}
 }
 
 @test "both failovers hold: the taker takes the lease, shows it works, and hands it back" {

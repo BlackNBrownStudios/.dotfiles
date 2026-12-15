@@ -34,7 +34,7 @@ hook_surfaces() {
 # source_caps FILE -> source.<name>.<opt> for each cap token on each line of a claude-acct sources
 # file: the tokens claude-acct takes from settings (run_rpm, parent and host are no caps)
 source_caps() {
-  awk '!/^#/ && NF > 3 { for (i = 4; i <= NF; i++) { split($i, t, "="); if (t[1] ~ /^(reserve|max_live|rpm|rpd|run_usd|priority)$/) print "source." $1 "." t[1] } }' "$1" | sort -u
+  awk '!/^#/ && NF > 3 { for (i = 4; i <= NF; i++) { split($i, t, "="); if (t[1] ~ /^(reserve|rpm|rpd|run_usd|priority)$/) print "source." $1 "." t[1] } }' "$1" | sort -u
 }
 
 # source_rows -> each source.<name>.<opt> registry row: source.ALERT is the group's one switch, no cap on a line

@@ -18,6 +18,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         s.schedules.keep(),
         s.session_table.keep(),
         &projects::GATHERED,
+        &departments::READ,
         &board::KEPT,
         &board::STATS,
         &queue::CANDIDATES,
@@ -77,21 +78,24 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
+/// It runs `cache::warming`, so a kept read is answered as it is and left for a page to refresh.
 macro_rules! step {
     ($s:ident, $name:literal, $read:expr) => {{
         #[allow(unused_variables)]
         let $s = $s.clone();
-        let read = tokio::spawn(async move {
+        let read = tokio::spawn(crate::cache::warming(async move {
             let _ = $read.await;
-        });
+        }));
         bounded($name, STEP_MAX, read).await;
     }};
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
-/// visitor after a restart is answered from memory. Which caches it fills, and why each other
-/// one may wait for its first open, is the test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
+/// visitor after a restart is answered from memory. A read loaded from the stop (`kept`) is not
+/// read again here, however old: the page that shows it refreshes it, as it would with no
+/// restart. Which caches it fills, and why each other one may wait for its first open, is the
+/// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
 /// hundreds of MB to 1.7 GB, so started together they summed past 5 GB in agent-web's cgroup and
@@ -133,6 +137,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
     step!(s, "board", board::joined(s.queue.reads().await));
+    // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
+    step!(s, "departments", departments::current());
 }
 
 #[cfg(test)]
@@ -140,7 +146,8 @@ mod tests {
     use super::*;
 
     /// Every read whose cold open waited seconds is kept across a restart: P6 of the load-times
-    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing.
+    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing, and
+    /// ar-8373 Coverage at 5.4 s.
     #[test]
     fn the_slow_reads_are_kept_across_a_restart() {
         let dir = std::env::temp_dir().join(format!("agent-web-kept-list-{}", std::process::id()));
@@ -160,6 +167,7 @@ mod tests {
                 "briefing",
                 "builds",
                 "costs",
+                "departments",
                 "epics",
                 "home",
                 "inbox",

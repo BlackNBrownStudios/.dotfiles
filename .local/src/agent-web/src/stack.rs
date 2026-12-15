@@ -86,7 +86,7 @@ struct Shown<'a> {
     drift_day: &'a str,
     use_days: usize,
     strip: &'a std::collections::BTreeMap<String, usize>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
 }
 
 pub struct Cache(ReadCache<Stack, CACHE_SECS>);

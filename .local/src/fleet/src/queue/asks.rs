@@ -1,10 +1,11 @@
 //! What an `ask:<id>[=<option>[+<option>]]` hold waits on: the ask's own file under the asks root
-//! (`<root>/<project>/<id>.md`, `status:`, `answer:` and `options:` lines), read as the bash
-//! `ask_pending` read it. The decision is a pure function of the file's text and of `answer-names`
-//! (agent-ask's own reading of which option an answer names), so it is tested with neither.
+//! (`<root>/<project>/<id>.md`), its `status:`, `answer:` and `options:` read through agent-core's
+//! [`Ask`], the one reader of an ask file, so the queue reads an ask as agent-ask does. The decision
+//! is a pure function of the ask and of `answer-names` (agent-ask's own reading of which option an
+//! answer names), so it is tested with neither.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use agent_core::asks::{find, Ask};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
@@ -19,38 +20,17 @@ pub fn is_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// The first `<root>/*/<id>.md` a shell glob lists (dot dirs skipped, sorted), if any.
-pub fn find(root: &Path, id: &str) -> Option<PathBuf> {
+/// The ask `id` (no `=option`) under `root`, or None for no such ask or an id no ask has.
+pub fn read(root: &Path, id: &str) -> Option<Ask> {
     if !is_id(id) {
         return None;
     }
-    let mut dirs: Vec<String> = fs::read_dir(root)
-        .ok()?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    dirs.sort();
-    dirs.into_iter()
-        .map(|d| root.join(d).join(format!("{id}.md")))
-        .find(|p| p.is_file())
+    Ask::read(&find(root, id)?)
 }
 
-/// The first line of `text` that starts with `prefix`, past it: `sed -n '/^k: /{s///p;q;}'`.
-fn line_after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    text.lines().find_map(|l| l.strip_prefix(prefix))
-}
-
-/// The ask's answer vocabulary: the `options:` line split on `|`, one entry each; none when the
-/// ask has no such line or no file.
-pub fn options(text: &str) -> Vec<String> {
-    match line_after(text, "options:") {
-        Some(v) => v
-            .trim_start_matches(' ')
-            .split('|')
-            .map(String::from)
-            .collect(),
-        None => Vec::new(),
-    }
+/// The ask's answer vocabulary, one entry an option ([`Ask::options`]); none when it offers none.
+pub fn options(ask: &Ask) -> Vec<String> {
+    ask.options().into_iter().map(String::from).collect()
 }
 
 /// The options as `$(...)` hands them on: joined by newlines, trailing newlines gone, so an ask
@@ -61,14 +41,28 @@ pub fn options_text(opts: &[String]) -> String {
 
 /// An option's first word without a trailing sentence mark: the word an answer is matched on.
 pub fn option_word(opt: &str) -> &str {
-    let w = opt.split(' ').next().unwrap_or("");
+    let w = opt.trim_start_matches(' ').split(' ').next().unwrap_or("");
     bare(w)
 }
 
-/// The text of the ask `id` (no `=option`) under `root`, or None.
-pub fn read(root: &Path, id: &str) -> Option<String> {
-    let p = find(root, id)?;
-    Some(String::from_utf8_lossy(&fs::read(p).ok()?).into_owned())
+/// The first words of an option that wait instead of deciding: an answer of one leaves the work
+/// where it was, so a gate on the ask must not release on it (ar-9073).
+const WAIT_WORDS: [&str; 3] = ["hold", "wait", "pause"];
+
+/// The option words of a row's gate on an ask that release it: the wait words (`hold`) go, so an
+/// ask answered `hold` leaves `ask/<id>/hold/now` held. An ask whose every named option waits keeps
+/// them all: a gate never becomes unsatisfiable by this rule.
+pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let rel: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !WAIT_WORDS.contains(&w.to_lowercase().as_str()))
+        .collect();
+    if rel.is_empty() {
+        words.to_vec()
+    } else {
+        rel
+    }
 }
 
 /// agent-ask's answer-names could not be read.
@@ -111,38 +105,56 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
     let Some(root) = root.filter(|r| r.is_dir()) else {
         return "asks unreadable".into();
     };
-    let Some(text) = read(root, id) else {
+    let Some(ask) = read(root, id) else {
         return "no such ask".into();
     };
-    let st = line_after(&text, "status: ").unwrap_or("");
-    if st != "answered" {
-        return if st.is_empty() { "unreadable" } else { st }.into();
+    if ask.get("status") != "answered" {
+        return unanswered(&ask);
     }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
-    if want.is_empty() {
+    if want.is_empty() || act_done(&ask) {
         return String::new();
     }
-    named_want(&text, id, want, names)
+    named_want(&ask, id, want, names)
+}
+
+/// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
+/// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
+/// row's close answers it `done` (agent-ask `settle_released`), which releases the item (ar-8849).
+pub const ROUTED: &str = "routed to the human's sheet, waiting on its row";
+
+/// Why an ask not answered holds an item: its status, or ROUTED for a routed ask. One cancelled
+/// after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
+fn unanswered(ask: &Ask) -> String {
+    if ask.routed() && ask.get("routed_cancelled").is_empty() {
+        return ROUTED.into();
+    }
+    let st = ask.get("status");
+    if st.is_empty() { "unreadable" } else { st }.into()
+}
+
+/// A routed ask its row's close answered (`answer::released` records `done` by `hold`): the act is
+/// done, which no option names, so it releases whatever options the tag waits on.
+fn act_done(ask: &Ask) -> bool {
+    !ask.get("routed_row").is_empty()
+        && ask.get("routed_cancelled").is_empty()
+        && ask.get("answered_by") == "hold"
 }
 
 /// Why an answered ask still holds an item that waits on option(s) `want`: empty when the answer
 /// picks one of them, by its first word, by the option agent-ask says it names, or as free text
 /// for a want the ask offers.
-fn named_want(text: &str, id: &str, want: &str, names: Names) -> String {
-    let ans = line_after(text, "answer: ").unwrap_or("");
-    let ans = bare(ans.split(' ').next().unwrap_or("")).to_string();
+fn named_want(ask: &Ask, id: &str, want: &str, names: Names) -> String {
+    let ans = bare(ask.get("answer").split(' ').next().unwrap_or("")).to_string();
     let said = || if ans.is_empty() { "nothing" } else { &ans };
     let want_l = want.to_lowercase();
     let wrapped = format!("+{want_l}+");
-    let opts = options(text);
+    let opts = options(ask);
     // A decision sheet's line or project gate is no option, so no answer picks it: answered, it
     // reads dead and fleet-dispatch settles it. Only on an ask whose options leave the word out.
     if want_l == "line" || want_l == "project" {
-        let words: Vec<String> = opts
-            .iter()
-            .map(|o| bare(&o.split(' ').next().unwrap_or("").to_lowercase()).to_string())
-            .collect();
+        let words: Vec<String> = opts.iter().map(|o| option_word(o).to_lowercase()).collect();
         if words.iter().any(|w| !w.is_empty()) && !words.contains(&want_l) {
             return format!("answered {}, not {want}", said());
         }
@@ -211,10 +223,57 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_option_does_not_release_a_row_gate_unless_every_option_waits() {
+        assert_eq!(releasing(&["hold", "now"]), ["now"]);
+        assert_eq!(releasing(&["Wait", "go", "pause"]), ["go"]);
+        assert_eq!(releasing(&["go", "defer"]), ["go", "defer"]);
+        assert_eq!(releasing(&["go", "stop"]), ["go", "stop"]);
+        assert_eq!(releasing(&["hold", "wait"]), ["hold", "wait"]);
+        assert_eq!(releasing(&["hold"]), ["hold"]);
+    }
+
+    #[test]
+    fn an_ask_answered_hold_reads_dead_for_the_releasing_option_alone() {
+        let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
+        // agent-ask's answer-names reads the answer `hold` as the option hold
+        let names = |_: &str| Ok("hold".to_string());
+        let said = |spec: &str| pending(Some(&s.0), spec, &names);
+        assert_eq!(said("X1=now"), "answered hold, not now");
+        assert!(dead(&said("X1=now")));
+        // the item's own tag names every option: any answer wakes it
+        assert_eq!(said("X1=hold+now"), "");
+    }
+
+    #[test]
     fn a_pending_or_cancelled_ask_holds_and_says_its_status() {
         let s = root_with("ask-st", &ask("pending", None, None));
         assert_eq!(why(&s, "X1"), "pending");
         let s = root_with("ask-st2", &ask("cancelled", None, None));
+        assert_eq!(why(&s, "X1"), "cancelled");
+        assert!(dead(&why(&s, "X1")));
+    }
+
+    fn routed(extra: &str) -> String {
+        format!("---\nid: X1\nstatus: cancelled\noptions: search|capture|hold\nrouted_row: X1\n{extra}---\n")
+    }
+
+    #[test]
+    fn a_routed_ask_holds_until_its_rows_close_answers_it_and_that_answer_releases_any_want() {
+        let s = root_with("ask-routed", &routed(""));
+        assert_eq!(why(&s, "X1"), ROUTED);
+        assert!(
+            !dead(ROUTED),
+            "cancelled as routed, it stands for the act still to do"
+        );
+        let s = root_with(
+            "ask-routed-done",
+            &routed("answer: done\nanswered_by: hold\n").replace("cancelled", "answered"),
+        );
+        assert_eq!(why(&s, "X1=capture"), "");
+        let s = root_with(
+            "ask-routed-again",
+            &routed("routed_cancelled: 2026-12-10T00:00:00Z\n"),
+        );
         assert_eq!(why(&s, "X1"), "cancelled");
         assert!(dead(&why(&s, "X1")));
     }
@@ -310,21 +369,33 @@ mod tests {
     }
 
     #[test]
-    fn options_split_on_the_bar_and_an_empty_line_is_no_option() {
-        assert_eq!(options("options:  a one|b\n"), ["a one", "b"]);
-        assert_eq!(options("none\n"), Vec::<String>::new());
-        assert_eq!(options_text(&options("options: \n")), "");
+    fn options_split_on_the_bar_as_agent_ask_reads_them_and_an_empty_line_is_no_option() {
+        let opts = |t: &str| options(&Ask::parse(t));
+        assert_eq!(opts("options: a one|b|\n"), ["a one", "b"]);
+        assert_eq!(opts("none\n"), Vec::<String>::new());
+        assert_eq!(options_text(&opts("options: \n")), "");
         assert_eq!(option_word("Go. now"), "Go");
-        assert_eq!(option_word("go:"), "go");
+        assert_eq!(option_word(" go: now"), "go");
     }
 
     #[test]
-    fn the_first_project_dir_wins_and_dot_dirs_are_skipped() {
+    fn a_spaced_option_still_matches_on_its_first_word() {
+        let s = root_with(
+            "ask-spaced",
+            &ask("answered", Some("hmm"), Some(" go now| stop")),
+        );
+        assert_eq!(why(&s, "X1=stop"), "");
+        assert_eq!(why(&s, "X1=line"), "answered hmm, not line");
+    }
+
+    #[test]
+    fn the_first_project_dir_wins_and_a_bad_id_reads_nothing() {
         let s = Scratch::new("ask-find");
-        write(&s.0.join("b/X1.md"), "b");
-        write(&s.0.join("a/X1.md"), "a");
-        write(&s.0.join(".hidden/X1.md"), "h");
-        assert_eq!(find(&s.0, "X1"), Some(s.0.join("a/X1.md")));
-        assert_eq!(find(&s.0, "../X1"), None);
+        write(&s.0.join("b/X1.md"), "status: answered\n");
+        write(&s.0.join("a/X1.md"), "status: pending\n");
+        write(&s.0.join(".hidden/X2.md"), "status: pending\n");
+        assert_eq!(why(&s, "X1"), "pending");
+        assert_eq!(why(&s, "X2"), "no such ask");
+        assert!(read(&s.0, "../X1").is_none());
     }
 }

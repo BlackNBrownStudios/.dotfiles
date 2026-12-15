@@ -1,6 +1,7 @@
 //! the status note and the stage, prio and target fields
 
 use super::*;
+use agent_core::lines::one_line;
 
 /// First real line of the summary's `<!-- STATUS:START --> … <!-- STATUS:END -->`
 /// block — the agent-written "where we are" note. Skips blank / comment / italic
@@ -111,7 +112,6 @@ pub(super) fn status_note(content: &str) -> StatusNote {
         .filter_map(|(k, l)| Some((at(body, l)?, k)))
         .collect();
     marks.sort();
-    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut note = StatusNote {
         headline: one_line(&body[..marks.first().map_or(body.len(), |m| m.0)]),
         ..StatusNote::default()
@@ -176,15 +176,16 @@ pub fn stages() {
 pub(crate) const PRIOS: [&str; 1] = ["prio/focus"];
 
 /// The head tag of a project whose board takes no new agent row (`notes projects --intake`): the
-/// gate's `cap_refusal` reads it, so it is the daily cap at 0 for one board and no second gate.
+/// gate's `pause_refusal` reads it.
 pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
 
 /// The head tag of a project whose `## Inbox` inbox-triage leaves alone (`notes projects --inbox`).
 pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
 
 /// The head tags of a project's dispatch switch (`notes projects --dispatch`): `off` starts none of
-/// its rows, `backfill` starts them only once no other board has a row that qualifies.
-pub(crate) const DISPATCHES: [&str; 2] = ["dispatch/off", "dispatch/backfill"];
+/// its rows, `core` only its core rows (a kind `kinds.json` marks `core`, under a standing epic or one
+/// tagged `#core`), `backfill` starts them only once no other board has a row that qualifies.
+pub(crate) const DISPATCHES: [&str; 3] = ["dispatch/off", "dispatch/core", "dispatch/backfill"];
 
 /// A project's share of dispatch starts is `#dispatch/share/<percent>` (`notes projects --share`).
 const SHARE_PREFIX: &str = "dispatch/share/";
@@ -619,8 +620,9 @@ pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
     switch(p, log, name, value, "inbox", &INBOXES, &ON_OFF)
 }
 
-/// `notes projects --dispatch <name> [--set on|backfill|off]`: read or set whether dispatch starts the
-/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `backfill`
+/// `notes projects --dispatch <name> [--set on|core|backfill|off]`: read or set whether dispatch starts the
+/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `core`
+/// `#dispatch/core` (only core rows start, the rest wait parked until it is set back), `backfill`
 /// `#dispatch/backfill` (dispatch takes them once no other board has a row that qualifies), `on`
 /// drops either tag.
 pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
@@ -646,7 +648,7 @@ fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 /// The words of a two-state switch: `on` is no tag, `off` its one tag.
 const ON_OFF: [&str; 2] = ["on", "off"];
 /// The dispatch switch's words, `on` then one per `DISPATCHES` tag in its order.
-const DISPATCH_WORDS: [&str; 3] = ["on", "off", "backfill"];
+const DISPATCH_WORDS: [&str; 4] = ["on", "off", "core", "backfill"];
 
 /// One switch's read and set: `words[0]` is the value with none of `vocab`'s tags on the head, and
 /// each later word sets the tag at its index less one, replacing the others. Reading prints the word.
@@ -748,7 +750,7 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32
 
 /// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
 /// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `dispatch
-/// backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
+/// core`, `dispatch backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
     each_indexed(|name, dir| {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The crate's reader of admission.json (src/queue/admission.rs), run through the built agent-queue on the public fixture.
+# The reader of admission.json (agent-core's src/admission.rs, which the fleet crate's src/queue/admission.rs asks), run through the built agent-queue on the public fixture.
 # Apart from admission_table.bats, which the private repo's queue doc job and agent-land's overlay gate also run, with no
 # built binary: this file needs one (CI's fleet front binaries), so it runs in the fast tier only.
 

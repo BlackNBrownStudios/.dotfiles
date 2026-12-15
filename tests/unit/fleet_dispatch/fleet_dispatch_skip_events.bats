@@ -24,7 +24,7 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
     sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
-  for id in judge unlisted hold room units pass-cap usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
+  for id in judge unlisted hold room units usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"

@@ -12,6 +12,8 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
+use agent_core::paths::expand_home;
+use agent_core::session::home;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -102,6 +104,10 @@ pub struct SheetShape {
     /// The fewest unpinned rows a release window commits whatever they weigh
     /// (`window::record`), so a project that shipped nothing this week still gets a sprint.
     pub agent_board_floor: usize,
+    /// Hours into a day before a row that left the Done window at midnight counts as old
+    /// ([`crate::project_sweep::swept_day`]): only the nightly sweep (project-index, 04:30) rolls
+    /// it, so until then it is not a fault (ar-9049).
+    pub sweep_grace_hours: i64,
 }
 
 impl Default for SheetShape {
@@ -110,6 +116,7 @@ impl Default for SheetShape {
             done_days: 7,
             done_max: 30,
             agent_board_floor: 3,
+            sweep_grace_hours: 6,
         }
     }
 }
@@ -142,29 +149,6 @@ pub fn gated_in(gated: &[String], project: &str) -> bool {
     gated.iter().any(|g| g == project || g == GATED_ALL)
 }
 
-/// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
-/// its row in the settings registry and a live override lays over it (`settings set
-/// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
-/// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
-/// once a process: a filing checks it on each row, and the CLI is short-lived.
-pub fn intake_daily_cap() -> Result<u32> {
-    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    const KEY: &str = "intake.daily_cap";
-    if let Some(cap) = CAP.get() {
-        return Ok(*cap);
-    }
-    // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
-    // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
-    #[cfg(test)]
-    let cap = settings_fixture_default(KEY)
-        .as_u64()
-        .expect("an int default") as u32;
-    #[cfg(not(test))]
-    let cap = settings_cli_int(KEY)?;
-    Ok(*CAP.get_or_init(|| cap))
-}
-
 /// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
 #[cfg_attr(test, allow(dead_code))]
 fn settings_cli_get(key: &str) -> Result<String> {
@@ -181,14 +165,6 @@ fn settings_cli_get(key: &str) -> Result<String> {
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// `settings get KEY` as a whole number.
-#[cfg_attr(test, allow(dead_code))]
-fn settings_cli_int(key: &str) -> Result<u32> {
-    let text = settings_cli_get(key)?;
-    text.parse()
-        .with_context(|| format!("`settings get {key}` printed {text:?}, not a whole number"))
 }
 
 /// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
@@ -209,24 +185,6 @@ pub fn urgent_bars() -> Result<(usize, i64)> {
                 .with_context(|| format!("kpi.stale_urgent_d_max printed {days:?}"))?,
         ))
     }
-}
-
-#[cfg(test)]
-const SETTINGS_FIXTURE: &str = include_str!("../../../../tests/fixtures/settings/settings.json");
-
-/// The `default` of `key`'s row in the fixture registry.
-#[cfg(test)]
-fn settings_fixture_default(key: &str) -> serde_json::Value {
-    let doc: serde_json::Value =
-        serde_json::from_str(SETTINGS_FIXTURE).expect("the fixture parses");
-    let rows = doc["settings"]
-        .as_array()
-        .expect("the fixture has settings");
-    let row = rows
-        .iter()
-        .find(|r| r["key"] == key)
-        .expect("the fixture has the key");
-    row["default"].clone()
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
@@ -709,8 +667,8 @@ pub struct Profile {
     pub search_dirs: Vec<PathBuf>,
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
-    /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
-    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
+    /// The per-host intake ledger (`intake_ledger::note`): `~/.agent/intake`, in the agent store
+    /// (`$AGENT_STORE_DIR`), which store-sync carries to every host so `notes log` shows the fleet's rows.
     pub intake_ledger: PathBuf,
 }
 
@@ -743,21 +701,6 @@ pub struct Comms {
     /// Machine-local path to `comms-stats.py`, for `notes comms stats --fresh`.
     pub stats_bin: Option<PathBuf>,
     pub accounts: Vec<Account>,
-}
-
-pub(crate) fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-}
-
-/// Expand a leading `~` to $HOME.
-fn expand(s: &str) -> PathBuf {
-    if let Some(rest) = s.strip_prefix("~/") {
-        home().join(rest)
-    } else if s == "~" {
-        home()
-    } else {
-        PathBuf::from(s)
-    }
 }
 
 pub(crate) fn detect_hostname() -> String {
@@ -799,7 +742,7 @@ fn env_config() -> Option<PathBuf> {
     std::env::var("NOTES_CONFIG")
         .ok()
         .filter(|p| !p.is_empty())
-        .map(|p| expand(&p))
+        .map(|p| expand_home(&p))
 }
 
 fn config_paths() -> Vec<PathBuf> {
@@ -975,10 +918,10 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         )
     })?;
 
-    let root = expand(&rp.root);
-    let vault = expand(&raw.vault);
+    let root = expand_home(&rp.root);
+    let vault = expand_home(&raw.vault);
     let join = |s: &str| -> PathBuf {
-        let p = expand(s);
+        let p = expand_home(s);
         if p.is_absolute() {
             p
         } else {
@@ -1127,7 +1070,7 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     })
 }
 
-/// The daily cap's per-host ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
+/// The per-host intake ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
 fn intake_ledger_dir() -> PathBuf {
     agent_core::store::path("intake")
 }
@@ -1200,7 +1143,7 @@ pub fn managed_path(path: &Path) -> bool {
 fn managed_in(raw: &RawConfig, path: &Path) -> bool {
     !raw.profile
         .values()
-        .any(|p| !p.automation && path.starts_with(expand(&p.root)))
+        .any(|p| !p.automation && path.starts_with(expand_home(&p.root)))
 }
 
 /// Resolve the board layout. Read independently of the active profile, like
@@ -1247,7 +1190,7 @@ pub fn comms_config() -> Result<Comms> {
     let state_dir = rc
         .state_dir
         .as_ref()
-        .map(|s| expand(s))
+        .map(|s| expand_home(s))
         .unwrap_or_else(|| home().join(".local/state/notes-comms"));
     // Fallbacks only: the real gateway URL/model come from machine-local config.toml
     // (this is the PUBLIC repo - no private hostnames here). Generic LiteLLM localhost.
@@ -1255,7 +1198,7 @@ pub fn comms_config() -> Result<Comms> {
         .llm_base_url
         .unwrap_or_else(|| "http://localhost:4000/v1".to_string());
     let llm_model = rc.llm_model.unwrap_or_else(|| "local".to_string());
-    let stats_bin = rc.stats_bin.as_ref().map(|s| expand(s));
+    let stats_bin = rc.stats_bin.as_ref().map(|s| expand_home(s));
     let accounts = rc
         .account
         .into_iter()

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# gh-run-wait <run-id> [label] - wait for one Actions run to finish, print its result, exit by its
-# conclusion. Another repo: GH_REPO=<owner>/<repo> gh-run-wait <run-id>.
+# gh-run-wait [--started] <run-id> [label] - wait for one Actions run to finish, print its result, exit by
+# its conclusion. Another repo: GH_REPO=<owner>/<repo> gh-run-wait <run-id>. --started waits only until the
+# run leaves the queue (a runner took its first job, or it is done) and exits 0 then, whatever its
+# result, so a caller can bound the run apart from its wait for a runner (release-cut, ar-8613).
 #
 # The forge is the one the repo lands on, as agent-land picks it (so_forgejo_repo): a checkout that lands on
 # Forgejo, or GH_REPO in gh's HOST/OWNER/REPO form, is read from Forgejo's API, where <run-id> is the
@@ -17,9 +19,10 @@
 # every 3s. Each `gh run view` spends one call from the actions REST bucket (fleet-assess
 # gh_budget), so the cadence is slow.
 #
-# Exit: 0 success, neutral or skipped; 1 any other conclusion; 2 usage; 3 FIRST_READS reads failed
+# Exit: 0 success, neutral or skipped (with --started: the run started); 1 any other conclusion; 2 usage; 3 FIRST_READS reads failed
 # before a good one (wrong repo or id, auth) or MAX_ERRORS later reads failed in a row; 4 still
-# open after MAX_SECS.
+# open after MAX_SECS; 75 the gh wrapper deferred a read (the GitHub App's budget is spent), so the
+# caller waits for its reset instead of spending reads on refusals (ar-7445).
 set -uo pipefail
 
 POLL_SECS=60            # the one cadence: a CI run takes minutes, and every read costs a call
@@ -27,8 +30,10 @@ MAX_SECS=$((12 * 3600)) # guard, not a cadence: a run still open after 12h is no
 MAX_ERRORS=15           # consecutive failed reads after a good one (network, rate limit): 15 min of outage
 FIRST_READS=3           # a run `gh workflow run` just started can 404 for seconds; a wrong id still fails in 2 min
 
+STARTED=0
+[ "${1:-}" != --started ] || { STARTED=1; shift; }
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait <run-id> [label]" >&2; exit 2 ;;
+  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
@@ -56,22 +61,30 @@ run_read() {
     gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"'
     return
   fi
+  # bounded: a number, flag or timestamp
   so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" '.workflow_runs[0] // empty | select(.index_in_repo == $n)
     | if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
       else "\(.status) \(.html_url) " end'
 }
 
-echo "$label: waiting on run $id, one read every ${POLL_SECS}s"
+echo "$label: waiting on run $id$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
 errors=0 status=unread read_ok=
 while :; do
   if out="$(run_read)"; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
+    # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
+    # other status has started, so one the forge adds starts the caller's budget, not an endless queue.
+    if [ "$STARTED" = 1 ] && [[ ! "$status" =~ ^(queued|waiting|pending|requested|blocked)$ ]]; then
+      echo "$label: run $id started ($status) $url"
+      exit 0
+    fi
     if [ "$status" = completed ]; then
       echo "$label: run $id $conclusion $url"
       case "$conclusion" in success | neutral | skipped) exit 0 ;; *) exit 1 ;; esac
     fi
   else
+    [ "$?" != 75 ] || { echo "gh-run-wait: gh deferred the read of run $id (exit 75, its message above)" >&2; exit 75; }
     errors=$((errors + 1))
     if [ -z "$read_ok" ] && [ "$errors" -ge "$FIRST_READS" ]; then
       echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>)" >&2; exit 3

@@ -153,7 +153,17 @@ echo "agent-runtime is paused for intake (#intake/paused): ..." >&2; exit 6
 E
   run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap or pause), filed again next run"
+  assert_output --partial "held by the board's intake, filed again next run"
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = NOOP ]
+}
+
+@test "a row the outbox takes (notes exit 4) is reported as sent to intake, not filed, and stamped; the pass is WORKED (ar-8948)" {
+  export AGENTCTL_NAME=lint-scout
+  FAKE_NOTES_RC=4 run "$SCOUT"
+  assert_success
+  assert_output --partial "sent to intake: fix(lint): clear shellcheck SC2155 in f1.sh"
+  refute_output --partial "row: fix(lint)"
+  [ "$(wc -l < "$LINT_SCOUT_STATE/filed.tsv")" = 5 ]
+  [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = WORKED ]
 }

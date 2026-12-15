@@ -44,10 +44,10 @@ make_forgejo_candidate() {
   export SO_FORGEJO_HOSTS=git.example.test HEAD_OID
 }
 
-# queue_item <state> <slug> <session> [body] -- one agent-queue item file in the sandbox store.
+# queue_item <state> <slug> <session> [body] [host] -- one agent-queue item file in the sandbox store; no `host:` line without [host].
 queue_item() {
   mkdir -p "$HOME/.agent/queue/$1"
-  printf 'slug: %s\nsession: %s\n---\n%s\n' "$2" "$3" "${4:-task}" > "$HOME/.agent/queue/$1/20261117-000000-$2.md"
+  printf 'slug: %s\n%ssession: %s\n---\n%s\n' "$2" "${5:+host: $5$'\n'}" "$3" "${4:-task}" > "$HOME/.agent/queue/$1/20261117-000000-$2.md"
 }
 
 # -- the hold: a slot cut by `new` is git-locked until `reap` frees it --
@@ -208,6 +208,48 @@ held_slot() {
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'
+}
+
+@test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
+  # 2026-12-12: the store is 11 MB on a worker and the slot scan read it once per held tree, so a
+  # remote `wt new` ran past fleet-dispatch's 90s ssh deadline. Three trees with unpushed work: the
+  # first two are not merged, the third is a merged PR's head.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # a partial read (a stale repo: exit 1 with rows) is kept for the scan
+  ss_answer prs.all.rc 1
+  : > "$SS_FIXTURE/calls.log"
+  run wt_next_slot repo "$MAIN"
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: a read that failed with no rows is not kept, so each tree reads again
+  ss_answer prs.all.out ''
+  ss_answer prs.all.rc 3
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_line --regexp $'^held\tkept\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 4
 }
 
 @test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
@@ -539,6 +581,57 @@ held_slot() {
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
   assert_failure
   assert_output 'queue item in-review (review) names its session'
+}
+
+@test "an item on another fleet host does not claim this host's tree of the same name (ar-9173)" {
+  # Every host cuts the same slot names, so a worker's item names a session on the worker.
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
+  queue_item running far lab:repo-agent-1 task far-host
+  queue_item running near lab:repo-agent-2 task "$WT_HOST"
+  queue_item review padded lab:repo-agent-3 task "$WT_HOST"$' \r'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run wt_occupied_reason "$WT_ROOT/repo-agent-2"
+  assert_failure
+  assert_output 'queue item near (running) names its session'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-3"
+  assert_failure
+  assert_output 'queue item padded (review) names its session'
+  # The same name on this host as well as another: this host's item still claims it.
+  queue_item waiting here-too lab:repo-agent-1 task "$WT_HOST"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'queue item here-too (waiting) names its session'
+}
+
+@test "with all 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
+  # 2026-12-11: hp-victus and razer-laptop items held 54 of the 99 dotfiles slots on the
+  # workstation, so every start there failed with 'no free slot'. Here every slot has a tree
+  # and an item naming its session, and two of those items run on another host.
+  make_repo
+  local n on
+  for n in $(seq 1 99); do
+    git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-$n" origin/main
+    on=$WT_HOST
+    case "$n" in 40 | 77) on=far-host ;; esac
+    queue_item running "item-$n" "lab:repo-agent-$n" task "$on"
+  done
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "40${PANEL_TAB}recycle"
+  run cmd_gc --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-40\t'
+  assert_line --regexp $'^landed\treaped\trepo-agent-77\t'
+  assert_line --regexp $'^claimed\tkept\trepo-agent-41\t[^\t]+\tqueue item item-41 \\(running\\) names its session$'
+  [ ! -e "$WT_ROOT/repo-agent-40" ]
+  [ ! -e "$WT_ROOT/repo-agent-77" ]
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "40${PANEL_TAB}fresh"
 }
 
 @test "a lock with no reason is foreign, and a reworded wt hold is still wt's" {

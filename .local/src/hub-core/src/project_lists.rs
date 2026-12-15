@@ -258,7 +258,7 @@ impl Row for Item {
                     .collect::<Vec<_>>()
                     .join(" by "),
             ),
-            "state" => Val::word(self.state),
+            "state" => Val::word(&self.state),
             "result" => Val::word(&self.results),
             _ => Val::None,
         }
@@ -280,8 +280,8 @@ impl Row for Check {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "item" => Val::word(self.item),
-            "state" => Val::word(self.state),
+            "item" => Val::word(&self.item),
+            "state" => Val::word(&self.state),
             "says" => Val::word(self.says.text()),
             "evidence" => Val::word(&self.evidence),
             _ => Val::None,
@@ -293,7 +293,7 @@ impl Row for Check {
     }
 
     fn tone(&self) -> Option<(&str, Level)> {
-        Some((self.state, self.level))
+        Some((self.state.as_ref(), self.level))
     }
 }
 
@@ -419,7 +419,7 @@ mod tests {
             id: id.into(),
             channel: channel.into(),
             title: Shown::name(id),
-            state,
+            state: state.into(),
             ..Default::default()
         };
         let items = vec![
@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(n(&items, "", "sent"), 2);
         assert_eq!(n(&items, "channel:reddit", ""), 1);
         let check = |item: &'static str, state: &'static str| Check {
-            item,
-            state,
+            item: item.into(),
+            state: state.into(),
             ..Default::default()
         };
         let checks = vec![check("privacy", "ok"), check("terms", "gap")];
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(n(&checks, "terms", ""), 1);
         let pipe = |source: &str, found: &'static str, shared: bool| Pipe {
             source: source.into(),
-            found,
+            found: found.into(),
             shared,
             ..Default::default()
         };

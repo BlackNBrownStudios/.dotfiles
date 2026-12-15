@@ -7,6 +7,7 @@ unit/hunk_task_tag.bats
 integ/agent_request.bats
 integ/markdown_tasks.bats
 integ/notes_datetag.bats
+integ/notes_dayturn.bats
 integ/notes_find.bats
 integ/notes_harpoon.bats
 integ/notes_save_sweep.bats

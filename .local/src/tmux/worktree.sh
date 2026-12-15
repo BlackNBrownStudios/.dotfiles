@@ -45,7 +45,8 @@
 #                     put an archived tree back at its old path from its bundle, its
 #                     uncommitted work back in the files. The bundle stays.
 #   archive <path>    save a HELD tree (nobody in it, work on no remote) to a verified bundle
-#                     under ~/.agent/archive/worktrees/<repo>/, uncommitted work included,
+#                     under ~/.agent/archive/worktrees/<repo>/ (on this machine only: the store
+#                     does not commit bundles), uncommitted work included,
 #                     then remove it. Refuses a landed or claimed tree. rc 1 kept, 2 failed.
 #   bundle-state <file.bundle>
 #                     print whether the commits an archive bundle holds have landed: `landed`,
@@ -100,6 +101,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/main-state.sh
 . "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
+# shellcheck source=../../lib/crate-links.sh
+. "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
 . "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
 # shellcheck source=../../../.config/shared-hooks/project-name.sh

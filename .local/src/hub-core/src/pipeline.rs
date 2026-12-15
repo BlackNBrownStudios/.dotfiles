@@ -42,9 +42,9 @@ pub struct Problem {
     pub n: usize,
 }
 
-/// One dispatch gate and the work it passed over (fleet-bench `pipeline_gates`, from the chain event
-/// log's `skipped` events): how many rows or items it holds now, the oldest of those, and the waits
-/// that ended in the last 24 hours.
+/// One dispatch gate and the work it passed over (`fleet-bench store pipeline-json`, from the chain
+/// event log's `skipped` events): how many rows or items it holds now, the oldest of those, and the
+/// waits that ended in the last 24 hours.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GateWait {
     pub gate: String,
@@ -53,25 +53,6 @@ pub struct GateWait {
     pub ended_24h: u64,
     pub wait_p50_min: Option<f64>,
     pub wait_p90_min: Option<f64>,
-}
-
-/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapRow {
-    pub project: String,
-    pub admitted: u64,
-    pub refused: u64,
-}
-
-/// Today's intake cap counts (`notes ingest cap`, read by fleet-bench), every board the cap touched,
-/// the most refused first.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapToday {
-    /// The local day the counts are for, `YYYY-MM-DD`.
-    pub date: String,
-    pub admitted: u64,
-    pub refused: u64,
-    pub rows: Vec<CapRow>,
 }
 
 /// One board's promotions over 24h.
@@ -90,8 +71,8 @@ pub struct PromoteWhy {
     pub n: u64,
 }
 
-/// The promote stage's own events over 24h (fleet-bench `pipeline_gates`, from the chain event
-/// log), with the low water that bounds it and the machine that runs it.
+/// The promote stage's own events over 24h (`fleet-bench store pipeline-json`, from the chain
+/// event log), with the low water that bounds it and the machine that runs it.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteDay {
     pub promoted: u64,
@@ -150,15 +131,13 @@ pub struct Step {
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
-    /// A stage row's forward moves over 24h (fleet-bench `ingest_flow`); None when it could not count.
+    /// A stage row's forward moves over 24h (`fleet-bench store pipeline-json`); None when it
+    /// could not count.
     #[serde(default)]
     pub moves_24h: Option<u64>,
     /// The dispatch stage's gates, the most held first; None when the chain event log could not be read.
     #[serde(default)]
     pub gates: Option<Vec<GateWait>>,
-    /// The intake stage's cap counts today; None when `notes ingest cap` could not be read.
-    #[serde(default)]
-    pub cap_today: Option<CapToday>,
     /// The promote stage's 24h counts; None when the chain event log could not be read.
     #[serde(default)]
     pub promote_24h: Option<PromoteDay>,
@@ -317,8 +296,7 @@ pub(crate) mod tests {
                 let key = if is_stage(step) { "stage" } else { "step" };
                 serde_json::json!({key: step, "wip": wip, "age_p90_min": p90,
                     "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
-                    "problems_n": null, "gates": [],
-                    "cap_today": {"date": "", "admitted": 0, "refused": 0, "rows": []}})
+                    "problems_n": null, "gates": []})
             })
             .partition(|r| r.get("stage").is_some());
         let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));

@@ -99,9 +99,10 @@ gate_board_tag() {
 # gate is clear, else 3.
 cmd_gate() { gate_store gate "$@"; }
 
-# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] [blocker=yes] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
 # open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
-# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# #after/<id> in its place (beside it while another blocker line from <slug> still waits), so it starts once the prerequisite's row closes.
+# The blocker is the line marked #why/blocks-work (blocker=yes); with none marked, every line is (board.rs outbox_regate). A row never waits on its own id. Prints
 # `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
 cmd_outbox_filed() { gate_store outbox-filed "$@"; }
 
@@ -117,7 +118,8 @@ hold_pending() { hold_store hold-pending "$1"; }
 # option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
 # which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
 # an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
-# and free text to a want the ask does not offer all hold. The rule and its history: src/queue/asks.rs pending.
+# and free text to a want the ask does not offer all hold; a routed ask (cancelled with routed_row:) holds, not dead,
+# until its row's close answers it done, which releases any want. The rule and its history: src/queue/asks.rs pending.
 # gate: aq-ask-pending
 ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
 
@@ -187,7 +189,7 @@ board_gates() {
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item
-# itself, since neither ever releases: add, add --plan and `set after=` check.
+# itself, since neither ever releases: add (add_gates, which add --plan calls too) and `set after=` check.
 # gate: aq-check-after
 check_after() { gate_store check-after "$1" "${2-}"; }
 
@@ -322,7 +324,7 @@ add_board_hold() {
 }
 
 # story_refused <story> <slug>: an add whose own story row was refused queues nothing and exits
-# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
+# AQ_EX_GATED for a refusal by the board's intake (file_story's `gated`).
 story_refused() { [ "$1" != gated ] || admit_run story-refused --story "$1" --slug "$2"; }
 
 # job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments; dies on one

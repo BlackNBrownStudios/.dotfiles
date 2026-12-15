@@ -3,10 +3,11 @@
 //! fold as mkt's `FOLD` (docs/operations/mkt.md). The Marketing tab lists them, and agent-web
 //! serves an ask's preview image only when it lies under this dir.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
@@ -26,12 +27,13 @@ const IMAGES: [(&str, &str); 5] = [
 ];
 
 /// One item, its events folded in file order.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub project: String,
     pub channel: String,
     pub kind: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
     pub draft: String,
     pub utm: String,
@@ -44,7 +46,7 @@ pub struct Item {
     pub asked: Option<i64>,
     pub sent: Option<i64>,
     /// draft, review, approved, revise, skipped or sent: the last step it reached.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// What `mkt metrics` last recorded for a sent item (docs/operations/mkt.md "Verbs"), one line
     /// for the web and the TUI: "4 search clicks 7d, 9 wishlist adds 7d", "so far" until its week is read.
     pub results: String,
@@ -100,7 +102,7 @@ impl Item {
     }
 
     fn settle(&mut self) {
-        self.state = if self.sent.is_some() {
+        let state = if self.sent.is_some() {
             "sent"
         } else {
             match self.verdict.as_str() {
@@ -111,6 +113,7 @@ impl Item {
                 _ => "approved",
             }
         };
+        self.state = state.into();
     }
 
     /// Days it has waited on its review ask, at `now`.
@@ -173,7 +176,7 @@ pub fn read(dir: &Path, project: &str) -> Result<Vec<Item>, String> {
 pub fn shown(items: &[Item], now: i64) -> Vec<Item> {
     let mut out: Vec<Item> = items
         .iter()
-        .filter(|i| match i.state {
+        .filter(|i| match i.state.as_ref() {
             "sent" => i.sent.is_some_and(|t| now - t <= SENT_DAYS * DAY),
             "skipped" => false,
             _ => true,
@@ -306,7 +309,10 @@ mod tests {
     #[test]
     fn events_fold_by_id_into_the_last_state_each_reached() {
         let items = fold(&ledger());
-        let st: Vec<(&str, &str)> = items.iter().map(|i| (i.id.as_str(), i.state)).collect();
+        let st: Vec<(&str, &str)> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.state.as_ref()))
+            .collect();
         assert_eq!(
             st,
             [
@@ -337,6 +343,12 @@ mod tests {
             bare.results, "9 wishlist adds 7d",
             "no day to say \"so far\" to"
         );
+    }
+
+    /// agent-web keeps Coverage, these items in it, across a restart (`warm::kept`, ar-8373).
+    #[test]
+    fn the_items_read_back_from_a_kept_copy() {
+        crate::assert_reads_back(&fold(&ledger()));
     }
 
     #[test]

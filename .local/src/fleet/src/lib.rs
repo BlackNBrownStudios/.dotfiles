@@ -7,9 +7,11 @@ pub mod ask;
 pub mod bench;
 pub mod call;
 pub mod clock;
+pub mod ere;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sha256;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -48,6 +50,11 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// `cmd.spawn()` through `busy_retry`.
+pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    busy_retry(BUSY_BUDGET, || cmd.spawn())
+}
+
 /// `cmd.status()` through `busy_retry`.
 pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
     busy_retry(BUSY_BUDGET, || cmd.status())
@@ -84,6 +91,14 @@ pub mod front {
             env!("CARGO_PKG_VERSION"),
             bash_hash(tool).unwrap_or("none")
         )
+    }
+
+    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
+    /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    pub fn own_exe() -> std::io::Result<PathBuf> {
+        let exe = std::env::current_exe()?;
+        let text = exe.to_string_lossy();
+        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
     }
 
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
@@ -156,15 +171,13 @@ pub mod front {
             std::process::exit(store(&text(1)));
         }
 
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .unwrap_or_else(|e| {
-                die(
-                    tool,
-                    EX_CONFIG,
-                    &format!("cannot resolve its own path: {e}"),
-                )
-            });
+        let exe = own_exe().unwrap_or_else(|e| {
+            die(
+                tool,
+                EX_CONFIG,
+                &format!("cannot resolve its own path: {e}"),
+            )
+        });
         let dir = bash_dir(&exe, tool).unwrap_or_else(|e| die(tool, EX_CONFIG, &e));
         let stale = |now: String| -> ! {
             die(

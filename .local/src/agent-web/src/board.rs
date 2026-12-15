@@ -265,7 +265,7 @@ pub struct WriteBody {
     /// An edit's detail lines to add under the row, one per line.
     #[serde(default)]
     detail: String,
-    /// A reopen's row id: a closed row is picked by its id, not its line.
+    /// A reopen's or a lane move's row id: each picks its row by its id, not its line.
     #[serde(default)]
     id: String,
 }
@@ -279,14 +279,14 @@ fn some(s: String) -> Option<String> {
 }
 
 const UNKNOWN_VERB: &str =
-    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag or reopen";
+    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag, reopen or lane";
 
 fn to_write(b: WriteBody) -> Result<Write, &'static str> {
     let verb = match b.verb.as_str() {
         "add" => Verb::Add {
             text: b.text,
             priority: if b.priority.is_empty() {
-                hub_core::priority::row_default().into()
+                agent_core::priority::row_default().into()
             } else {
                 b.priority
             },
@@ -321,6 +321,7 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
             id: b.id,
             why: b.why,
         },
+        "lane" => Verb::Lane { id: b.id },
         "priority" => tasks::set_priority(&b.raw, &b.priority).ok_or(tasks::NOT_A_PRIORITY)?,
         "tag" => Verb::Tag {
             raw: b.raw,
@@ -347,6 +348,8 @@ pub fn audit_entry(
     Some(to_write(b).ok()?.audit_entry(actor, "web"))
 }
 
+/// One board verb through `notes ptask`, answered `{out, target, row}`: notes' words, the row as
+/// the page sent it, and for a tag the row as it is now (`tasks::tagged_row`, else null).
 pub async fn write(
     State(s): State<Shared>,
     Json(b): Json<WriteBody>,
@@ -365,6 +368,7 @@ pub async fn write(
     // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
     // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
     tasks::argv(&w).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
+    let sent = w.clone();
     let out = tokio::task::spawn_blocking(move || {
         let watched = Watched::new(&System);
         tasks::apply(&watched, &w).map_err(|e| watched.failure(e))
@@ -377,7 +381,12 @@ pub async fn write(
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
     s.queue.clear();
-    Ok(Json(json!({ "out": out.trim(), "target": target })))
+    // A tag or priority rewrites the row's raw, the address the page's next write on it sends:
+    // its kept rows hold the old one until their re-read lands (`tasks::tagged_row`).
+    let row = tasks::tagged_row(&sent, &out);
+    Ok(Json(
+        json!({ "out": out.trim(), "target": target, "row": row }),
+    ))
 }
 
 #[cfg(test)]
@@ -716,6 +725,15 @@ mod tests {
         assert!(
             argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
             "a reopen names the id, not the line"
+        );
+        assert_eq!(
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
+            ["lane", "agent", "--", "dm-4"]
+        );
+        assert!(
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#)
+                .is_err(),
+            "a row on the agent board is on the AI lane already"
         );
     }
 

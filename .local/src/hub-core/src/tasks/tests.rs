@@ -128,7 +128,7 @@ impl Runner for Fake {
     }
 }
 
-fn w(lane: &str, verb: Verb) -> Write {
+pub(super) fn w(lane: &str, verb: Verb) -> Write {
     Write {
         profile: "bnb".into(),
         project: "demo".into(),
@@ -487,7 +487,7 @@ fn a_title_is_the_few_words_before_the_first_clause() {
     // notes sets `type` on exactly these `type(area): ` rows.
     let title = |t: &str| {
         let t = crate::text::title(t);
-        (t.title, t.summary)
+        (t.head, t.rest)
     };
     // The board rows as they stand on unity-core-playground (2026-11-12).
     for (text, want) in [

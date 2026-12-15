@@ -64,7 +64,11 @@ fn moves(e: &Event) -> Vec<Move> {
             v.extend(id.map(|i| mv(Key::Row(i), Some("backlog"), None)));
             v
         }
-        "dup" => vec![mv(line_key(e), None, Some("inbox"))],
+        // A `dup` row write (an add that joined an open row, `similar.rs`) is keyed by that row's
+        // words and closes no inbox line.
+        "dup" if e.stage.as_deref() != Some("backlog") => {
+            vec![mv(line_key(e), None, Some("inbox"))]
+        }
         "answered" if e.from == "outbox" => vec![mv(line_key(e), None, Some("inbox"))],
         "added" => id
             .map(|i| vec![mv(Key::Row(i), Some("backlog"), None)])
@@ -782,6 +786,48 @@ mod tests {
         let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.out_24h), (0, 2));
+    }
+
+    /// A closer joins the line it closes by its key, whatever words it shows: a `filed` that shows
+    /// the row's reworded text closes the line it carries the key of, and one with no key does not.
+    #[test]
+    fn a_closer_with_the_key_of_its_line_closes_it_whatever_words_it_shows() {
+        let mut filed = ev(
+            "10:05",
+            "filed",
+            "ar",
+            "ar",
+            "fix the gate, reworded as a row",
+        );
+        let open = |e: &Event| {
+            let events = vec![
+                ev("10:00", "added", "outbox", "", "fix the gate #p:ar"),
+                e.clone(),
+            ];
+            get(&run(&events), "inbox").open
+        };
+        assert_eq!(open(&filed), 1, "no key: the reworded words match no line");
+        filed.key = Some(agent_core::lines::fold_line("fix the gate #p:ar"));
+        assert_eq!(open(&filed), 0);
+    }
+
+    /// A `dup` row write (an add that joined an open row, `similar.rs`) is keyed by the twin row's
+    /// words and closes no inbox line; the `dup` of a filing does. Negative control: with the
+    /// stage test off, the first line closes.
+    #[test]
+    fn a_dup_row_write_closes_no_inbox_line() {
+        let mut dup = ev("10:05", "dup", "ar", "", "one");
+        dup.stage = Some("backlog".into());
+        let open = |e: &Event| {
+            get(
+                &run(&[ev("10:00", "added", "outbox", "", "one"), e.clone()]),
+                "inbox",
+            )
+            .open
+        };
+        assert_eq!(open(&dup), 1);
+        dup.stage = Some("intake".into());
+        assert_eq!(open(&dup), 0);
     }
 
     /// A line of tags alone has no words to key on, so it keys on its text: two such lines are two.

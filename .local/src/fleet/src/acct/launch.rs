@@ -1,10 +1,11 @@
 //! Starting a session on an account: `pick`, `run` and `scope`, and the launch verbs the binary
 //! serves before the bash front (`link`, `plans-store`, `token`, `token push`, `token-prefix`,
-//! `setup-token`, `check tokens`). Usage is the bash tool's: pick reads its rows from the entry's
+//! `setup-token`, `check tokens`) and the park verbs (`park`, `unpark`, `move`, `cancel-ci`,
+//! `trust`, in `park`). Usage is the bash tool's: pick reads its rows from the entry's
 //! `accounts-json` verb.
 
 use super::accounts::{env_set, stdout_of, which, Ctx};
-use super::{link, setup, token};
+use super::{link, park, setup, token};
 use crate::json::{self, Value};
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
@@ -20,9 +21,7 @@ pub fn main(args: &[OsString]) -> Option<i32> {
     let (verb, rest) = words.split_first()?;
     let first = rest.first().map_or("", String::as_str);
     let ctx = || -> Option<(Ctx, PathBuf)> {
-        let exe = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .ok()?;
+        let exe = crate::front::own_exe().ok()?;
         let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
         Some((c, exe))
     };
@@ -49,6 +48,9 @@ pub fn main(args: &[OsString]) -> Option<i32> {
         ("token-prefix", _) => token::token_prefix(&ctx()?.0, first),
         ("setup-token", _) => setup::setup_token(&ctx()?.0, rest),
         ("check", "tokens") => token::check_tokens(&ctx()?.0),
+        ("move" | "park" | "unpark" | "cancel-ci" | "trust", _) => {
+            park::main(&ctx()?.0, verb, rest)
+        }
         _ => return None,
     })
 }
@@ -56,7 +58,7 @@ pub fn main(args: &[OsString]) -> Option<i32> {
 /// The usage rows of every account, one JSON object a line, from the bash entry (`accounts-json`,
 /// its `usage_json nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
 /// printed first, as the bash pipeline read them.
-fn accounts_json(c: &Ctx) -> Vec<Value> {
+pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
     let out = Command::new(&c.entry)
         .arg("accounts-json")
         .stdin(Stdio::null())
@@ -72,10 +74,11 @@ fn accounts_json(c: &Ctx) -> Vec<Value> {
 /// The row whose week is cheapest to spend from: the lowest `rank` among the rows read, the first
 /// in file order on a tie (so main wins it). A rank that is not a number sorts first, as `sort -g`
 /// put one.
-fn best(rows: &[Value]) -> Option<&Value> {
-    let rank = |r: &Value| match r.get("rank") {
-        Some(Value::Num(n)) => *n,
-        _ => f64::NEG_INFINITY,
+pub(crate) fn best(rows: &[Value]) -> Option<&Value> {
+    let rank = |r: &Value| {
+        r.get("rank")
+            .and_then(Value::as_f64)
+            .unwrap_or(f64::NEG_INFINITY)
     };
     rows.iter()
         .filter(|r| r.get("state").and_then(Value::as_str) != Some("unread"))
@@ -86,11 +89,12 @@ fn best(rows: &[Value]) -> Option<&Value> {
 }
 
 /// `5h <p>, 7d <p>`: each window's percent rounded down, `-` when unread.
-fn note(r: &Value) -> String {
+pub(crate) fn note(r: &Value) -> String {
     let p = |k: &str| match r.get(k) {
-        Some(Value::Num(n)) => format!("{}%", json::num(n.floor())),
         Some(Value::Null) | None => "-".into(),
-        Some(v) => v.text(),
+        Some(v) => v
+            .as_f64()
+            .map_or_else(|| v.text(), |n| format!("{}%", json::num(n.floor()))),
     };
     format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
 }
@@ -243,7 +247,7 @@ fn project_name() -> String {
 
 /// The working dir as bash's `$PWD` spells it: the inherited `PWD` when it is absolute and names
 /// this dir (a path through a symlink stays as typed), else the physical one.
-fn logical_cwd() -> std::ffi::OsString {
+pub(crate) fn logical_cwd() -> std::ffi::OsString {
     use std::os::unix::fs::MetadataExt;
     let id = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
     std::env::var_os("PWD")
@@ -345,32 +349,43 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
     Command::new("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            unit,
-            "fail",
-            "3",
-            "PIDs",
-            "au",
-            "1",
-            &pid.to_string(),
-            "Description",
-            "s",
-            d,
-            "CollectMode",
-            "s",
-            "inactive-or-failed",
-            "0",
-        ])
+        .args(scope_args(unit, pid, d))
         .stdout(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)
+/// fails only that command, where the default `stop` fails the scope and ends the session with it.
+fn scope_args(unit: &str, pid: u32, d: &str) -> Vec<String> {
+    [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unit,
+        "fail",
+        "4",
+        "PIDs",
+        "au",
+        "1",
+        &pid.to_string(),
+        "Description",
+        "s",
+        d,
+        "CollectMode",
+        "s",
+        "inactive-or-failed",
+        "OOMPolicy",
+        "s",
+        "continue",
+        "0",
+    ]
+    .map(String::from)
+    .into()
 }
 
 #[cfg(test)]
@@ -443,5 +458,36 @@ mod tests {
             let os: Vec<OsString> = args.iter().map(OsString::from).collect();
             assert_eq!(main(&os), None, "{args:?}");
         }
+    }
+
+    #[test]
+    fn best_reads_a_rank_written_with_a_fraction_as_a_number() {
+        let r = rows(&[
+            r#"{"name":"main","rank":2.0}"#,
+            r#"{"name":"alt","rank":1.0}"#,
+        ]);
+        assert_eq!(
+            best(&r)
+                .and_then(|b| b.get("name"))
+                .map(Value::text)
+                .as_deref(),
+            Some("alt")
+        );
+    }
+
+    #[test]
+    fn note_floors_a_literal_written_with_a_fraction() {
+        let r = json::parse(r#"{"five_hour":null,"week_used":32.0}"#).unwrap();
+        assert_eq!(note(&r), "5h -, 7d 32%");
+    }
+
+    #[test]
+    fn the_scope_keeps_running_past_a_kernel_oom_kill_of_one_child() {
+        let a = scope_args("agent-x-y-1.scope", 42, "d");
+        let props = a.iter().position(|s| s == "fail").unwrap() + 1;
+        assert_eq!(a[props], "4", "the property count matches the list");
+        let oom = a.iter().position(|s| s == "OOMPolicy").unwrap();
+        assert_eq!(a[oom + 1..oom + 3], ["s", "continue"]);
+        assert_eq!(a.last().map(String::as_str), Some("0"), "no aux units");
     }
 }

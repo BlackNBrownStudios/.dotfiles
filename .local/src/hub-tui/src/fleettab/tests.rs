@@ -44,7 +44,7 @@ fn dispatch_fixture() -> Dispatch {
 pub fn fixture() -> Fleet {
     Fleet {
         at: NOW,
-        errors: vec!["dispatch: unreadable".into()],
+        errors: vec![hub_core::display::Shown::note("dispatch: unreadable")],
         legend: vec!["lead runs the sessions".into(), "observe reports".into()],
         unled: String::new(),
         workers: vec![

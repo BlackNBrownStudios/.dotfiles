@@ -183,7 +183,7 @@ pub struct Page {
     /// Why no row is listed: none is aimed at it, or the rows did not read.
     pub rows_note: String,
     pub apps: Vec<AppRelease>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub project_href: String,
 }
 
@@ -490,7 +490,7 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         },
         rows,
         apps,
-        errors,
+        errors: crate::display::Shown::notes(errors),
         project_href: Link::to(Kind::Project, project).href(),
     })
 }
@@ -531,7 +531,7 @@ pub fn read(
             prs: &prs,
         },
     )?;
-    page.errors.extend(pr_errors);
+    page.errors.extend(crate::display::Shown::notes(pr_errors));
     Some(page)
 }
 

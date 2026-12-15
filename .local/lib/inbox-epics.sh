@@ -8,6 +8,9 @@
 # `notes ptask` links (`~/.local/src/docs/lifecycle.md`, "What an epic is").
 # It also holds read_board, the one board read both inbox runners make.
 
+# REASONS_TSV: the priority reasons notes reads (a runner that sets its own keeps it).
+: "${REASONS_TSV:=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/inbox-triage/rules/priority-reasons.tsv}"
+
 # epics_open <board json>: `id<TAB>project<TAB>title` for every open epic.
 epics_open() {
   jq -r '.rows[] | select(.type == "epic" and .state != "done" and .id != null)
@@ -127,15 +130,45 @@ own_parent() {
 # further leaves each row its own size. An empty row stays empty, and an `epic(` row keeps its own parent.
 row_checked() {
   local r of
-  r="$(epic_checked "$1" "$2" "$3")"
+  r="$(why_checked "$(epic_checked "$1" "$2" "$3")")"
   of="$(own_parent "$4" "$2" "$5")" && [ -n "$(no_parent "$r")" ] && [[ "$r" != epic\(* ]] \
     && r="$(no_parent "$r") #of/$of"
-  [ -z "$r" ] || r="$(line_words "$r" "$4" "${6:-1}")"
+  [ -z "$r" ] || r="$(why_checked "$(line_words "$r" "$4" "${6:-1}")")"   # again: line_words copies the line's own #why/
   printf '%s\n' "$r"
 }
 
-# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, and its #pts/ in place of the
-# row's own when the line files as <rows> 1 (the default): a model writing the row drops both.
+# why_checked <row>: <row> with each `#why/<slug>` made a slug of the reasons list, which notes refuses
+# anything else as (ar-8464: a model cut a slug short, `#why/runtim`, and the line was refused for
+# good). `_` reads as `-`; a prefix of exactly one reason is completed to it; any other slug is dropped,
+# so line_words puts the line's own reason back, or the intake gate asks for one and the line is
+# retried, never refused on a word it cannot read. An unreadable list leaves the row as it is.
+why_checked() {
+  local r="$1" t slug s out=()
+  local -a words slugs hit
+  [ -r "$REASONS_TSV" ] || { printf '%s\n' "$r"; return 0; }
+  case "$r" in *'#why/'*) ;; *) printf '%s\n' "$r"; return 0 ;; esac
+  # a reason only a verify pass or fleet-triage may give ("; only ...") is kept when written in full but never a completion: the gate refuses it on a new row
+  mapfile -t slugs < <(awk -F'\t' '$1 !~ /^#/ && NF >= 2 { print $1 (($3 ~ /; only /) ? "\t-" : "") }' "$REASONS_TSV")
+  read -r -d '' -a words <<<"$r" || true
+  for t in "${words[@]}"; do
+    case "$t" in
+      '#why/') ;;   # a cut right after the slash names nothing
+      '#why/'?*)
+        slug="${t#'#why/'}"; slug="${slug//_/-}"; hit=()
+        for s in "${slugs[@]}"; do
+          [ "${s%$'\t'-}" = "$slug" ] && { hit=("$slug"); break; }
+          [[ "$s" == *$'\t-' ]] || { [[ "$s" == "$slug"* ]] && hit+=("$s"); }
+        done
+        [ "${#hit[@]}" = 1 ] && out+=("#why/${hit[0]}") ;;
+      *) out+=("$t") ;;
+    esac
+  done
+  ( IFS=' '; printf '%s\n' "${out[*]}" )   # joined by a space, whatever the caller's IFS
+}
+
+# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row
+# names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
+# own when the line files as <rows> 1 (the default): a model writing the row drops all three.
 line_words() {
   local r="$1" t
   local -a words
@@ -143,6 +176,7 @@ line_words() {
   for t in "${words[@]}"; do
     case "$t" in
       '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#why/'?*) [[ " $r" == *" #why/"* ]] || r="$r $t" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac
   done

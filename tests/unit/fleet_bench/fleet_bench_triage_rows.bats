@@ -459,14 +459,6 @@ EOF
   assert_output 3
 }
 
-# closed_feed: the board feed's closed rows, as BENCH_BOARD_CMD prints them, from "profile project id closed text" lines
-closed_feed() {
-  printf '%s\n' "$@" | jq -Rnc '{rows: [], done: [inputs | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$") | .lane = "agent"]}' > "$SANDBOX/board.json"
-  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
-  chmod +x "$SANDBOX/bin/board-stub"
-  export BENCH_BOARD_CMD=board-stub
-}
-
 @test "triage: a cause red again reopens its newest closed row instead of filing a new one" {
   triage_setup
   watch spend TRIP -25200 urgent
@@ -494,6 +486,19 @@ closed_feed() {
   assert_output 1
   run grep -Ec -- '--agent add check\(watch\): (drift|load) tripped since' "$NLOG"
   assert_output 2
+}
+
+@test "triage: a closed row filed as written with its leading #from/fleet-bench is still its key's row, so a red again reopens it (ar-8618)" {
+  triage_setup
+  watch spend TRIP -25200 urgent
+  closed_feed 'personal agent-runtime ar-77 2026-11-14 #from/fleet-bench check(watch): spend tripped since 2026-11-13, expected: old'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 reopened'
+  run grep -c -- '^ptask agent-runtime reopen ar-77 ' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  assert_output 0
 }
 
 @test "triage: a reopen that fails is said and the cause is filed as a new row" {
@@ -578,6 +583,18 @@ key_of() {
   assert_failure
 }
 
+@test "triage: a runner row keeps a reason whose cause sits past 100 characters (ar-9301)" {
+  triage_setup
+  mkdir -p "$AGENTCTL_STATE_DIR/beta"
+  printf "NAME=beta\nSCHEDULE='*-*-* 04:00'\n" > "$LEDGER_CONF_DIR/beta.conf"
+  printf FAILED > "$AGENTCTL_STATE_DIR/beta/last-outcome"
+  printf '[2026-12-12T04:47:00-08:00] outcome=FAILED why: 1 landed in 2 run(s); conduct exit 1: closed train #3933: its shape gate stopped on #3835; the members keep their queue places\n' \
+    > "$AGENTCTL_STATE_DIR/beta/activity.log"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --partial 'fix(runner): beta is FAILED: 2026-12-12 why: 1 landed in 2 run(s); conduct exit 1: closed train #3933: its shape gate stopped on #3835; the members keep their queue places'
+}
+
 @test "board keys: every row triage files from a runner, unit, watch or remote red is a key, its prefix the key" {
   triage_setup
   printf '#!/usr/bin/env bash\necho "watch voice-puck"\n' > "$SANDBOX/bin/red-stub"; chmod +x "$SANDBOX/bin/red-stub"
@@ -627,6 +644,17 @@ key_of() {
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
   assert_output 1
+}
+
+@test "triage: a watch read that fails retires no watch row: unread is not recovered" {
+  triage_setup
+  watch spend TRIP -25200 high
+  board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
+  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
+  export TRIAGE_WATCH_HIGH_AFTER=x
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_output --partial 'retire: cannot read the watch keys'
+  refute_output --partial 'retire: check(watch): spend'
 }
 
 @test "triage: a watch at ERROR keeps its row: a probe that could not run is not a recovery" {

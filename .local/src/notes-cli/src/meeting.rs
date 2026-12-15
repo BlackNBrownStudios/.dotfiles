@@ -2,7 +2,7 @@
 //! timestamp id and agenda/notes/decisions/action-item scaffolding.
 
 use crate::config::Profile;
-use crate::logging::Logger;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use chrono::{DateTime, Local};
 

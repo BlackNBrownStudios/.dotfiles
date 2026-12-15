@@ -154,8 +154,9 @@ build_one() {
   tmp="$(mktemp "$OUT_DIR/.$proj.XXXXXX")" || die "cannot write in $OUT_DIR"
   local nothing=false
   [ "$declared" = 1 ] && [ "$listed" = 0 ] && nothing=true
-  printf '%s' "$lines" | jq -sc --arg p "$proj" --argjson none "$nothing" --argjson now "$(date +%s)" --argjson s "$(printf '%s\n' "${srcs[@]}" | jq -Rsc 'split("\n")[:-1]')" \
-    '{project: $p, generated_epoch: $now, sources: $s, events: (unique_by(.name) | sort_by(.group, .name))} + (if $none then {sends_nothing: true} else {} end)' >"$tmp" \
+  # bounded: a number, flag or timestamp; an epoch second or a count
+  printf '%s' "$lines" | jq -sc --arg p "$proj" --argjson none "$nothing" --argjson now "$(date +%s)" --slurpfile s <(printf '%s\n' "$(printf '%s\n' "${srcs[@]}" | jq -Rsc 'split("\n")[:-1]')") \
+    '{project: $p, generated_epoch: $now, sources: $s[0], events: (unique_by(.name) | sort_by(.group, .name))} + (if $none then {sends_nothing: true} else {} end)' >"$tmp" \
     && chmod 0644 "$tmp" && mv -f "$tmp" "$OUT_DIR/$proj.json" || { rm -f "$tmp"; return 1; }
 }
 

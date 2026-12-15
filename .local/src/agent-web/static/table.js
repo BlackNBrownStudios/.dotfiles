@@ -351,7 +351,7 @@ function tblTab(o) {
     // A fold just opened is in the page and not yet in the map the html is built from: record it first.
     if (m) el.querySelectorAll("details[data-k]").forEach((d) => { m[d.dataset.k] = d.open; });
     if (!table()) {
-      const why = t.err || (t.data?.errors || [])[0];
+      const why = t.err || errText((t.data?.errors || [])[0]);
       // A failed read looks like one, never like an empty table.
       paint(el, (o.lead ? o.lead() : "") + (why ? errPanel(why, { card: true }) : `<div class="empty">${o.wait || "Loading..."}</div>`));
       return;

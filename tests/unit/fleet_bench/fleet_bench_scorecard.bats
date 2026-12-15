@@ -22,66 +22,120 @@ stalled_fixture() {
   done
 }
 
-@test "bottleneck --check stalled: past stalled_session_hours_max it names the top three sessions and exits 1; a held session is in none of them (ar-5152)" {
-  stalled_fixture
-  printf '%s\n' stalled_session_hours_max=1 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
-  assert_failure 1
-  assert_output '1.67 session-hours stalled over the last 24h, past 1: t/a 0.7h, t/b 0.5h, t/c 0.3h'
-  # NEGATIVE CONTROL: the same samples inside the bound pass quietly
-  printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
-  assert_success
-  assert_output ''
-}
-
-# blind_fixture <blind true|false>: t/a and t/f STALLED through five samples 10 minutes apart, t/f fed by
-# a failed source (fleet-sessions `blind`) when $1 is true
-blind_fixture() {
-  local i
-  for i in 0 1 2 3 4; do
+# standing_fixture [n]: n+1 samples 10 minutes apart (default 6, an hour): t/a STALLED in all of them, t/b
+# only in the last two, and t/e (held open by the human), t/p (paged to the human after a failed takeover)
+# and t/f (fed by a failed source) STALLED throughout
+standing_fixture() {
+  local i n=${1:-6}
+  for ((i = 0; i <= n; i++)); do
     { rowj 'session_id: "a", target: "t/a", bucket: "STALLED"'
-      rowj "session_id: \"f\", target: \"t/f\", blind: $1, bucket: \"STALLED\""
+      rowj "session_id: \"b\", target: \"t/b\", bucket: \"$([ "$i" -ge $((n - 1)) ] && echo STALLED || echo WORKING)\""
+      rowj 'session_id: "e", target: "t/e", labels: ["manual"], bucket: "STALLED"'
+      rowj 'session_id: "p", target: "t/p", takeover_paged: true, bucket: "STALLED"'
+      rowj 'session_id: "f", target: "t/f", blind: true, bucket: "STALLED"'
     } > "$SNAP"
     sample_at $((i * 600))
   done
 }
 
-@test "bottleneck --check stalled: a STALLED row a failed source fed (blind) is in none of the hours (ar-5878)" {
-  blind_fixture true
+@test "bottleneck --check stalled: a session stalled now past stalled_session_hours_max trips it; held, paged and blind stalls are not the agent's (ar-8560)" {
+  standing_fixture
   printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
   assert_failure 1
-  assert_output '0.67 session-hours stalled over the last 24h, past 0.5: t/a 0.7h'
-  # NEGATIVE CONTROL: the same row read (blind: false) stalls like any other
-  rm -rf "$FLEET_BENCH_DIR"/progress.jsonl "$FLEET_BENCH_DIR"/progress.d
-  blind_fixture false
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
-  assert_failure 1
-  assert_output --partial '1.33 session-hours stalled over the last 24h, past 0.5: '
-  assert_output --partial 't/f 0.7h'
-}
-
-@test "bottleneck --check stalled counts from the watch's fix watermark; the pool check keeps its whole window (ar-5157)" {
-  stalled_fixture
-  stub_pools "unity 30.5"
-  printf '%s\n' stalled_session_hours_max=0.1 pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
-  # from T0+1800 only t/a still stalls, for one 10-minute sample: 0.17h, past 0.1
-  SENTINEL_SINCE=$((T0 + 1800)) BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check
-  assert_failure 1
-  assert_line "0.17 session-hours stalled since the fix at $(date -d "@$((T0 + 1800))" '+%F %H:%M'), past 0.1: t/a 0.2h"
-  assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h'
-  # NEGATIVE CONTROL: with no watermark the same samples count all 1.67h of the window
+  assert_output '1 session stalled now, unmoved past 0.5h: t/a 1h'
+  # the sampler keeps the page, so the check can tell it from a plain stall
+  assert_equal "$(jq -c 'select(.session_id == "p") | .paged' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" true
+  # NEGATIVE CONTROL: the same stall inside the bound passes quietly
   printf '%s\n' stalled_session_hours_max=1 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
-  assert_failure 1
-  SENTINEL_SINCE=$((T0 + 1800)) BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
   assert_success
   assert_output ''
-  # a watermark older than the window start changes nothing
-  SENTINEL_SINCE=$((T0 - 2 * 86400)) BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check stalled
+  printf '%s\n' stalled_session_hours_max=0.1 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
   assert_failure 1
-  assert_output --partial 'over the last 24h'
+  assert_output '2 sessions stalled now, unmoved past 0.1h: t/a 1h, t/b 0.2h'
+}
+
+# 2026-12-13 (ar-9602): fleet-bottleneck tripped on a session waiting out the forgejo hold, which only the hold's end
+# could move. Its own item's hold:<resource> tag, on a hold in force that grants the item none, samples it held.
+@test "bottleneck --check stalled: a session parked on an active hold is HELD, not stalled; no hold tag, a granted item or a released hold still stalls (ar-9602)" {
+  printf '%s\n' '{"slug":"ar-1","state":"running","tags":"tier3 hold:forgejo"}' \
+    '{"slug":"ar-2","state":"running","tags":"hold:forgejo"}' '{"slug":"ar-3","state":"running","tags":"tier3"}' \
+    '{"slug":"ar-4","state":"running","tags":"hold:forgejo"}' > "$SANDBOX/items.jsonl"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/items.jsonl" > "$SANDBOX/bin/items-stub"
+  printf '#!/usr/bin/env bash\necho "$1 row-$1"\n' > "$SANDBOX/bin/names-stub"
+  # agent-hold check <resource> --no-caller --for <names>: 1 while $SANDBOX/held/<resource> exists and grants no name (its lines)
+  cat > "$SANDBOX/bin/hold-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/hold.args"
+[ -e "$SANDBOX/held/\$1" ] || exit 0
+r=\$1; shift 3
+for n; do grep -qxF -- "\$n" "$SANDBOX/held/\$r" && exit 0; done
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/items-stub" "$SANDBOX/bin/names-stub" "$SANDBOX/bin/hold-stub"
+  export BENCH_ITEMS_CMD=items-stub BENCH_GRANT_NAMES_CMD=names-stub BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
+  mkdir -p "$SANDBOX/held"; echo row-ar-2 > "$SANDBOX/held/forgejo"   # the hold grants ar-2 by its row
+  # h runs ar-1 (held), g runs ar-2 (granted), n runs ar-3 (no hold tag) with ar-4 (held) only as an also item: each STALLED for an hour
+  local i
+  for i in 0 1 2 3 4 5 6; do
+    { rowj 'session_id: "h", target: "t/h", bucket: "STALLED", item: {slug: "ar-1", is: "own", row: null}'
+      rowj 'session_id: "g", target: "t/g", bucket: "STALLED", item: {slug: "ar-2", is: "own", row: null}'
+      rowj 'session_id: "n", target: "t/n", bucket: "STALLED", item: {slug: "ar-3", is: "own", row: null, also: ["ar-4"]}'
+    } > "$SNAP"
+    sample_at $((i * 600))
+  done
+  printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output --partial '2 sessions stalled now, unmoved past 0.5h: '
+  assert_output --partial 't/g 1h'
+  assert_output --partial 't/n 1h'
+  refute_output --partial 't/h'
+  assert_equal "$(jq -c 'select(.session_id == "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[true,"forgejo"]'
+  assert_equal "$(jq -c 'select(.session_id != "h") | [.held, .hold]' "$FLEET_BENCH_DIR/progress.jsonl" | sort -u)" '[false,null]'
+  run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "select(.target == \"t/h\") | [.minutes.HELD, .stalled_min, .stalled_now_min] | @tsv"' _ "$SUBJECT_SRC" $((T0 + 3600))
+  assert_output "$(printf '60\t0\t0')"
+  # the check asked with the item's grant names, as a caller of no session
+  grep -qxF 'forgejo --no-caller --for ar-1 row-ar-1' "$SANDBOX/hold.args"
+  # NEGATIVE CONTROL: the hold released, the same session's stall counts again from the next sample
+  rm "$SANDBOX/held/forgejo"
+  for i in 7 8 9 10 11 12 13; do
+    { rowj 'session_id: "h", target: "t/h", bucket: "STALLED", item: {slug: "ar-1", is: "own", row: null}'; } > "$SNAP"
+    sample_at $((i * 600))
+  done
+  BENCH_NOW=$((T0 + 7800 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  assert_output '1 session stalled now, unmoved past 0.5h: t/h 1h'
+}
+
+# 2026-12-09 (ar-8560): the check summed stalled session-hours over 24h, so a stall a fix ended kept it red
+# for a day and any new stall tripped it again: fleet-bottleneck came back after seven merged fixes.
+@test "bottleneck --check stalled: a fixed stall clears it on the next pass and it stays green pass after pass, whatever the window's sum (ar-8560)" {
+  standing_fixture
+  printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_failure 1
+  # the fault is fixed: t/a works again (t/b's stall is still under the bound)
+  rowj 'session_id: "a", target: "t/a", bucket: "WORKING"' > "$SNAP"
+  rowj 'session_id: "b", target: "t/b", bucket: "STALLED"' >> "$SNAP"
+  sample_at 4200
+  local i
+  for i in 1 2 3; do
+    BENCH_NOW=$((T0 + 4200 + i * 60)) run "$SUBJECT" bottleneck --check stalled
+    assert_success
+    assert_output ''
+  done
+  # the window still holds t/a's hour of stall: the scorecard's row keeps the KPI, the check does not
+  BENCH_NOW=$((T0 + 4200 + 60)) run "$SUBJECT" bottleneck --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "stalled") | .top[0].target' <<<"$output")" t/a
+  # a session that closed (gone from the newest sample) is no stall now either
+  rowj 'session_id: "b", target: "t/b", bucket: "WORKING"' > "$SNAP"
+  sample_at 4800
+  printf '%s\n' stalled_session_hours_max=0 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 4800 + 60)) run "$SUBJECT" bottleneck --check stalled
+  assert_success
 }
 
 @test "bottleneck --check stalled: a stale sampler, no bound or an unknown check exits 2, never a quiet pass (ar-5152)" {
@@ -99,19 +153,31 @@ blind_fixture() {
   assert_output --partial 'usage'
 }
 
-# stub_pools <name value>...: Prometheus answers the pool wait query with those pools' job-hours
+# stub_pools <name hours jobs>...: Prometheus answers the finished-job wait queries with those pools'
+# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool
 stub_pools() {
-  local r="" a
-  for a in "$@"; do r+="{\"metric\":{\"pool\":\"${a% *}\"},\"value\":[1,\"${a#* }\"]},"; done
-  stub_prom "echo '{\"status\":\"success\",\"data\":{\"result\":[${r%,}]}}'"
+  local h="" n="" w="" a p x y
+  for a in "$@"; do
+    read -r p x y <<<"$a"
+    h+="{\"metric\":{\"pool\":\"$p\"},\"value\":[1,\"$x\"]},"
+    n+="{\"metric\":{\"pool\":\"$p\"},\"value\":[1,\"$y\"]},"
+  done
+  [ $# = 0 ] || w="{\"metric\":{\"pool\":\"${1%% *}\",\"repo\":\"o/r\",\"workflow\":\"ci\"},\"value\":[1,\"7200\"]}"
+  stub_prom "case \"\$*\" in
+  *topk*) echo '{\"status\":\"success\",\"data\":{\"result\":[$w]}}' ;;
+  *queue_seconds_sum*) echo '{\"status\":\"success\",\"data\":{\"result\":[${h%,}]}}' ;;
+  *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
+  *) exit 7 ;;
+esac"
 }
 
 @test "bottleneck --check pools: every pool past pool_wait_hours_max is named, the longest first; a pool inside it is not (ar-5153)" {
-  stub_pools "unity 30.5" "macos 26" "light 12" "heavy 0"
+  stub_pools "unity 30.5 61" "macos 26 52" "light 12 400" "heavy 0 0"
   printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 1
-  assert_output 'pool waits past 24 job-hours over the last 24h: unity 30.5h, macos 26h'
+  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454)
+  assert_output 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h), macos 26h (52 jobs in 24h waited a mean 30m)'
   # NEGATIVE CONTROL: the same waits inside the bound pass quietly
   printf '%s\n' pool_wait_hours_max=31 > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
@@ -119,8 +185,8 @@ stub_pools() {
   assert_output ''
 }
 
-@test "bottleneck --check pools: no bound, an unreadable Prometheus or no pool series exits 2, never a quiet pass (ar-5153)" {
-  stub_pools "unity 30.5"
+@test "bottleneck --check pools: no bound or an unreadable Prometheus exits 2, never a quiet pass (ar-5153)" {
+  stub_pools "unity 30.5 61"
   : > "$KPI_THRESHOLDS"
   run "$SUBJECT" bottleneck --check pools
   assert_failure 2
@@ -129,27 +195,46 @@ stub_pools() {
   stub_prom 'exit 22'
   run "$SUBJECT" bottleneck --check pools
   assert_failure 2
-  assert_output --partial 'no pool series'
+  assert_output --partial 'pool query failed'
+}
+
+@test "bottleneck --check pools: an empty finished-job list is no wait, exit 0, while a real wait still trips (ar-9658)" {
+  printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  # the exporter restarted or the pool sat idle 24h: Prometheus answers, with no series
   stub_pools
   run "$SUBJECT" bottleneck --check pools
-  assert_failure 2
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same check on a real wait past the bound still trips
+  stub_pools "unity 30.5 61"
+  run "$SUBJECT" bottleneck --check pools
+  assert_failure 1
+  assert_output --partial 'unity 30.5h'
+}
+
+@test "bottleneck --json: an empty finished-job list has no pool row, not an unreadable one (ar-9658)" {
+  stub_pools
+  run "$SUBJECT" bottleneck --json
+  assert_success
+  run jq -c '[.rows[] | select(.key | startswith("pool"))]' <<<"$output"
+  assert_output '[]'
 }
 
 @test "bottleneck --check with no name runs the stall and the pool checks, one line each, the worse exit code (ar-5153)" {
-  stalled_fixture
-  stub_pools "unity 30.5"
-  printf '%s\n' stalled_session_hours_max=1 pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check
+  standing_fixture
+  stub_pools "unity 30.5 61"
+  printf '%s\n' stalled_session_hours_max=0.5 pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 1
-  assert_line '1.67 session-hours stalled over the last 24h, past 1: t/a 0.7h, t/b 0.5h, t/c 0.3h'
-  assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h'
+  assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
+  assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
   # one check unreadable beats the other tripping
-  printf '%s\n' stalled_session_hours_max=1 > "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --check
+  printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 2
 }
 
-@test "bottleneck: the check and the scorecard section read one set of rows (ar-5152)" {
+@test "bottleneck: --json and the scorecard section read one set of rows (ar-5152)" {
   stalled_fixture
   BENCH_NOW=$((T0 + 2400 + 60)) run "$SUBJECT" bottleneck --json
   assert_success
@@ -344,10 +429,12 @@ stub_pools() {
 
 # --- the scorecard's breakdown
 
-# stub_breakdown: prometheus answers the three range questions the scorecard asks
+# stub_breakdown: prometheus answers the pool and low-water questions the scorecard asks
 stub_breakdown() {
   stub_prom 'case "$*" in
-  *pool_waiting*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"300\"]},{\"metric\":{\"pool\":\"macos\"},\"value\":[1,\"0\"]}]}}" ;;
+  *topk*) echo "{\"status\":\"success\",\"data\":{\"result\":[]}}" ;;
+  *queue_seconds_sum*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"300\"]},{\"metric\":{\"pool\":\"macos\"},\"value\":[1,\"0\"]}]}}" ;;
+  *queue_seconds_count*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"600\"]}]}}" ;;
   *under_low_water*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"topic\":\"agents_w_summary_dispatch\"},\"value\":[1,\"4.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
@@ -384,7 +471,7 @@ scorecard_with_data() {
   stub_breakdown
   scorecard_with_data
   run sed -n '/^## Bottlenecks/,/^## Where/p' "$BENCH_SCORECARD_DIR/latest.md"
-  assert_line --index 4 '| Pool queue: unity | 300 | job-hours | jobs waiting, sampled every 10 minutes |'
+  assert_line --index 4 '| Pool queue: unity | 300 | job-hours | 600 jobs in 24h waited a mean 30m |'
   assert_line --index 5 '| Queue under low water | 4.5 | hours | runnable under DISPATCH_LOW_WATER, sampled every 10 minutes |'
   assert_line --index 6 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
   assert_output --partial '| Sessions stalled | 0.2 | session-hours | lab/game-agent-1:1 0.2h |'
@@ -549,7 +636,7 @@ scorecard_with_data() {
   } > "$BENCH_LANE_LOG"
   printf '#!/usr/bin/env bash\necho %s\n' "'{\"rows\":9,\"eligible\":0,\"floor\":{\"state\":\"shut\",\"why\":\"k3s nodes red, and the gateway is not ready\"},\"refused\":[{\"count\":4,\"why\":\"it carries no #pts/N\"}]}'" > "$SANDBOX/bin/pool-stub"
   chmod +x "$SANDBOX/bin/pool-stub"
-  export BENCH_TRAINEE_CMD=pool-stub
+  export BENCH_TRAINEE_CMD=pool-stub BENCH_PROMOTE_CMD=true   # model-lane score --dry gives no trainee line
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
   BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
@@ -558,9 +645,56 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
   assert_output --partial '| ocfree:beam | 1 | 0 | 0 | 0 | 0 | 0 |'
   refute_output --partial 'opus'
+  assert_output --partial '- Nearest to promotion: no trainee pair waits on a promotion bar'
   # a pool the dispatcher cannot read says so, and the pair table still prints
   BENCH_TRAINEE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output --partial '- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)'
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
+}
+
+@test "scorecard: the Trainee section names the bars that hold the pair nearest to promotion" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  cat > "$SANDBOX/bin/promote-stub" <<'STUB'
+#!/usr/bin/env bash
+cat <<'OUT'
+opus feat/- claude:sonnet: stays: landed 1 < 5
+trainee nim:nemotron: 63 runs, 14 approved, 22 rejected, 3 failed, 24 unrated; latest rejects: a / b
+trainee chore/s nim:nemotron: stays: landed 0 < 5; rated 2 < 10; CI runs on its PRs 0 < 10
+trainee fix/s nim:nemotron: stays: bad rate 0.462 > claude 0.074; CI runs on its PRs 6 < 10
+trainee feat/s agy:hydrogen: stays: landed 1 < 5; landed rate 1 (low end 0.21) < claude 0.81 (low end 0.60) - 0.05; rated 2 < 10
+trainee fix/m nim:nemotron: promoted 2026-12-01T00:00:00+00:00
+trainee opencode-go:glm: stays: no classed trainee work yet
+OUT
+STUB
+  chmod +x "$SANDBOX/bin/promote-stub"
+  export BENCH_PROMOTE_CMD=promote-stub
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: nim:nemotron fix/s, held by: bad rate 0.462 > claude 0.074; CI runs on its PRs 6 < 10'
+  # a pair that clears every bar is the nearest, and the line says the next score promotes it
+  printf '#!/usr/bin/env bash\necho "trainee fix/s nim:nemotron: would promote (all bars clear)"\necho "trainee feat/s agy:hydrogen: stays: landed 1 < 5"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: nim:nemotron fix/s clears every bar, so the next `model-lane score` promotes it'
+  # a harness refusal is no bar: a pair failing two bars is nearer than a refused pair
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\necho "trainee feat/s agy:hydrogen: stays: landed 1 < 5; rated 2 < 10"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: agy:hydrogen feat/s, held by: landed 1 < 5; rated 2 < 10'
+  printf '#!/usr/bin/env bash\necho "trainee fix/s ocfree:x: stays: ocfree reports no end_reason (harnesses.json), so its ends cannot be told"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: none; every pair with classed work is refused (ocfree:x: ocfree reports no end_reason'
+  # verdict lines in a shape the parser does not know read ?, never "no pair"
+  printf '#!/usr/bin/env bash\necho "trainee fix agy:hydrogen: stays: landed 1 < 5"\necho "trainee agy:hydrogen: stays: no classed trainee work yet"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)'
+  # a verdict model-lane cannot give says so
+  BENCH_PROMOTE_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: ? (model-lane score --dry unreadable)'
 }

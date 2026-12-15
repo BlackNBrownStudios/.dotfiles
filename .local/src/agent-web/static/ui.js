@@ -360,6 +360,12 @@ const tile = (l, v, c, sub, href) => {
   return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
+// A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
+const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
+// A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name,
+// value and unit line as a tile, amber when `warn`, grey when unread, else the no-verdict blue; `more` is trusted HTML
+// beside the unit line (a part's action button).
+const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_TONE.warn : s.value === NO_DATA || s.value === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(s.sub) + more);
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.
@@ -389,9 +395,11 @@ const cfold = (k, summary, inner, open, section) =>
   fold("cfold", summary, inner, { k, open: section ? secOpen(open, k) : open && open[k] });
 // A page that has not drawn yet: the read's error (text) as an error card, else the wait word (text).
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
+// One error's words: a display::Shown's full words, or a plain string from a source still sending one.
+const errText = (e) => (typeof e === "string" ? e : shownFull(e));
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
-const errPanels = (errs) => (errs || []).filter(Boolean).map(errCard).join("");
+const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");
 // A page drawn from its last good read whose re-read failed: says so and why (text), above what it
 // kept; nothing when the last read was good.
 const stalePanel = (err) => (err ? errPanel(`Last read kept, ${NOT_READ} again: ${err}`, { card: true }) : "");

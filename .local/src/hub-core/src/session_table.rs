@@ -275,7 +275,7 @@ pub struct Feed {
     /// Each session's cost so far, from the session registry.
     pub cost: HashMap<String, f64>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The state document's `sessions`, its bucket vocabulary and its `silent` lines, empty when it
@@ -448,7 +448,7 @@ pub fn feed_from(
         items,
         ended,
         cost,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

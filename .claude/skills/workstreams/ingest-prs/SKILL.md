@@ -39,7 +39,7 @@ gh pr list --state open --author @me --limit 100 \
 mergeable,mergeStateStatus,reviewDecision,additions,deletions,changedFiles
 ```
 
-`mergeable`/`mergeStateStatus` read `UNKNOWN` right after a push; GitHub computes them lazily and `gh pr view <n>` forces the calculation.
+`mergeable`/`mergeStateStatus` read `UNKNOWN` right after a push; GitHub computes them lazily and `gh pr view <n> --json mergeable --jq .mergeable` forces the calculation (the bare `gh pr view` prints the body and comments).
 
 Then ONE GraphQL call for every PR's file list, rather than a per-PR loop (a loop of `gh api --paginate` over a 10-PR queue is slow enough that users kill it):
 

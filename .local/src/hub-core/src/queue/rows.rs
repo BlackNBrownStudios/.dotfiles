@@ -182,7 +182,9 @@ impl QueueRow<'_> {
                 "no session of fleet-sessions' last pass works this item (session: {})",
                 self.item.session.as_deref().unwrap_or("none recorded")
             )),
-            (Some(Stuck::PrRed | Stuck::PrGreen), _) => self.item.note.clone(),
+            (Some(Stuck::PrRed | Stuck::PrGreen), _) => {
+                self.item.note.as_ref().map(|n| n.full().to_string())
+            }
             _ if self.item.cancelled() => Some(self.item.cancel_words()),
             _ => None,
         }
@@ -320,10 +322,9 @@ impl crate::table::Row for QueueRow<'_> {
             "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "priority" => match self.item.priority.trim() {
                 "" => Val::None,
-                p => Val::Num(
-                    crate::priority::rank(p)
-                        .map_or(0.5, |i| (crate::priority::words().len() - 1 - i) as f64),
-                ),
+                p => Val::Num(agent_core::priority::rank(p).map_or(0.5, |i| {
+                    (agent_core::priority::words().len() - 1 - i) as f64
+                })),
             },
             c => self.val(c),
         }

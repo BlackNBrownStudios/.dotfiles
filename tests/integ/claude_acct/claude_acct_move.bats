@@ -887,6 +887,32 @@ trust_prompt() {
   refute_output --partial 'respawn-pane'
 }
 
+@test "unpark drops a ledger whose tmux session is gone once its item has left running, and keeps one still running" {
+  mkdir -p "$HOME/.agent/parked"
+  printf '%s\n' session=ghost server=lab pane=%1 direct=1 pid=1 session_id=sid-4 "cwd=$HOME/wt" status=idle why=preempt item=land-1 'resume=claude --resume sid-4' > "$(PARKED_LEDGER ghost)"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" = "show land-1" ] && echo "{\\"state\\":\\"$(cat "$FIX/state")\\"}"\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  for st in running ''; do   # still running, or a state agent-queue cannot give: kept
+    echo "$st" > "$FIX/state"
+    run "$ACCT" unpark ghost
+    assert_failure; assert_output --partial "its tmux session is gone from server lab; resume it by hand in $HOME/wt"
+    [ -e "$(PARKED_LEDGER ghost)" ]
+  done
+  cp "$(PARKED_LEDGER ghost)" "$SANDBOX/ghost.ledger"
+  echo waiting > "$FIX/state"
+  run "$ACCT" unpark ghost
+  assert_success; assert_output --partial "its item land-1 is waiting, so nothing resumes session sid-4; dropped"
+  cp "$SANDBOX/ghost.ledger" "$(PARKED_LEDGER ghost)"
+  echo review > "$FIX/state"
+  run "$ACCT" unpark ghost
+  assert_success
+  assert_output --partial "its tmux session is gone from server lab and its item land-1 is review, so nothing resumes session sid-4; dropped $(PARKED_LEDGER ghost) (it was: claude --resume sid-4)"
+  [ ! -e "$(PARKED_LEDGER ghost)" ]
+  assert_called 'agent-notify -p low -t park: ghost dropped: tmux session gone, item land-1 review'
+  run tmux_calls
+  refute_output --partial 'respawn-pane'
+}
+
 @test "unpark drops a ledger whose worktree and tmux session are both gone, and --all goes on past it" {
   mkdir -p "$HOME/.agent/parked"
   printf '%s\n' session=ghost server=lab pane=%1 direct=0 pid=1 session_id=sid-9 "cwd=$HOME/nowhere" status=idle why=park 'resume=claude --resume sid-9' > "$(PARKED_LEDGER ghost)"

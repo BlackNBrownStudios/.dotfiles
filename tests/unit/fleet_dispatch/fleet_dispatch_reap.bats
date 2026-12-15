@@ -67,6 +67,19 @@ real_epic_board() {
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d.md)" status)" ok
 }
 
+@test "reap: a gone session with a report and an open PR waiting on its validate item parks it in review, not done (ar-8576)" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug d "research(game): which engine"
+  agent-queue add --project game --slug validate-d-abc12345 "review d" >/dev/null
+  stub wt 'echo "game-d"'
+  cmd_start --item d >/dev/null
+  agent-queue set d report="$SANDBOX/doc.md" open_pr=o/game#12 validate=validate-d-abc12345 >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show d --json | jq -r .state)" review
+  assert_equal "$(agent-queue show d --json | jq -r .note)" "session game-d ended; report $SANDBOX/doc.md and its open PR waits on its validate item's verdict, whose agent-land closes it"
+}
+
 @test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
   mkdir -p "$FLEET_DISPATCH_DIR/preempted"
   touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"
@@ -273,6 +286,51 @@ esac; exit 0'
   run reconcile_plans
   assert_equal "$(adds)" 1
   assert_equal "$(grep -c 'takes ar-92' "$SANDBOX/orphan.md")" 1
+}
+
+# in_flight_loose_plan -- a plan with an open phase whose chain is in flight (an active item names it), and an open
+# #of/<its epic> row nothing takes: the 12 loose rows of 2026-12-11 (ar-9122).
+in_flight_loose_plan() {
+  loose_plan '- [x] P1 one\n- [ ] P2 two'
+  stub agent-queue 'case "$*" in
+"list --json --state active"|"list --json --state all") echo "{\"slug\":\"item-a\",\"plan\":\"$SANDBOX/orphan.md\",\"row\":\"ar-90\",\"task\":\"Phase 2 of the plan x\"}" ;;
+add*) echo "add $*" >> "$NOTES_FIXTURE/aq-adds"; echo "held orphan-p3 -> game:gm-1"; exit 5 ;;
+esac; exit 0'
+  loose_row ar-91 ar-9 'fix(x): found under the epic'
+}
+
+@test "reconcile_plans takes the loose row of a plan with an open phase and its chain in flight, once (ar-9122)" {
+  in_flight_loose_plan
+  run plans_loose
+  assert_output --partial '"row":"ar-91"'
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 1
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91)' "$SANDBOX/orphan.md"
+  grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_JOURNAL"
+  # the KPI reads 0: nothing is loose after the pass
+  run plans_loose
+  assert_success
+  assert_output ''
+  # a second pass: the item still carries the chain, the row is taken, nothing more is filed
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
+}
+
+@test "reconcile_plans leaves the loose rows of a plan its session holds: the file unchanged, nothing filed (ar-9122)" {
+  in_flight_loose_plan
+  stub agent-ask 'echo gone-session'
+  local before; before="$(cat "$SANDBOX/orphan.md")"
+  run reconcile_plans
+  assert_success
+  assert_equal "$(adds)" 0
+  assert_equal "$(cat "$SANDBOX/orphan.md")" "$before"
+  # NEGATIVE CONTROL: the session gone, the same pass takes the row
+  stub agent-ask 'echo other-session'
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+  grep -q '(takes ar-91)' "$SANDBOX/orphan.md"
 }
 
 @test "an unreadable board or chain event log: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
@@ -494,11 +552,16 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # the brief is several lines, so the add is matched across them
   tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
-  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
+  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
+  # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
+  assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
+  # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
+  assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
+  assert_output --partial 'Every gap row carries both the goal: and the check: line'
   # once: the next pass, and one after the item was cancelled, add nothing
   reconcile_epics
   agent-queue cancel verify-gm-5-3 >/dev/null
@@ -587,6 +650,48 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
   DISPATCH_FIX_TRIES=3 reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t3'
+}
+
+@test "reap checks an epic again when its verify closed ok and no gap it filed is live, DISPATCH_FIX_TRIES runs in all (ar-6520)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
+      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2},
+      {"id": "gm-7", "title": "rank cards", "system": "ui", "open": 0, "done": 4},
+      {"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 1},
+      {"id": "gm-9", "title": "shared login", "system": "ui", "open": 0, "done": 2}]}]'
+  stub agent-ask 'cat "$NOTES_FIXTURE/asks" 2>/dev/null'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-5-3,verify-gm-6-2,verify-gm-7-4,verify-gm-8-1,verify-gm-9-2'
+  # each check closed ok and left its epic open; gm-5's gaps all closed unlanded, while gm-6's waits in the
+  # outbox, gm-7's in another project's Inbox (routed by its #p:) and gm-8 on an open ask; gm-9's was
+  # cancelled by hand. An ask naming verify-gm-5-3 does not name gm-5.
+  for s in verify-gm-5-3 verify-gm-6-2 verify-gm-7-4 verify-gm-8-1; do agent-queue move "$s" done --status ok >/dev/null; done
+  agent-queue cancel verify-gm-9-2 >/dev/null
+  printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
+  echo '- fix(ui): rank card missing #p:home #of/gm-7' > "$NOTES_FIXTURE/inbox.home"
+  printf 'Ab12Cd\tgame\tbnb\tpending\tquestion\tClose epic gm-8 as it is?\nEf34Gh\tgame\tbnb\tpending\tquestion\tWhy did verify-gm-5-3 end?\n' > "$NOTES_FIXTURE/asks"
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  run jq -r .task <<<"$(agent-queue show verify-gm-5-3-t2 --json)"
+  assert_output --partial 'Verify epic gm-5 on game'
+  assert_output --partial 'The last one (verify-gm-5-3) closed with the epic open'
+  assert_output --partial 'Do not file a closed gap again'
+  # a first check's brief carries no such line (NEGATIVE CONTROL for the line above)
+  run jq -r .task <<<"$(agent-queue show verify-gm-5-3 --json)"
+  refute_output --partial 'second check'
+  # DISPATCH_FIX_TRIES (2) runs closed ok: gm-5 is spent until its done count moves; a failed read of the asks
+  # holds the others, as a live gap would
+  agent-queue move verify-gm-5-3-t2 done --status ok >/dev/null
+  rm "$NOTES_FIXTURE/outbox" "$NOTES_FIXTURE/inbox.home" "$NOTES_FIXTURE/asks"
+  stub agent-ask 'exit 1'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # their gaps gone too, each gets its second check; the cancelled gm-9 stays spent
+  stub agent-ask 'true'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
 }
 
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
@@ -694,7 +799,7 @@ esac; exit 0'
   plan_phase_append "$SANDBOX/bs.md" 'P2 close out ar-1: C:\new\temp (takes ar-1)'
   grep -qxF -- '- [ ] P2 close out ar-1: C:\new\temp (takes ar-1)' "$SANDBOX/bs.md"
   assert_equal "$(wc -l < "$SANDBOX/bs.md")" 7
-  # no ## Phases section: plans_orphaned does not return the plan for its loose rows
+  # no ## Phases section: reconcile_loose leaves the plan and its loose rows to the KPI
   loose_plan
   sed -i '/^## Phases/,$d;/^epic:/d' "$SANDBOX/orphan.md"
   : > "$NOTES_FIXTURE/board.rows"
@@ -702,4 +807,17 @@ esac; exit 0'
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-92","text":"#agent #from/item-a fix(x): the item found this"}' > "$NOTES_FIXTURE/log.jsonl"
   run reconcile_plans
   assert_equal "$(adds)" 0
+}
+
+# 2026-12-09: 55 of 80 failed closes with no end_reason were the died close: a session gone with no PR and no
+# transcript item_end could read (ar-8380).
+@test "reap: a session gone with no PR and no transcript closes its item failed with end_reason stopped (ar-8380)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item lost-pane lab:game-agent-1
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item lost-pane (game-agent-1 ended without closing it, end_reason stopped)'
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lost-pane.md)
+  assert_equal "$(qfield "$f" status) $(qfield "$f" end_reason)" 'failed stopped'
+  assert_equal "$(qfield "$f" note)" 'session game-agent-1 ended before it closed the item (end_reason: stopped)'
 }

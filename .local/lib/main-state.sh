@@ -50,7 +50,7 @@ main_runs() {
   local runs rc=0
   runs="$("$SCHEDULES_SYNC" runs "$1" ${2:+--branch "$2"})" || rc=$?
   case $rc in 0) ;; 3) return 3 ;; 5) return 4 ;; *) return 1 ;; esac
-  jq -ce 'map({id, event, workflowName: .workflow, workflowPath: .path, headBranch: .branch, status, conclusion, headSha: .sha, createdAt: .created_at, setupOnly: (.setup_only // false)})' <<<"$runs"
+  jq -ce 'map({id, attempt: (.attempt // 1), event, workflowName: .workflow, workflowPath: .path, headBranch: .branch, status, conclusion, headSha: .sha, createdAt: .created_at, setupOnly: (.setup_only // false)})' <<<"$runs"
 }
 
 # pr_store [--partial] <store key> [prs args] -> the PR store's rows (`schedules-sync prs`, JSON array: --state,

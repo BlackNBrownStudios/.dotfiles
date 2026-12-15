@@ -126,6 +126,7 @@ while IFS=$'\x1f' read -r kind a b c d e f g; do
     tab) rows+=($'\x02'"$a") ;;
     err) errs+=("$a") ;;
   esac
+# bounded: a numeric setting
 done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
 [ -n "$node" ] || not_read "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
 

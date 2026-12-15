@@ -1,19 +1,21 @@
 //! The queue item verbs the Flow tab offers on a row, by its state (flow.json `actions`): an
 //! item back to its board row, cancelled, back to queued from review, reopened after a failed
-//! close, and a hold on the repo its PR is in. `item-place` is no button: a queued row's drag in
-//! the shared table posts it (ar-8246).
+//! close, wired to the board row it works, and a hold on the repo its PR is in. `item-place` is
+//! no button: a queued row's drag in the shared table posts it (ar-8246).
 
 use super::*;
 use crate::settings_live::HoldReq;
 
-/// The six rows.
-pub(super) fn rows() -> [Def; 6] {
+/// The eight rows.
+pub(super) fn rows() -> [Def; 8] {
     [
         item_place(),
         item_return(),
         item_cancel(),
         item_requeue(),
         item_reopen(),
+        item_link(),
+        item_comment(),
         hold_repo(),
     ]
 }
@@ -53,6 +55,53 @@ fn item_place() -> Def {
             (Some(after), None) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--after", after])]),
             (None, Some(_)) => Ok(vec![cmd(&[AQ, "place", &a["target"], "--first"])]),
             _ => Err("item-place: name the item it goes after, or first, not both".into()),
+        }),
+    }
+}
+
+/// The human's note on an item. agent-queue owns the record (its `comment` writes the item's
+/// `## Comments` block, which the next run reads), so the row writes it first: a send that fails
+/// loses nothing, and its failure is not the action's, or a retry would record the note twice. A
+/// running item's session is then typed the note through `agent-panel send`, the call the page's
+/// pane input makes, so it reads it now. Only one unparked session that is not `waiting` is typed:
+/// a pane at a plan, permission or question dialog would take the line as its answer, and two
+/// panes that both list the item leave no telling which one runs it. A comment is additive and
+/// reversible by another comment, so no confirm. The author is `human`: a script's `--by` is
+/// required, and the hub and agent-web run with no session of their own.
+fn item_comment() -> Def {
+    Def {
+        name: "item-comment",
+        label: "Comment",
+        describe: "leave a comment on this item: its next run reads it, and a running item's session is typed it now",
+        danger: false,
+        confirm: Confirm::No,
+        on: Record::Item,
+        noun: "item",
+        verb: "comment",
+        params: &[NAME, TEXT],
+        cli: &["agent-queue comment"],
+        build: Build::Do(|_, a, ctx| {
+            let (slug, text) = (&a["target"], &a["text"]);
+            let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
+            // A failed read only drops the send: the record above stands on agent-queue alone.
+            let running = crate::queue::show(ctx.runner, slug)
+                .is_ok_and(|i| i.state == crate::queue::State::Running);
+            if running {
+                let sessions = (ctx.gather)(ctx.runner).sessions();
+                let mut live = sessions.iter().filter(|s| {
+                    !s.parked && s.status != "waiting" && s.items.iter().any(|i| i == slug)
+                });
+                if let (Some(s), None) = (live.next(), live.next()) {
+                    let pane = format!("{}/{}", s.server, s.pane);
+                    let said = format!("Comment from the human on {slug}: {text}");
+                    steps.push(Step {
+                        argv: sa::argv(&["agent-panel", "send", "--pane", &pane, "--", &said]),
+                        check: false,
+                        ok: &[],
+                    });
+                }
+            }
+            Ok(steps)
         }),
     }
 }
@@ -136,6 +185,48 @@ fn item_reopen() -> Def {
         cli: &["agent-queue reopen"],
         build: Build::Do(|_, a, _| {
             Ok(vec![cmd(&[AQ, "reopen", &a["target"], "--why", &a["why"]])])
+        }),
+    }
+}
+
+/// The board row an item is wired to: `<board>:<row id>`, as agent-queue's `row:` names it.
+const ROW: Param = Param {
+    name: "row",
+    kind: Kind::Target,
+    required: true,
+};
+
+/// Whether `v` names a board row as `agent-queue link` takes it: a project word, a colon, a row
+/// id (`notes-cockpit:nc-160`). Checked here so a refusal names the form, not agent-queue's usage.
+fn is_board_row(v: &str) -> bool {
+    v.split_once(':')
+        .is_some_and(|(board, id)| sa::is_word(board) && crate::tasks::is_row_id(id))
+}
+
+/// An item with no board row wired to the row that is its task (nc-160): agent-queue's `link`
+/// records `row:` and marks the row by the item's state (started, running, or closed for a done
+/// ok item), and refuses an item that already has a row or a row another live item works, so
+/// the page offers it only on an item with none. The task list then draws the two as one row.
+fn item_link() -> Def {
+    Def {
+        name: "item-link",
+        label: "Wire to task",
+        describe: "wire this item to the board row it works, as <project>:<row id>, and mark that row by the item's state",
+        danger: false,
+        confirm: Confirm::Once,
+        on: Record::Item,
+        noun: "item",
+        verb: "link",
+        params: &[NAME, ROW],
+        cli: &["agent-queue link"],
+        build: Build::Do(|_, a, _| {
+            let row = a["row"].trim();
+            if !is_board_row(row) {
+                return Err(format!(
+                    "item-link: the row is <project>:<row id> (notes-cockpit:nc-160), not {row}"
+                ));
+            }
+            Ok(vec![cmd(&[AQ, "link", &a["target"], row])])
         }),
     }
 }

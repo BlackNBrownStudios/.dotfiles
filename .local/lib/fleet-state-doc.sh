@@ -4,6 +4,9 @@
 # when it is stale. Its one writer is fleet-state.service (`fleet-sessions tick`): its timer each minute, its
 # path unit on an ask change, and a reader's start (state_refresh).
 
+# STATE_FILE: the document itself, FLEET_STATE_FILE for a test or a second view; the one spelling of its path.
+STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+
 # state_stale_secs: FLEET_STATE_STALE_SECS from .config/fleet-sessions/state.conf, the one home of
 # how old the state document may be (hub-core home.rs includes the same file). No default here: a
 # conf without the number prints the fault and -1, which no age is under, so the document reads stale.
@@ -16,7 +19,8 @@ state_stale_secs() {
 }
 
 # fleet_state_rows <file> <now epoch>: the document's session rows, one a line. A document older than
-# state_stale_secs, or none, prints why to stderr, names fleet-state.timer and fails, printing no row.
+# state_stale_secs, or none, prints why to stderr, names fleet-state.timer and fails with status 1, printing
+# no row; any other status is a failed read of a fresh document (jq: 2 or 5). fleet-bench sample tells the two apart.
 fleet_state_rows() {
   local f=$1 epoch age max
   max="$(state_stale_secs)"

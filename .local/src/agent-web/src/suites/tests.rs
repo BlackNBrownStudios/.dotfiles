@@ -217,7 +217,7 @@ fn a_long_run_pages_at_the_tests_size_and_tpg_picks_the_page() {
 #[test]
 fn a_run_without_results_says_why_and_no_run_says_so() {
     let none = Loaded {
-        note: Some("no artifacts".into()),
+        note: Some(hub_core::display::Shown::note("no artifacts")),
         ..Default::default()
     };
     let v = body(Some(&none), Query::default());
