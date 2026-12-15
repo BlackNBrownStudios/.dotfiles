@@ -275,6 +275,45 @@ held_slot() {
   assert_output 4
 }
 
+@test "a slot scan and a gc rule out a tree with unmerged work by one walk a scan, no branch read (ar-9795)" {
+  # 2026-12-15: on hp-victus each held tree that reached the head pass read the store by branch and
+  # walked HEAD against all 16,796 merged heads, 13s of every parallel `wt new` scan. Trees 1 and 2
+  # hold a commit in no merged PR; tree 3 is a merged PR's head plus a clean merge of the trunk.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-3" merge --quiet --no-edit origin/main
+  ss_answer prs.me_repo.out '[]'
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  # only tree 3, which the walk could not rule out, read the store by branch
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t.*not merged'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t.*not merged'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: outside a scan nothing was walked, so the tree takes the branch read and the full walk
+  : > "$SS_FIXTURE/calls.log"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+}
+
 @test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
   make_squash_candidate
   git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach

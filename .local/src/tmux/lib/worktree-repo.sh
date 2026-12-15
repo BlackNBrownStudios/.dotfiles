@@ -256,6 +256,7 @@ wt_landed() {
     wt_submodule_pushed "$1"; then
     return 0
   fi
+  ! wt_head_pass_fails "$1" || return 1
   local branch heads
   branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
   heads=$(wt_merged_pr_heads "$1" "$branch") && [ -n "$heads" ] || return 1
@@ -402,17 +403,51 @@ wt_merged_heads_all() {
   return "${PIPESTATUS[0]}"
 }
 
-# wt_merged_heads_warm -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ, for a
-# caller that scans many trees. The caller declares both `local`, so the read lasts exactly its scan
+# wt_merged_heads_warm [<main>...] -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ,
+# for a caller that scans many trees. For each <main> it also walks those heads once, into WT_MERGED_ONLY
+# (`<main> <oid>` lines: the commits a merged PR head holds and no remote ref does) and WT_MERGED_ONLY_MAINS,
+# which wt_head_pass_fails reads. The caller declares all four `local`, so the read lasts exactly its scan
 # (bash locals reach the functions and subshells it calls) and a later scan reads the store afresh. A
 # read that failed with no rows is not kept, so each tree then reads for itself and a store busy for a
 # moment pins no merged tree for the whole scan; a partial read (a stale repo, exit 1 with rows) is kept,
-# since every later read would answer the same. Always returns 0.
+# since every later read would answer the same. A <main> whose walk fails is left out, and its trees walk
+# for themselves. Always returns 0.
 wt_merged_heads_warm() {
-  local heads
+  local heads main only
   heads=$(wt_merged_heads_all) || [ -n "$heads" ] || return 0
   WT_MERGED_HEADS_ALL=$heads
   WT_MERGED_HEADS_READ=1
+  [ -n "$heads" ] || return 0
+  for main in "$@"; do
+    only=$(printf '%s\n' "$heads" | git -C "$main" rev-list --ignore-missing --stdin --not --remotes 2>/dev/null) || continue
+    WT_MERGED_ONLY_MAINS+="$main"$'\n'
+    [ -z "$only" ] || WT_MERGED_ONLY+=$(printf '%s\n' "$only" | awk -v m="$main" '{ print m " " $0 }')$'\n'
+  done
+  return 0
+}
+
+# wt_head_pass_fails <dir> -- true when the scan's walk (wt_merged_heads_warm <main>) already shows that
+# wt_landed's head pass fails for <dir>: HEAD reaches, past the remote refs, a commit no MERGED PR head
+# holds that is not a clean merge. The branch read only narrows the heads to a subset, so a tree that
+# fails against every head fails against its branch's too. False when the scan walked nothing for <dir>'s
+# repo, HEAD does not resolve, or every such commit is held or a clean merge: the caller then judges the
+# tree the exact way. Why: on hp-victus each held tree that reached the head pass cost a branch read and a
+# walk against all 16,796 merged heads (about 0.65s), 13s of the 24s slot scan every parallel `wt new` in a
+# dispatch round ran, and starts took 85 to 148s (2026-12-15, ar-9795). This walk is 10ms a tree.
+wt_head_pass_fails() {
+  local dir="$1" main out held c parents diff
+  [ -n "${WT_MERGED_ONLY_MAINS-}" ] && main=$(wt_main_repo "$dir" 2>/dev/null) &&
+    printf '%s' "$WT_MERGED_ONLY_MAINS" | grep -qxF -- "$main" || return 1
+  out=$(git -C "$dir" rev-list --parents HEAD --not --remotes 2>/dev/null) || return 1
+  held=$(printf '%s\n' "${WT_MERGED_ONLY-}" | grep -xF -f <(printf '%s\n' "$out" | awk -v m="$main" 'NF { print m " " $1 }'))
+  while read -r c parents; do
+    [ -n "$c" ] || continue
+    printf '%s\n' "$held" | grep -qxF -- "$main $c" && continue
+    [[ "$parents" == *' '* ]] || return 0
+    diff=$(git -C "$dir" diff-tree --no-commit-id --cc "$c" 2>/dev/null) || return 0
+    [ -z "$diff" ] || return 0
+  done <<<"$out"
+  return 1
 }
 
 # wt_in_merged_pr <dir> <branch> <rev> -- true when every commit <rev> reaches past the remote refs
