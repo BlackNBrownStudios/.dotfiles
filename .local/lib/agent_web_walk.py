@@ -83,10 +83,11 @@ SEEN_EVERY_S, SEEN_TRIES, SEEN_WAIT_MS = 5, 24, 2000
 CLAUDE_TRIES = 2 * SEEN_TRIES
 # The walk's claude: its own tmux server on agent-web's host, so nothing of the fleet's shares it; the
 # cheapest model an account runs (the Lazer gateway is cheaper, but park refuses a claude on it); a
-# one-turn ask whose answer is not in the ask, so the pane showing it means the turn ran.
+# one-turn ask whose answer is in neither the ask nor the banner (its cwd holds the slug's digits), so
+# the pane showing it means the turn ran.
 CLAUDE_SERVER = "aw-walk"
 CLAUDE_MODEL = "haiku"
-CLAUDE_ASK, CLAUDE_SAID = "Reply with the sum of 20 and 22 in digits and nothing else.", "42"
+CLAUDE_ASK, CLAUDE_SAID = "Reply with only the text sum= followed by the sum of 20 and 22 in digits.", "sum=42"
 # A guard on each queue or notes call, so a hung one cannot hold the cleanup.
 CALL_TIMEOUT_S = 60
 # The newest audit lines on agent-web's host, the store path resolved there by store_dir, never spelled.
@@ -244,9 +245,10 @@ printf '%s %s %s\\n' "$1" "$2" "$s"
 
 def claude_undo_script(name):
     """sh, on agent-web's host: kill the walk's tmux session (and its claude), remove a parked ledger and
-    lock claude-acct left for it and its scratch dir; exit 1 naming what is still there."""
+    lock claude-acct left for it and its scratch dir; exit 1 naming what is still there. Under bash, as
+    agent-store.sh is, whatever sh the host has."""
     q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
-    return f"""n={q}
+    return "exec bash -c " + shlex.quote(f"""n={q}
 tmux -L {srv} kill-session -t "=$n" 2>/dev/null
 . "$HOME/.local/lib/agent-store.sh"
 p="${{CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}"
@@ -256,7 +258,7 @@ left=""
 tmux -L {srv} has-session -t "=$n" 2>/dev/null && left="tmux session {CLAUDE_SERVER}/$n"
 [ -e "$p/$n" ] && left="$left ledger $p/$n"
 [ -z "$left" ] || {{ echo "left:$left" >&2; exit 1; }}
-"""
+""")
 
 
 class Claude:
@@ -284,9 +286,11 @@ class Claude:
         return None
 
     def undo(self):
-        """Remove the claude and what a park of it left. True when nothing was left."""
+        """Remove the claude and what a park of it left, once: a failure is said with what to run by hand,
+        never tried again. True when nothing was left."""
         if not self.started:
             return True
+        self.started = False
         try:
             self.host_run(claude_undo_script(self.name))
         except SystemExit as e:
@@ -296,7 +300,6 @@ class Claude:
                   f" host run tmux -L {CLAUDE_SERVER} kill-session -t {self.name}, and remove its ~/.agent/parked entry",
                   file=sys.stderr)
             return False
-        self.started = False
         return True
 
 
@@ -312,9 +315,9 @@ def item_target(slug, rid):
 
 
 def session_target(name):
-    """Whether an audit target is the tmux session `name`: agent-web's `<server>/<name>:<window>`, or
-    claude-acct's `<name>` and `<name>:%<pane>`."""
-    one = re.compile(rf"(?:^|/){re.escape(name)}(?::|$)")
+    """Whether an audit target is the walk's tmux session `name`: agent-web's `CLAUDE_SERVER/<name>:<window>`,
+    or claude-acct's `<name>` and `<name>:%<pane>` (it names no server)."""
+    one = re.compile(rf"^(?:{re.escape(CLAUDE_SERVER)}/)?{re.escape(name)}(?::|$)")
     return lambda t: bool(one.search(t))
 
 
@@ -679,7 +682,6 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
             print(walk_line(word, control, reason, png), flush=True)
         return 1 if fails else 0
     finally:
-        if not claude.undo():
-            print(f"agent-web-shot: --walk: its claude {CLAUDE_SERVER}/{slug} is left: see above", file=sys.stderr)
+        claude.undo()  # a signal before walk_claude's own undo; a failure says what is left
         if not rec.undo():
             print(f"agent-web-shot: --walk: {slug} or its row is left: see above", file=sys.stderr)

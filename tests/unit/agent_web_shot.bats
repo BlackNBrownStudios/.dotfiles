@@ -391,9 +391,9 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
 }
 
 @test "agent-web-shot --walk prints refused park and skips unpark when its claude cannot start, walks the item controls, and still removes the claude" {
-  WALK_AUDIT=$ALL_AUDITED WALK_CLAUDE_FAIL="its pane never showed the answer 42" run walk
+  WALK_AUDIT=$ALL_AUDITED WALK_CLAUDE_FAIL="its pane never showed the answer sum=42" run walk
   assert_success
-  assert_line "$(printf "refused park: the walk could not start its claude on agent-web's host: fleet-host-run razer-laptop: exit 1: its pane never showed the answer 42\t")"
+  assert_line "$(printf "refused park: the walk could not start its claude on agent-web's host: fleet-host-run razer-laptop: exit 1: its pane never showed the answer sum=42\t")"
   assert_line "$(printf 'skip unpark: park did not run\t')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line "host: undo"
@@ -406,7 +406,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   assert_line "$(printf 'refused park: busy mid-turn\t/out/walk-park.png')"
   assert_line "$(printf "skip unpark: park was not ok, so there is nothing of the walk's to unpark\t")"
   assert_line "code: 0"
-  WALK_AUDIT='{"at":NOW,"action":"session.parked","target":"lab/aw-walk-t2:1","outcome":"ok"}
+  WALK_AUDIT='{"at":NOW,"action":"session.parked","target":"lab/aw-walk-t:1","outcome":"ok"}
 {"at":NOW,"action":"session.unparked","target":"aw-walk-t:%9","outcome":"ok"}' run walk
   assert_line "$(printf 'fail park: the page said done, but actions.jsonl has no session.park* line for aw-walk/aw-walk-t:1\t/out/walk-park.png')"
   assert_line "$(printf "skip unpark: park was not ok, so there is nothing of the walk's to unpark\t")"
@@ -426,7 +426,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
 @test "agent-web-shot --walk whose claude cannot be removed says what to run on agent-web's host and exits 1" {
   WALK_AUDIT=$ALL_AUDITED WALK_UNDO_FAIL=1 run walk
   assert_line --partial "could not remove its claude aw-walk/aw-walk-t (fleet-host-run razer-laptop: exit 1: left: ledger): on agent-web's host run tmux -L aw-walk kill-session -t aw-walk-t"
-  assert_line --partial "its claude aw-walk/aw-walk-t is left: see above"
+  assert_equal "$(grep -c '^host: undo$' <<<"$output")" 1
   assert_line "code: 1"
   assert_line "left: "
 }
