@@ -285,7 +285,8 @@ fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
 }
 /// The footer while a table's query is being typed.
-const QUERY_HINT: &str = "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
+pub(crate) const QUERY_HINT: &str =
+    "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
 
 /// The files the Sessions and Log tabs are read from.
 #[derive(Clone)]
@@ -867,13 +868,16 @@ mod queuedue;
 mod shepherd;
 mod trader;
 
-/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`), and the
+/// view on the Settings tables it shows.
+#[derive(Debug)]
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    /// Settings: Fleet, Bars, Switches or Watches.
     pub settings: &'static str,
+    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    pub tables: crate::settingstab::Tables,
 }
 
 impl Default for InnerOn {
@@ -881,6 +885,7 @@ impl Default for InnerOn {
         InnerOn {
             reports: "today",
             settings: "fleet",
+            tables: crate::settingstab::Tables::default(),
         }
     }
 }

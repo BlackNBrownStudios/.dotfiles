@@ -19,12 +19,18 @@ json_watch() {
   item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
 }
 
-# watch_close_held <watch> -> 0 while agent-land and agent-queue move done would refuse to close its red item ok: its
+# watch_close_held <watch> [<epoch>] -> 0 while agent-land and agent-queue move done would refuse to close its red item ok: its
 # last reading (watch-companion-loop's <name>.state under SENTINEL_STATE) is TRIP or ERROR, and neither exemption the
 # close applies holds (watch_route_owned, watch_quarantine). The state file is read first, so a watch that reads OK
-# costs no call: fleet-sessions' close verdict runs it every pass. The close itself still probes live.
+# costs no call: fleet-sessions' close verdict runs it every pass. The close itself still probes live. With <epoch>, it
+# holds only on a reading taken at or after it (the loop's <name>.lastrun), so a reading older than the fix decides nothing.
 watch_close_held() {
-  case "$(cat "${SENTINEL_STATE:-$HOME/.local/state/watch-companion}/$1.state" 2>/dev/null)" in TRIP | ERROR) ;; *) return 1 ;; esac
+  local st=${SENTINEL_STATE:-$HOME/.local/state/watch-companion} at
+  case "$(cat "$st/$1.state" 2>/dev/null)" in TRIP | ERROR) ;; *) return 1 ;; esac
+  if [ -n "${2:-}" ]; then
+    at=$(cat "$st/$1.lastrun" 2>/dev/null)
+    [[ "$at" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] && [ "$at" -ge "$2" ] || return 1
+  fi
   ! watch_route_owned "$1" >/dev/null && ! watch_quarantine "$1" >/dev/null
 }
 

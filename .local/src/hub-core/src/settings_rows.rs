@@ -1,14 +1,16 @@
-//! The Settings and Flow switch lists on the shared table (docs/dashboards.md rule 7): the holds
-//! in force and the Sentinel watches (`settings_live`), and each project's intake, inbox and
-//! dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link panel,
-//! and the history of every key (`settings_page::Event`, Settings' Recent changes).
+//! The Settings and Flow switch lists on the shared table (docs/dashboards.md rule 7): every
+//! registry setting of Settings' Fleet and Bars (`SettingRow`, an `settings_page::Item` with its
+//! section), the holds in force and the Sentinel watches (`settings_live`), each project's intake,
+//! inbox and dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link
+//! panel, and the history of every key (`settings_page::Event`, Settings' Recent changes).
 //! The readers stay in those files; this one only says what each table's columns, chips and
 //! facets are, so search, filters and sort work the same as on every other table.
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::settings_live::{HoldRow, WatchRow};
-use crate::settings_page::{Event, ProjectRow};
+use crate::settings_page::{Event, Group, Item, ProjectRow};
 use crate::table::{Row, Val};
 use crate::vocab::Level;
 
@@ -17,6 +19,100 @@ fn cell(s: &str) -> Val {
     match s {
         "-" => Val::None,
         s => Val::word(s),
+    }
+}
+
+/// One registry setting on Settings' Fleet or Bars: its item, which every surface that sets a key
+/// draws (setrow.js `setRow`), and the title of its section (`settings_page::SECTIONS`), so the
+/// sections are a column and a facet of one table rather than one fold each.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SettingRow {
+    #[serde(flatten)]
+    pub item: Item,
+    pub section: Shown,
+}
+
+/// Every setting of the sections drawn on `inner` (`settings_page::inner_of`: `fleet` or `bars`),
+/// in the page's order: the sections in theirs, each section's keys in the registry's.
+pub fn setting_rows(groups: &[Group], inner: &str) -> Vec<SettingRow> {
+    groups
+        .iter()
+        .filter(|g| g.inner == inner)
+        .flat_map(|g| {
+            g.items.iter().map(|it| SettingRow {
+                item: it.clone(),
+                section: g.title.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Settings' Fleet and Bars: one row per registry key. The chips are what a human scans for
+/// (`changed` from the default, a `window` in force, a `stale` standing override, the keys only the
+/// `human` sets, the `locked` ones a PR changes); a word searches the key, label, description and
+/// detail, so any description finds its row.
+impl Row for SettingRow {
+    const COLUMNS: &'static [&'static str] =
+        &["setting", "section", "value", "source", "by", "since"];
+    const STATES: &'static [&'static str] =
+        &["all", "changed", "window", "stale", "human", "locked"];
+    const FACETS: &'static [&'static str] = &["section", "source", "by"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "setting";
+    const GLANCE: &'static [&'static str] = &["value", "source"];
+    const TONES: &'static [(&'static str, Level)] = &[("stale", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        let it = &self.item;
+        match col {
+            "setting" => cell(&it.label),
+            "section" => cell(self.section.full()),
+            // a locked row has no value to show, only the PR that changes it
+            "value" if it.kind == "locked" => Val::None,
+            "value" => cell(&it.value_text),
+            "source" => cell(&it.source),
+            "by" => cell(&it.by),
+            "since" => cell(&it.since),
+            _ => Val::None,
+        }
+    }
+
+    /// A number sorts as one (`9` before `10`); `since` by the second it names, not its weekday.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "since" => self.item.since_at.map(|t| t as f64).into(),
+            "value" if self.item.kind != "locked" && self.item.value.is_number() => {
+                self.item.value.as_f64().into()
+            }
+            col => self.val(col),
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        let it = &self.item;
+        match state {
+            "changed" => it.overridden,
+            "window" => it.source == "window",
+            "stale" => it.stale,
+            "human" => it.who == "human",
+            "locked" => it.kind == "locked",
+            _ => false,
+        }
+    }
+
+    fn text(&self) -> String {
+        let it = &self.item;
+        [
+            it.label.as_str(),
+            &it.key,
+            &it.description,
+            it.detail.full(),
+            self.section.full(),
+            &it.value_text,
+            &it.by,
+        ]
+        .join("\n")
+        .to_lowercase()
     }
 }
 
