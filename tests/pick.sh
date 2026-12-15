@@ -9,7 +9,8 @@
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights and picks jobs) it is the files .local/lib/test-pick.sh says
-# the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
+# the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt; a change that
+# rebuilds a binary the tests run (a fleet front) counts as a change to its .local/bin link (fronts). It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
 # tests, since the picker cannot see what such a change affects. Two harness changes are narrower
 # on the fast tiers (unit, integ): shard.sh picks the tests that name it, and tests.yml runs the
@@ -100,6 +101,67 @@ workflow_reaches_tier() {
   return 0
 }
 
+# dependents <crates> <picked>: the picked crates plus each of <crates> with a path dependency
+# inside a picked one, at any depth, one a line. Each pass adds those of the last, until none is added.
+dependents() {
+  local all=$1 picked=$2 more c m dep d p
+  while :; do
+    more=$(
+      for c in $all; do
+        grep -qxF "$c" <<<"$picked" && continue
+        for m in $(git -C "$ROOT" ls-files "$c" | grep '/Cargo.toml$'); do
+          for dep in $(sed 's/#.*//' "$ROOT/$m" | grep -oE 'path *= *"[^"]*"' | cut -d'"' -f2); do
+            d=$(cd "$ROOT/${m%/Cargo.toml}/$dep" 2>/dev/null && pwd -P) || continue
+            while read -r p; do
+              [ -n "$p" ] && case "$d/" in "$ROOT/$p"/*) echo "$c" ;; esac
+            done <<<"$picked"
+          done
+        done
+      done | sort -u
+    )
+    [ -n "$more" ] || break
+    picked=$(printf '%s\n%s\n' "$picked" "$more" | grep . | sort -u)
+  done
+  printf '%s\n' "$picked" | grep . || true
+}
+
+# fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
+# .local/src/<crate>/target/, today the four fleet fronts tests.yml's queue-bin job builds for every
+# bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
+# names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
+# (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
+# directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
+# in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
+# agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
+# went green while two agent_queue_holds.bats tests failed (ar-9382).
+fronts() {
+  local name t c l links crates seed
+  # shellcheck source=../.local/lib/crate-links.sh
+  . "$ROOT/.local/lib/crate-links.sh"
+  links=$(
+    crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
+      t=${t#"$ROOT/"}
+      printf '%s .local/bin/%s\n' "${t%%/target/*}" "$name"
+    done
+  )
+  [ -n "$links" ] || return 0
+  crates=$("$DIR/rust-crates.sh")
+  seed=$(
+    for c in $crates; do
+      awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
+    done
+    # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
+    awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
+      ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n'
+  )
+  [ -n "$seed" ] || return 0
+  crates=$(dependents "$crates" "$(sort -u <<<"$seed")")
+  while read -r c l; do
+    grep -qxF "$c" <<<"$crates" && echo "$l"
+  done <<<"$links"
+  return 0
+}
+
 [ -n "$base" ] || full "not a pull request"
 # Seam: PICK_CHANGED (newline list of repo-relative paths) replaces the git read.
 if [ -n "${PICK_CHANGED+x}" ]; then
@@ -128,30 +190,13 @@ if [ "$tier" = rust ]; then
       done <<<"$changed"
     done <<<"$all"
   )
-  # Each pass adds the crates with a path dependency inside a picked one, until none is added.
-  while :; do
-    more=$(
-      for c in $all; do
-        grep -qxF "$c" <<<"$picked" && continue
-        for m in $(git -C "$ROOT" ls-files "$c" | grep '/Cargo.toml$'); do
-          for dep in $(sed 's/#.*//' "$ROOT/$m" | grep -oE 'path *= *"[^"]*"' | cut -d'"' -f2); do
-            d=$(cd "$ROOT/${m%/Cargo.toml}/$dep" 2>/dev/null && pwd -P) || continue
-            while read -r p; do
-              [ -n "$p" ] && case "$d/" in "$ROOT/$p"/*) echo "$c" ;; esac
-            done <<<"$picked"
-          done
-        done
-      done | sort -u
-    )
-    [ -n "$more" ] || break
-    picked=$(printf '%s\n%s\n' "$picked" "$more" | grep . | sort -u)
-  done
+  picked=$(dependents "$all" "$picked")
   echo "rust: picked $(grep -c . <<<"$picked" || true) of $(wc -l <<<"$all") crates for $(wc -l <<<"$changed") changed" >&2
   printf '%s\n' "$picked" | grep . || true
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/test-pick\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
 
 # shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
@@ -193,6 +238,13 @@ if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   grep -qxF "$crate" <<<"$crates" && full "the change can reach the $bin binary"
 fi
 
+given=$(wc -l <<<"$changed")
+rebuilt=$(fronts "$changed")
+if [ -n "$rebuilt" ]; then
+  echo "$tier: the change rebuilds $(paste -sd' ' <<<"$rebuilt"), so the tests that run them count" >&2
+  changed=$(printf '%s\n%s\n' "$changed" "$rebuilt" | sort -u)
+fi
+
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
@@ -205,5 +257,5 @@ picked=$(
 )
 picked=$(sort -u <<<"$picked" | grep . || true)
 if [ "$tier" = notes ]; then scope="any pick runs the whole job, $tests tests"; else scope="the tier has $tests tests"; fi
-echo "$tier: picked $(grep -c . <<<"$picked" || true) of $(wc -l <<<"$all") files for $(wc -l <<<"$changed") changed; $scope" >&2
+echo "$tier: picked $(grep -c . <<<"$picked" || true) of $(wc -l <<<"$all") files for $given changed; $scope" >&2
 printf '%s\n' "$picked" | grep . || true

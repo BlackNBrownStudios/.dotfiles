@@ -101,9 +101,9 @@
 #   fleet-bench bottleneck [--json | --check [stalled|pools]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
 #                                --check with no name runs both, one line each, the worse exit code;
-#                                --check pools (the pool-wait watch) exits 1 when any pool's waited job-hours
-#                                over the window pass pool_wait_hours_max, naming each pool, 2 on no bound or
-#                                no pool series;
+#                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
+#                                waited past pool_wait_hours_max job-hours over the last 24h, naming each pool
+#                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
 #                                --check stalled exits 1 when a session STALLED in the newest sample has
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
 #                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
@@ -133,7 +133,7 @@
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
 #   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
-#                                | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
+#                                | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
 #                                an earlier week's queued ones; release sends a queued one its lane cannot
@@ -240,8 +240,8 @@
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
-# BENCH_ITEMS_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
@@ -298,6 +298,8 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/prom.sh"
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
+# shellcheck source=../lib/claude-transcript.sh
+. "$BENCH_BIN/../lib/claude-transcript.sh"   # session_transcript: canary score's opened paths
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -442,6 +444,7 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_CANARY_CONFIG_REPOS:=$PUB:$PRIV}"   # canary score: the config a run ran under, by HEAD (colon-separated)
 : "${BENCH_CANARY_HARVEST:=$HOME/.config/fleet-bench/canary-harvest.json}"   # canary harvest: which projects' merged PRs become tasks, how many a week, and each stack's test files and oracle argv (content as data)
 : "${BENCH_CANARY_LANES:=$HOME/.config/fleet-bench/canary-lanes}"   # the lanes canary_queue_top_up fills beside claude, `harness model [effort]` a line (content as data)
+: "${BENCH_CANARY_ABLATION:=$HOME/.config/fleet-bench/canary-ablation}"   # canary ablate: the context ablation's tasks, reps and registered prune gain (content as data)
 : "${BENCH_MATRIX:=$HOME/.config/fleet-bench/matrix.json}"   # canary matrix: kinds, stacks, modes and excluded cells (content as data)
 : "${BENCH_HARNESSES:=$HOME/.config/agentctl/harnesses.json}"   # each harness's `source`: a lane's capacity, a session's and an item's source
 : "${BENCH_ROOM_CMD:=claude-acct room}"   # retro: exit 0 when a Claude account has room, or with --source <name>, when that source has
@@ -464,10 +467,20 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
 : "${BENCH_QUEUE_CMD:=fleet-dispatch fill --dry-run --json}"   # rows dispatch would start after the live work
 : "${BENCH_ITEMS_CMD:=agent-queue list --json --state active}"   # the queue's items: work already asked for
+: "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
+: "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)
 : "${BENCH_MIX_CMD:=agent-queue mix --json}"   # each class of service: share, runnable, started, starved
 : "${BENCH_VITALS:=you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item}"   # the front page: question=kpi,kpi in order; every view reads this list. Only what the human acts on: flow lives in the FLOW strip, trust in kpi --check
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold
-: "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done}"   # given --since <day>
+: "${BENCH_DONE_ITEMS_CMD:=agent-queue list --json --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
+# The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
+# a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
+# comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_json's and lead_time_json's
+# (one list, so the two share one read), models_json's and canary_matrix's (MATRIX_JQ's), with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match.
+DONE_KEYS_CANARY=agent,area,end_reason,finished,from,mode,project,salvage,sessions,slug,stack,status,tags,type
+DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
+DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
+DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome
 : "${BENCH_LANE_VOIDS:=${BENCH_LANE_LOG%/*}/voids.jsonl}"   # model-lane's voids beside it: runs to rate no more (`model-lane void`)
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
@@ -575,8 +588,10 @@ def tally: map({reason: ., n: 1}) | top;
 def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .ask_pending != true);   # on items_owned items (lib/chain.sh): ask_pending marks a waiting item whose ask: tag names a pending ask
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
-# A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in.
-def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "";
+# A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
+# nor is a run under a context condition (canary queue --context: less text loaded than a dispatched start).
+def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "" and (.context // "full") == "full";
+def lane_label: "\(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end)\(if .context then "#\(.context)" else "" end)";   # a canary lane, as list and scorecard print it
 # canary_control($t): a lane (score row) running task $t is the positive control: the claude baseline on opus
 # doing a 1-point known-answer task, which the instrument must see pass. A row with no model is not one: its
 # harness record was lost (a free lane run has scored as bare claude), so it vouches for nothing.
@@ -631,7 +646,10 @@ def itemkey: "\(.repo // "" | split("/") | .[-2:] | join("/") | ascii_downcase)#
 # number names no repo, so it credits nothing: PR numbers repeat across repos.
 def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
   | [scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)") | "\(.[0])#\(.[1])"];
-# escape($o): what the outcome rows ($o, outcomes_latest) of the sessions of an item read of the PRs it
+# canon($mv): a lowercase owner/repo#N key (itemkey, prkeys) under the slug its repo moved to, $mv
+# being the ci_moved map, so a PR recorded under two slugs of a moved repo is one key (ar-9451)
+def canon($mv): index("#") as $i | (.[:$i] | ($mv[.] // .) | ascii_downcase) + .[$i:];
+# escape($o): what the outcome rows ($o, {session_id: row}, folded by models_json from outcomes_latest) of the sessions of an item read of the PRs it
 # names, merged PRs on a final row alone, whose observation came after the revert window
 def escape($o): prkeys as $pk | [sids[] | $o[.].prs // [] | .[] | select(.state == "MERGED" and .final and (itemkey | IN($pk[])))] as $p
   | {seen: ($p | length > 0), reverted: any($p[]; .reverted), fixed: any($p[]; .fixed)};
