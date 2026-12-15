@@ -426,12 +426,8 @@ PAL
 apply_sketchybar() {
     # macOS menu-bar analog of waybar. colors.sh is generated from the palette
     # (single source of truth — no per-theme sketchybar template to drift).
+    # Written in full, so a missing one is rendered: post-merge calls this exactly when it is.
     local dst="$PUB/.config/sketchybar/colors.sh"
-
-    if [[ ! -f "$dst" ]]; then
-        caution "sketchybar: colors.sh not found: $dst"
-        return
-    fi
 
     if $DRY_RUN; then
         dry "sketchybar: would regenerate $dst from palette ($THEME_NAME)"
