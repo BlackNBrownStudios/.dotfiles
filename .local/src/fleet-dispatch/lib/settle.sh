@@ -1123,7 +1123,7 @@ item_with_branch_pr() {
 # as before, for a branch with nothing to land (its head on the trunk), one the checkout cannot fetch, or
 # spent tries.
 takeover_branch() {
-  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv MERGE_PROOF_REMOTE=''
+  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv frc MERGE_PROOF_REMOTE=''
   shift 4
   IFS=$'\x1f' read -r br tries project sv < <(jq -r '[.branch // "", .takeover_tries // "", .project // "", .salvage // ""] | join("\u001f")' <<<"$it")
   [[ "$br" == ?*@?* ]] || return 1
@@ -1133,7 +1133,7 @@ takeover_branch() {
   dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   # The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item pushes it.
-  proof_remote "$dir" || [ $? -le 2 ] || return 1   # a forge it cannot read hands nothing over, never judges on origin
+  proof_remote "$dir"; frc=$?; [ "$frc" -le 2 ] || return 1   # a forge it cannot read (unbuilt fleet-forge) hands nothing over, never judges on origin
   ref=$(merge_proof_ref "$dir") || return 1
   # Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
   git -C "$dir" fetch -q "${ref%%/*}" "+refs/heads/${ref#*/}:refs/remotes/$ref" 2>/dev/null

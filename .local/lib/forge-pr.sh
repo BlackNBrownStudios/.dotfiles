@@ -14,7 +14,8 @@ declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || r
 [ -n "${JQ_EPOCH:-}" ] || . "$_FORGE_PR_LIB/fmt.sh" || return 1   # JQ_EPOCH, for so_branch_prs
 
 # The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
-# so_forgejo_* functions here are one-line calls of it. SO_FORGEJO_ERR says why so_forgejo_auth failed:
+# so_forgejo_* functions here are one-line calls of it, but for so_forgejo_pages and so_branch_prs, which page
+# in bash over so_forgejo_get (in parallel, and bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
 # Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
 # agent-land's forge.sh still pages pulls/N/files and the issue search itself, so it keeps the page size

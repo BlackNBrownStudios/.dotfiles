@@ -471,7 +471,8 @@ stranded_merged() {
   [ "$state" = MERGED ] || return 1
   proof_remote "$dir"; frc=$?
   if [ -z "$oid" ]; then out='no merge commit'
-  elif [ -z "$dir" ] || [ "${frc:-1}" = 2 ]; then out="no checkout of $ref to prove it on"
+  elif [ -z "$dir" ] || [ "$frc" = 2 ]; then out="no checkout of $ref to prove it on"
+  elif [ "$frc" -gt 2 ]; then out="which remote $dir lands on could not be read (so_forge_remote rc $frc)"
   elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
   elif ! out=$(merge_proof "$dir" "${ref##*#}" "$r" "$oid" 2>&1); then :
   else
