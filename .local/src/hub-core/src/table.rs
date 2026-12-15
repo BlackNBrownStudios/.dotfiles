@@ -527,6 +527,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
+        phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
