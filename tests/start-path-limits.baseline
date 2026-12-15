@@ -17,7 +17,6 @@
 .local/src/fleet-dispatch/fleet-dispatch REAP_WATCH_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch WORKER_CALL_SECS
 .local/src/fleet-dispatch/fleet-dispatch WORKER_RECORD_SECS
-.local/src/fleet-dispatch/lib/core.sh FLEET_SSH_DEADLINE
 .local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT
 .local/src/fleet-dispatch/lib/start.sh AGENT_QUEUE_LOCK_WAIT
 .local/src/tmux/lib/worktree-orphans.sh timeout
