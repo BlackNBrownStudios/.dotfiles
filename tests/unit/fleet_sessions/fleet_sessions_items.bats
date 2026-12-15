@@ -143,6 +143,13 @@ load 'common'
   assert_output 'no plan file and nothing merged; its item ar-1 is running here'
   run b idle 0 0 0 5 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
   assert_output 'WORKING idle 5m'
+  # its agent-land still running, in a background shell or detached, is the lander landing: WORKING, never DONE
+  run b shell 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - - ar-9624
+  assert_output --partial 'WORKING'
+  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
+  assert_output --partial 'WORKING'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
+  assert_output --partial 'its item ar-9624 is running here'
 }
 
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {

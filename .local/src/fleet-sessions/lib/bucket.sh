@@ -700,7 +700,7 @@ bucket_facts() {
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
       elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
-      else clean_bucket "$landed" "$phases" "$next" "$item" "$cron" "$carried" "${26:--}"; fi ;;
+      else clean_bucket "$landed" "$phases" "$next" "$item" "$cron" "$carried" "${26:--}" "${17:--}"; fi ;;
   esac
 }
 
@@ -907,7 +907,7 @@ work_blockers() {
           elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      cs="$(canary_open "${20:--}")"; [ $((dirty + ahead)) -gt 0 ] || item="$(lander_rest "$item" "${26:--}")"
+      cs="$(canary_open "${20:--}")"; [ $((dirty + ahead)) -gt 0 ] || item="$(lander_rest "$item" "${26:--}" "${17:--}")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
       else
@@ -1002,21 +1002,22 @@ item_landers() {
   printf '%s' "${out:--}"
 }
 
-# clean_bucket <landed> <phases> <next> <item> <cron> <carried> <landers> -> bucket_facts' answer for a clean tree with
+# clean_bucket <landed> <phases> <next> <item> <cron> <carried> <landers> <job> -> bucket_facts' answer for a clean tree with
 # nothing on the branch and no PR: DONE once every own item is a lander that ended its turn (lander_rest), else the plan's.
 clean_bucket() {
-  local rest; rest="$(lander_rest "$4" "$7")"
+  local rest; rest="$(lander_rest "$4" "$7" "$8")"
   if [[ "$4" == own:* && "$rest" = - ]]; then
     echo "DONE clean, nothing on the branch, its lander item ${4#own:} ended its turn: reap hands it back to own_parked_pr"
   elif [ "$1" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $1 merged" "$2" "$3" 1 "$rest" "$5" "$6"
   else plan_bucket "clean, nothing on the branch" "$2" "$3" 0 "$rest" "$5" "$6"; fi
 }
 
-# lander_rest <item_of's answer> <landers: item_landers' answer> -> an own:<slugs> answer without its lander slugs, -
-# when none is left, any other answer as given. bucket_facts and work_blockers read it only for a clean tree with nothing
+# lander_rest <item_of's answer> <landers: item_landers' answer> <job> -> an own:<slugs> answer without its lander slugs, -
+# when none is left, any other answer as given. A live gate or queue waiter (agent-land) is the lander still landing: as
+# pr_left and handed_off, the answer is then left whole, and the session_bucket gate and shell branches read it WORKING. bucket_facts and work_blockers read it only for a clean tree with nothing
 # on the branch and no PR: a lander there neither names the row nor holds it.
 lander_rest() {
-  [[ "$1" == own:* && "${2:--}" != - ]] || { printf '%s' "$1"; return; }
+  [[ "$1" == own:* && "${2:--}" != - && "${3:--}" != gate && "${3:--}" != queue ]] || { printf '%s' "$1"; return; }
   local s out=""
   local IFS=,
   for s in ${1#own:}; do [[ ",$2," == *",$s,"* ]] || out="${out:+$out,}$s"; done
