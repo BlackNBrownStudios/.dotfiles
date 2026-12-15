@@ -267,29 +267,33 @@ reap_prs() {
   rm -rf "$d"
 }
 
-# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>", as item_pr_state reads a single ref; prints nothing when the read fails.
+# pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
+pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
+
+# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails.
 pr_snap_read() {
   local line
-  line=$(so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ") && [ -n "$line" ] || return 0
+  line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
   printf '%s\t%s\n' "$1" "$line"
 }
 
-# pr_snap_line <ref> -> the reap's prefetched line for <ref> (reap_prs) when it reads OPEN or MERGED, rc 1 otherwise, and
-# under PR_SNAP_OFF (pr_snap_live). A merge is final; a CLOSED PR is read live, since one reopened since would fail its item.
+# pr_snap_line <ref> -> the reap's prefetched line for <ref> (reap_prs) when it reads OPEN or MERGED, rc 1 otherwise.
+# A merge is final; a CLOSED PR is read live, since one reopened since would fail its item.
 pr_snap_line() {
-  [ -n "$1" ] && [ -z "${PR_SNAP_OFF:-}" ] && [[ "${PR_SNAP[$1]:-}" == OPEN\ * || "${PR_SNAP[$1]:-}" == MERGED\ * ]] || return 1
+  [ -n "$1" ] && [[ "${PR_SNAP[$1]:-}" == OPEN\ * || "${PR_SNAP[$1]:-}" == MERGED\ * ]] || return 1
   printf '%s\n' "${PR_SNAP[$1]}"
 }
 
 # pr_snap_live <slug> <item json> -- rc 0 when the item's PR reading did not come from the reap's prefetch, or a live
 # read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
-# requeues an item or reruns its jobs, since the prefetch is up to one reap old.
+# requeues an item or reruns its jobs, since the prefetch is up to one reap old. A confirmed reading leaves PR_SNAP, so a
+# second ask for the same PR in this reap reads live once, not twice.
 pr_snap_live() {
-  local pr snap live PR_SNAP_OFF
-  pr=$(jq -r '.pr // ""' <<<"$2" 2>/dev/null)
+  local pr project snap live
+  IFS=$'\t' read -r pr project < <(jq -r '[.pr // "", .project // ""] | @tsv' <<<"$2" 2>/dev/null)
   snap=$(pr_snap_line "$pr") || return 0
-  PR_SNAP_OFF=1 live=$(item_pr_state "$1" "$2" 2>/dev/null) || live=''
-  [ "$live" != "$snap" ] || return 0
+  live=$(pr_live_line "$pr" "$project" 2>/dev/null) || live=''
+  [ "$live" != "$snap" ] || { unset 'PR_SNAP[$pr]'; return 0; }
   logline "queue item $1: PR $pr read ${live:-unreadable} live, ${snap} at the reap's start; left for the next pass"
   return 1
 }
@@ -356,7 +360,8 @@ own_parked_pr() {
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
   fi
   # One owner per PR (parked_twin); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
-  ! parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && pr_snap_live "$slug" "$it" || return 0
+  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
+  pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).

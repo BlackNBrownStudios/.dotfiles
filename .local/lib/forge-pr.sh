@@ -145,14 +145,14 @@ so_map_forgejo() {
 # line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
 # home-config's ten pages of pulls took 27 s of each reap that looked for a review item's PR (ar-9642). After so_forgejo_auth.
 so_forgejo_pages() {
-  local d p got rc=0
+  local d p got rc=0 u="$2&limit=$SO_FORGEJO_PAGE&page="
   local -a pids=()
-  got=$(so_forgejo_get "$1" "$2&limit=$SO_FORGEJO_PAGE&page=1" 2>/dev/null) || return 1
+  got=$(so_forgejo_get "$1" "${u}1" 2>/dev/null) || return 1
   printf '%s\n' "$got"
   [ "$3" -gt 1 ] && [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || return 0
   d=$(mktemp -d "${TMPDIR:-/tmp}/forge-pages.XXXXXX") || return 1
   for ((p = 2; p <= $3; p++)); do
-    so_forgejo_get "$1" "$2&limit=$SO_FORGEJO_PAGE&page=$p" >"$d/$p" 2>/dev/null &
+    so_forgejo_get "$1" "$u$p" >"$d/$p" 2>/dev/null &
     pids[p]=$!
   done
   for p in "${!pids[@]}"; do wait "${pids[p]}" || rc=1; done
