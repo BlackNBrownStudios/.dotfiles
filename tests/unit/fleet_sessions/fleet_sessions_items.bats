@@ -351,6 +351,11 @@ load 'common'
   assert_output 'own:a'
   run handed_item 'here:a' here OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
   assert_output 'here:a'
+  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
+  run handed_item 'here:land-a' here OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'here:land-a'
+  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:b,land-a'
 }
 
 @test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {

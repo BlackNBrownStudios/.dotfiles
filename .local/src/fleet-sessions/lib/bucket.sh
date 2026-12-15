@@ -775,17 +775,18 @@ handed_off() {
 # row reads the PR as that item's: with the answer - or moved:, an item whose pr: lists it (a re-gate item it was handed
 # to, ar-5184) or a land step of it; with own: or here:, a land step of it only, the follow-up the session filed to land
 # its item's PR behind a blocker (agent-land <N> --item <slug>, held after: it; landing.md "Blocked on another queue
-# item"), while a re-gate item beside a running item is still that item's work. agent-33 sat keep on #5733 with
+# item"), while a re-gate item beside a running item is still that item's work, and the session's own items are never their
+# own owner (a land step requeued while its session holds it). agent-33 sat keep on #5733 with
 # ar-9360 waiting here and land-ar-9360-once-git-kblab-me-answers queued behind hold:forgejo (ar-9523);
 # handed:row:<id> pr <n> when no item does, the answer is moved: and the item's own board row is gated and names the PR
 # (gated_row_owner: the item was returned to its row with the PR, ar-8167); else the answer, so a moved: one keeps its
 # relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
 handed_item() {
-  local h="" repo
+  local h="" repo o
   if [ "$3" = OPEN ]; then
     case "$2" in
       - | moved) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")" ;;
-      own | here) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}" '')" ;;
+      own | here) o="${1#*:}"; h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}" '' "${o%% *}")" ;;
     esac
   fi
   if [ -z "$h" ] && [ "$3" = OPEN ] && [ "$2" = moved ] && [ "${13:--}" != - ] && repo="$(pr_repo "$5" "$6")"; then h="$(gated_row_owner "${13}" "$repo" "$7")"; fi
@@ -793,7 +794,7 @@ handed_item() {
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
-# none>]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
 # pr_repo), or that is a land step of it (its title, lands_pr), else nothing. A bare pr:
 # number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
 # session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
@@ -801,7 +802,7 @@ handed_item() {
 pr_owner() {
   local repo
   [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
-  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" - "${5:-}" "${6:-}" "$1" 1
+  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" "${8:--}" "${5:-}" "${6:-}" "$1" 1
 }
 
 # pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else
