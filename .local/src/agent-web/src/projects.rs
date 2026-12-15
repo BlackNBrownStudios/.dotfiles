@@ -200,10 +200,10 @@ pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
 /// so a kept page says how old it is.
 async fn read_page(name: String) -> Read {
     let read_at = hub_core::jobs::now();
-    let chains = tokio::spawn(crate::epics::chains());
+    let chains = tokio::spawn(crate::cache::carried(crate::epics::chains()));
     // Overview's count includes the departments' needs, as the TUI's does: the Coverage read is
     // kept, and runs beside the page's own reads.
-    let coverage = tokio::spawn(crate::departments::current());
+    let coverage = tokio::spawn(crate::cache::carried(crate::departments::current()));
     let rt = tokio::runtime::Handle::current();
     let p = tokio::task::spawn_blocking(move || {
         let (runner, now) = (&hub_core::session_actions::System, read_at);

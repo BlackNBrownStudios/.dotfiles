@@ -417,6 +417,7 @@ fn router(state: Shared) -> Router {
         .merge(log_routes())
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
+        .layer(middleware::from_fn(kept_probe))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
@@ -537,6 +538,22 @@ fn guard_writes<S: Clone + Send + Sync + 'static>(app: Router<S>, base: &str) ->
 /// DELETE drops a row), except typing into a pane.
 fn is_write(method: &Method, path: &str) -> bool {
     ![Method::GET, Method::HEAD, Method::OPTIONS].contains(method) && path != "/api/send"
+}
+
+/// A request whose user agent carries `cache::KEPT_UA` (the deploy check) is answered from the
+/// kept reads alone (`cache::kept_only`): its two passes ask every tab just after a restart, and
+/// the refreshes they started held agent-web at 160 CPU-s 90 s after a landing, against 17 after
+/// a restart with no check (ar-9704).
+async fn kept_probe(req: Request, next: Next) -> Response {
+    let kept = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ua| ua.contains(cache::KEPT_UA));
+    match kept {
+        true => cache::kept_only(next.run(req)).await,
+        false => next.run(req).await,
+    }
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first

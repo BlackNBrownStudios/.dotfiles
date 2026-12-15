@@ -130,18 +130,36 @@ fn read_before_write() {
 }
 
 tokio::task_local! {
-    /// Set over the start's warm (`warming`).
-    static WARMING: ();
+    /// Set over a read answered from the kept reads alone (`kept_only`).
+    static KEPT_ONLY: ();
 }
 
-/// Runs `read` as the start's warm (`warm::rest`): a settled kept read it asks is answered with
+/// Runs `read` answered from the kept reads alone: a settled kept read it asks is answered with
 /// no refresh behind it, stale or not, and a page's own request refreshes it as at any other time.
-/// The warm asks every kept read at once after a restart, and each one loaded from the stop was
-/// past its TTL, so the warm reran all of them (ar-9428). An unsettled read is refreshed as usual.
-/// A read in a task of its own (`within`, a refresh) is outside it.
-pub async fn warming<F: Future>(read: F) -> F::Output {
-    WARMING.scope((), read).await
+/// An unsettled read (none kept, or a write since) is read as usual. Two callers ask every kept
+/// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
+/// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
+/// passes over every tab cost about 140 CPU-s a landing (ar-9704). A read moved into a task of its
+/// own stays in it only through `carried` (`within` does); a refresh is outside it.
+pub async fn kept_only<F: Future>(read: F) -> F::Output {
+    KEPT_ONLY.scope((), read).await
 }
+
+/// `read` in the caller's `kept_only`, when it is in one, for a read it moves into a task of its
+/// own: a task-local does not cross `tokio::spawn`.
+pub fn carried<F: Future>(read: F) -> impl Future<Output = F::Output> {
+    let kept = KEPT_ONLY.try_with(|_| ()).is_ok();
+    async move {
+        match kept {
+            true => kept_only(read).await,
+            false => read.await,
+        }
+    }
+}
+
+/// What a request's user agent carries to be answered `kept_only`: agent-web-shot `--kept`, which
+/// the deploy check runs, puts it there (the same literal is in that script).
+pub const KEPT_UA: &str = "agent-web-kept";
 
 /// Where a landed refresh is announced: the pages' event channel, set once at start. Unset (the
 /// tests), nothing is announced.
@@ -300,8 +318,8 @@ where
             } else {
                 Some(Duration::ZERO)
             };
-            let warm = settled && WARMING.try_with(|_| ()).is_ok();
-            if let Some(wait) = wait.filter(|_| !warm) {
+            let kept_only = settled && KEPT_ONLY.try_with(|_| ()).is_ok();
+            if let Some(wait) = wait.filter(|_| !kept_only) {
                 if !inner.refreshing.swap(true, Ordering::SeqCst) {
                     drop(kept);
                     let (i, name) = (inner.clone(), self.name);
@@ -613,7 +631,7 @@ pub async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R
 /// `read` in its own task, waited on at most `max`: a request is answered in about that even
 /// when the read is cold, and the read goes on to fill its cache for the next one. `None` when the
 /// request gave up; then `late` gets the read once it lands, so a page told to wait can be told
-/// to read again. `Some(Err)` is a read that panicked.
+/// to read again. `Some(Err)` is a read that panicked. The read keeps the request's `kept_only`.
 pub async fn within<T: Send + 'static>(
     max: Duration,
     read: impl Future<Output = T> + Send + 'static,
@@ -626,14 +644,14 @@ pub async fn within<T: Send + 'static>(
     const GAVE_UP: u8 = 2; // mechanism: a state tag, no setting
     let settled = Arc::new(std::sync::atomic::AtomicU8::new(READING));
     let mine = settled.clone();
-    let mut fill = tokio::spawn(async move {
+    let mut fill = tokio::spawn(carried(async move {
         let (v, before) = stamped(read).await;
         let swap = mine.compare_exchange(READING, ANSWERED, Ordering::SeqCst, Ordering::SeqCst);
         if swap.is_err() {
             late(&v);
         }
         (v, before)
-    });
+    }));
     let joined = match tokio::time::timeout(max, &mut fill).await {
         Ok(j) => j,
         Err(_) => {
@@ -970,6 +988,37 @@ pub(crate) mod tests {
         assert!(
             include_str!("../static/ui.js").contains(&format!("\"{BEFORE_WRITE}\")")),
             "the page reads the stamp by this name"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_in_its_own_task_keeps_the_requests_kept_only() {
+        let c: Arc<ReadCache<u32, 60>> = Arc::new(ReadCache::new("test"));
+        let reads = counter();
+        c.get((), count(&reads, 6)).await.unwrap();
+        let ask = |n| {
+            let (c, r) = (c.clone(), count(&reads, n));
+            c.outdate();
+            within(
+                Duration::from_secs(5),
+                async move { c.get((), r).await },
+                |_| {},
+            )
+        };
+        let v = kept_only(ask(7)).await;
+        assert_eq!(*v.unwrap().unwrap().unwrap(), 6, "answered as kept");
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "a read in its own task (`within`) keeps the request's kept_only"
+        );
+        ask(8).await;
+        settle().await;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            2,
+            "a page's request refreshes it"
         );
     }
 
