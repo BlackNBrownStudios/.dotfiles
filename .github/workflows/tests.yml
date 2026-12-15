@@ -145,8 +145,10 @@ jobs:
       # The group's commits are its head's commits not on the base, one squash commit an entry, oldest
       # first, each the head of that entry's queue ref gh-readonly-queue/<base>/pr-<n>-<sha>. The refs
       # are read before the compare, so an entry ahead that merges between the two reads is on the base
-      # by the compare and none goes unplaced. A commit no queue ref heads (a rebuilt group's stale
-      # run, a queue that does not squash) fails closed: its PR is unknown.
+      # by the compare and none goes unplaced. A run whose own ref is gone tests a group the queue
+      # dropped or rebuilt (an entry ahead left the queue: #5728 in run 49064482738, ar-9445), and it
+      # fails saying so, in the shards' words. A commit no queue ref heads (an entry ahead that left
+      # between the queue's ref deletes, a queue that does not squash) fails closed: its PR is unknown.
       - name: No entry up to this one has a fork head
         id: guard
         env:
@@ -174,6 +176,10 @@ jobs:
           }
           [[ "$n" =~ ^[0-9]+$ ]] || fail "no PR number in the queue ref $HEAD_REF"
           refs=$(read_api --paginate "$api/git/matching-refs/heads/gh-readonly-queue/$b/") || fail "the queue refs API read failed 3 times, not a fork: re-run this job"
+          rc=0
+          jq -se --arg h "$HEAD_REF" 'any(.[][]; .ref == $h)' <<<"$refs" >/dev/null || rc=$?
+          [ "$rc" != 1 ] || fail "$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"
+          [ "$rc" = 0 ] || fail "the queue refs answer is not JSON, not a fork: re-run this job"
           cmp=$(read_api "$api/compare/$b...$HEAD_SHA") || fail "the compare API read failed 3 times, not a fork: re-run this job"
           read -r status total listed < <(jq -r '"\(.status) \(.total_commits) \(.commits | length)"' <<<"$cmp") ||
             fail "the compare answer is not JSON, not a fork: re-run this job"
@@ -186,7 +192,7 @@ jobs:
             | $c[0].commits[].sha | "\(.) \($m[.] // "-")"')
           own= forks=
           while read -r sha p; do
-            [ "$p" != - ] || fail "commit ${sha:0:8} in the group heads no queue ref, so its PR is unknown"
+            [ "$p" != - ] || fail "commit ${sha:0:8} in the group heads no queue ref (an entry ahead may have left the queue, or the queue does not squash), so its PR is unknown"
             [ "$p" != "$n" ] || own=yes
             pull=$(read_api "$api/pulls/$p") || fail "the pull request API read of #$p failed 3 times, not a fork: re-run this job"
             h=$(jq -r '.head.repo.full_name // "a deleted repo"' <<<"$pull")
@@ -703,6 +709,13 @@ jobs:
           timeout 30 git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$HEAD_REF" >/dev/null || rc=$?
           [ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }
           [ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"
+      # The job's clock, as in the weights job: timeout-minutes counts from the job's start and the
+      # shard step's deadline from this step, second only to the queue check (about 1 s). A hosted
+      # job reaches it about 2 s after the start, a pool pod once its container is up (10 s after
+      # the start at p50, 115 s at p99 over 4,722 pool shards, 2026-12-12 23:58Z to 12-15 00:25Z,
+      # ar-9045), and the deadline does not yet cover that lag.
+      - name: Start the job's clock
+        run: echo "SHARD_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
       # above the weights job), and the fonts and wallpapers were about 150 MB of each pod's
       # writes that no fast file reads.
@@ -743,8 +756,8 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # On main (the runs whose JUnit the gate lays over the weights table) and in the merge queue the
-      # shard stops bats SHARD_STOP_MARGIN seconds before the job's 10-minute guard, counted from the job's start
-      # (the runner writes the event file then; a time outside the guard falls back to now), so a
+      # shard stops bats SHARD_STOP_MARGIN seconds before the job's 10-minute guard, counted from the job's
+      # clock step (a time outside the guard falls back to now), so a
       # shard the split overloaded still uploads the JUnit of every file that finished, and each
       # other file as cut with an estimate of the time it ran, which the gate takes as a floor
       # (tests/Makefile test-files, tests/shard.sh --unfinished). Why: a shard cut at the guard
@@ -773,7 +786,9 @@ jobs:
           fi
           if [ "$SHARD_STOP" = true ]; then
             now=$(date +%s)
-            began=$(stat -c %Y "$GITHUB_EVENT_PATH" 2>/dev/null) || began=$now
+            # Not the event file's mtime: the runner rewrites it for each step, so it read "began 0s ago"
+            # and three hosted queue shards ran into the guard at 617-619 s (ar-9045).
+            began=${SHARD_START_S:?the clock step did not run}
             ((began <= now && began > now - SHARD_GUARD)) || began=$now
             export SHARD_DEADLINE=$((began + SHARD_GUARD - SHARD_STOP_MARGIN))
             echo "bats stops at $(date -u -d "@$SHARD_DEADLINE" +%TZ), $((SHARD_DEADLINE - now))s from now; the job began $((now - began))s ago"
@@ -1149,6 +1164,8 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
+      # Keyed like the notes binary: the crates, plus each file outside them that an include_str! or
+      # build.rs reads (unit/ci_bin_keys.bats checks the list).
       - name: Restore the front binaries
         id: bin
         uses: actions/cache/restore@v4
@@ -1158,7 +1175,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1274,14 +1291,15 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
-      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus the store registry
-      # agent-core builds in (agent_core::store). Only main saves it.
+      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus each file outside them
+      # that an include_str! or build.rs of theirs reads (unit/ci_bin_keys.bats checks that list).
+      # Only main saves it.
       - name: Restore the notes binary
         id: bin
         uses: actions/cache/restore@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
-          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
+          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '.config/agent-panel/*.conf', '.config/priority/priorities.json', '.config/comms-lint/channels.toml', '.config/inbox-triage/rules/priority-reasons.tsv', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', 'tests/fixtures/at-gates.tsv', 'tests/fixtures/admission/admission.json', 'tests/fixtures/agent-board.tsv', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
         if: steps.bin.outputs.cache-hit != 'true'
