@@ -149,12 +149,18 @@ in_repo_dir() {
 
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
 # on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
-# reads the GitHub mirror, whose same number is another PR (ar-6518).
+# reads the GitHub mirror, whose same number is another PR (ar-6518). A forge it cannot read (so_ref_forgejo past
+# rc 2: an unbuilt fleet-forge) is that rc, never gh: the brief says so (pr_fj_unread). rc 2, a Forgejo-canonical
+# clone with no listed remote, keeps the ref's GitHub reading, as before.
 pr_fj() {
-  local fj
+  local fj rc=0
   [[ "$2" == */*#* ]] || return 0
-  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) && printf '%s\n' "$fj" || true
+  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) || rc=$?
+  case $rc in 0) printf '%s\n' "$fj" ;; 1 | 2) ;; *) return "$rc" ;; esac
 }
+
+# pr_fj_unread <rc> -> the brief's checkout words for a PR whose forge pr_fj could not read.
+pr_fj_unread() { printf '%s' "which forge it is on could not be read here (pr_fj rc $1), so find that first (git remote -v of its checkout) and use gh only for a GitHub one: gh reads the GitHub mirror, whose same number is another PR"; }
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
 # its stdin, never its argv, where ps shows it.
@@ -652,7 +658,7 @@ item_pinned() {
 # One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
 # while another item holds that area (area_holders), and of several such items of one free area only the first in
 # agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it.
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852).
 # Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
 # fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
@@ -665,10 +671,8 @@ runnable() {
   holders=$(area_holders) || return 1
   # bounded: one line per active item that holds an area
   jq -sc --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ"'
-    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
-    def area_bound: (any(.branch, .pr, .open_pr; words | length > 0) | not)
-      and (.area // "" | IN("", "-") | not) and (.tags | words | index("red")) == null;
+    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$AREA_JQ"'
+    def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
     def akey: "\(.project)/\(.area)" | ascii_downcase;
     map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
     | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
@@ -682,13 +686,21 @@ runnable() {
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
 
+# proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
+# merge, and returns so_forge_remote's rc: 1 GitHub or no dir, 2 Forgejo-canonical with no listed host, past 2
+# a forge it cannot read (an unbuilt fleet-forge). close_row, takeover_branch and the stranded-PR promote share it.
+proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
+
+# The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
+# checkout line, a merge's proof remote), so past the lease an unbuilt fleet-forge stops them (forge_ready, its
+# message on stderr) rather than reading every Forgejo repo as GitHub.
 main() {
   # Dispatch is a singleton: on any machine but the fleet lease's holder the verbs that start and
   # reap sessions stand down before they read anything.
   case "${1:-}" in
-    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
-    kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$1 ${2:-}" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
+    run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
+    kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$1 ${2:-}" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
   esac
   case "${1:-}" in
     run)

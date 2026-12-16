@@ -185,7 +185,7 @@ load 'common'
 }
 
 # 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
-@test "a failed close of a merge train's item records end_reason stopped; another filer's, an ok close and an explicit --end are left as given" {
+@test "a failed close of a merge train's item records end_reason stopped; an ok close and an explicit --end are left as given" {
   "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
   run "$AQ" move land-train-9 done --status failed
   assert_success
@@ -199,10 +199,38 @@ load 'common'
   run "$AQ" move land-train-11 done --status failed --end provider
   assert_success
   assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
-  "$AQ" add --running --project game --from session --slug other "other" >/dev/null
-  run "$AQ" move other done --status failed
+}
+
+# 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
+@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+  "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item other)" end_reason)" ""
+  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"* ]] || fail "note: $(field "$(done_item s1)" note)"
+  "$AQ" add --running --project game --slug s2 "s2" >/dev/null
+  run "$AQ" move s2 done --status failed --why "the gate stayed red"
+  assert_success
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
+  "$AQ" add --running --project game --slug s3 "s3" >/dev/null
+  run "$AQ" move s3 done --status failed --end timeout
+  assert_success
+  assert_equal "$(field "$(done_item s3)" end_reason)" timeout
+  "$AQ" add --running --project game --slug s4 "s4" >/dev/null
+  "$AQ" set s4 end_reason=limit >/dev/null
+  run "$AQ" move s4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s4)" end_reason)" limit
+  "$AQ" add --running --project game --slug s5 "s5" >/dev/null
+  run "$AQ" cancel s5
+  assert_success
+  assert_equal "$(field "$(done_item s5)" end_reason)" ""
+  "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
+  run "$AQ" move s6 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s6)" end_reason)" ""
 }
 
 # 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
@@ -1099,6 +1127,63 @@ EOS
   assert_failure 75
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
+}
+
+# red_fixture <slug> <extra header lines>: a running red runner item with cause:c0ffee01, and a fleet-triage stub whose
+# `triage --causes` prints NOTES_FIXTURE/causes and exits NOTES_FIXTURE/causes.rc, logging each call in triage.log.
+red_fixture() {
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: %s\nproject: game\npriority: urgent\nfrom: fleet-bench\ntags: red cause:c0ffee01\n%squeued: 2026-11-24T10:00:00Z\nstarted: 2026-11-24T10:00:00Z\n---\nfix(runner): gc is FAILED\n' \
+    "$1" "${2:-}" > "$AGENT_QUEUE_DIR/running/20261124-100000-$1.md"
+  cat > "$SANDBOX/bin/fleet-triage" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NOTES_FIXTURE/triage.log"
+[ "$1 $2" = "triage --causes" ] || exit 2
+cat "$NOTES_FIXTURE/causes" 2>/dev/null
+exit "$(cat "$NOTES_FIXTURE/causes.rc" 2>/dev/null || echo 0)"
+EOS
+  chmod +x "$SANDBOX/bin/fleet-triage"
+}
+
+# ar-9703 closed ok with no merge and no proves_at while its alert still fired; triage reopened its row 12 minutes later
+# and escalated the cause as a fix that did not hold (plan pasted-content-id-4d39-abstract-llama P7).
+@test "move done ok refuses a red item whose cause triage still lists until it has proves_at or a merge; a cleared cause, a failed close or an unreadable list closes (ar-9813)" {
+  bats_require_minimum_version 1.5.0
+  printf 'red alert cause:0000beef\tcheck(alert): other firing\nred cause:c0ffee01 retry:x\tfix(runner): gc is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-gc
+  run "$AQ" move red-gc done --status ok
+  assert_failure 6
+  assert_output --partial 'red-gc is a red item whose cause c0ffee01 triage still lists'
+  assert_output --partial 'agent-queue set red-gc proves_at='
+  [ -f "$(item running red-gc)" ]
+  # With its proof time set, the same close goes through, and reads no list.
+  : > "$NOTES_FIXTURE/triage.log"
+  run "$AQ" set red-gc proves_at=2026-11-25T12:00:00Z
+  assert_success
+  run "$AQ" move red-gc done --status ok
+  assert_success
+  assert_equal "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-red-gc.md)" status)" ok
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A merged fix owns its cause past the close (triage cause_tries), so it closes while the cause is listed.
+  red_fixture red-merged $'pr: o/game#12\nmerged: abc123\n'
+  run "$AQ" move red-merged done --status ok
+  assert_success
+  # A failed close says nothing about the red.
+  red_fixture red-fail
+  run "$AQ" move red-fail done --status failed
+  assert_success
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A cause the list no longer holds (a longer cause that starts with it is another) closes.
+  printf 'red cause:c0ffee012\tfix(runner): gc2 is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-cleared
+  run "$AQ" move red-cleared done --status ok
+  assert_success
+  # A list fleet-triage cannot read is said, and the close goes through.
+  printf '1\n' > "$NOTES_FIXTURE/causes.rc"
+  red_fixture red-unread
+  run --separate-stderr "$AQ" move red-unread done --status ok
+  assert_success
+  [[ "$stderr" == *"red-unread's cause c0ffee01 not checked (fleet-triage triage --causes could not be read)"* ]]
 }
 
 # ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,

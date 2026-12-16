@@ -161,7 +161,7 @@ cmd_revive() {
   repo=$(wt_repo_name "$main")
   wt_repo_lock "$repo"
   ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
-  remote=$(wt_trunk_remote "$main")
+  remote=$(wt_trunk_remote "$main") || panel_die "cannot tell which remote $main lands on"
   cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.

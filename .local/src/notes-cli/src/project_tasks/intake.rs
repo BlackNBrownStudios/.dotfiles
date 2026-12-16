@@ -73,7 +73,7 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer) {
+    if d.joins_twin(p, writer) || owned_elsewhere(name, &d.content, writer) {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)

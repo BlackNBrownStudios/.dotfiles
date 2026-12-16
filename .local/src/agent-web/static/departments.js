@@ -74,7 +74,7 @@ const D_LISTS = {
     hint: "search, or state:ok", empty: "No checklist item matches.",
     labels: { item: ["item"], state: ["state"], says: ["says"], evidence: ["evidence"] },
     cells: {
-      item: (c) => `<td>${esc(c.item)}</td>`,
+      item: (c) => `<td>${esc(shownFull(c.item))}</td>`,
       state: (c) => `<td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>`,
       says: (c) => `<td>${pDash(shownFull(c.says))}</td>`,
       evidence: (c) => `<td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td>`,
@@ -87,7 +87,7 @@ const D_LISTS = {
       source: (p) => `<td>${esc(p.source)}</td>`,
       kind: (p) => `<td>${esc(p.kind)}</td>`,
       for: (p) => `<td class="muted">${p.shared ? "every product" : "this one"}</td>`,
-      last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>`,
+      last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(shownFull(p.last_says))}</td>`,
       verdict: (p) => `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td>`,
       record: (p) => `<td class="wrap">${pDash(p.record)}</td>`,
     },
@@ -100,13 +100,13 @@ const D_PART = {
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div data-plist="outbound"></div>`
-    : `<div class="kb-card muted">${esc(d.outbound_says || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
+    : `<div class="kb-card muted">${esc(shownFull(d.outbound_says) || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
     ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
     ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
-    : `<div class="muted">${esc(d.numbers_says)}</div>`) +
+    : `<div class="muted">${esc(shownFull(d.numbers_says))}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length
     ? `<div data-plist="pipes"></div>`
@@ -121,6 +121,6 @@ function deptPane(key, id) {
   const d = deptOf(key, id);
   if (!d) return `<div class="kb-card muted">${esc(got.data.says || NOT_READ)}</div>`;
   const secs = PROJECT_DEPTS.find((t) => t[0] === id)[2];
-  return stalePanel(got.err) + `<div class="muted qstats">${esc(d.question)}</div>` +
+  return stalePanel(got.err) + `<div class="muted qstats">${esc(shownFull(d.question))}</div>` +
     secs.map((s) => D_PART[s.slice(s.lastIndexOf("-"))](d, s)).join("");
 }

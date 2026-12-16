@@ -361,6 +361,18 @@ mod tests {
             n.run("at 2026-12-10T08:13 a1-b x-2 pod web-12"),
             "at N-N-NTN:N aN-b S pod S"
         );
+        // Negative control (P3): two item slugs, one fault, one signature; a runner name stays.
+        let slug = |s: &str| {
+            n.run(&format!("fleet-dispatch-kick: could not start queue item {s} (exit 1): worktree: no free slot"))
+        };
+        assert_eq!(
+            slug("have-bee-gone-for-snoopy-dewdrop-p8"),
+            slug("pasted-content-id-4d39-abstract-p3")
+        );
+        assert_eq!(
+            slug("ar-9015"),
+            "fleet-dispatch-kick: could not start queue item S (exit N): worktree: no free slot"
+        );
         let k = Sed::red_key();
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),

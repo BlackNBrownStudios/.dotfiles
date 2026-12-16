@@ -65,7 +65,8 @@ load 'common'
   assert_success
   assert_line 'fetch: merged forgejo/main (1 behind) into the head and pushed it'
   assert_line 'proof: evidence commit 0123456789abcdef is an ancestor of forgejo/main'
-  run grep -c '^gh \(pr\|api\|run\)\|origin' "$LOG"
+  # (the ledger retire names its writer, --origin agent-land, no remote)
+  run grep -c '^gh \(pr\|api\|run\)\|origin' <(grep -v -e ' --origin agent-land ' "$LOG")
   assert_output 0
   run grep -c '^git push -q forgejo HEAD:refs/heads/pr-42$' "$LOG"
   assert_output 1
