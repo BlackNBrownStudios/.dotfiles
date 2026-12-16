@@ -384,9 +384,9 @@ function nextAt(t) {
 // The cells by column (Row::COLUMNS order); `L` is the row's links. A night member's next start
 // and schedule open its runner's Schedules row (Kind::Schedule), a cron's its own.
 const PIP_CELLS = {
-  state: (r) => `<td title="${esc(r.why)}">${statePill(r.state, pipLevel(r.state))}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
+  state: (r) => `<td title="${esc(shownFull(r.why))}">${statePill(r.state, pipLevel(r.state))}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
   repo: (r, L) => td("", tblLink(L.repo, r.project)),
-  pipeline: (r) => `<td class="wrap" title="${esc(r.file)}">${esc(r.pipeline)}</td>`,
+  pipeline: (r) => `<td class="wrap" title="${esc(r.file)}">${esc(shownFull(r.pipeline))}</td>`,
   trigger: (r) => td("muted", esc(r.trigger) || "-"),
   nightly: (r) => td(r.nightly === "held" ? "warn" : "", esc(r.nightly) || "-"),
   schedule: (r, L) => td("wrap muted", r.schedule ? tblLink(L.next, r.schedule) : "-"),
@@ -459,13 +459,13 @@ function pipBody(t) {
 function pipDetail(r, o) {
   // The why is a sentence, hued as levelClass text; the state word itself is the row's pill.
   const tone = pipLevel(r.state);
-  let html = `<div class="sdet"><div class="cline ${levelClass(tone)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
+  let html = `<div class="sdet"><div class="cline ${levelClass(tone)}">${esc(shownFull(r.why))}</div>` + kvLine("File", esc(r.file));
   if (!o || o.key !== pipKey(r)) return html + `<div class="cline muted">reading...</div></div>`;
   if (o.err) return html + `<div class="cline down">${esc(o.err)}</div></div>`;
   if (!o.d) return html + `<div class="cline muted">reading...</div></div>`;
   const d = o.d;
-  html += kvLine("Purpose", esc(d.purpose || "")) + kvLine("Crons", esc((d.crons || []).join("; "))) + kvLine("Jobs", esc(d.jobs)) +
-    kvLine("Night title", esc(d.night_title || ""));
+  html += kvLine("Purpose", esc(shownFull(d.purpose))) + kvLine("Crons", esc((d.crons || []).map(shownFull).join("; "))) +
+    kvLine("Jobs", esc(shownFull(d.jobs))) + kvLine("Night title", esc(shownFull(d.night_title)));
   const runs = d.runs_table && d.runs_table.total ? prun.html() : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;
   return html + `<div class="cline"><b>Last runs</b></div>${runs}</div>`;
 }

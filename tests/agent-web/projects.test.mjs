@@ -49,7 +49,7 @@ const shown = (role, text, full) => ({ role, text, ...(full ? { full } : {}) });
 const NOTE = { headline: shown("note", "landed it"), rows: [{ label: shown("chip", "Done"), value: shown("note", "the arena (#9).") }, { label: shown("chip", "Needs you"), value: shown("note", "cut at the cap...", "cut at the cap and then the rest of the line") }] };
 
 const card = (o) => ({
-  profile: "bnb", name: "demo", stage: "alpha", version: "v0.1.0", goal: "ship the menu",
+  profile: "bnb", name: "demo", stage: "alpha", version: "v0.1.0", goal: shown("note", "ship the menu"),
   progress: { open: 2, done: 1, open_weight: 3, done_weight: 1, closed_7d: 1, closed_weight_7d: 1 },
   window: { version: "v0.1.0", opened: "2026-11-15", due: "2026-11-22", committed: 4, delivered: 1, open: 3, dropped: 0, interrupted: 0, days_left: 4 }, window_says: "1/4 due 11-22", window_share: 25, window_cell: "1/4", due_cell: "4d",
   requested: 1, inbox: 2, running: [], flight: { says: { role: "note", text: "In flight: 0 running -> Flow (project:demo)" }, n: 0, level: "neutral", href: "#flow?q=project:demo" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
@@ -206,7 +206,7 @@ const page = {
   // hub-core sorts them (`Requirement::rank`): failing first, then a human's.
   next_rows: [{ stage: "beta", result: "FAIL", requirement: shown("note", "a soak test") }, { stage: "beta", result: "HUMAN", requirement: shown("note", "sign off") }, { stage: "beta", result: "TODO", requirement: shown("note", "a playtest") }],
   shipped_says: shown("sub", "none yet"), shipped: [], errors: [],
-  release_tab: { versions: [], apps: [], legacy_versions: [], legacy_apps: [], line_text: "no app releases under this project, so no line", legacy_says: "0 versions, 0 apps", elsewhere: [], errors: [] },
+  release_tab: { versions: [], apps: [], legacy_versions: [], legacy_apps: [], line_text: shown("note", "no app releases under this project, so no line"), legacy_says: shown("note", "0 versions, 0 apps"), elsewhere: [], errors: [] },
   timeline: { says: shown("note", "7d: 1 commit (1 red on CI), 1 PR"), older: 3, notes: ["PRs: the origin is not GitHub"], lines: [
     { line: "2h  commit  fix the menu  CI red", level: "bad", url: "https://ci.example/run/1" },
     { line: "3h  PR      #7 opened: <menu>", level: "ok", url: "javascript:alert(1)" },
@@ -1158,15 +1158,15 @@ test("Coverage is one row per typed project, a cell its department's word linked
 });
 
 test("Releases lists the line's versions newest first, the apps with a line, and folds the legacy shut", async () => {
-  const ver = (version, line_text, o = {}) => ({ version, status: "released", level: "ok", line_text, done: 2, total: 4, progress_text: "2 of 4 rows", cut_text: `${version}-web 11-19`, href: `#releases/versions/demo%2F${version.slice(1)}`, ...o });
-  const app = (name, line) => ({ app: name, status_text: "live", level: "ok", live_text: "prod 11-19", released_text: "v0.6.0", line_text: line, href: `#releases/apps/${name}` });
+  const ver = (version, line_text, o = {}) => ({ version, status: "released", level: "ok", line_text: shown("sub", line_text), done: 2, total: 4, progress_text: shown("sub", "2 of 4 rows"), cut_text: shown("sub", `${version}-web 11-19`), href: `#releases/versions/demo%2F${version.slice(1)}`, ...o });
+  const app = (name, line) => ({ app: name, status_text: shown("chip", "live"), level: "ok", live_text: shown("sub", "prod 11-19"), released_text: shown("note", "v0.6.0"), line_text: shown("sub", line), href: `#releases/apps/${name}` });
   const release_tab = {
     versions: [ver("v0.6.0", "on the line"), ver("v0.5.9", "cut outside the release flow", { level: "warn", status: "unreleased" })],
     apps: [app("demo-web", "from v0.5.0")],
     legacy_versions: [ver("v0.1.0", "before the line", { level: "neutral", status: "legacy" })],
     legacy_apps: [app("demo-<old>", "no line")],
-    line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
-    elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
+    line_text: shown("sub", "line from v0.5.0"), legacy_says: shown("note", "1 version, 1 app from before the release line"),
+    elsewhere: [{ text: shown("note", "demo-cli releases under tools"), href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
   const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: shown("note", "13 flags") }, { app: "demo-<old>", flags: 0, text: shown("note", "no flags") }] };
   const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";

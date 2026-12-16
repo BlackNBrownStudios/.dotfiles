@@ -84,7 +84,9 @@ pub fn hints(feed: &Feed, stats: &[Stats]) -> Vec<Hint> {
         if r.section.as_deref() == Some("epics") {
             let e = stats
                 .iter()
-                .filter(|s| s.profile == r.profile && Some(s.name.as_str()) == r.project.as_deref())
+                .filter(|s| {
+                    s.profile == r.profile && Some(s.project.as_str()) == r.project.as_deref()
+                })
                 .flat_map(|s| &s.epics)
                 .find(|e| Some(e.id.as_str()) == r.id.as_deref());
             if let Some(e) = e {
@@ -109,7 +111,7 @@ pub fn heads(feed: &Feed, cards: &[Card]) -> Vec<Head> {
         .filter_map(|p| {
             let c = cards
                 .iter()
-                .find(|c| c.name == p.project && c.profile == p.profile)?;
+                .find(|c| c.project == p.project && c.profile == p.profile)?;
             Some(Head {
                 profile: p.profile.clone(),
                 project: p.project.clone(),
@@ -292,7 +294,7 @@ mod tests {
     fn stats(closed_weight_28d: u32, filed_weight_28d: u32) -> Stats {
         Stats {
             profile: "personal".into(),
-            name: "db".into(),
+            project: "db".into(),
             stage: "alpha".into(),
             progress: Progress {
                 closed_weight_28d,
@@ -450,7 +452,7 @@ mod tests {
         };
         let named = Card {
             profile: "personal".into(),
-            name: "db".into(),
+            project: "db".into(),
             ..c
         };
         assert_eq!(heads(&feed, &[named])[0].dir, "/n/db");

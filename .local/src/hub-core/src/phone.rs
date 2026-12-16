@@ -398,11 +398,11 @@ fn project(c: &Card) -> String {
         s
     };
     let mut tail = rest("running", "waiting");
-    if c.name.chars().count() + tail.chars().count() > LINE_MAX {
+    if c.project.chars().count() + tail.chars().count() > LINE_MAX {
         tail = rest("run", "wait");
     }
     let room = LINE_MAX.saturating_sub(tail.chars().count());
-    format!("{}{tail}", cap(&c.name, room))
+    format!("{}{tail}", cap(&c.project, room))
 }
 
 /// "Projects: 4 in flight of 25", then the first `CARDS` in flight, one line each, in the

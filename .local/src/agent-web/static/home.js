@@ -159,13 +159,13 @@ const PROP_COLS = { stream: ["stream"], project: ["project"], proposal: ["propos
 function propRow(p) {
   const pend = (verb) => pendingAttrs(`prop:${p.id}:${verb}`, { lock: `prop:${p.id}` });
   const row = `<tr class="prop" data-prop="${esc(p.id)}"><td>${esc(p.stream)}</td><td>${esc(p.project)}</td>` +
-    `<td class="wrap">${esc(shownFull(p.title))}${p.error ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
+    `<td class="wrap">${esc(shownFull(p.title))}${shownFull(p.error) ? ` <span class="cchip warn">accept failed</span>` : ""}</td><td class="n" title="${esc(p.created)}">${esc(ago(p.created))}</td>` +
     `<td class="n"><button class="btn sm primary" data-accept="${esc(p.id)}"${pend("accept")}>Accept</button> ` +
     `<button class="btn sm" data-reject="${esc(p.id)}"${pend("reject")}>Reject</button></td></tr>`;
   if (hst.prop.open !== p.id) return row;
   const link = /^https?:\/\//.test(p.evidence) ? `<a href="${esc(p.evidence)}" target="_blank" rel="noopener">${esc(p.evidence)}</a>` : esc(p.evidence);
-  return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(p.why))}${kvLine("Evidence", link)}` +
-    `${kvLine("Accept runs", `<code>${esc(p.does)}</code>`)}${kvLine("Last accept failed", esc(p.error || ""))}${kvLine("Expires", esc(p.expires))}</td></tr>`;
+  return row + `<tr class="wdet"><td colspan="5">${kvLine("Why", esc(shownFull(p.why)))}${kvLine("Evidence", link)}` +
+    `${kvLine("Accept runs", `<code>${esc(p.does)}</code>`)}${kvLine("Last accept failed", esc(shownFull(p.error)))}${kvLine("Expires", esc(p.expires))}</td></tr>`;
 }
 
 // The section: one line when nothing is open, else the shared table. The search box keeps

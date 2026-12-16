@@ -238,14 +238,14 @@ mod tests {
     fn cards() -> Projects {
         let card = |name: &str, stage: &str, waiting: usize| Card {
             profile: "personal".into(),
-            name: name.into(),
+            project: name.into(),
             stage: stage.into(),
             waiting,
             ..Default::default()
         };
         Projects {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
-            unlinked: vec!["dotfiles: tidy".into()],
+            unlinked: vec![hub_core::display::Shown::note("dotfiles: tidy")],
             errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board_open: Some(7),
             board_running: Some(2),

@@ -72,7 +72,7 @@ impl Row for LaneRow {
 pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
     let p = p?;
     let (queue, record) = (queue?, p.lanes.as_ref()?);
-    let by_slug: HashMap<&str, _> = record.iter().map(|l| (l.item.as_str(), l)).collect();
+    let by_slug: HashMap<&str, _> = record.iter().map(|l| (l.queue_item.as_str(), l)).collect();
     let live: Vec<_> = (queue.items.iter())
         .filter(|i| i.state != State::Done)
         .collect();
@@ -83,8 +83,8 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
                 slug: i.slug.clone(),
                 title: i.title.clone(),
                 project: i.project.clone(),
-                stage: l.step.clone(),
-                label: crate::display::Shown::chip(&super::step_label(&l.step)),
+                stage: l.chain_step.clone(),
+                label: crate::display::Shown::chip(&super::step_label(&l.chain_step)),
                 here_min: l.here_min,
                 min: IN_FLIGHT
                     .iter()
@@ -141,8 +141,8 @@ mod tests {
 
     fn lane(item: &str, step: &str, here_min: i64, min: &[(&str, i64)]) -> Lane {
         Lane {
-            item: item.into(),
-            step: step.into(),
+            queue_item: item.into(),
+            chain_step: step.into(),
             here_min,
             min: min.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
         }

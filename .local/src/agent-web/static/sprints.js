@@ -120,7 +120,7 @@ function sprWindows(d) {
 // Each project's last scored window, unscoped only.
 function sprLast(d) {
   const t = d.last_table, labels = sprLabels(d.last_heads), cols = tblCols(t, labels);
-  const cell = (l, i, k) => (k === "line" ? `<td class="wrap muted">${esc(l.line)}</td>` : `<td>${tblLink(tblLinks(t, i)[k], l[k])}</td>`);
+  const cell = (l, i, k) => (k === "line" ? `<td class="wrap muted">${esc(shownFull(l.line))}</td>` : `<td>${tblLink(tblLinks(t, i)[k], l[k])}</td>`);
   return d.last.length
     ? tblPanel(tblHead(t, labels), d.last.map((l, i) => `<tr>${cols.map((c) => cell(l, i, c.key)).join("")}</tr>`))
     : tblEmpty(t, "No project has a scored window.");

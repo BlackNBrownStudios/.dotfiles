@@ -109,9 +109,9 @@ mod tests {
         r.state = state.into();
         r.repo = "Org/app".into();
         r.project = "app".into();
-        r.pipeline = name.into();
+        r.pipeline = hub_core::display::Shown::name(name);
         r.file = format!(".github/workflows/{name}.yml");
-        r.trigger = trigger.into();
+        r.on = trigger.into();
         r.last_id = Some(7);
         r
     }
@@ -172,7 +172,7 @@ mod tests {
             event: "push".into(),
             title: hub_core::display::Shown::title("t"),
             state: "green".into(),
-            conclusion: Some(c.into()),
+            result: Some(c.into()),
             took: Some(60),
             link: Link::to(Kind::CiRun, format!("app/{id}")),
         };
@@ -180,7 +180,7 @@ mod tests {
             row: Pipeline::default(),
             purpose: None,
             crons: vec![],
-            jobs: String::new(),
+            jobs: hub_core::display::Shown::default(),
             night_title: None,
             runs: vec![
                 run(1, "main", "success"),

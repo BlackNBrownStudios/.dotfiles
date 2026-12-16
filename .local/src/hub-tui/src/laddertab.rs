@@ -420,7 +420,7 @@ mod tests {
         let l = ladder();
         let cards = [hub_core::projects::Card {
             profile: "bnb".into(),
-            name: "busy".into(),
+            project: "busy".into(),
             ..Default::default()
         }];
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Char('t')), &cards, &l, 10));

@@ -9,17 +9,17 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
     // One item in running for the whole 24h, sixty on a PR for ten hours each: the pile wins.
     let mut p = pipe(0.5);
     p.steps.push(Step {
-        step: "running".into(),
+        chain_step: "running".into(),
         wip: Some(1),
         work_min_24h: Some(1440.0),
         ..Step::default()
     });
     p.steps.push(Step {
-        step: "review".into(),
+        chain_step: "review".into(),
         wip: Some(60),
         work_min_24h: Some(36000.0),
         why: vec![Reason {
-            reason: "land failed, checks: gate".into(),
+            reason: Shown::note("land failed, checks: gate"),
             n: 31,
         }],
         ..Step::default()
@@ -39,7 +39,11 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
     // Waiting's work opens running, the state it is a part of. Under an hour reads in minutes, and
     // with steps unreported there is no share to give.
     let mut p = pipe(0.5);
-    let w = p.steps.iter_mut().find(|s| s.step == "waiting").unwrap();
+    let w = p
+        .steps
+        .iter_mut()
+        .find(|s| s.chain_step == "waiting")
+        .unwrap();
     w.work_min_24h = Some(20.0);
     let r = build(Some(&queue()), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
@@ -64,12 +68,12 @@ fn a_state_strip_reads_its_flow_wait_work_and_top_reasons() {
         s.work_min_24h.get_or_insert(0.0);
     }
     p.steps.push(Step {
-        step: "running".into(),
+        chain_step: "running".into(),
         work_min_24h: Some(0.0),
         ..Step::default()
     });
     p.steps.push(Step {
-        step: "review".into(),
+        chain_step: "review".into(),
         in_24h: Some(40),
         out_24h: Some(31),
         age_p50_min: Some(360.0),
@@ -77,19 +81,19 @@ fn a_state_strip_reads_its_flow_wait_work_and_top_reasons() {
         work_min_24h: Some(36000.0),
         why: vec![
             Reason {
-                reason: "runnable".into(),
+                reason: Shown::note("runnable"),
                 n: 9,
             },
             Reason {
-                reason: "land failed, conflict with origin/main after the rebase".into(),
+                reason: Shown::note("land failed, conflict with origin/main after the rebase"),
                 n: 48,
             },
             Reason {
-                reason: "land failed, checks: gate".into(),
+                reason: Shown::note("land failed, checks: gate"),
                 n: 31,
             },
             Reason {
-                reason: "third".into(),
+                reason: Shown::note("third"),
                 n: 2,
             },
         ],
@@ -118,17 +122,17 @@ fn running_strip_carries_waiting_work_and_a_store_strip_has_none() {
     for (k, m) in [("queued", 0.0), ("waiting", 60.0), ("backlog", 9000.0)] {
         p.steps
             .iter_mut()
-            .find(|s| s.step == k)
+            .find(|s| s.chain_step == k)
             .unwrap()
             .work_min_24h = Some(m);
     }
     p.steps.push(Step {
-        step: "running".into(),
+        chain_step: "running".into(),
         work_min_24h: Some(120.0),
         ..Step::default()
     });
     p.steps.push(Step {
-        step: "review".into(),
+        chain_step: "review".into(),
         work_min_24h: Some(180.0),
         ..Step::default()
     });

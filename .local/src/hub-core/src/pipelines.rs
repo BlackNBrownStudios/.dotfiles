@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::builds::{self, Run};
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
@@ -36,16 +36,19 @@ pub struct Pipeline {
     /// `red`, `amber`, `ok` or `off`.
     pub state: String,
     /// Why it is in that state: `last run on main failed 11-11 22:04`.
-    pub why: String,
+    pub why: Shown,
     pub forge: String,
     /// The repo's slug; `project` is what the column draws.
     pub repo: String,
     pub project: String,
-    pub pipeline: String,
+    /// Its name: the night set's run title, the workflow's `name:`, else its file's.
+    pub pipeline: Shown,
     /// The workflow's file in the repo (`.github/workflows/test.yml`); the column draws its name.
     pub file: String,
-    /// What started its runs, most first (`dispatch, pr`), and `cron` when it has one.
-    pub trigger: String,
+    /// What started its runs, most first (`dispatch, pr`), and `cron` when it has one: event
+    /// words, the facet `trigger:cron` reads.
+    #[serde(rename = "trigger")]
+    pub on: String,
     /// `on` in the night step, `wide` in the step after it, `held` out of the night, empty when not a member.
     pub nightly: String,
     /// Its crons in words, or the night runner's schedule.
@@ -112,9 +115,9 @@ impl Row for Pipeline {
         match col {
             "state" => Val::dash(&self.state),
             "repo" => Val::dash(&self.project),
-            "pipeline" => Val::dash(&self.pipeline),
+            "pipeline" => Val::dash(self.pipeline.full()),
             "file" => Val::dash(self.file_name()),
-            "trigger" => Val::dash(&self.trigger),
+            "trigger" => Val::dash(&self.on),
             "nightly" => Val::dash(&self.nightly),
             "schedule" => Val::dash(&self.schedule),
             "next" => Val::int(self.next),
@@ -132,7 +135,7 @@ impl Row for Pipeline {
     fn vals(&self, col: &str) -> Vec<Val> {
         match col {
             "trigger" => self
-                .trigger
+                .on
                 .split(", ")
                 .filter(|t| !t.is_empty())
                 .map(|t| Val::Text(t.to_string()))
@@ -162,16 +165,15 @@ impl Row for Pipeline {
     fn text(&self) -> String {
         [
             &self.state,
-            &self.repo,
+            self.repo.as_str(),
             &self.project,
-            &self.pipeline,
+            self.pipeline.full(),
             &self.file,
-            &self.trigger,
+            &self.on,
             &self.nightly,
             &self.schedule,
-            &self.why,
+            self.why.full(),
         ]
-        .map(String::as_str)
         .join("\n")
         .to_lowercase()
     }
@@ -193,13 +195,13 @@ pub struct Pipelines {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Detail {
     pub row: Pipeline,
-    pub purpose: Option<String>,
+    pub purpose: Option<Shown>,
     /// Each cron and its words: `0 9 * * 1 (09:00 Mon)`.
-    pub crons: Vec<String>,
+    pub crons: Vec<Shown>,
     /// Its jobs by layer (`schedules::layers`).
-    pub jobs: String,
+    pub jobs: Shown,
     /// The run title the night set starts it as, for a member.
-    pub night_title: Option<String>,
+    pub night_title: Option<Shown>,
     pub runs: Vec<DetailRun>,
 }
 
@@ -212,7 +214,9 @@ pub struct DetailRun {
     pub event: String,
     pub title: crate::display::Shown,
     pub state: String,
-    pub conclusion: Option<String>,
+    /// Its conclusion (`success`, `failure`); none while it runs.
+    #[serde(rename = "conclusion")]
+    pub result: Option<String>,
     pub took: Option<i64>,
     /// Its record (`links::Kind::CiRun`).
     pub link: Link,
@@ -221,7 +225,7 @@ pub struct DetailRun {
 impl DetailRun {
     /// Its conclusion, or its state while it has none.
     fn result(&self) -> &str {
-        self.conclusion.as_deref().unwrap_or(&self.state)
+        self.result.as_deref().unwrap_or(&self.state)
     }
 }
 
@@ -518,7 +522,7 @@ fn one<'a>(
         nightly: f.night.map(|(w, _)| w.to_string()).unwrap_or_default(),
         ..Default::default()
     };
-    row.pipeline = match (f.night, f.wf) {
+    row.pipeline = Shown::name(&match (f.night, f.wf) {
         (Some((_, t)), _) => t.to_string(),
         (None, Some(w)) if !w.name.is_empty() => w.name.clone(),
         _ => one_title(&runs).unwrap_or_else(|| {
@@ -527,7 +531,7 @@ fn one<'a>(
                 .trim_end_matches(".yaml")
                 .to_string()
         }),
-    };
+    });
 
     // The trigger: what started its runs, most first, and `cron` for a schedule not yet run.
     let mut events: BTreeMap<&str, usize> = BTreeMap::new();
@@ -540,7 +544,7 @@ fn one<'a>(
     if !crons.is_empty() && !trigger.contains(&"cron") {
         trigger.push("cron");
     }
-    row.trigger = trigger.join(", ");
+    row.on = trigger.join(", ");
 
     // When it is due: a night member by its runner, anything else by its crons.
     let wide = f.night.is_some_and(|(w, _)| w == "wide");
@@ -624,10 +628,11 @@ fn one<'a>(
         &when,
     );
     row.state = state.into();
-    row.why = why;
+    let mut why = why;
     if on && start.is_none() {
-        row.why.push_str(", no night runner read");
+        why.push_str(", no night runner read");
     }
+    row.why = Shown::note(&why);
     Built {
         row,
         wf: f.wf,
@@ -721,7 +726,7 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
         (
             r.rank(),
             lower(&r.project),
-            lower(&r.pipeline),
+            lower(r.pipeline.full()),
             r.file.clone(),
         )
     });
@@ -753,15 +758,14 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
     })?;
     let wf = b.wf;
     Some(Detail {
-        purpose: wf.and_then(|w| w.purpose.clone()),
+        purpose: wf.and_then(|w| w.purpose.as_deref()).map(Shown::note),
         crons: wf.map_or(vec![], |w| {
-            w.crons
-                .iter()
-                .map(|c| format!("{c} ({})", schedules::cron_words(c, s.off)))
-                .collect()
+            Shown::notes(
+                (w.crons.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
+            )
         }),
-        jobs: wf.map_or(String::new(), |w| schedules::layers(&w.jobs)),
-        night_title: b.title,
+        jobs: Shown::note(&wf.map_or(String::new(), |w| schedules::layers(&w.jobs))),
+        night_title: b.title.as_deref().map(Shown::name),
         runs: b
             .runs
             .iter()
@@ -774,7 +778,7 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
                 event: r.event.clone(),
                 title: r.title.clone(),
                 state: r.state.clone(),
-                conclusion: r.result.clone(),
+                result: r.result.clone(),
                 took: r.took,
                 link: Link::to(Kind::CiRun, format!("{}/{}", b.row.project, r.id)),
             })
@@ -992,7 +996,7 @@ mod tests {
         let order: Vec<(&str, &str)> = p
             .rows
             .iter()
-            .map(|r| (r.state.as_str(), r.pipeline.as_str()))
+            .map(|r| (r.state.as_str(), r.pipeline.full()))
             .collect();
         assert_eq!(
             order,
@@ -1014,7 +1018,7 @@ mod tests {
         assert_eq!(p.red, 1);
 
         let t = row(&p, "Tests (all)");
-        assert_eq!((t.nightly.as_str(), t.trigger.as_str()), ("on", "dispatch"));
+        assert_eq!((t.nightly.as_str(), t.on.as_str()), ("on", "dispatch"));
         assert_eq!(
             (t.schedule.as_str(), t.next),
             ("22:00 daily", Some(NOW + 10 * H))
@@ -1026,7 +1030,11 @@ mod tests {
             (1, Some(0)),
             "the PR's affected run is not the nightly"
         );
-        assert!(t.why.starts_with("last run on main failed"), "{}", t.why);
+        assert!(
+            t.why.full().starts_with("last run on main failed"),
+            "{}",
+            t.why
+        );
         assert_eq!(
             t.link("next").unwrap().href(),
             "#schedules?q=name:=game-night"
@@ -1039,7 +1047,7 @@ mod tests {
 
         let m = row(&p, "Multi (all)");
         assert_eq!(
-            (m.nightly.as_str(), m.why.as_str()),
+            (m.nightly.as_str(), m.why.full()),
             ("held", "held from the night")
         );
         assert_eq!(
@@ -1050,11 +1058,13 @@ mod tests {
 
         let g = row(&p, "Drop gates");
         assert!(
-            g.why.starts_with("no run since the start due 11-12 06:00"),
+            g.why
+                .full()
+                .starts_with("no run since the start due 11-12 06:00"),
             "{}",
             g.why
         );
-        assert_eq!(g.trigger, "cron");
+        assert_eq!(g.on, "cron");
         // A push on main since the missed slot is no scheduled start: still late. Only a
         // `schedule` run on the base clears it (negative control).
         let mut pushed = runs(28 * H);
@@ -1098,7 +1108,7 @@ mod tests {
 
         let c = row(&p, "Checks");
         assert_eq!(
-            (c.trigger.as_str(), c.last_id, c.pass),
+            (c.on.as_str(), c.last_id, c.pass),
             ("pr, push", Some(6), Some(66))
         );
         assert_eq!(
@@ -1108,7 +1118,7 @@ mod tests {
 
         let f = row(&p, "checks.yaml");
         assert_eq!(
-            (f.forge.as_str(), f.why.as_str()),
+            (f.forge.as_str(), f.why.full()),
             ("forgejo", "last run on master cancelled 11-12 11:00")
         );
         assert_eq!(row(&p, "ios").why, "no run in the window");
@@ -1187,11 +1197,14 @@ mod tests {
             (word.as_str(), runner.as_deref()),
             ("wide", Some("game-night"))
         );
-        assert!(why.starts_with("no run since the start due"), "{why}");
+        assert!(
+            why.full().starts_with("no run since the start due"),
+            "{why}"
+        );
         // Negative controls: the step ended 2h50 ago, still runs 4h in, or never started.
         for text in [core(3 * H, true), core(4 * H, false), String::new()] {
             let (_, _, why) = hd(&text);
-            assert!(!why.starts_with("no run since"), "{why}");
+            assert!(!why.full().starts_with("no run since"), "{why}");
         }
     }
 
@@ -1207,7 +1220,9 @@ mod tests {
         let t = row(&late, "Tests (all)");
         assert_eq!(t.state, "amber");
         assert!(
-            t.why.starts_with("no run since the start due 11-12 08:00"),
+            t.why
+                .full()
+                .starts_with("no run since the start due 11-12 08:00"),
             "{}",
             t.why
         );
@@ -1226,7 +1241,11 @@ mod tests {
             (t.schedule.as_str(), t.next, t.state.as_str()),
             ("", None, "ok")
         );
-        assert!(t.why.ends_with(", no night runner read"), "{}", t.why);
+        assert!(
+            t.why.full().ends_with(", no night runner read"),
+            "{}",
+            t.why
+        );
     }
 
     #[test]
@@ -1241,7 +1260,9 @@ mod tests {
         let t = row(&p, "Tests (all)");
         assert_eq!(t.state, "amber");
         assert!(
-            t.why.starts_with("last run on main failed only in setup"),
+            t.why
+                .full()
+                .starts_with("last run on main failed only in setup"),
             "{}",
             t.why
         );
@@ -1276,11 +1297,17 @@ mod tests {
     fn an_opened_pipeline_has_its_purpose_crons_jobs_and_its_own_runs() {
         let (s, r) = (sources(NOW - 14 * H), runs(14 * H - 60));
         let d = detail(&s, &r, "org/GAME", "vuln-scan.yml").unwrap();
-        assert_eq!(d.purpose.as_deref(), Some("Scan the lockfiles"));
+        assert_eq!(
+            d.purpose.as_ref().map(Shown::full),
+            Some("Scan the lockfiles")
+        );
         assert_eq!(d.crons, ["0 9 * * 1 (09:00 Mon)"]);
-        assert_eq!(d.jobs, schedules::layers(&s.ci.repos[0].workflows[0].jobs));
+        assert_eq!(
+            d.jobs.full(),
+            schedules::layers(&s.ci.repos[0].workflows[0].jobs)
+        );
         let t = detail(&s, &r, "Org/game", ".github/workflows/test.yml").unwrap();
-        assert_eq!(t.night_title.as_deref(), Some("Tests (all)"));
+        assert_eq!(t.night_title.as_ref().map(Shown::full), Some("Tests (all)"));
         let ids: Vec<u64> = t.runs.iter().map(|r| r.id).collect();
         assert_eq!(ids, [1]);
         assert!(t.runs[0].link.href().starts_with("#infra/runs/"));
@@ -1298,7 +1325,7 @@ mod tests {
             event: "push".into(),
             title: crate::display::Shown::title(title),
             state: "running".into(),
-            conclusion: c.map(str::to_string),
+            result: c.map(str::to_string),
             took: Some(600),
             link: Link::to(Kind::CiRun, format!("game/{id}")),
         };

@@ -136,7 +136,7 @@ fn loaded() -> projtab::Loaded {
 fn loaded_n(extra: usize) -> projtab::Loaded {
     let stat = |profile: &str, name: &str, done: u32, open: u32| hub_core::projects::Stats {
         profile: profile.into(),
-        name: name.into(),
+        project: name.into(),
         stage: "alpha".into(),
         version: Some("v0.1.0".into()),
         progress: hub_core::projects::Progress {
@@ -201,9 +201,9 @@ fn proposal(id: &str, stream: &str) -> Proposal {
         stream: stream.into(),
         project: "dotfiles".into(),
         title: hub_core::display::Shown::name(&format!("Do {id}")),
-        why: "it costs".into(),
+        why: hub_core::display::Shown::note("it costs"),
         verb: "queue".into(),
-        does: "agent-queue add --project dotfiles -- x".into(),
+        command: "agent-queue add --project dotfiles -- x".into(),
         created: "2026-11-05T10:00:00Z".into(),
         ..Proposal::default()
     }

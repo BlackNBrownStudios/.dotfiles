@@ -92,7 +92,7 @@ impl App {
             let cards = self.cards().cards;
             if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
                 if let Some(c) = self.pv.selected(&cards) {
-                    let (profile, name) = (c.profile.clone(), c.name.clone());
+                    let (profile, name) = (c.profile.clone(), c.project.clone());
                     if key == 'P' {
                         self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
                     } else {

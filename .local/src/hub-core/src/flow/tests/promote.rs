@@ -8,7 +8,7 @@ fn promote_facts(promote: Option<crate::pipeline::PromoteDay>) -> Vec<String> {
     let mut p = pipe(0.5);
     p.stages
         .iter_mut()
-        .find(|s| s.step == "promote")
+        .find(|s| s.chain_step == "promote")
         .unwrap()
         .promote_24h = promote;
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), "promote").facts)
@@ -22,8 +22,8 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
         n,
     };
     let why = |action: &str, why: &str, n| PromoteWhy {
-        action: action.into(),
-        why: why.into(),
+        state: action.into(),
+        why: Shown::note(why),
         n,
     };
     PromoteDay {
@@ -38,7 +38,7 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
         ],
         low_water: Some(500),
         queued: Some(90),
-        holder: Some("razer-laptop".into()),
+        lease_holder: Some("razer-laptop".into()),
     }
 }
 

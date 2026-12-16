@@ -880,7 +880,7 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
 #[test]
 fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     let p = |name: &str, waiting: usize, hot: usize, running: usize| crate::projects::Card {
-        name: name.into(),
+        project: name.into(),
         waiting,
         hot,
         running: vec![Default::default(); running],

@@ -88,6 +88,6 @@ fn stage_of(runner: &dyn Runner, name: &str) -> Result<String, String> {
 fn stats_of(runner: &dyn Runner, name: &str) -> Result<crate::projects::Stats, String> {
     crate::projects::stats(runner)?
         .into_iter()
-        .find(|s| s.name == name)
+        .find(|s| s.project == name)
         .ok_or_else(|| format!("notes projects lists no project {name}"))
 }

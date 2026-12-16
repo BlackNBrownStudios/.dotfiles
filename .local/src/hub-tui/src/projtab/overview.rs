@@ -158,18 +158,21 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         vec![
             v.version.clone().into(),
             cell(v.status.clone(), crate::releases::alert(v.level, p)),
-            cell(v.line_text.clone(), p.dim()),
-            v.progress_text.clone().into(),
-            cell(v.cut_text.clone(), p.dim()),
+            cell(v.line_text.full().to_string(), p.dim()),
+            v.progress_text.full().to_string().into(),
+            cell(v.cut_text.full().to_string(), p.dim()),
         ]
     };
     let app = |a: &AppLine| -> Vec<Cell> {
         vec![
             a.app.clone().into(),
-            cell(a.status_text.clone(), crate::releases::alert(a.level, p)),
-            a.live_text.clone().into(),
-            cell(a.released_text.clone(), p.dim()),
-            cell(a.line_text.clone(), p.dim()),
+            cell(
+                a.status_text.full().to_string(),
+                crate::releases::alert(a.level, p),
+            ),
+            a.live_text.full().to_string().into(),
+            cell(a.released_text.full().to_string(), p.dim()),
+            cell(a.line_text.full().to_string(), p.dim()),
         ]
     };
     let vers = |vs: &[Version]| {
@@ -202,9 +205,9 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
     for e in &t.errors {
         out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
-    out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
+    out.extend(wrapped("  ", t.line_text.full(), p.dim(), p, w));
     for e in &t.elsewhere {
-        out.extend(wrapped("  ", &e.text, Default::default(), p, w));
+        out.extend(wrapped("  ", e.text.full(), Default::default(), p, w));
     }
     if !t.versions.is_empty() {
         out.extend(vers(&t.versions));
@@ -226,7 +229,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         "  F lists them"
     };
     out.push(Line::raw(""));
-    out.push(sec_head("LEGACY", &t.legacy_says, keys, p, w));
+    out.push(sec_head("LEGACY", t.legacy_says.full(), keys, p, w));
     if pv.legacy {
         if !t.legacy_versions.is_empty() {
             out.extend(vers(&t.legacy_versions));

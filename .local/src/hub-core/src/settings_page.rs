@@ -494,7 +494,7 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
             .into_iter()
             .map(|s| ProjectRow {
                 profile: s.profile,
-                name: s.name,
+                name: s.project,
                 stage: s.stage,
                 intake: if s.intake == "paused" {
                     "paused".into()
