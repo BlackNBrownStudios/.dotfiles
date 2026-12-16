@@ -155,6 +155,28 @@ real_epic_board() {
   [ -n "$(qitem queued now-one)" ] || fail "the urgent item started past the load hold"
 }
 
+# P6 (ar-9812): a fix(plan) row carries its plan's cause, so the pass that finds the plan no orphan closes it; a row
+# whose plan the pass did not judge (no unheld ledger line names it) stays, as does one whose plan is still an orphan.
+@test "reap: a fix(plan) row retires once its plan is no orphan; one for a plan the pass did not judge stays (P6)" {
+  unset AGENT_CALLER_FAKE
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'case "$1" in add) echo "agent-queue: --plan x.md: could not read its Phases checklist: no ## Phases" >&2; exit 1 ;; esac; exit 0'
+  jq -n '{trackers: {game: {lab: "game"}}, paths: {}}' > "$DISPATCH_PROJECT_MAP"
+  approved_plan orphan gone-session
+  printf '%s\t%s\n' fix-orphan '- [ ] fix(plan): orphan: refused <!-- id:gm-1 cause:plan:orphan origin:fleet-dispatch -->' \
+    fix-other '- [ ] fix(plan): other: refused <!-- id:gm-2 cause:plan:other origin:fleet-dispatch -->' > "$NOTES_FIXTURE/rows.game.agent"
+  run reconcile_plans
+  assert_success
+  # still an orphan: its row stays, and the row of a plan no ledger line names is never judged
+  run grep -c '^fix-[a-z]*.- \[ \]' "$NOTES_FIXTURE/rows.game.agent"
+  assert_output 2
+  sed -i 's/^- \[ \]/- [x]/' "$SANDBOX/orphan.md"
+  run reconcile_plans
+  assert_success
+  grep -q '^fix-orphan.- \[x\]' "$NOTES_FIXTURE/rows.game.agent" || fail "the fix(plan) row of a finished plan stayed open"
+  grep -q '^fix-other.- \[ \]' "$NOTES_FIXTURE/rows.game.agent" || fail "a row whose plan the pass did not judge was closed"
+}
+
 @test "reap queues an approved plan whose session is gone as its phase items, chained by after:, and files it once" {
   # A plan's phases are the queue's from any caller (agent-queue pull_ok): they need no board row (ar-3628 P3).
   unset AGENT_CALLER_FAKE

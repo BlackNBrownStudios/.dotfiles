@@ -89,7 +89,7 @@ board_upsert() {
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
   closed=$(upsert_closed); bare=$(upsert_unreasoned)
-  human=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
+  human=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null) || { human=; say "$KPI_BOARD human sheet unreadable: a row started there is not skipped this pass"; }
   while IFS=$'\t' read -r p text pri _ more; do
     mapfile -t mem < <(upsert_lead "$board" "$closed" "$p" "$text" "$more")
     p=${mem[0]%%$'\t'*} text=${mem[0]#*$'\t'} sym=(); for m in "${mem[@]:1}"; do sym+=(--detail "${m#*$'\t'}"); done
@@ -111,10 +111,10 @@ board_upsert() {
     done
     # A key a person has started on the human sheet is theirs: an agent row filed here would make triage_twins
     # drop the row they are working (an open sheet copy with no agent row is a stray it drops, ar-6265).
-    if [ -z "$have" ] && awk -F'\t' -v p="${p,,}" '$4 ~ /^[ \t]*- \[\/\]/ && index($3, p) == 1 { f = 1 } END { exit !f }' <<<"$human"; then
+    if [ -z "$have" ] && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$4 ~ /^[ \t]*- \[\/\]/ && $5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$human"; then
       say "$p: started on the human sheet, left there"; continue
     fi
-    id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" '$2 == c && $3 == "fleet-bench" { print $1; exit }' <<<"$closed")
+    id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
     if [ -n "$id" ]; then
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
         if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
@@ -128,7 +128,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="fleet-bench" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "fleet-bench" --cause "$c" --key "$p") || rc=$?
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
@@ -161,11 +161,11 @@ upsert_lead() {
   for m in "${rest[@]}"; do members+=("${m/$'\036'/$'\t'}"); done
   for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
   done
   [ -n "$pick" ] || for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
-    awk -F'\t' -v c="$c" '$2 == c && $3 == "fleet-bench" { f = 1 } END { exit !f }' <<<"$2" && { pick=$m; break; }
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { f = 1 } END { exit !f }' <<<"$2" && { pick=$m; break; }
   done
   [ -n "$pick" ] || pick=${members[0]}
   printf '%s\n' "$pick"
@@ -179,7 +179,7 @@ upsert_twins() {
   local k c
   for k in "${@:2}"; do
     c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) {
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w && match($4, /<!-- id:[^ ]+/) {
       print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }' <<<"$1"
   done | awk '!s[$0]++'
 }
@@ -330,17 +330,13 @@ triage_group() {
     END { for (i = 1; i <= n; i++) { g = order[i]; print lead[g] "\t" pri[g] "\t" route[g] "\t" more[g] } }' <<<"$1"
 }
 
-# row_open <list> <key>: the TSV list (title third) holds an open row whose lowercase title starts with the key.
-# Only a sheet's rows are read so: they carry no cause.
-row_open() { awk -F'\t' -v p="${2,,}" 'index(tolower($3), p) == 1 { f = 1 } END { exit !f }' <<<"$1"; }
-
-# cause_row <board_key_rows> <key> -> the id of the open agent row fleet-bench filed with the key's cause,
-# whatever its title says now (ar-9808); status 1 when there is none.
-cause_row() {
+# key_row_id <rows> <key> -> the id of the open row fleet-bench filed with the key's cause, in board_key_rows
+# output (either lane); fails when there is none. A row is its key's by its marker, whatever its title says.
+key_row_id() {
   local c
   c=$(key_cause "$2") || return 1
-  awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" && match($4, /<!-- id:[^ ]+/) {
-    print substr($4, RSTART + 8, RLENGTH - 8); f = 1; exit } END { exit !f }' <<<"$1"
+  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w && match($4, /<!-- id:[^ ]+/) { print substr($4, RSTART + 8, RLENGTH - 8); f = 1; exit }
+    END { exit !f }' <<<"$1"
 }
 
 # triage_twins <rows> <filed keys>: a row lives in exactly one lane, the one its route names (triage is the
@@ -357,35 +353,37 @@ triage_twins() {
     [ -n "$key" ] || continue
     case "$route" in human:?*) ;; *) continue ;; esac
     sheet=${route#human:}
-    have=$($BENCH_NOTES_CMD ptask "$sheet" list 2>/dev/null </dev/null) || continue
-    row_open "$have" "$key" && id=$(cause_row "$agent" "$key") || continue
+    have=$(board_key_rows "$sheet" --sheet 2>/dev/null </dev/null) || continue
+    key_row_id "$have" "$key" >/dev/null && id=$(key_row_id "$agent" "$key") || continue
     $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent drop "$id" --why "moved to the $sheet sheet" >/dev/null 2>&1 </dev/null \
       || say "twin: could not drop the agent row for $key"
   done <<<"$1"
   [ -n "$2" ] || return 0
-  kpi=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null </dev/null) || return 0
+  kpi=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null </dev/null) || return 0
   while IFS= read -r key; do
     [ -n "$key" ] || continue
-    row_open "$kpi" "$key" && cause_row "$agent" "$key" >/dev/null || continue
-    $BENCH_NOTES_CMD ptask "$KPI_BOARD" drop "$key" --why "moved to the agent board" >/dev/null 2>&1 </dev/null \
+    id=$(key_row_id "$kpi" "$key") && key_row_id "$agent" "$key" >/dev/null || continue
+    $BENCH_NOTES_CMD ptask "$KPI_BOARD" drop "$id" --why "moved to the agent board" >/dev/null 2>&1 </dev/null \
       || say "twin: could not drop the sheet row for $key"
   done <<<"$2"
 }
 
-# triage_human <rows>: a human route's row on that sheet, paged once, the day it lands. The page
+# triage_human <rows>: a human route's row on that sheet, filed with its key's cause, paged once, the day
+# it lands. A row filed before rows carried a cause is its twin by title in notes (exit 3), so no page. The page
 # is keyed by the row, so a row closed and filed again within agent-notify's dedupe window
 # (a watch that trips, clears and trips) does not page again: up to 6 pages a row on 2026-11-18.
 triage_human() {
-  local key text pri route sheet have why rc n=0
+  local key text pri route sheet have why rc c n=0
   grep -q $'\thuman:' <<<"$1" || { echo 0; return 0; }
   upsert_lock_take || { say "triage: $UPSERT_LOCK_WHY: the human sheet rows wait for the next pass"; echo 0; return 0; }
   while IFS=$'\t' read -r key text pri route _; do
     case "$route" in human:?*) sheet=${route#human:} ;; *) continue ;; esac
-    have=$($BENCH_NOTES_CMD ptask "$sheet" list 2>/dev/null) || continue
-    row_open "$have" "$key" && continue
+    have=$(board_key_rows "$sheet" --sheet 2>/dev/null) || continue
+    key_row_id "$have" "$key" >/dev/null && continue
+    c=$(key_cause "$key") || { say "$key: its key is longer than a cause notes takes, so it has no row"; continue; }
     row_size_default text
     why=$(upsert_why "$key" "$pri")
-    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin fleet-bench >/dev/null 2>&1 || rc=$?
+    rc=0; $BENCH_NOTES_CMD ptask "$sheet" add "$text $pri" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" >/dev/null 2>&1 || rc=$?
     # 4: the row waits in the outbox for inbox-triage; the human is still paged, since the red needs them now.
     case "$rc" in 0 | 4) ;; *) continue ;; esac
     $TRIAGE_NOTIFY_CMD -t 'Needs you' -d "needs:$sheet:$key" "$sheet sheet: $key" >/dev/null 2>&1
@@ -647,7 +645,7 @@ group_line() {
   local k c
   while IFS= read -r k; do
     c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" '$5 == c && $6 == "fleet-bench" { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
+    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
   done < <(if [ "$3" = - ]; then printf '%s\n' "$4"; else awk -F'\t' -v c="$3" '$5 == c { print $1 }' <<<"$2"; fi)
   return 0
 }
@@ -703,8 +701,8 @@ triage_ask_held() {
   return 1
 }
 
-# triage_backfill <dry> < board -> the board: each open agent row fleet-bench filed before rows carried a
-# cause (ar-9808) gets the cause board_upsert gives its key, on the board (notes `--agent edit --cause`,
+# triage_backfill <dry> < board -> the board: each open keyed row on the agent board or the human sheet
+# filed before rows carried a cause (ar-9808) gets the cause board_upsert gives its key, on its lane (notes `edit --cause`,
 # which only a fleet-bench process may write, so it names that writer as board_upsert's add does: a hand
 # run of `fleet-triage triage` files and stamps as the dispatch pass does) and in
 # the rows it prints, so this pass retires it by that cause. A dry run says "backfill: <id> cause:<cause>
@@ -712,19 +710,20 @@ triage_ask_held() {
 # key is too long for a cause, stays uncaused, so no pass retires it or files over it by title. Delete
 # this once a pass stamps none.
 triage_backfill() {
-  local dry=$1 line scope title raw cause key c id marker_id='<!-- id:([^ ]+)'
+  local dry=$1 line scope title raw cause key c id lane marker_id='<!-- id:([^ ]+)'
   while IFS= read -r line; do
     IFS=$'\t' read -r scope _ _ title raw cause _ <<<"$line"
-    if [ "$scope" = --agent ] && [ -z "$cause" ] && [[ $title =~ $BOARD_KEY_ERE ]]; then
+    lane=(); [ "$scope" = - ] || lane=("$scope")
+    if [ -z "$cause" ] && [[ $title =~ $BOARD_KEY_ERE ]]; then
       key=${BASH_REMATCH[1]}
       if ! [[ $raw =~ $marker_id ]]; then
         say "backfill: no id on $key" >&2
       elif id=${BASH_REMATCH[1]} && ! c=$(key_cause "$key"); then
         say "backfill: $key is too long for a cause" >&2
       elif [ "$dry" = 1 ]; then
-        echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
-      elif AGENTCTL_NAME="fleet-bench" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --cause "$c" --origin "fleet-bench" >/dev/null </dev/null; then
-        line=${line%$'\t\t'}$'\t'$c$'\t'"fleet-bench"
+        echo "backfill: $id cause:$c ($key)" >&2; line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
+      elif AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" "${lane[@]}" edit "$id" --cause "$c" --origin "$TRIAGE_WRITER" >/dev/null </dev/null; then
+        line=${line%$'\t\t'}$'\t'$c$'\t'$TRIAGE_WRITER
       else
         say "backfill: could not stamp $id ($key)" >&2
       fi
@@ -740,19 +739,21 @@ triage_backfill() {
 # prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable),
 # TRIAGE_T, TRIAGE_ITEMS (TRIAGE_ITEMS_READ 0 when the queue is unreadable), TRIAGE_HOLDS
 # (TRIAGE_HOLDS_READ 0 on a partial read) and TRIAGE_LOG_LINES, which log_lines then answers from
-# (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable). The board is read only when triage_retire will
+# (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable) and TRIAGE_RED_ITEMS, which triage_red_rows answers
+# from (TRIAGE_RED_READ 0 when TRIAGE_RED_CMD failed). The board is read only when triage_retire will
 # run (not for --causes), and before the queue: a row dispatch starts between the two reads then shows its item, so
 # row_in_hand never reads a just-started row as one no item holds.
 triage_snap() {
   local TRIAGE_BOARD TRIAGE_BOARD_READ TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ TRIAGE_HOLDS TRIAGE_HOLDS_READ TRIAGE_LOG_LINES TRIAGE_LOG_READ sheet
-  TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1
+  local TRIAGE_RED_ITEMS TRIAGE_RED_READ
+  TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1 TRIAGE_RED_READ=1
   TRIAGE_GONE=$(triage_reset_gone "$1")
   if [ -z "$2" ] && [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
     TRIAGE_BOARD_READ=1
     TRIAGE_BOARD=$(sed 's/^/--agent\t/' <<<"$TRIAGE_BOARD")
     # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
     # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
-    sheet=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
+    sheet=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
     TRIAGE_BOARD=$(triage_backfill "$1" <<<"$TRIAGE_BOARD")
   fi
   TRIAGE_T=$(now)
@@ -760,6 +761,8 @@ triage_snap() {
   [ "$TRIAGE_ITEMS_READ" = 0 ] || TRIAGE_HOLDS=$(hold_reds "$TRIAGE_T" "$TRIAGE_ITEMS") || TRIAGE_HOLDS_READ=0
   # shellcheck disable=SC2034  # log_lines (fleet-bench lib/reds.sh) answers from it
   TRIAGE_LOG_LINES=$(TRIAGE_LOG_READ='' log_lines) || TRIAGE_LOG_READ=0
+  # shellcheck disable=SC2034  # triage_red_rows (fleet-bench lib/reds.sh) answers from it
+  TRIAGE_RED_ITEMS=$($TRIAGE_RED_CMD "$TRIAGE_T") || TRIAGE_RED_READ=0
   triage_act "$1" "$2"
 }
 
@@ -812,21 +815,31 @@ row_in_hand() {
   rc=$?; [ "$rc" != 1 ]
 }
 
-# triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs) or fix(unit) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
+# runner_cleared <runner> <verdicts>: the verdicts (runner_verdicts, read once a retire pass) give it one, and
+# not FAILED or STALLED. A runner this machine does not read, or reads no verdict of, keeps its row.
+runner_cleared() {
+  awk -F'\t' -v n="$1" '$1 == n && $2 != "" && $2 != "FAILED" && $2 != "STALLED" { ok = 1 } END { exit !ok }' <<<"$2"
+}
+
+# triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs), fix(unit), fix(runner) or check(red) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
 # key left reds_live, so a recovered fault stops reading as a red; if it comes back, triage files it
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
 # board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
-# could not be read, every unit row when systemctl cannot list the failed units, every alert row unless the alert watch is read (alerts_readable), and a ci- hold whose
+# could not be read, every unit row when systemctl cannot list the failed units, every alert row unless the alert watch is read (alerts_readable),
+# a runner row unless its runner's last-outcome reads a verdict that is not FAILED or STALLED (runner_cleared: off
+# its lease's holder a runner reads no row, which says nothing of it), every check(red) row when TRIAGE_RED_CMD
+# failed, and a ci- hold whose
 # merge has left the REDS_DAYS window hold_reds reads. A row
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
 # Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
-# its hold rows among them) rather than building them again. An agent row's key is read off its
+# its hold rows among them) rather than building them again. A row's key is read off its
 # fleet-bench cause (cause_key) and the row closed by its id, so a row someone retitled still retires
-# (ar-9808); a sheet row, which carries no cause, is still read by its title. Leaves the count in
+# (ar-9808), on the human sheet as on the agent board. Leaves the count in
 # TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs title raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
+  local sd verdicts=''
   local merge='after cleanup merges? ([^ ]+) \('
   local marker_id='<!-- id:([^ ]+)'
   TRIAGE_RETIRED=0
@@ -840,17 +853,13 @@ triage_retire() {
   live=$(printf '%s\n%s\n' "$2" "$keys" | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
   alerts_read=$(alerts_readable)
-  while IFS=$'\t' read -r scope _ _ title raw cause origin; do
-    if [ "$scope" = - ]; then
-      [[ $title =~ $BOARD_KEY_ERE ]] || continue
-      key=${BASH_REMATCH[1]} row=$key
-    else
-      # a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
-      [ "$origin" = "fleet-bench" ] && key=$(cause_key "$cause") && [ "$(key_cause "$key")" = "$cause" ] && [[ $raw =~ $marker_id ]] || continue
-      row=${BASH_REMATCH[1]}
-    fi
-    # only these kinds close on recovery; a red, runner or lesson row is board_upsert's alone
-    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
+  proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] && verdicts=$(runner_verdicts "$sd")
+  while IFS=$'\t' read -r scope _ _ _ raw cause origin; do
+    # a cause is a key's only when it reads back as itself: another fleet-bench cause of the same shape is not
+    [ "$origin" = "$TRIAGE_WRITER" ] && key=$(cause_key "$cause") && [ "$(key_cause "$key")" = "$cause" ] && [[ $raw =~ $marker_id ]] || continue
+    row=${BASH_REMATCH[1]}
+    # only these kinds close on recovery; a lesson row is retro's (retro_retire)
+    case $key in 'check(watch): '* | 'check(alert): '* | 'fix(hold): '* | 'fix(logs): '* | 'fix(unit): '* | 'fix(runner): '* | 'check(red): '*) ;; *) key_watch "$key" >/dev/null || continue ;; esac
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
@@ -865,6 +874,9 @@ triage_retire() {
       [ "$logs_read" = 1 ] && grep -qxF -- "runner $runner" <<<"$recent" && ! grep -qxF -- "$key" <<<"$recent" || continue
     fi
     [[ $key == 'fix(unit): '* ]] && [ "$units_read" = 0 ] && continue
+    # mechanism: unset means no red read this pass, so no check(red) row retires
+    [[ $key == 'check(red): '* ]] && [ "${TRIAGE_RED_READ:-0}" != 1 ] && continue
+    if [[ $key =~ ^fix\(runner\):\ ([^ ]+)\ is ]]; then runner_cleared "${BASH_REMATCH[1]}" "$verdicts" || continue; fi
     if [[ $key == 'fix(hold): '* ]]; then
       [ "$TRIAGE_HOLDS_READ" = 1 ] || continue
       if [[ $key == 'fix(hold): ci-'* ]]; then

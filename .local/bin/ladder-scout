@@ -20,7 +20,7 @@ MODEL_LANE="${LADDER_SCOUT_MODEL_LANE:-model-lane}"
 NOTES="${LADDER_SCOUT_NOTES:-notes}"
 CURL="${LADDER_SCOUT_CURL:-curl}"
 STATE="${LADDER_SCOUT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/ladder-scout}"
-REFILE_DAYS="${LADDER_SCOUT_REFILE_DAYS:-7}"   # an open row is the board's to keep; a dropped one is asked again after this
+REFILE_DAYS="${LADDER_SCOUT_REFILE_DAYS:-7}"   # a gap filed, found open or sent to intake (outbox, improvement) is not sent again before this
 MAX_ROWS="${LADDER_SCOUT_MAX_ROWS:-5}"            # a first run against a long catalog files this many rows; the rest wait for the next day
 NOW="${LADDER_SCOUT_NOW:-$(date +%s)}"
 
@@ -79,6 +79,7 @@ while read -r source kind _; do
     fi
     echo "$source ($harness): $(grep -c . <<<"$catalog") models"
     declare -A seen=()
+    gapkeys=()
     while IFS= read -r id; do
         [[ -n "$id" ]] || continue
         # The harness's own short name for the id: its models value is `<provider>/<id>`.
@@ -94,6 +95,7 @@ while read -r source kind _; do
         if (( ${#gaps[@]} )); then
             need=$(IFS=,; echo "${gaps[*]}" | sed 's/,/, /g')
             echo "  $id: missing $need"
+            gapkeys+=("$harness:$id")
             scout_row "$harness:$id" "feat(model-lane): onboard $harness $short as a trainee candidate #ladder-scout" \
                 "The gateway lists \"$id\" for source $source; ladder-scout found it missing: $need." \
                 "Add \"$short\": \"<provider>/$id\" to harnesses.json models (private repo, beside the harness's other models), \"$harness $short\" to .config/fleet-bench/canary-lanes (public repo) and $harness:$short to lanes.yaml trainee.candidates (private repo)." \
@@ -107,6 +109,9 @@ while read -r source kind _; do
         [[ "$h" == "$harness" && -n "$m" && -z "${seen[$m]:-}" ]] && echo "  gone: canary-lanes names $h $m, which the gateway no longer lists for $source"
     done < <(grep -vE '^[[:space:]]*(#|$)' "$CANARY_LANES")
     unset seen
+    # The catalog read whole, so a row for this harness's model that has no gap now closes. An empty one (a
+    # gateway answering with no models) says nothing of what the key may call, so its rows stay.
+    if grep -q . <<<"$catalog"; then scout_retire "$harness:" "${gapkeys[@]}"; else echo "$source: the catalog lists no model, no row retired"; fi
 done < <(grep -vE '^[[:space:]]*(#|$)' "$SOURCES")
 
 tally=$(scout_tally gap)

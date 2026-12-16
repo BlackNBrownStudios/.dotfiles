@@ -40,6 +40,9 @@ load 'common'
   assert_success
   run grep '^schedules-sync' "$LOG"
   assert_output 'schedules-sync sync-prs o/r'
+  # the store reads the repo, so a fix(ledger) row agent-land filed for it retires (P6)
+  run grep -c '^notes ptask agent-runtime --agent retire --origin agent-land --within ledger:o/r:unlisted --keep$' "$LOG"
+  assert_output 1
   printf '1\n' >"$NOTES_FIXTURE/ss.rc"; echo 'o/r: HTTP 502' >"$NOTES_FIXTURE/ss.err"
   run "$LAND" 42 --item ship
   assert_success
@@ -52,12 +55,14 @@ load 'common'
   assert_line --partial 'prs: o/r is in no schedules-sync repos list'
   assert_line 'prs: filed on the agent-runtime outbox'
   assert_line 'landed #42'
-  run grep -c '^notes ptask agent-runtime --agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list' "$LOG"
+  run grep -c '^notes ptask agent-runtime --agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list.* --origin agent-land --cause ledger:o/r:unlisted$' "$LOG"
   assert_output 1
+  run grep -c 'agent retire' "$LOG"
+  assert_output 0
   printf '3\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'prs: a like row is already open on agent-runtime'
+  assert_line 'prs: its row is already open on agent-runtime, or the item that owns it holds it'
   printf '1\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"; echo 'board locked' >"$NOTES_FIXTURE/ptask.agent.added"
   run "$LAND" 42 --item ship
   assert_success
@@ -141,6 +146,14 @@ load 'common'
   assert_output --partial 'prs: filed on the agent-runtime outbox'
   run grep -c 'ptask agent-runtime --agent add' "$SANDBOX/notes.calls"
   assert_output 1
+}
+
+@test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
+  run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
+  run bash -c 'source "$1"; source "$2"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  assert_success
+  assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
 }
 
 # aq_add_stub: the sandbox agent-queue logs each add's argv to aq.add, one call a line, and answers as the real one

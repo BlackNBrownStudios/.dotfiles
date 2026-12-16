@@ -207,7 +207,7 @@ check_fixture() {
   "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
   # no done item landed ar-3, so the bare pr:983 names no repo
-  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench --cause kpi:merged_prs'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
@@ -217,6 +217,16 @@ check_fixture() {
   refute grep -q ' add ' "$NLOG"
   run outcome
   assert_output --partial NOOP
+  # merged_prs still reads 2, worse than the 8 it fell from: the find-the-cause row stays open
+  run grep -c 'cause:kpi:merged_prs origin:fleet-bench' "$BOARD"
+  assert_output 1
+  # a later regression from 2 that the 7d value is back to reads flat: the KPI recovered, so its row retires (P6)
+  # bounded: a test fixture value
+  jq -cn --argjson t "$T0" '{type: "verdict", at: ($t + 1), kpi: "merged_prs", subject: "ar-9", from: 2, verdict: "regressed", bound: "min", threshold: 1}' >> "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'cause:kpi:merged_prs' "$BOARD"
+  assert_output 0
 }
 
 @test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
@@ -240,7 +250,7 @@ check_fixture() {
 
 @test "upsert: a key a person started on the human sheet is neither filed nor reopened; an open copy dispatch left there is a stray, so the key is filed again (ar-6265)" {
   kpi_setup
-  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- id:hm-5 -->\n' > "$BOARD.agent-runtime"
+  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
@@ -520,5 +530,26 @@ check_fixture() {
   printf -- '- **Has a sig.** x <!-- sig:2026-10-01 nosuchcmd -->\n  <!-- seen:9 2026-11-05 -->\n' >> "$SO_LESSONS_DIR/dotfiles.md"
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
+  assert_output 1
+}
+
+@test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {
+  kpi_setup
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  hand_row ' ' 'check(lesson): guard 1b2c3d4e: a hand row'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
+  run grep -c 'guard 1b2c3d4e' "$BOARD"
+  assert_output 1
+  run grep -c -- '--agent retire --origin fleet-bench --within check.lesson: --keep' "$NLOG"
+  assert_output 1
+  # NEGATIVE CONTROL: a retire the board refuses is said, and the row stays
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  touch "$BOARD.retire-fails"
+  run "$SUBJECT_TRIAGE" retro
+  assert_output --partial 'retro: the cleared lesson rows were not all retired'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
   assert_output 1
 }

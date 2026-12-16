@@ -214,6 +214,7 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
         origin: "fleet-bench".into(),
         keep: keep.clone(),
         proof: Some("run:fleet-bench-test".into()),
+        within: None,
         dry_run,
     };
     let before = v.read();
@@ -243,6 +244,53 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
         row("taken by").starts_with("- [/]"),
         "a started row is in hand: {after}"
     );
+}
+
+#[test]
+fn retire_within_a_prefix_closes_only_that_namespace_of_its_writer() {
+    // fleet-bench files triage rows and retro's lesson rows: retro read only the lessons.
+    let tasks =
+        "- [ ] check(lesson): guard a1 <!-- cause:check.lesson:guard+a1: origin:fleet-bench -->\n\
+- [ ] check(lesson): guard b2 <!-- cause:check.lesson:guard+b2: origin:fleet-bench -->\n\
+- [ ] fix(runner): gc is FAILED <!-- cause:fix.runner:gc+is origin:fleet-bench -->\n";
+    let v = vault("cause-within", "", tasks);
+    let me = Writer::of(None, None, s("fleet-bench"), None, &[], false);
+    let r = |within: Option<&str>| RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["check.lesson:guard+b2:".into()],
+        proof: None,
+        within: within.map(str::to_string),
+        dry_run: false,
+    };
+    assert_eq!(
+        retire(
+            &v.p,
+            &v.log,
+            "scratch",
+            Lane::Human,
+            &r(Some("check.lesson:")),
+            &me
+        )
+        .unwrap(),
+        0
+    );
+    let after = v.read();
+    let row = |w: &str| after.lines().find(|l| l.contains(w)).unwrap().to_string();
+    assert!(row("guard a1").starts_with("- [x]"), "{after}");
+    assert!(row("guard b2").starts_with("- [ ]"), "kept: {after}");
+    assert!(
+        row("gc is FAILED").starts_with("- [ ]"),
+        "outside the prefix, not this read's: {after}"
+    );
+    // NEGATIVE CONTROL: with no prefix the same keep closes the runner row too.
+    assert_eq!(
+        retire(&v.p, &v.log, "scratch", Lane::Human, &r(None), &me).unwrap(),
+        0
+    );
+    assert!(v
+        .read()
+        .lines()
+        .any(|l| l.starts_with("- [x]") && l.contains("gc is FAILED")));
 }
 
 #[test]
@@ -286,6 +334,7 @@ fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() 
         origin: "fleet-bench".into(),
         keep: vec!["runner:gc".into()],
         proof: None,
+        within: None,
         dry_run: false,
     };
     assert_eq!(

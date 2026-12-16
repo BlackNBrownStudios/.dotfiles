@@ -150,6 +150,10 @@ pub struct RetireArgs {
     /// The causes still live: their rows stay. Required, so an empty live set is said out loud
     #[arg(long, value_name = "CAUSE", num_args = 0.., required = true)]
     pub keep: Vec<String>,
+    /// Only causes that start with this prefix: the one namespace of this writer's that the read
+    /// covered, when one process files several kinds of row (fleet-bench's triage and retro)
+    #[arg(long, value_name = "PREFIX")]
+    pub within: Option<String>,
     /// The proof stamped on each close (default `run:<origin>-<today>`)
     #[arg(long, value_name = "REF")]
     pub proof: Option<String>,
@@ -160,7 +164,9 @@ pub struct RetireArgs {
 
 /// `notes ptask <name> retire --origin <writer> --keep <cause>...`: close each open row on the lane
 /// that `origin` filed with a cause (its `origin:` and `cause:` marker) whose cause is not kept, so
-/// a writer that read its whole source closes the rows whose fault cleared. Only that writer may
+/// a writer that read its whole source closes the rows whose fault cleared. `--within` narrows it to
+/// the causes under one prefix: a process that files several kinds of row read only one source, and
+/// the other kinds' causes are not in its live set. Only that writer may
 /// ([`Writer::caused`]'s name), so no other process closes its rows. A started row (`- [/]`) is in
 /// someone's hands and stays; a row a close refuses (open children) is said and stays. The caller
 /// passes `--keep` only after a complete read: on an unreadable source it does not call retire.
@@ -188,6 +194,7 @@ pub fn retire(
         .filter(|(_, l)| !md::is_in_progress(l))
         .filter_map(|(_, l)| Cause::of(l).map(|c| (l, c)))
         .filter(|(_, c)| c.origin == r.origin && !keep.contains(c.id.as_str()))
+        .filter(|(_, c)| r.within.as_deref().is_none_or(|w| c.id.starts_with(w)))
         .collect();
     let day = chrono::Local::now().date_naive();
     let proof = r
