@@ -225,3 +225,37 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
 }
+
+
+@test "reap: a mergeable read UNKNOWN on one of the prefetch and the live read agrees with the other; any other moved field still waits (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  gh_script 'case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  # NEGATIVE CONTROL: the checks moved between the reads, so the item still waits for the next pass.
+  printf 'OPEN - %s PASS CONFLICTING - -\nOPEN - %s FAIL UNKNOWN - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  refute_output --partial 'queue item fix-crash (PR'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Conflicting at the reap's start, UNKNOWN live while GitHub recomputes after a base push: the lander is queued.
+  printf 'OPEN - %s PASS CONFLICTING - -\nOPEN - %s PASS UNKNOWN - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+}
+
+@test "reap: a prefetch that read mergeable UNKNOWN routes on the live read, so a PR conflicting live gets the conflict lander, not a green one (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  gh_script 'case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  printf 'OPEN - %s PASS UNKNOWN - -\nOPEN - %s PASS CONFLICTING - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  refute_output --partial 'green'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_tries)" "1 $h1 conflict"
+}

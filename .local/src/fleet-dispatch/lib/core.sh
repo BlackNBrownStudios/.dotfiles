@@ -322,6 +322,8 @@ np() {
 declare -gA SESSION_SNAP=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
+# PR_SNAP_MERGEABLE: the mergeable of the reading pr_snap_live last confirmed, read by own_parked_pr right after it.
+PR_SNAP_MERGEABLE=''
 session_live() {
   [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
