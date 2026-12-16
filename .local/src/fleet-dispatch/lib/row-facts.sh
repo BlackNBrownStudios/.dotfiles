@@ -545,6 +545,10 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
 # unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
 # Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (waiting, its marker gone; ar-9811).
+# Either one whose rest the PR store reads closed unmerged (schedules-sync prs all --state closed) holds none either:
+# nothing of it is in flight, and its ask decides retry or close. A store that cannot be read keeps the hold. Why:
+# ar-9068's .dotfiles#5672 closed on 2026-12-15 after reap last read it, and it held agent-runtime/model against
+# ar-9725, the revert of its landed half (ar-9835).
 # A validate item (the validate tag) works no area either, queued or active: AREA_JQ works_area.
 #
 # AREA_JQ is which queue item works an area, once: area_holders reads who holds one and runnable who waits on one.
@@ -557,22 +561,32 @@ AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
 area_holders() {
-  local f k gone=() q
+  local f k gone=() q m rest out closed='[]'
   for f in "$DIR"/stuck/*; do
     [ -e "$f" ] || continue
     if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
     gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
   done
   q=$(agent-queue list --json --state active 2>/dev/null) || return 1
-  jq -r "$PARTIAL_REST_JQ$AREA_JQ"'
-    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
-    def all_landed: any(.pr, .open_pr; words | length > 0) and (partial_rest | length) == 0;
-    def marked($m; $k): $m[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
+  m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
+      | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     def partial: (.partial // "" | tostring) == "yes";
-    ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}] | from_entries) as $m
-    | select(works_area and (.state != "queued" or in_flight))
-    | select((.state == "review" and (if partial then all_landed and marked($m; "land") else landed and marked($m; "watch") end)
-      or (.state == "waiting" and partial and all_landed)) | not)
+    def parked_partial: partial and ((.state == "review" and marked("land")) or .state == "waiting");'
+  # The PR store is read only while a parked partial still waits on a PR: one read a call then, about 0.2 s beside
+  # agent-queue list's 0.5 s (measured 2026-12-16), and none otherwise.
+  rest=$(jq -r "$PARTIAL_REST_JQ$m"'select(parked_partial) | partial_rest[]' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1
+  if [ -n "$rest" ]; then
+    # Exit 1 is a repo synced over 30 minutes ago, the rest still printed: a PR it reads closed stays closed.
+    # Any other failure reads nothing closed, so every rest keeps its hold.
+    out=$(schedules-sync prs all --state closed 2>/dev/null)
+    case $? in 0 | 1) closed=$(jq -c 'map("\(.repo)#\(.number)" | ascii_downcase)' <<<"$out" 2>/dev/null) || closed='[]' ;; esac
+    [ -n "$closed" ] || closed='[]'
+  fi
+  jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$AREA_JQ$m"'
+    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
+    select(works_area and (.state != "queued" or in_flight))
+    | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
     | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
 queue_areas() { area_holders | cut -f2; return 0; }
