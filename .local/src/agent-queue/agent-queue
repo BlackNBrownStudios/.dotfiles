@@ -135,6 +135,8 @@
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
 #       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
 #       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
+#   owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...   the live item that owns the cause,
+#       PR or a row, "<what>\t<slug>\t<state>\t<session>", exit 3; none, exit 0: the board door (`notes ptask add`) refuses a filing on 3 (ar-9810)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
 #   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
 #       resource (hold:<res>): dispatch starts it once that frees
@@ -712,7 +714,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps grant-names ask-holds human-work glue"
+AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps owner-check grant-names ask-holds human-work glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -735,6 +737,7 @@ case "${1:-}" in
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
   overlaps) shift; cmd_overlaps "$@" ;;
+  owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
   ask-holds) shift; cmd_ask_holds "$@" ;;

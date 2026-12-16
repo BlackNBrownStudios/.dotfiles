@@ -71,6 +71,7 @@ impl Writer {
             session: false,
             triage: Triage::Off,
             queue: None,
+            pr: None,
         }
     }
 
