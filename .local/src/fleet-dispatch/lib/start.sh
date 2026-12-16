@@ -443,8 +443,10 @@ start_hand_host_check() {
 # carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
 # (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
 start_wt_failed() {
-  local repo=${2##*/}
-  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued${3:+ (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)}"; return 1; }
+  local repo=${2##*/} why=''
+  if [ -n "$3" ]; then why=" (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)"
+  elif [ "$4" -eq 124 ] || [ "$4" -eq 137 ]; then why=" (did not finish in ${DISPATCH_START_WT_S}s, DISPATCH_START_WT_S)"; fi
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued$why"; return 1; }
   say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
 }
 
@@ -481,11 +483,14 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  # A worker's wt new runs under the measured start deadline (DISPATCH_START_SSH_S), set by env past no_inherit's
-  # unset: a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE.
-  local wrc=0
-  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit ${host:+env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S"} wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
-  [ -n "$session" ] || { exec 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  # A start's wt new runs under its measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's
+  # unset (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
+  # DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
+  # outlives it; ar-9900).
+  local wrc=0; local -a wlim=(timeout --kill-after=5 "$DISPATCH_START_WT_S")
+  [ -z "$host" ] || wlim=(env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S")
+  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${wlim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
+  [ -n "$session" ] || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
