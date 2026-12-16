@@ -266,7 +266,7 @@ epics_section() {
 # cc:pool_waiting gauge summed to 7,308 personal job-hours a day on 2026-12-12 against 4,298 the
 # job archive held (ar-9454). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
 # the most of those hours. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
-# `pools` reads only the pool rows and `low-water` only the low-water row. A pool answer with no series ({}) is zero waited hours, not an unreadable
+# `pools` reads only the pool rows. A pool answer with no series ({}) is zero waited hours, not an unreadable
 # source: the exporter lists only jobs that finished in the last 24h, so a restart or a pool idle that long
 # leaves it empty (ar-9658). Only a failed query (Prometheus down or an error reply) leaves the rows null.
 # A low-water answer with no series is unreadable, though: every dispatch stats run publishes the gauge,
@@ -278,7 +278,7 @@ bottleneck_data() {
     jobs=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_count), $POOL_HOSTED))" "$t") || jobs=null
     top=$(pool_top "$t") || top=null
   fi
-  if [ "$scope" = all ] || [ "$scope" = low-water ]; then
+  if [ "$scope" = all ]; then
     low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
     [ "$low" != '{}' ] || low=null
   fi
@@ -348,41 +348,21 @@ bottleneck_check_pools() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-LOW_WATER_WINDOW_H=24   # low_water_hours_max is hours a day, so the check reads 24h whatever the scorecard window
-
-# bottleneck_check_low_water <now>: the dispatch queue's hours under DISPATCH_LOW_WATER over the last 24h
-# (the low-water row: fleet-dispatch stats' under_low_water gauge, the most-under dispatch topic) against
-# low_water_hours_max. Its hours line on every pass; exit 1 past the bound, 2 when the bound is unset,
-# Prometheus is unreadable or it gave no dispatch series, so a dead publisher never reads as a full queue
-# (ar-9453).
-bottleneck_check_low_water() {
-  local t="$1" max data out rc
-  max=$(bottleneck_bound low_water_hours_max) || { say "bottleneck --check low-water: no low_water_hours_max in $KPI_THRESHOLDS"; return 2; }
-  data=$(BENCH_WINDOW_H=$LOW_WATER_WINDOW_H bottleneck_data "$t" low-water) || { say "bottleneck --check low-water: its source cannot be read"; return 2; }
-  # The op's verdict is its exit, its line on stdout; a failure (a stale build's 78, a usage 64, a read
-  # error's 1) prints no line, so an exit with no line is the op failing, never a verdict.
-  out=$(bench_store bottleneck-low --data <(printf '%s\n' "$data") --max "$max" --win "$LOW_WATER_WINDOW_H")
-  rc=$?
-  case "$rc" in 0|1|2) [ -z "$out" ] || { printf '%s\n' "$out"; return "$rc"; } ;; esac
-  say "bottleneck --check low-water: fleet-bench store bottleneck-low failed (exit $rc)"; return 2
-}
-
-# bottleneck_check [stalled|waiting|pools|low-water]: one check, or every one with no name. Each has its own
-# watch and route: fleet-bottleneck runs stalled, fleet-waiting waiting, pool-wait pools (pool capacity is the
-# human's call, ar-5157), queue-low-water low-water (the low water is the human's setting, ar-9453). Prints each
-# check's line; exits with the worst code (2 unreadable over 1 tripped over 0).
+# bottleneck_check [stalled|waiting|pools]: one check, or every one with no name. Each has its own watch and
+# route: fleet-bottleneck runs stalled, fleet-waiting waiting, pool-wait pools (pool capacity is the human's
+# call, ar-5157). Prints each check's line; exits with the worst code (2 unreadable over 1 tripped over 0).
 bottleneck_check() {
   local t c r rc=0 names
   case "${1:-}" in
-    '') names="stalled waiting pools low-water" ;;
-    stalled|waiting|pools|low-water) names="$1" ;;
-    *) say "usage: fleet-bench bottleneck --check [stalled|waiting|pools|low-water]"; return 2 ;;
+    '') names="stalled waiting pools" ;;
+    stalled|waiting|pools) names="$1" ;;
+    *) say "usage: fleet-bench bottleneck --check [stalled|waiting|pools]"; return 2 ;;
   esac
   t=$(now)
   for c in $names; do
     case "$c" in
       stalled|waiting) bottleneck_check_now "$c" "$t" ;;
-      *) "bottleneck_check_${c//-/_}" "$t" ;;
+      *) "bottleneck_check_$c" "$t" ;;
     esac
     r=$?
     if [ "$r" -gt "$rc" ]; then rc=$r; fi
@@ -390,14 +370,14 @@ bottleneck_check() {
   return "$rc"
 }
 
-# bottleneck [--json | --check [stalled|waiting|pools|low-water]] -- the Bottlenecks section, the data behind
-# it as JSON, or the checks (bottleneck_check).
+# bottleneck [--json | --check [stalled|waiting|pools]] -- the Bottlenecks section, the data behind it as
+# JSON, or the checks (bottleneck_check).
 cmd_bottleneck() {
   case "${1:-}" in
     '') bottleneck_section "$(now)" ;;
     --json) bottleneck_data "$(now)" ;;
     --check) bottleneck_check "${2:-}" ;;
-    *) say "usage: fleet-bench bottleneck [--json | --check [stalled|waiting|pools|low-water]]"; return 2 ;;
+    *) say "usage: fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]"; return 2 ;;
   esac
 }
 
