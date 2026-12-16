@@ -458,7 +458,7 @@ fn refresh_twin(t: &Target, id: &str, brief: &str, said: &mut Said) {
         ];
         if call(t.n, lab, &edit).0 != 0 {
             said.err.push(format!(
-                "agent-queue: the open row {id} on {project} kept its old brief: rewrite it with notes --profile {lab} ptask {project} --agent edit {id} --brief=<the task>"
+                "agent-queue: the open row {id} on {project} kept its old brief: rewrite it with notes --profile {lab} ptask {project} --agent edit {id} --allow-unbriefed --brief=<the task>"
             ));
         }
     }

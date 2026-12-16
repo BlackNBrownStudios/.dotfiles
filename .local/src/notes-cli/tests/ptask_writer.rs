@@ -1027,6 +1027,13 @@ fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
         &["edit", "dm-1", "--allow-unbriefed", "--brief", "new words"],
     ));
     assert_eq!(board_details(&h, "dm-1"), ["new words"], "{}", h.board());
+    // An empty one clears the brief: retask to a one-line task, a row whose only detail was the
+    // shaping paragraph.
+    ok(&agent(
+        &h,
+        &["edit", "dm-1", "--allow-unbriefed", "--brief", ""],
+    ));
+    assert!(board_details(&h, "dm-1").is_empty(), "{}", h.board());
 }
 
 /// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
