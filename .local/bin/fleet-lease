@@ -200,7 +200,7 @@ push() {
 }
 
 # pinned -> rc 0 when the current lease stays on the holder it names (PINNED).
-pinned() { [[ " $PINNED " == *" $NAME "* ]]; }
+lease_pinned() { [[ " $PINNED " == *" $NAME "* ]]; }
 
 # take_on <remote> <expires> [over] [holder] -> rc 0 this machine (or <holder>, a pin) holds it there
 # until <expires>, 1 another holds it (HOLDER, HELD_TO; for a pinned lease, lapsed or not), 3 the remote
@@ -212,7 +212,7 @@ take_on() {
     fetch "$r" || return 3
     read -r tip h e < <(read_lease "$r")
     PREV=$h
-    if [ "${3:-}" != over ] && [ "$tip" != - ] && [ "$h" != - ] && [ "$h" != "$ME" ] && { pinned || [ "$e" -gt "$(now)" ]; }; then
+    if [ "${3:-}" != over ] && [ "$tip" != - ] && [ "$h" != - ] && [ "$h" != "$ME" ] && { lease_pinned || [ "$e" -gt "$(now)" ]; }; then
       HOLDER=$h HELD_TO=$e
       return 1
     fi
@@ -498,7 +498,7 @@ cmd_status() {
   done
   if [ "${1:-}" = --json ]; then
     # bounded: the held trainee routes, a handful
-    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson pinned "$(pinned && echo true || echo false)" --slurpfile cand <(printf '%s\n' "$([ -f "$NOLEASE" ] && echo false || echo true)") '{me: $me, lease: $lease, held: $held, pinned: $pinned, candidate: $cand[0], remotes: .}'
+    printf '%s\n' "${json[@]}" | jq -sc --arg me "$ME" --arg lease "$NAME" --argjson held "$(held && echo true || echo false)" --argjson pinned "$(lease_pinned && echo true || echo false)" --slurpfile cand <(printf '%s\n' "$([ -f "$NOLEASE" ] && echo false || echo true)") '{me: $me, lease: $lease, held: $held, pinned: $pinned, candidate: $cand[0], remotes: .}'
   else
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
