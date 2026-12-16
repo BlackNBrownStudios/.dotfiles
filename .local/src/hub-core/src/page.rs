@@ -1154,7 +1154,7 @@ mod tests {
             heads,
             vec![
                 "ui 58% 3 features, 1 done, 1 standard epic criteria 5 of 7",
-                "ci  criteria 1 of 2",
+                "ci criteria 1 of 2",
                 "no system 1 feature, 0 done no criteria"
             ],
             "every system the type has, in its order, then epics with no system; a system with no \
