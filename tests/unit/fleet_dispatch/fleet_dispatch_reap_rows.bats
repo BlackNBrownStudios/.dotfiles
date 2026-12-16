@@ -883,39 +883,6 @@ STUB
   grep -q 'moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there' "$FLEET_DISPATCH_JOURNAL"
 }
 
-@test "file_row says the new row's id, in the form follow_moved_gates reads from a drop (ar-4825)" {
-  np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20) <!-- id:hm-20 -->\n'; }
-  run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
-  assert_output 'on the game sheet as hm-20'
-  # an id on a later line the filer prints (a twin it names) is not the new row's
-  np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20) <!-- id:hm-20 -->\n  twin of <!-- id:hm-9 -->\n'; }
-  run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
-  assert_output 'on the game sheet as hm-20'
-  np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20)\n  twin of <!-- id:hm-9 -->\n'; }
-  run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
-  assert_output 'on the game sheet'
-  # NEGATIVE CONTROL: a filer that prints no row names no id
-  np() { :; }
-  run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
-  assert_output 'on the game sheet'
-}
-
-@test "file_row files a repo with no sheet on the board its map entry names (ar-7565)" {
-  # NEGATIVE CONTROL: without project_board, it files on dotfiles-private, which has no sheet.
-  local m='{"trackers":{},"paths":{}}'; [ ! -f "$DISPATCH_PROJECT_MAP" ] || m=$(cat "$DISPATCH_PROJECT_MAP")
-  jq '.trackers["dotfiles-private"] = {board: "agent-runtime"}' <<<"$m" > "$DISPATCH_PROJECT_MAP"
-  np() { echo "np $*" >> "$NOTES_FIXTURE/calls.log"; printf -- '- [ ] chore(review): stuck <!-- id:ar-9 -->\n'; }
-  run file_row agent '{"project": "dotfiles-private"}' "chore(review): stuck"
-  assert_output 'on the agent-runtime board as ar-9'
-  assert_called "np  ptask agent-runtime --agent add chore(review): stuck --origin fleet-dispatch --why runtime-fault"
-  # a project the map does not list keeps its own name
-  run file_row agent '{"project": "unlisted"}' "chore(review): stuck"
-  assert_output 'on the unlisted board as ar-9'
-  # an item from a board row files on that row's board, whatever its project maps to
-  run file_row agent '{"project": "dotfiles-private", "row": "home-config:hc-1"}' "chore(review): stuck"
-  assert_output 'on the home-config board as ar-9'
-}
-
 @test "reap settle: a cancelled ask on a row whose done item's PR merged closes the row on merge proof, with no hold and no new ask" {
   landed_item MERGED
   settle_fixture
@@ -971,7 +938,7 @@ STUB
   mkdir -p "$FLEET_DISPATCH_DIR"
   agent-queue move fix-crash done --status failed >/dev/null
   run settle_row fix-crash
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed)'   # control: its own row
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'   # control: its own row
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
@@ -1047,7 +1014,7 @@ ended_on_row() {
   ended_on_row fix-crash-2 2026-11-03T12:00:00Z cancelled 'cancel_why: parked on a gate' 'end_reason: returned'
   run settle_row fix-crash
   assert_success
-  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed)'
+  assert_output --partial 'un-started game: fix crash (queue item fix-crash ended failed, stopped)'
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 

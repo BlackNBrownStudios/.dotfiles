@@ -234,6 +234,7 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         why,
         key,
         cause,
+        pr,
         owner,
         text,
     } = add
@@ -247,7 +248,9 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         want: want.clone(),
         writer: project_tasks::Writer::from_env(origin.as_deref())
             .keyed(key.clone())
-            .caused(cause.as_deref())?,
+            .caused(cause.as_deref())?
+            .cause_door(origin.as_deref())?
+            .for_pr(pr.as_deref())?,
     }))
 }
 

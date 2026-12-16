@@ -166,7 +166,7 @@ struct Flake<'a> {
     /// Why the score cannot be trusted by its age.
     stale: Option<String>,
     /// Why the file did not parse: the table's red line.
-    error: Option<&'a str>,
+    error: Option<&'a hub_core::display::Shown>,
     rows: Vec<&'a flake_read::Entry>,
     table: Summary,
 }
@@ -196,7 +196,7 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
             level: w.level(),
         }),
         stale: file.and_then(|f| f.stale(now)),
-        error: r.error.as_deref(),
+        error: r.error.as_ref(),
         rows,
         table,
     }
@@ -557,7 +557,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
     let flake = off(|| flake_read::read(&flake_json()))
         .await
         .unwrap_or_else(|e| Reading {
-            error: Some(e),
+            error: Some(hub_core::display::Shown::note(&e)),
             ..Default::default()
         });
     let registry = project_map::cached();

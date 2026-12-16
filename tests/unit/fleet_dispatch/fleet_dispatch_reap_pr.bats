@@ -34,7 +34,7 @@ load 'fleet_dispatch_reap_pr'
   mtime=$(stat -c %y "$(qitem waiting blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
 
-  # Its requeued run ends waiting again: it stays parked, with one row, and is not requeued a second time.
+  # Its requeued run ends waiting again: it stays parked on one ask (ar-9811: no row), and is not requeued a second time.
   agent-queue move idle running >/dev/null
   agent-queue move idle waiting >/dev/null
   # The requeue dropped its session: (cmd_move), and its next run records it again.
@@ -45,7 +45,8 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_success
   assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
-  assert_equal "$(grep -c 'twice ended waiting with no ask, PR or report' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(grep -rl 'twice ended waiting with no ask, PR or report' "$HOME/.agent/asks" | wc -l)" 1
+  assert_not_called 'ptask game --agent add'
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
   assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
@@ -146,11 +147,14 @@ OUT
   echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
-  # Past the orphan window it reaches the agent board as a red once.
+  # Past the orphan window it asks the human once, and files no board row (ar-9811).
   DISPATCH_ORPHAN_HOURS=0
   run close_row fix-crash
+  assert_output --partial 'queue item fix-crash (ask '
   run close_row fix-crash
-  assert_equal "$(grep -c 'ptask game --agent add chore(board): dispatch cannot close game row fix crash' "$NOTES_FIXTURE/calls.log")" 1
+  refute_output --partial 'queue item fix-crash (ask '
+  assert_equal "$(grep -rl 'dispatch cannot close game row fix crash' "$HOME/.agent/asks" | wc -l)" 1
+  assert_not_called 'ptask game --agent add'
   # Once notes accepts the close, the row closes and the stuck marker goes.
   assert [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   rm "$NOTES_FIXTURE/ptask.done.fail"

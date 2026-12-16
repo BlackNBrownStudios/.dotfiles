@@ -4,12 +4,24 @@
 //! rows of one writer whose cause left that writer's live set (README "The task row", cause).
 
 use super::*;
+use crate::admission;
 
 /// The marker key of a row's cause.
 pub(crate) const CAUSE: &str = "cause:";
 
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
+
+/// The origins whose rows another record owns, so they carry no cause: each passes the cause door
+/// only while its admission row is active. The ask's name is agent-ask's own `--origin`.
+const OWNED_ORIGINS: [(&str, &str); 6] = [
+    (ORIGIN_PLAN, admission::CAUSE_PLAN),
+    (crate::ingest::ORIGIN_STORY, admission::CAUSE_STORY),
+    ("agent-ask", admission::CAUSE_ASK),
+    ("project-stage-check", admission::CAUSE_STAGE),
+    ("credit-backfill", admission::CAUSE_CREDIT),
+    ("comms", admission::CAUSE_MAIL),
+];
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
 const MAX_LEN: usize = 128; // mechanism: a marker-format bound, no operator choice
@@ -109,6 +121,27 @@ impl Writer {
         Ok(self.with_cause(Some(Cause { id, origin })))
     }
 
+    /// The cause door (QUEUE.md "Admission"): a machine writer that names itself by a vouched
+    /// `--origin` files a fault, so its row carries `--cause`, by which intake twins it, the queue's
+    /// owner check refuses it and its writer retires it. One that names none is refused, so a
+    /// writer nobody listed is caught too. A person, a session's unvouched origin and the origins
+    /// whose rows another record owns ([`OWNED_ORIGINS`], each an admission row) pass.
+    pub fn cause_door(self, origin: Option<&str>) -> Result<Writer> {
+        let Some(o) = origin.map(str::trim).filter(|o| !o.is_empty()) else {
+            return Ok(self);
+        };
+        if !self.automated || self.refused.is_some() || self.cause.is_some() {
+            return Ok(self);
+        }
+        if OWNED_ORIGINS
+            .iter()
+            .any(|(name, id)| *name == o && admission::exempt(id))
+        {
+            return Ok(self);
+        }
+        bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (QUEUE.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
+    }
+
     /// This writer carrying `cause` as it was stamped already (an outbox line's marker).
     pub(crate) fn with_cause(self, cause: Option<Cause>) -> Writer {
         Writer { cause, ..self }
@@ -150,6 +183,10 @@ pub struct RetireArgs {
     /// The causes still live: their rows stay. Required, so an empty live set is said out loud
     #[arg(long, value_name = "CAUSE", num_args = 0.., required = true)]
     pub keep: Vec<String>,
+    /// Only causes that start with this prefix: the one namespace of this writer's that the read
+    /// covered, when one process files several kinds of row (fleet-bench's triage and retro)
+    #[arg(long, value_name = "PREFIX")]
+    pub within: Option<String>,
     /// The proof stamped on each close (default `run:<origin>-<today>`)
     #[arg(long, value_name = "REF")]
     pub proof: Option<String>,
@@ -160,7 +197,9 @@ pub struct RetireArgs {
 
 /// `notes ptask <name> retire --origin <writer> --keep <cause>...`: close each open row on the lane
 /// that `origin` filed with a cause (its `origin:` and `cause:` marker) whose cause is not kept, so
-/// a writer that read its whole source closes the rows whose fault cleared. Only that writer may
+/// a writer that read its whole source closes the rows whose fault cleared. `--within` narrows it to
+/// the causes under one prefix: a process that files several kinds of row read only one source, and
+/// the other kinds' causes are not in its live set. Only that writer may
 /// ([`Writer::caused`]'s name), so no other process closes its rows. A started row (`- [/]`) is in
 /// someone's hands and stays; a row a close refuses (open children) is said and stays. The caller
 /// passes `--keep` only after a complete read: on an unreadable source it does not call retire.
@@ -188,6 +227,7 @@ pub fn retire(
         .filter(|(_, l)| !md::is_in_progress(l))
         .filter_map(|(_, l)| Cause::of(l).map(|c| (l, c)))
         .filter(|(_, c)| c.origin == r.origin && !keep.contains(c.id.as_str()))
+        .filter(|(_, c)| r.within.as_deref().is_none_or(|w| c.id.starts_with(w)))
         .collect();
     let day = chrono::Local::now().date_naive();
     let proof = r
@@ -215,4 +255,42 @@ pub fn retire(
         }
     }
     Ok(i32::from(failed > 0))
+}
+
+/// `notes ptask <name> edit <row> --cause <id> --origin <writer>`: stamp `origin`'s cause `id` on
+/// an open row filed before its writer stamped causes, so that writer matches and retires it by
+/// marker from then on (the one-time backfill of a writer that moves to `--cause`). Only that
+/// writer may, as only it retires ([`retire`]); a row that names a cause keeps it, unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_cause(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    pick: &Pick,
+    lane: Lane,
+    id: &str,
+    origin: &str,
+    writer: Writer,
+) -> Result<i32> {
+    if writer.name.as_deref() != Some(origin) {
+        bail!(
+            "only {origin} itself stamps its causes (this process is {}), so nothing was edited",
+            writer.name.as_deref().unwrap_or("no named writer")
+        );
+    }
+    let Some(c) = writer.caused(Some(id))?.cause else {
+        unreachable!("caused(Some) stamps a cause or bails")
+    };
+    let stamp = |l: &str| {
+        let had = md::marker_token(l, CAUSE);
+        if had.is_some() && Cause::of(l).as_ref() != Some(&c) {
+            eprintln!(
+                "the row keeps its cause {}, so --cause {} was not stamped",
+                had.unwrap_or_default(),
+                c.id
+            );
+        }
+        had.is_none().then(|| c.stamp(l))
+    };
+    Ok(edit(p, log, name, pick, "edited", None, lane, stamp)?.0)
 }

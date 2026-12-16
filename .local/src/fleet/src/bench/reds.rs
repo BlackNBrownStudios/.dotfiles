@@ -390,7 +390,7 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
         .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
 }
 
-/// `id TAB text` lines (reds.sh's board read) as Facts' rowed, the text lowercased, as a key is
+/// `id TAB key` lines (reds.sh's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
 /// matched; a line with no tab is skipped.
 pub fn rowed(lines: &[String]) -> Vec<(String, String)> {
     lines

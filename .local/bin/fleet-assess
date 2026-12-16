@@ -440,9 +440,10 @@ ledger_repeats() {
 # longer has cannot be judged: both read merged, so the line stays quiet rather than naming a branch
 # it cannot check. The ref is the last fetched one, never a fetch.
 branch_merged() {
-  local dir="$WORKTREE_ROOT/$1" base tree r MERGE_PROOF_REMOTE=origin
+  local dir="$WORKTREE_ROOT/$1" base tree r rc=0 MERGE_PROOF_REMOTE=origin
   [ -d "$dir" ] || return 0
-  r="$(so_forge_remote "$dir")" && MERGE_PROOF_REMOTE=${r%% *}
+  r="$(so_forge_remote "$dir")" || rc=$?
+  case $rc in 0) MERGE_PROOF_REMOTE=${r%% *} ;; 1 | 2) ;; *) return 0 ;; esac   # unread forge: no claim, its message on stderr
   base="$(merge_proof_ref "$dir")" || return 0
   git -C "$dir" rev-parse -q --verify "$2^{commit}" >/dev/null 2>&1 || return 0
   git -C "$dir" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 0
