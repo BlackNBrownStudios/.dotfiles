@@ -73,9 +73,16 @@ done
 i=0
 for n in "${names[@]}"; do
   [[ -e $dir/shims/$n ]] && continue
-  reals=()
-  while IFS= read -r f; do [[ " ${reals[*]} " == *" $f "* ]] || reals+=("$f"); done < <(type -a -P -- "$n")
+  mapfile -t reals < <(type -a -P -- "$n")
   (( ${#reals[@]} )) || continue
+  # One file reached through two PATH dirs (/bin and /usr/bin on a merged /usr) is one copy, or a
+  # call inside it would skip to itself. Resolved only for a name with several hits: one fork, not one per name.
+  if (( ${#reals[@]} > 1 )); then
+    mapfile -t res < <(readlink -f -- "${reals[@]}")
+    declare -A seen=() && u=()
+    for j in "${!reals[@]}"; do [[ -n ${seen[${res[j]:-${reals[j]}}]:-} ]] || { seen[${res[j]:-${reals[j]}}]=1; u+=("${reals[j]}"); }; done
+    reals=("${u[@]}")
+  fi
   v=PATH_TRACE_K$$_$(( i++ )) kx=
   {
     # The bash running this, by path: `env bash` would find a `bash` shim and run it as its own

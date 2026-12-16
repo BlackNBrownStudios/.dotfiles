@@ -182,8 +182,11 @@ for d in "${ds[@]}"; do [ -x "$d/a-b" ] && [ "$(readlink -f "$d/a-b")" != "$self
 
 @test "--cmd bash traces bash calls without the shims looping on their own interpreter" {
   stub top 'bash -c "echo via-bash"'
+  # bash twice on PATH by two dirs (/bin and /usr/bin on CI) is one copy, never "bash (/bin/bash)".
+  ln -s "$(type -P bash)" "$R/bash"
   run --separate-stderr timeout 20 "$PT" --bin "$B" --cmd bash -- top
   assert_success
+  [[ $stderr != *'bash ('* ]]
   assert_output via-bash
   # top's own `env bash` shebang is a traced call too, with the -c call one level under it.
   [[ $stderr =~ [0-9]+\ +0\ \ \ \ bash\ -c\ echo\ via-bash ]]
