@@ -121,19 +121,16 @@ fn has_clock(t: &str) -> bool {
 /// `day_start`. It waits for a raise or for midnight, so it needs the human whatever its kind.
 /// The hourly call cap (`budget: rate: ...`) clears itself within the hour, so it is no stop.
 pub fn budget_stop(log: &str, day_start: i64) -> Option<(String, Option<i64>)> {
-    let last = log
+    let (at, word, text) = log
         .lines()
         .rev()
-        .find_map(|l| crate::fleet::parse_activity(l.trim()))?;
-    let detail = last
-        .text
-        .full()
+        .find_map(|l| crate::fleet::activity_parts(l.trim()))?;
+    let detail = text
         .strip_prefix("budget:")?
         .trim()
         .strip_prefix("over its daily budget:")?
         .trim();
-    (last.verdict == "BLOCKED" && last.at.is_some_and(|t| t >= day_start))
-        .then(|| (detail.to_string(), last.at))
+    (word == "BLOCKED" && at.is_some_and(|t| t >= day_start)).then(|| (detail.to_string(), at))
 }
 
 fn unreadable(state: &mut Value, what: &str) {
@@ -284,6 +281,12 @@ mod tests {
         // A gate, not a budget.
         let gate = "[2026-11-06T03:12:00-0800] outcome=BLOCKED gate: held\n";
         assert_eq!(budget_stop(gate, day), None);
+        // The detail is the line's own words, not the display cleaning (backticks, #tags).
+        let raw = "[2026-11-06T03:12:00-0800] outcome=BLOCKED budget: over its daily budget: $11 of $10 `dream` #lane\n";
+        assert_eq!(
+            budget_stop(raw, day).map(|(d, _)| d),
+            Some("$11 of $10 `dream` #lane".into())
+        );
     }
 
     struct Notes(Result<String, String>);

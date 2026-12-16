@@ -545,7 +545,7 @@ const costs = {
   fleet_cost: {
     why: null, usd: shown("chip", "$859"), cash: shown("chip", "$320"), burn: shown("chip", "$539"), as_of: NOW - 600, stale: false,
     coverage: shown("note", "69% of tokens estimated: 275 of 453 sessions have no cost telemetry"),
-    unpriced: [shown("note", "claude-sonnet-4-6: 32M tokens in 1 session not in the total, no billed sessions")],
+    unpriced: [shown("note", "32M tokens of claude-sonnet-4-6 in 1 session not in the total, no billed sessions")],
     foot: shown("note", "% is of the whole fleet's 24h cost. \"estimated\" is priced from tokens at rates fitted to measured sessions."),
   },
   direct: { usd: 1.25, unpriced: 1, note: "opencode lazer/*, nightly; other direct use unseen" },

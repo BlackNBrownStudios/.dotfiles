@@ -970,16 +970,23 @@ pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
 
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).
 pub fn parse_activity(line: &str) -> Option<Outcome> {
+    let (at, word, text) = activity_parts(line)?;
+    Some(Outcome {
+        verdict: word.to_string(),
+        ok: word_ok(word),
+        at,
+        text: Shown::note(text),
+    })
+}
+
+/// The time, word and raw detail of an activity.log line: what a reader that parses the
+/// detail reads, since [`parse_activity`]'s text is cleaned for display.
+pub fn activity_parts(line: &str) -> Option<(Option<i64>, &str, &str)> {
     let rest = line.strip_prefix('[')?;
     let (when, rest) = rest.split_once("] ")?;
     let rest = rest.strip_prefix("outcome=")?;
     let (word, text) = rest.split_once(' ').unwrap_or((rest, ""));
-    Some(Outcome {
-        verdict: word.to_string(),
-        ok: word_ok(word),
-        at: ts(when),
-        text: Shown::note(text),
-    })
+    Some((ts(when), word, text))
 }
 
 /// The lib that owns a runner's verdict words and their classes (fleet-states `agent-verdicts`).

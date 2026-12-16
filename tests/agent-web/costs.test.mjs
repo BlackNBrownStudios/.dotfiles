@@ -672,7 +672,7 @@ test("a snapshot from before the reader has no langfuse key and still draws the 
 test("the fleet figure is Spend's first tile, and its coverage words sit under the spend table; every % is of the fleet", () => {
   const fleet_cost = { why: null, usd: chip("$849"), cash: chip("$310"), burn: chip("$538"), as_of: 1700000000, stale: false,
     coverage: sh("71% of tokens estimated: 280 of 458 sessions have no cost telemetry"),
-    unpriced: [sh("claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions")],
+    unpriced: [sh("32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions")],
     foot: sh("% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions.") };
   const h = show(board({ fleet_cost, day: liveDay() }));
   assert.ok(h.indexOf("fleet 24h") < h.indexOf("spend 7d") && h.indexOf("sec-sessions") < h.indexOf("sec-burn"), "the whole figure is the first answer");

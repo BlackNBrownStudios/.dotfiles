@@ -154,12 +154,10 @@ fn runner(w: &Worker, at: i64) -> Who {
     let shows_failed = w.held_since.is_none()
         && call.is_none()
         && w.why.as_ref().is_some_and(|o| o.ok == Some(false));
-    let doing = if w.failed_24h > u32::from(shows_failed) {
-        format!("{doing} ({} failed 24h)", w.failed_24h)
-            .trim()
-            .to_string()
+    let failed = if w.failed_24h > u32::from(shows_failed) {
+        format!("({} failed 24h)", w.failed_24h)
     } else {
-        doing
+        String::new()
     };
     let tier = if w.tier == 0 { 2 } else { w.tier };
     Who {
@@ -179,7 +177,7 @@ fn runner(w: &Worker, at: i64) -> Who {
         cost_24h: w.cost_24h,
         cost_estimated: w.cost_estimated,
         purpose: w.description.clone(),
-        doing: Shown::note(&doing),
+        doing: Shown::note_ending(&doing, &failed),
         under: w
             .called_by
             .as_deref()
@@ -448,6 +446,16 @@ mod tests {
         // A day with no failure adds nothing.
         let r = build(&[ran("briefing", "WORKED", true, 0)], &json!({}), 1000);
         assert_eq!(r[0].doing, "WORKED 6 need you");
+        // A text past the note cap is cut before the count, never the count itself.
+        let mut long = ran("briefing", "WORKED", true, 2);
+        long.why.as_mut().unwrap().text = Shown::note(&"word ".repeat(60));
+        let r = build(&[long], &json!({}), 1000);
+        assert!(
+            r[0].doing.text().ends_with("... (2 failed 24h)"),
+            "{:?}",
+            r[0].doing
+        );
+        assert!(r[0].doing.full().ends_with("word (2 failed 24h)"));
     }
 
     #[test]

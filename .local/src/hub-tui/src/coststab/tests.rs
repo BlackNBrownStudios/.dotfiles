@@ -124,7 +124,7 @@ fn fleet_block() -> FleetCost {
             "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
         ),
         unpriced: vec![Shown::note(
-            "claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions",
+            "32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions",
         )],
         foot: Shown::note(hub_core::fleet_cost::FOOT),
         ..FleetCost::default()

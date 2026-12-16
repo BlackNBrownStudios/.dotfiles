@@ -147,7 +147,7 @@ pub fn build(f: &File, now: i64) -> FleetCost {
             .iter()
             .map(|(m, u)| {
                 Shown::note(&format!(
-                    "{m}: {} tokens in {} not in the total, {}",
+                    "{} tokens of {m} in {} not in the total, {}",
                     agent_core::fmt::tokens(Some(u.tokens)),
                     Count::of(u.sessions, "session").shown(),
                     u.why
@@ -216,8 +216,19 @@ mod tests {
         );
         assert_eq!(
             b.unpriced.iter().map(Shown::full).collect::<Vec<_>>(),
-            ["claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"]
+            ["32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions"]
         );
+    }
+
+    #[test]
+    fn an_unpriced_model_keeps_its_name_when_it_reads_as_an_id() {
+        let mut f = file();
+        f.unpriced = serde_json::from_value(serde_json::json!(
+            {"gpt-5-mini": {"tokens": 2000000.0, "sessions": 1, "why": "no rate"}}
+        ))
+        .unwrap();
+        let line = build(&f, NOW).unpriced[0].full().to_string();
+        assert!(line.contains("gpt-5-mini"), "{line}");
     }
 
     #[test]
