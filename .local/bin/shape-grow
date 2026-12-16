@@ -160,9 +160,14 @@ def git(args, cwd, **kw):
     return subprocess.run(['git', '-C', cwd] + args, capture_output=True, encoding='utf-8', errors='replace', **kw)
 
 
+def gitlink(ref, path, cwd):
+    """True when path at ref is a submodule pin: a commit of another repo, with no text to read here."""
+    return git(['ls-tree', ref, '--', path], cwd).stdout.startswith('160000 ')
+
+
 def blob(ref, path, cwd):
     r = git(['show', f'{ref}:{path}'], cwd)
-    if r.returncode != 0 and 'bad object' in r.stderr:  # the path is there, its blob is not: a partial clone
+    if r.returncode != 0 and 'bad object' in r.stderr and not gitlink(ref, path, cwd):  # its blob is not here: a partial clone
         raise RuntimeError(f'{ref}:{path} is not in this partial clone: fetch it first')
     return r.stdout if r.returncode == 0 and '\0' not in r.stdout else ''
 
@@ -1323,8 +1328,7 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     base, head = argv
-    # A submodule's gitlink has no blob here to read (git show says bad object), so it is left out.
-    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', '--ignore-submodules=all', base, head], cwd)
+    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', base, head], cwd)
     if r.returncode != 0:
         print(f'shape-grow: git diff {base} {head}: {r.stderr.strip()}', file=sys.stderr)
         return 2
