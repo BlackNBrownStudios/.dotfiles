@@ -66,11 +66,11 @@ const relPill = (level) => (["ok", "warn", "bad"].includes(level) ? level : "");
 function releaseRow(a, i) {
   const project = tblLinks(relst.data?.table, i).project;
   return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
-    `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(a.stage_text)}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
-    `<td class="${relDim(a.live_text, "wrap")}">${esc(a.live_text)}</td><td>${statePill(a.status_text, relPill(a.level))}</td>` +
+    `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(shownFull(a.stage_text))}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
+    `<td class="${relDim(shownFull(a.live_text), "wrap")}">${esc(shownFull(a.live_text))}</td><td>${statePill(shownFull(a.status_text), relPill(a.level))}</td>` +
     ((c) => `<td${c === "no check" ? ` class="muted"` : ""}>${c === "no check" ? esc(c) : statePill(c, relPill(a.checks.level))}</td>`)(shownFull(a.checks.says)) +
-    `<td class="wrap${a.unread ? " warn" : ""}">${esc(a.channels_text)}</td><td class="${relDim(a.released_text)}">${esc(a.released_text)}</td>` +
-    `<td class="${relDim(a.last_deploy_text, levelClass(a.deploy_level))}">${esc(a.last_deploy_text)}</td></tr>`;
+    `<td class="wrap${a.unread ? " warn" : ""}">${esc(shownFull(a.channels_text))}</td><td class="${relDim(shownFull(a.released_text))}">${esc(shownFull(a.released_text))}</td>` +
+    `<td class="${relDim(shownFull(a.last_deploy_text), levelClass(a.deploy_level))}">${esc(shownFull(a.last_deploy_text))}</td></tr>`;
 }
 
 // The lists on an app's, a release's and a version's page, each a shared table whose view keys
@@ -152,10 +152,10 @@ const relOneApp = (cols) => Object.fromEntries(Object.entries(cols).filter(([k])
 const REL_CH_CELLS = {
   channel: (r) => td("", esc(r.channel)),
   id: (r) => td("wrap", esc(r.id)),
-  live: (r) => td(r.status === "drift" ? "bad" : "", esc(r.live_text)),
-  pinned: (r) => td("", esc(r.pinned_text)),
-  status: (r) => td("", statePill(r.status_text, r.status_level)),
-  where: (r) => td("wrap muted", r.status_text === NOT_READ ? `<span class="warn">${esc(r.live.error || r.pinned.error || "")}</span>` : esc(r.where || "")),
+  live: (r) => td(r.status === "drift" ? "bad" : "", esc(shownFull(r.live_text))),
+  pinned: (r) => td("", esc(shownFull(r.pinned_text))),
+  status: (r) => td("", statePill(shownFull(r.status_text), r.status_level)),
+  where: (r) => td("wrap muted", shownFull(r.status_text) === NOT_READ ? `<span class="warn">${esc(shownFull(r.live.error) || shownFull(r.pinned.error))}</span>` : esc(r.where || "")),
 };
 function channelRow(r, cells, n) {
   const open = chKey(r) === relCh;
@@ -176,15 +176,15 @@ function appPage(d) {
   const a = d.app;
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
-  return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> ${statePill(a.status_text, a.level)}</span><span>${back}${project}</span></div>` +
+  return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> ${statePill(shownFull(a.status_text), a.level)}</span><span>${back}${project}</span></div>` +
     `${down}${appStatus()}${secHead("", "Channels", relN("channels"))}${appDetail(a)}${appFlags()}`;
 }
 
 // The app's stage and coverage, its channels in the app's order (the headline env's first), then
 // its history, builds and changelog.
 function appDetail(a) {
-  const stage = `<div class="cline"><b>Stage</b> ${a.stage ? `${statePill(a.stage, relPill(a.stage_level))} ` : ""}<span class="muted">${esc(a.stage_text)}</span></div>` +
-    (a.coverage_text ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(a.coverage_text)}</span></div>` : "");
+  const stage = `<div class="cline"><b>Stage</b> ${a.stage ? `${statePill(a.stage, relPill(a.stage_level))} ` : ""}<span class="muted">${esc(shownFull(a.stage_text))}</span></div>` +
+    (shownFull(a.coverage_text) ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(shownFull(a.coverage_text))}</span></div>` : "");
   return `${stage}${relList("channels", "No channel pins this app.")}${releaseHistory(a)}${appBuilds(a)}` +
     `<div class="cline"><b>Changelog</b> ${releaseChangelog(a)}</div>`;
 }
@@ -218,9 +218,9 @@ function releaseHistory(a) {
 const REL_BUILD_CELLS = {
   tag: (x) => td("", esc(x.tag) + (/^https:/.test(x.url || "") ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">run</a>` : "")),
   workflow: (x) => td("", esc(x.workflow)),
-  state: (x) => td("", statePill(x.state_text, x.level)),
-  started: (x) => td("n", esc(x.started_text)),
-  ended: (x) => td(`n${x.live ? " muted" : ""}`, esc(x.ended_text)),
+  state: (x) => td("", statePill(shownFull(x.state_text), x.level)),
+  started: (x) => td("n", esc(shownFull(x.started_text))),
+  ended: (x) => td(`n${x.live ? " muted" : ""}`, esc(shownFull(x.ended_text))),
 };
 function appBuilds(a) {
   const t = REL_T.builds.list()?.table;
@@ -231,8 +231,8 @@ function appBuilds(a) {
 
 function releaseSide(s, text) {
   return esc(text) + ` <span class="muted">from ${esc(s.source)}${s.image ? ", image " + esc(s.image) : ""}` +
-    `${s.build ? ", build " + esc(s.build) : ""}${s.reason ? ": " + esc(s.reason) : ""}</span>` +
-    (s.error ? ` <span class="warn">${esc(s.error)}</span>` : "");
+    `${s.build ? ", build " + esc(s.build) : ""}${shownFull(s.reason) ? ": " + esc(shownFull(s.reason)) : ""}</span>` +
+    (shownFull(s.error) ? ` <span class="warn">${esc(shownFull(s.error))}</span>` : "");
 }
 
 function releaseWatch(w) {
@@ -276,18 +276,18 @@ function releaseDeploy(d) {
 // table's `n` columns.
 function releaseDetail(r, n) {
   const status = [r.drift_since ? `drift since ${when(r.drift_since)}` : "", r.probed_at ? `probed ${when(r.probed_at)}` : ""].filter(Boolean).join(", ");
-  return `<tr class="rcd"><td colspan="${n}"><div class="sdet"><div class="muted">${status || esc(r.status_text)}</div>` +
-    kvLine("Pinned", releaseSide(r.pinned, r.pinned_text)) + kvLine("Live", releaseSide(r.live, r.live_text)) +
+  return `<tr class="rcd"><td colspan="${n}"><div class="sdet"><div class="muted">${status || esc(shownFull(r.status_text))}</div>` +
+    kvLine("Pinned", releaseSide(r.pinned, shownFull(r.pinned_text))) + kvLine("Live", releaseSide(r.live, shownFull(r.live_text))) +
     kvLine("Tag", esc(r.tag || "")) + kvLine("Where", esc(r.where || "")) +
-    kvLine("Prev", esc(r.prev_text)) + kvLine("Last deploy", r.deploys.last ? esc(r.last_deploy_text) : "") +
-    kvLine("Deploys", r.deploys.error ? `<span class="warn">${esc(r.deploys.error)} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
-    kvLine("Watches", r.telemetry.map(releaseWatch).join("")) + kvLine("Deps", r.deps.length ? esc(r.deps_text) : "") + `</div></td></tr>`;
+    kvLine("Prev", esc(shownFull(r.prev_text))) + kvLine("Last deploy", r.deploys.last ? esc(shownFull(r.last_deploy_text)) : "") +
+    kvLine("Deploys", shownFull(r.deploys.error) ? `<span class="warn">${esc(shownFull(r.deploys.error))} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
+    kvLine("Watches", r.telemetry.map(releaseWatch).join("")) + kvLine("Deps", r.deps.length ? esc(shownFull(r.deps_text)) : "") + `</div></td></tr>`;
 }
 
 // The apps, then how full each history column is (Releases::coverage) in a fold that starts shut.
 function releasesBody(d) {
   const t = d.table, rows = d.rows || [];
-  const cover = d.coverage ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(d.coverage)}</div>`, REL_OPEN) : "";
+  const cover = shownFull(d.coverage) ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(shownFull(d.coverage))}</div>`, REL_OPEN) : "";
   if (rows.length) return tblPanel(tblHead(t, REL_COLS), rows.map(releaseRow)) + cover;
   return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
 }
@@ -299,9 +299,9 @@ const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no s
 
 function releasesHead(d) {
   const t = d.table;
-  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), d.gaps || relStale(d) ? "warn" : "");
+  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), shownFull(d.gaps) || relStale(d) ? "warn" : "");
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
-  if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
+  if (shownFull(d.gaps)) html += `<div class="cline warn">${esc(shownFull(d.gaps))}</div>`;
   if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
   return html + errPanels(d.errors);
 }

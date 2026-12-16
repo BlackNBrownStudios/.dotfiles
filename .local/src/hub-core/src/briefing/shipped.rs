@@ -304,8 +304,11 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
                             "{} {}: live is {} but {} is pinned.",
                             r.project,
                             r.channel,
-                            r.live.value.as_deref().unwrap_or(crate::reading::NOT_READ),
-                            r.pinned.value.as_deref().unwrap_or("nothing")
+                            r.live
+                                .version
+                                .as_deref()
+                                .unwrap_or(crate::reading::NOT_READ),
+                            r.pinned.version.as_deref().unwrap_or("nothing")
                         ),
                         ITEM_MAX,
                     ));

@@ -981,12 +981,12 @@ fn app_says(a: &crate::releases::App) -> String {
         .channels
         .iter()
         .filter(|c| c.unread())
-        .map(|c| format!("{} not read: {}", c.label, c.why_unread()))
+        .map(|c| format!("{} not read: {}", c.label.full(), c.why_unread()))
         .collect();
     if unread.is_empty() {
-        a.status_text.clone()
+        a.status_text.full().to_string()
     } else {
-        format!("{}; {}", a.status_text, unread.join("; "))
+        format!("{}; {}", a.status_text.full(), unread.join("; "))
     }
 }
 

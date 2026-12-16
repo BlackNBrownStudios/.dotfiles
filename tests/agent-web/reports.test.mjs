@@ -27,7 +27,7 @@ const row = (id, state, o = {}) => ({
   at: "2026-11-24T09:00:00-08:00", state, level: state === "needs you" ? "warn" : "", unread: state === "needs you" || state === "unread",
   target: `journal/refs/${id.slice(0, 10)}/${id.slice(11)}`, link: `#reports/${id}`, ...o,
 });
-const head = (unread = true) => ({ today: "2026-11-24", moved: "1 unread moved to archive", unread: unread ? 2 : 1 });
+const head = (unread = true) => ({ today: "2026-11-24", moved: { role: "note", text: "1 unread moved to archive" }, unread: unread ? 2 : 1 });
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" });
 const list = (rows, q = "") => ({
   rows,

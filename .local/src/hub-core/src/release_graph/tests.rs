@@ -29,7 +29,7 @@ fn channel(id: &str, history: Vec<(&str, &str, i64)>, pin: Option<(&str, i64)>) 
             ..Default::default()
         },
         pinned: Side {
-            value: pin.map(|p| p.0.into()),
+            version: pin.map(|p| p.0.into()),
             at: pin.map(|p| p.1),
             ..Default::default()
         },
@@ -370,7 +370,7 @@ fn a_live_reading_counts_as_reached_and_history_cells_carry_their_date() {
     };
     let mut prod = channel("steam-default", vec![], None);
     prod.status = "ok".into();
-    prod.live.value = Some("v0.5.0-game3".into());
+    prod.live.version = Some("v0.5.0-game3".into());
     let h = history(&line, std::slice::from_ref(&prod));
     assert_eq!(
         (h[0].reached[0].how.as_str(), h[0].reached[0].at),
@@ -386,7 +386,7 @@ fn a_live_reading_counts_as_reached_and_history_cells_carry_their_date() {
         "not recorded"
     );
     prod.status = "ok".into();
-    prod.live.value = Some("v0.5.0-game2".into());
+    prod.live.version = Some("v0.5.0-game2".into());
     assert_eq!(history(&line, &[prod])[0].reached_text, "not recorded");
 }
 

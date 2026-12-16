@@ -1042,17 +1042,17 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
 fn a_release_row_names_the_channel_that_was_not_read() {
     let mut a = crate::releases::App {
         project: "game".into(),
-        status_text: "ok".into(),
+        status_text: crate::display::Shown::chip("ok"),
         level: crate::releases::Level::Warn,
         ..Default::default()
     };
     assert_eq!(app_says(&a), "ok");
     let mut ch = crate::releases::Release {
         status: "unknown".into(),
-        label: "beta game-beta".into(),
+        label: crate::display::Shown::name("beta game-beta"),
         ..Default::default()
     };
-    ch.live.error = Some("no store key".into());
+    ch.live.error = Some(crate::display::Shown::note("no store key"));
     a.channels = vec![ch];
     assert_eq!(app_says(&a), "ok; beta game-beta not read: no store key");
 }
