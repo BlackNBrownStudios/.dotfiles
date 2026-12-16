@@ -1323,7 +1323,8 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     base, head = argv
-    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', base, head], cwd)
+    # A submodule's gitlink has no blob here to read (git show says bad object), so it is left out.
+    r = git(['diff', '-z', '-M', '--name-status', '--diff-filter=AMRT', '--ignore-submodules=all', base, head], cwd)
     if r.returncode != 0:
         print(f'shape-grow: git diff {base} {head}: {r.stderr.strip()}', file=sys.stderr)
         return 2

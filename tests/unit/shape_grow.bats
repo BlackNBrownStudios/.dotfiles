@@ -115,6 +115,16 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   assert_output ''
 }
 
+@test "a submodule pin bump is no file: the change beside it is still measured (the playground's External/unity-core)" {
+  py a.py decide 139; mkdir "$R/sub"
+  git -C "$R" update-index --add --cacheinfo "160000,$(printf '1%.0s' $(seq 40)),sub"; a=$(commit)
+  py a.py decide 159
+  git -C "$R" update-index --cacheinfo "160000,$(printf '2%.0s' $(seq 40)),sub"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'a.py:1 decide 140->160'
+}
+
 @test "a one-line Rust fn ends on its own line, not at a later item's brace" {
   { printf 'fn tiny() -> i32 { 1 }\nstruct S {\n'; for i in $(seq 160); do printf '    f%s: u8,\n' "$i"; done; printf '}\n'; } >"$R/l.rs"
   : >"$R/README"; a=$(git -C "$R" add README && git -C "$R" commit -qm c && git -C "$R" rev-parse HEAD)
