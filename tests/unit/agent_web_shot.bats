@@ -583,6 +583,27 @@ PY
   assert_line "left: "
 }
 
+@test "agent-web-shot --walk opens its item only on a button flow.json gives the queued state alone, not the running bar's (ar-10029)" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" "$BATS_TEST_DIRNAME/../fixtures/flow/flow.json" <<'PY'
+import json, re, sys
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+# A bare [data-abn] passed the running bar (Comment, Stop and cancel), so return-no-why found no Return to board.
+probe = w.SEEN_ITEM.removeprefix(w.PRELUDE)
+print("bare: " + str("[data-abn]" in probe))
+# action-load opens on a bar that failed its read: that line still counts as shown
+print("not read: " + str("Actions not read" in probe))
+for verb in re.findall(r'\[data-abn="([^"]+)"\]', probe):
+    states = [s["id"] for s in json.load(open(sys.argv[2]))["states"] if verb in s.get("actions", [])]
+    print(f"{verb}: {' '.join(states)}")
+PY
+  assert_success
+  assert_line "bare: False"
+  assert_line "not read: True"
+  assert_line "item-return: queued"
+  assert_equal "${#lines[@]}" 3
+}
+
 @test "agent-web-shot --walk signalled during its add still cancels the item and drops the row the item names" {
   WALK_ADD_SIGNAL=1 run walk
   assert_line "code: exit: 143"

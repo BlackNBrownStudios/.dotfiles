@@ -379,9 +379,13 @@ const armReturn = async () => {
 };
 """
 
-# The item's bar holding its rows' buttons (read) or the failed read's line (not read): true once there.
+# The item's bar once agent-web shows the item queued, holding that state's own Return to board
+# (flow.json gives item-return to queued alone), or the failed read's line (not read): true once there.
+# A session's item is added running and moved queued, and agent-web may still draw the running bar
+# (Comment, Stop and cancel) after the move (measured: over a minute in 2 of 3 live walks, 2026-12-16,
+# ar-10021), so any button is not enough (ar-10029).
 SEEN_ITEM = PRELUDE + r"""
-until(() => bar() && (bar().querySelector("[data-abn]") || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
+until(() => bar() && (bar().querySelector('[data-abn="item-return"]') || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
 """
 
 # The row's line on the Board (its id in a <code> cell), and with a priority given, its priority cell
@@ -695,7 +699,7 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
             shown = False
             print(f"agent-web-shot: --walk: {e}", file=sys.stderr)
         if not shown:
-            print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
+            print(walk_line("fail", "open", f"agent-web never showed item {slug} queued (its Return to board) at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
         rid = rec.row.partition(":")[2]
         for control, audit in CONTROLS:
