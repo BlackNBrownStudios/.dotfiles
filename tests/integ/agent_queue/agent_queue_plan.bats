@@ -151,15 +151,15 @@ load 'common'
   [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
 }
 
-@test "add --plan --phase on a phase whose row is filed and whose item closed refuses naming the row, with no shell error" {
+@test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
-  AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/my-plan.md" --project level >/dev/null
-  for s in my-plan-p2 my-plan-p4 my-plan-p6; do AGENT_QUEUE_START=0 "$AQ" cancel "$s" >/dev/null; done
-  # phase 2 waits on no earlier phase, so the refusal reached is the filed-row one
+  # the phase waits on its board row behind an at/ gate (plan_gated_rows), as a phase whose first run cancelled for no data does
+  jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
+    '{rows: [{project: "level", profile: "bnb", lane: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
   assert_failure
-  assert_output --partial "named by --phase are already queued or filed: rows "
+  assert_output --partial "named by --phase are already queued or filed: rows lv-9"
   refute_output --partial "unbound variable"
 }
 
