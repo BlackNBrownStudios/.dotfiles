@@ -60,6 +60,19 @@ EOF
   assert_line "fleet=fix firing: NodeDiskCritical mac-mini; NodeDiskLow razer-laptop"
 }
 
+@test "a kube-state-metrics CronJob alert is named by its cronjob, not the exporter pod (ar-9723)" {
+  watchdog
+  cat > "$STUB_DIR/fleet.json" <<'EOF'
+[{"labels":{"alertname":"HomelabCronJobNotScheduling","severity":"warning","fleet":"fix","cronjob":"freqtrade-futures","namespace":"freqtrade","job":"kube-state-metrics","pod":"kube-prometheus-stack-kube-state-metrics-7c9d8f6b5d-x2k4p"}},
+ {"labels":{"alertname":"HomelabCronJobNotScheduling","severity":"warning","fleet":"fix","cronjob":"immich-scenery","namespace":"immich","job":"kube-state-metrics","pod":"kube-prometheus-stack-kube-state-metrics-7c9d8f6b5d-x2k4p"}}]
+EOF
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_line --index 0 "HomelabCronJobNotScheduling freqtrade-futures"
+  assert_line --index 1 "HomelabCronJobNotScheduling immich-scenery"
+  refute_output --partial "kube-state-metrics"
+}
+
 @test "a lone critical, with or without a category, pages high: only an urgent watch is red" {
   watchdog
   for cat in '' ',"category":"cost"'; do
