@@ -199,7 +199,8 @@ fn at_date(t: &str) -> bool {
 pub struct AddGates {
     /// The item slugs of `after`.
     pub items: String,
-    /// Each `after` word that is an open row's id, no item's slug, whose gate is still pending.
+    /// Each `after` word that is an open row's id, no item's slug, whose gate is still pending, and
+    /// each `outbox/<slug>` whose line still waits for triage.
     pub rows: String,
     /// What the item's own `after:` and tags hold it on now; empty when it can start.
     pub hold: String,
@@ -217,8 +218,13 @@ pub(crate) fn row_shaped(s: &str) -> bool {
 }
 
 /// An add the queue takes waits on `hold` in queued/; a wait on a board row has no form on an item, so
-/// that add is filed as its row gated `#after/<id>` (board_gates). Refuses a hold that never releases.
-/// `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
+/// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
+/// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
+/// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
+/// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
+/// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
+/// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
+/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
 pub fn add_gates(
     w: &World,
     slug: &str,
@@ -228,6 +234,16 @@ pub fn add_gates(
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
+        if let Some(from) = s.strip_prefix("outbox/") {
+            let l = Engine::new(w).line(s).ok_or("gate: no line")?;
+            if l.state != State::Pending {
+                return Err(format!(
+                    "--after {s}: no line from {from} waits in the outbox or an inbox, so no filing would gate this add: pass --after <its row> once triage has filed it, or file the follow-up with #from/{from} first"
+                ));
+            }
+            rows.push(s);
+            continue;
+        }
         let known = find_item(&w.dir, s)?.is_some()
             || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
         if !row_shaped(s) || known {
@@ -260,7 +276,7 @@ pub fn add_gates(
 }
 
 /// The board gate tags of an add filed as its board row: pending_gates for the hold it waits on, plus
-/// `after/<id>` for each row.
+/// `after/<id>` for each row and each `outbox/<slug>` as given.
 pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<String, String> {
     let mut gates = if held {
         pending_gates(w, p)?
@@ -271,7 +287,11 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
         if !gates.is_empty() {
             gates.push(' ');
         }
-        gates.push_str(&format!("after/{s}"));
+        if s.starts_with("outbox/") {
+            gates.push_str(s);
+        } else {
+            gates.push_str(&format!("after/{s}"));
+        }
     }
     Ok(gates)
 }
@@ -655,6 +675,19 @@ mod tests {
             ("a", "ar-9"),
             "a row just filed is open"
         );
+    }
+
+    #[test]
+    fn an_add_filed_as_its_row_waits_on_each_row_and_each_outbox_line_as_given() {
+        let s = Scratch::new("board-gates");
+        let w = world(&s);
+        let p = pending("x", "", "", "", "hold");
+        assert_eq!(
+            board_gates(&w, &p, false, "ar-9 outbox/blk").unwrap(),
+            "after/ar-9 outbox/blk",
+            "an outbox line keeps its gate until triage files it (ar-9763)"
+        );
+        assert_eq!(board_gates(&w, &p, false, "").unwrap(), "");
     }
 
     #[test]

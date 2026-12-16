@@ -178,7 +178,8 @@ pending_gates() {
 }
 
 # add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
-# <after> word that is an open row's id and no item's slug and whose gate is still pending, and ADD_HOLD to
+# <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
+# outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
 # what the item's own after: and tags hold it on now, empty when it can start. An add the queue
 # takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
 # is filed as its row gated #after/<id> (add_board_hold, board_gates). Dies on a hold that never releases.
@@ -190,7 +191,8 @@ add_gates() {
 }
 
 # board_gates <slug> <tags> -> sets GATES to the board gate tags (no #, space-separated) of an add filed as
-# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS.
+# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS id and
+# each outbox/<slug> as given.
 board_gates() {
   GATES="$(gate_store board-gates "$1" "$AFTER_ITEMS" "$2" --hold-why "$ADD_HOLD" --rows "$AFTER_ROWS" \
     --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
