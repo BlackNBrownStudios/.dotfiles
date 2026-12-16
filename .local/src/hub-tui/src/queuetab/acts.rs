@@ -310,12 +310,13 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
 /// `HOLD_HOURS` or until released, a held one the human may lift releases. A claim's lock has no
 /// switch, and says why.
 pub fn link(l: &Link) -> Result<Menu, String> {
+    let name = l.label.full();
     let ask = |mut e: Entry, label: String| {
         e.label = label;
         e.confirm = Confirm::Once;
         e.describe = format!(
-            "hold {}: nothing moves {} until it ends or is released",
-            l.label, l.path
+            "hold {name}: nothing moves {} until it ends or is released",
+            l.path
         );
         e
     };
@@ -348,27 +349,23 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             .collect(),
         Toggle::Locked => {
             return Err(format!(
-                "{}: a session's claim holds it, and its holder releases it",
-                l.label.full()
+                "{name}: a session's claim holds it, and its holder releases it"
             ))
         }
         Toggle::HumanInLoop => {
             return Err(format!(
-                "{}: human in loop, which the human sets off in Settings (human.in_loop)",
-                l.label.full()
+                "{name}: human in loop, which the human sets off in Settings (human.in_loop)"
             ))
         }
         Toggle::None => {
-            return Err(format!(
-                "{}: no switch, {}",
-                l.label.full(),
-                l.stop
-                    .as_ref()
-                    .map_or("its holds could not be read", |s| s.full())
-            ))
+            let why = l
+                .stop
+                .as_ref()
+                .map_or("its holds could not be read", |s| s.full());
+            return Err(format!("{name}: no switch, {why}"));
         }
     };
-    Ok(Menu::new(format!("stage {}", l.label.full()), entries))
+    Ok(Menu::new(format!("stage {name}"), entries))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! The costs tab's burn, consumers, sections and history blocks.
 
 use super::*;
+use hub_core::display::Shown;
 
 /// The Burn section, first on the tab: the headline coloured by `level`, the drip and its hold
 /// badge, when each account is back on pace, and one row per source claude-acct reads. The keys
@@ -246,15 +247,8 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    let errors = c.errors.iter().map(ToString::to_string);
-    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
-    out.extend(
-        c.stale
-            .iter()
-            .map(|s| s.full().to_string())
-            .chain(errors)
-            .map(warn),
-    );
+    let warn = |e: &Shown| clip_line(Line::styled(e.full().to_string(), p.warn()), w);
+    out.extend(c.stale.iter().chain(&c.errors).map(warn));
     let rows = c
         .rows
         .iter()

@@ -113,11 +113,11 @@ fn stop_text(s: &Step) -> String {
 const STALE_SECS: i64 = 30 * 60;
 
 /// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
-fn snapshot_age(secs: i64) -> String {
+fn snapshot_age(secs: i64) -> Shown {
     if secs < 60 {
-        "under 1m".to_string()
+        Shown::chip("under 1m")
     } else {
-        agent_core::fmt::age(secs)
+        Shown::chip(&agent_core::fmt::age(secs))
     }
 }
 
@@ -546,12 +546,19 @@ fn move_path(stages: &Stages, m: &MoveDef) -> String {
 }
 
 /// The note under the moves when the snapshot could not count them.
-fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<String> {
+fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
     p.filter(|p| (p.loops.is_none() || p.exits.is_none()) && has_moves)?;
-    Some(
-        "Moves, 24h: the snapshot has no counts for them (fleet-bench has not counted them, or could not read the ledger)"
-            .to_string(),
-    )
+    Some(Shown::note(
+        "Moves, 24h: the snapshot has no counts for them (fleet-bench has not counted them, or could not read the ledger)",
+    ))
+}
+
+/// The line under the rail when the stage registry is short: its read error, a registry with no
+/// state chip, or a move no state could seat.
+fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
+    let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
+        .then(|| "no state in flow.json has a chip".to_string());
+    (stages.error.clone().or(no_chip).or(unseated)).map(|e| Shown::note(&e))
 }
 
 /// A state's count and the views it opens, by its registry id: (count, click, table).
@@ -1382,30 +1389,20 @@ impl Rail {
         let has_moves = !(stages.loops.is_empty() && stages.exits.is_empty());
         let head = worst(&nodes, &links, &parts, p);
         let open = open_key(head.as_ref(), &nodes);
-        let no_chip = (!stages.states.is_empty()
-            && stages.states.iter().all(|s| s.chip.is_empty()))
-        .then(|| "no state in flow.json has a chip".to_string());
         let mut rail = Rail {
             nodes,
             links,
             unplaced,
-            moves_note: moves_note(p, has_moves).map(|s| Shown::note(&s)),
+            moves_note: moves_note(p, has_moves),
             head,
             open_key: open,
             as_of: p.and_then(|p| p.as_of_label()),
-            age: p
-                .and_then(|p| p.as_of)
-                .map(|t| Shown::chip(&snapshot_age(now - t))),
+            age: p.and_then(|p| p.as_of).map(|t| snapshot_age(now - t)),
             stale: p.is_some_and(|p| p.as_of.is_none_or(|t| now - t > STALE_SECS)),
             reading: read.is_none(),
             error: read.and_then(|r| r.as_ref().err()).map(|e| Shown::note(e)),
             absent: matches!(read, Some(Ok(None))),
-            stages_error: stages
-                .error
-                .clone()
-                .or(no_chip)
-                .or(unseated)
-                .map(|e| Shown::note(&e)),
+            stages_error: stages_error(stages, unseated),
             actions: state_actions(stages),
             human_in_loop: stages.human_in_loop,
             ..Rail::default()
