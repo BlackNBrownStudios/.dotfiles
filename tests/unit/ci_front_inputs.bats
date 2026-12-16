@@ -71,3 +71,33 @@ PY
   assert_line '.config/agent-panel/edit-tools.conf'
   assert_line '.config/agent-panel/time-use.conf'
 }
+
+# fronts_named <wf> <action>: queue-bin's uploaded binaries, queue-bin-base's uploaded and --version-checked ones, and the action's chmod list, each sorted on one line
+fronts_named() {
+  python3 -I - "$1" "$2" <<'PY'
+import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+def up(job):
+    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
+    return sorted(l.strip().rsplit("/", 1)[-1] for l in s["with"]["path"].splitlines() if l.strip())
+loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
+checked = sorted(re.search(r"for b in ([^;]+); do", loop).group(1).split())
+chmod = next(s for s in yaml.safe_load(open(sys.argv[2]))["runs"]["steps"] if "chmod" in s.get("run", ""))["run"]
+print(" ".join(up("queue-bin")))
+print(" ".join(up("queue-bin-base")))
+print(" ".join(checked))
+print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))))
+PY
+}
+
+@test "queue-bin, queue-bin-base and the action's chmod name the same fronts (ar-9635)" {
+  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml"
+  assert_success
+  [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base uploads other fronts than queue-bin: $output"
+  [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
+  [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
+  # Negative control: a front dropped from the base's upload is seen.
+  sed 's#^ *base/.local/src/fleet/target/release/fleet-forge$##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml"
+  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped front went unseen: $output"
+}
