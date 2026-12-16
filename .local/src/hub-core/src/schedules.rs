@@ -757,10 +757,10 @@ fn agentctl_rows(
         .filter(|c| {
             !c.schedule.is_empty()
                 || (c.enabled
-                    && (faulted.contains_key(&c.name) || runs.iter().any(|j| j.name == c.name)))
+                    && (faulted.contains_key(&c.runner) || runs.iter().any(|j| j.name == c.runner)))
         })
         .map(|c| {
-            let unit = format!("agentctl@{}.service", c.name);
+            let unit = format!("agentctl@{}.service", c.runner);
             let timer = timers.iter().find(|t| t.activates == unit);
             let kicked = c.schedule.is_empty();
             let mut row = Schedule {
@@ -770,7 +770,7 @@ fn agentctl_rows(
                 } else {
                     calendar_words(&c.schedule)
                 },
-                purpose: c.description.trim().to_string(),
+                purpose: c.description.full().to_string(),
                 next: timer.and_then(|t| secs(t.next)).filter(|_| c.enabled),
                 every: timer.and_then(timer_every),
                 off: !c.enabled,
@@ -779,9 +779,9 @@ fn agentctl_rows(
                 } else {
                     format!("OnCalendar {}", c.schedule)
                 },
-                page: c.name.clone(),
-                words: vec![c.name.clone()],
-                name: c.name,
+                page: c.runner.clone(),
+                words: vec![c.runner.clone()],
+                name: c.runner,
                 unit,
                 ..Default::default()
             };
@@ -1013,12 +1013,12 @@ fn mentions(text: &str, word: &str) -> bool {
 /// row's words. Only the `where:`: the rest of a watch file mentions tools it runs and fixes it
 /// suggests, and none of those is what the watch looks at.
 fn about(row: &Schedule, watch: &Watch) -> bool {
-    watch.name == row.name || row.words.iter().all(|w| mentions(&watch.place, w))
+    watch.watch == row.name || row.words.iter().all(|w| mentions(watch.place.full(), w))
 }
 
 /// What `fleet-bench` calls `row`'s failures, its watches first: a red's `red`, a route's key.
 fn red_keys(row: &Schedule, mine: &[&Watch]) -> Vec<String> {
-    let mut keys: Vec<String> = mine.iter().map(|w| format!("watch {}", w.name)).collect();
+    let mut keys: Vec<String> = mine.iter().map(|w| format!("watch {}", w.watch)).collect();
     if row.kind == AGENTCTL {
         keys.push(format!("runner {}", row.name));
     }
@@ -1100,7 +1100,7 @@ fn join(
         .iter()
         .map(|w| {
             let tripped = if w.state == "TRIP" { ", tripped" } else { "" };
-            format!("Sentinel {} (pages {}{tripped})", w.name, w.severity)
+            format!("Sentinel {} (pages {}{tripped})", w.watch, w.severity)
         })
         .collect();
     if let Some(r) = route {
@@ -1306,7 +1306,7 @@ pub fn runner_starts(
     tagged(e, "agentctl", &mut errors);
     let confs = confs
         .into_iter()
-        .filter(|c| c.enabled && names.contains(&c.name.as_str()))
+        .filter(|c| c.enabled && names.contains(&c.runner.as_str()))
         .collect();
     let out: Vec<Starts> = agentctl_rows(confs, &[], &listed, &HashMap::new())
         .into_iter()

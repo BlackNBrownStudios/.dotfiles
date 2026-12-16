@@ -134,16 +134,16 @@ function benchPart() {
 }
 
 function renderLog() {
-  const el = $("log-day");
-  if (lst.err && !lst.rec) { el.innerHTML = `<div class="empty">${esc(lst.err)}</div>`; return; }
-  if (!lst.rec) { el.innerHTML = '<div class="empty">Loading...</div>'; return; }
+  const el = $("log-day"), head = pageHead("", "Day");
+  if (lst.err && !lst.rec) { el.innerHTML = head + `<div class="empty">${esc(lst.err)}</div>`; return; }
+  if (!lst.rec) { el.innerHTML = head + '<div class="empty">Loading...</div>'; return; }
   if (logBench.repaint()) return;
   const rec = lst.rec, day = rec.date;
   const ds = lst.hist.map((r) => r.date), i = ds.indexOf(day);
   const total = (rec.usage || []).find((u) => u.project === "TOTAL") || {};
   // hub_core::boards::day_counts and waiting_total: every figure on these tiles is the server's.
   const nWait = rec.waiting_total, n = rec.counts;
-  let html = `<div class="bhead daynav">
+  let html = head + `<div class="bhead daynav">
     <span><button class="btn" data-step="-1"${i > 0 ? "" : " disabled"}>Previous day</button>
     <b>${weekday(day)} ${esc(day)}</b> <span class="muted">${rec.live ? "live" : "closed"}, gathered ${rec.gathered_at ? hm(rec.gathered_at) : "?"}</span>
     <button class="btn" data-step="1"${i >= 0 && i < ds.length - 1 ? "" : " disabled"}>Next day</button>

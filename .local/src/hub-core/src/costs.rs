@@ -396,7 +396,7 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
             block
         }
         Err(e) => FleetCost {
-            why: Some(reading::nothing_read(&e)),
+            why: Some(Shown::note(&reading::nothing_read(&e))),
             ..FleetCost::default()
         },
     };

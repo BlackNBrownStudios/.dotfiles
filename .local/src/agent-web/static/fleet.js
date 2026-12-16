@@ -74,8 +74,8 @@ const EVAL_CELLS = {
 // What the runner is allowed and runs on: its role, model, prompt, effect and trigger.
 function registryLine(r) {
   const prompt = r.prompt ? `<span title="${esc(r.prompt)}">${esc(base(r.prompt))}</span> ${esc(r.calls.prompt_sha || (r.eval && r.eval.prompt_sha) || "")}` : "-";
-  return `<div><b>${esc(r.role || "no role")}</b> <span class="muted" title="${esc(r.role_desc)}">${esc(r.caps || "")}</span>` +
-    ` &nbsp; model ${esc(r.model || "-")} &nbsp; prompt ${prompt} &nbsp; effect ${esc(r.effect || "-")} &nbsp; trigger ${esc(r.trigger || "-")}</div>`;
+  return `<div><b>${esc(r.role || "no role")}</b> <span class="muted" title="${esc(shownFull(r.role_desc))}">${esc(shownFull(r.caps))}</span>` +
+    ` &nbsp; model ${esc(r.model || "-")} &nbsp; prompt ${prompt} &nbsp; effect ${esc(r.effect || "-")} &nbsp; trigger ${esc(shownFull(r.trigger) || "-")}</div>`;
 }
 
 // Calls newest first, each with its Langfuse trace (hub_core::fleet::Call).
@@ -94,7 +94,7 @@ const WHO_LEVEL = { failed: "bad", held: "bad", stalled: "warn" };
 function whoRow(r, l) {
   return `<tr class="wr" data-href="${esc(l.who || "")}"><td class="muted">${esc(r.kind)}</td><td>${tblLink(l.who, r.who)}</td>` +
     `<td>${statePill(r.state, WHO_LEVEL[r.state])}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
-    `<td>${clamp1(esc(r.for), r.for)}</td><td>${clamp1(esc(r.doing), r.doing)}</td><td class="muted">${clamp1(esc(r.under), r.under)}</td></tr>`;
+    `<td>${clamp1(esc(r.for.text), shownFull(r.for))}</td><td>${clamp1(esc(r.doing.text), shownFull(r.doing))}</td><td class="muted">${clamp1(esc(r.under.text), shownFull(r.under))}</td></tr>`;
 }
 
 function fleetBody(d) {
@@ -105,9 +105,9 @@ function fleetBody(d) {
 }
 
 function fleetHead(d) {
-  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).join(" | ") || "-")}</div>`) +
+  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).map(shownFull).join(" | ") || "-")}</div>`) +
     errPanels(d.errors) +
-    (d.unled ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(d.unled)}</a></div>` : "");
+    (shownFull(d.unled) ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(shownFull(d.unled))}</a></div>` : "");
 }
 
 const VERDICT_COLOR = { dispatch: "var(--b-done)", skip: "var(--c-other)", failed: "var(--b-needs)", error: "var(--b-needs)" };
@@ -135,7 +135,7 @@ function dispatchList(d, fixed = false) {
   const t = d.table;
   const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
     `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
-    `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
+    `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason.text), shownFull(v.reason))}</td></tr>`).join("");
   return rows ? tblPanel(tblHead(t, DISPATCH_COLS, fixed), rows, "", { data: { list: "dispatch" } })
     : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
 }
@@ -179,13 +179,13 @@ function judgeRows(j) {
   // Why, built once as its parts (the rule, the quoted evidence, the reason): the title is their
   // text, the cell the same parts escaped, the rule in bold.
   const whyCell = (x) => {
-    const parts = [x.rule && x.rule !== x.type ? x.rule : "", x.evidence ? `"${x.evidence}"` : "", x.reason || ""];
+    const ev = shownFull(x.evidence), parts = [x.rule && x.rule !== x.type ? x.rule : "", ev ? `"${ev}"` : "", shownFull(x.reason)];
     const html = parts.map((p, i) => (i === 0 && p ? `<b>${esc(p)}</b>` : esc(p)));
     return clamp2(html.filter((_, i) => parts[i]).join(" "), parts.filter(Boolean).join(" "));
   };
   const rows = j.verdicts.map((x) => `<tr><td class="n">${when(x.at)}</td><td>${esc(x.project)}</td><td>${esc(x.type || x.rule || "-")}</td>` +
-    `<td>${esc(x.said)}${x.judge ? ` <span class="muted">${cut(x.judge, 20)}</span>` : ""}</td><td class="wrap">${clamp2(esc(x.question), x.question)}</td><td class="wrap muted">${whyCell(x)}</td>` +
-    `<td>${x.score === "wrong" ? `<span class="cchip bad">${cut(x.you, 30)}</span>` : cut(x.you, 30)}</td></tr>`).join("");
+    `<td>${esc(x.said)}${shownFull(x.judge) ? ` <span class="muted">${cut(shownFull(x.judge), 20)}</span>` : ""}</td><td class="wrap">${clamp2(esc(x.question.text), shownFull(x.question))}</td><td class="wrap muted">${whyCell(x)}</td>` +
+    `<td>${x.score === "wrong" ? `<span class="cchip bad">${cut(shownFull(x.you), 30)}</span>` : cut(shownFull(x.you), 30)}</td></tr>`).join("");
   return rows ? tblPanel(tblHead(t, VERDICT_COLS), rows) : `<div class="panel kb-scroll"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
 }
 
@@ -218,7 +218,7 @@ const RUNS_CELLS = { started: (j) => td("n", when(j.started)), took: (j) => td("
 const runAttrs = (j, i) => ` class="jr rr${jobKey(j) === rst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-i="${i}"`;
 // Its activity log, newest first (hub_core::fleet::Outcome).
 const ACT_COLS = { when: ["when", "n"], outcome: ["outcome"], text: ["text"] };
-const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => td("", statePill(a.word, okLevel(a.ok))), text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => td("", statePill(a.word, okLevel(a.ok))), text: (a) => `<td class="wrap muted">${esc(shownFull(a.text))}</td>` };
 // Its intake steps (hub_core::outbox::Step), the week's: the project column shows where the line
 // came from and went, a left or refused step is the warm row.
 const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
@@ -302,7 +302,7 @@ function renderRunner(el) {
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
   h += stalePanel(rst.err) + errPanels(r.errors);
-  if (r.description) h += `<div class="muted">${esc(r.description)}</div>`;
+  if (shownFull(r.description)) h += `<div class="muted">${esc(shownFull(r.description))}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
   h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;
@@ -322,7 +322,7 @@ function renderRunner(el) {
       `<tr><td>runs</td>${r.days.map((x) => `<td class="n">${x.runs || "-"}</td>`).join("")}</tr>` +
       `<tr><td>failed</td>${r.days.map((x) => `<td class="n${x.failed ? " bad" : ""}">${x.failed || "-"}</td>`).join("")}</tr>`);
   }
-  h += runnerList(r, "runs", `<div class="empty">no run in 14 days${g.kind === "call" ? ` <span class="muted">(${esc(g.trigger)}; its calls are below)</span>` : ""}</div>`);
+  h += runnerList(r, "runs", `<div class="empty">no run in 14 days${g.kind === "call" ? ` <span class="muted">(${esc(shownFull(g.trigger))}; its calls are below)</span>` : ""}</div>`);
   if (r.tables.runs.table.total) h += older(r.runs_older);
   if (rst.log) h += `<h3 class="sub">Log <span class="muted">${esc(rst.log.title)}</span></h3><pre class="panel joblog">${esc(rst.log.text)}</pre>`;
 
@@ -382,7 +382,8 @@ function instructedLine(d) {
   return ws.length ? `<div class="cline">Each one's instructions, on its runner page: ${ws.map((w) => pageLink(w.name, esc(w.name))).join(", ")}</div>` : "";
 }
 
-const dispatchHead = (d) => instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
+// Log's Judges page: its head, then the dispatch judge's list and the answer judge's under it.
+const dispatchHead = (d) => pageHead("", "Judges") + instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
 
 const verdictsHead = (d) => `<h3 class="sub">${pageLink(pageFor(d, "ask-judge"), "Answer judge")} <span class="n">${tblCount(d.judge.table)}</span></h3>${judgeWeek(d.judge)}`;
 

@@ -17,7 +17,7 @@ const el = () => new Proxy({}, {
 const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ??= []).push(f); } });
-const parts = { "actions-head": part(), "actions-facets": part(), "actions-tiles": part(), "actions-body": part(), "sec-actions": part() };
+const parts = { "actions-head": part(), "actions-facets": part(), "actions-tiles": part(), "actions-body": part() };
 const doc = { getElementById: (id) => (id === "actions" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 let body = {};
@@ -56,7 +56,9 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   fresh();
   run("ast.render()");
   const h = box.innerHTML;
-  assert.doesNotMatch(h, /class="bhead"|<h2/, "Log's Actions fold is the title; the window buttons and chips count");
+  assert.equal((h.match(/<h2/g) || []).length, 1, "one head, no day headings");
+  assert.match(h, /^<div id="actions-head"><div class="kb-phead"><h2 class="sec">Actions <span class="n">2 of 3<\/span><\/h2><\/div>/, "the page head counts the rows shown of the total");
+  assert.doesNotMatch(h, /class="bhead"/);
   assert.match(h, /class="on" data-twin="hours" data-tval="">24h<\/button>/, "the window is the lit button");
   assert.match(h, /data-tsort="when"/, "every column header sorts");
   assert.match(h, /value="actor:shepherd"/, "the query sits in the search box");
@@ -87,14 +89,13 @@ test("a chip, a header and a window each go into the URL and the API query", asy
   assert.equal(run("st.views.log"), "s=failed&sort=when&dir=asc", "the default window leaves the URL bare");
 });
 
-test("another tab's link lands on the filtered view and opens its section", async () => {
+test("another tab's link lands on the filtered view", async () => {
   fresh();
   run("st.tab = 'sessions'; showActions('shepherd', 'skip')");
   await settle();
   assert.equal(run("st.tab"), "log");
   assert.equal(run("st.arg"), "actions", "it opens the Actions inner tab, not the last one shown");
   assert.equal(run("st.views.log"), "q=actor%3Ashepherd+verb%3Askip");
-  assert.equal(parts["sec-actions"].open, true);
   assert.match(asked.at(-1), /q=actor%3Ashepherd\+verb%3Askip&hours=24$/);
 });
 
@@ -114,22 +115,12 @@ test("a window that is not one of the buttons reads as the default", () => {
   assert.equal(run("actionHours()"), 168);
 });
 
-test("only the Actions table's own keys count as its view, since Work shares Log's query", () => {
+test("only the Actions table's own keys reach its read, since Work shares Log's query", () => {
   fresh();
   run("st.views.log = 'wday=today&wq=project%3Anotes&ws=done'");
-  assert.equal(run("actionsView()"), "");
+  assert.equal(ast.path(), "/api/actions?hours=24");
   run("st.views.log = 'wday=today&s=loud&hours=72'");
-  assert.equal(run("actionsView()"), "s=loud&hours=72");
-});
-
-test("the view already read does not reopen a section the human folded", async () => {
-  fresh();
-  run("st.views.log = 's=loud'");
-  ast.read = "s=loud";
-  parts["sec-actions"].open = false;
-  run("LOG_PARTS.at(-1).show()");
-  await settle();
-  assert.equal(parts["sec-actions"].open, false);
+  assert.equal(ast.path(), "/api/actions?s=loud&hours=72");
 });
 
 test("the server's page is drawn whole under its pager, and a page pick asks for that page", async () => {

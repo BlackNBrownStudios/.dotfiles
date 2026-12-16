@@ -19,7 +19,7 @@ const ladst = tblTab({
   tab: "projects", id: "p-lad", el: "p-lstages", pre: "l", api: "/api/stages", hint: "search, or stage:dev type:game",
   shown: lShown, wait: "Reading the nightly stage pass...",
   got: (t) => pCountSet("ladder", t.data?.failing),
-  head: (t) => secHead("stages", "Projects by stage", tblCount(t.data.table), t.data.failing ? "bad" : null) +
+  head: (t) => pageHead("", "Ladder") + secHead("stages", "Projects by stage", tblCount(t.data.table), t.data.failing ? "bad" : null) +
     `<div>${lLine("Gate", t.data.gate_says, t.data.gate_level)}${lLine("Filer", t.data.filer_says, t.data.filer_level, t.data.filer_href)}` +
     `${lLine("Kinds", t.data.kinds_says, t.data.kinds_level)}<div class="cline vital"><b>Doc</b> <code>${esc(t.data.doc)}</code></div></div>`,
   body: (t) => lBody(t.data),

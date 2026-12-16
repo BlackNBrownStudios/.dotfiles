@@ -114,6 +114,8 @@ The confs are read at the base commit, so a PR cannot loosen its own check. Only
 
 An open PR that edited the monolith is not rebased by hand: its copy is split again.
 
+agent-queue's block no longer sources its verb libs: `lazy_lib` (`lib/core.sh`) defines a stub for each of their functions that sources the file on its first call, so a start loads only what its verb calls (about 30 ms a start; ar-9957). Its entry loads most shared libs the same way. What a lazy lib must keep (no variable set at load that an earlier file reads, every function stubbed or not called at start): `tests/unit/agent_queue/lazy_libs.bats`.
+
 ```
 git show <pr head>:.local/bin/<tool> >"$TMPDIR/<tool>.old"
 fleet-split <tool> --source "$TMPDIR/<tool>.old" --unmapped lib/<concern>.sh

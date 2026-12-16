@@ -229,9 +229,9 @@ fn a_state_file_that_is_not_json_is_an_error_not_a_panic() {
 
 fn conf(name: &str, schedule: &str, enabled: bool) -> Conf {
     Conf {
-        name: name.into(),
+        runner: name.into(),
         schedule: schedule.into(),
-        description: "Consolidates memory".into(),
+        description: crate::display::Shown::note("Consolidates memory"),
         enabled,
         ..Default::default()
     }
@@ -494,7 +494,7 @@ fn a_word_is_mentioned_only_on_its_own() {
 fn a_watch_is_about_the_rows_its_where_names_and_nothing_else_in_its_file() {
     let yaml = "name: n\nwhere: >-\n  GitHub, Org/app, test.yml\n  and multi.yml\nprobe: dream\n";
     let mut w = watch("nightly", "OK");
-    w.place = runner::field(yaml, "where");
+    w.place = crate::display::Shown::sub(&runner::field(yaml, "where"));
     assert_eq!(w.place, "GitHub, Org/app, test.yml and multi.yml");
     assert_eq!(
         runner::field("where: one line\nprobe: x", "where"),
@@ -525,7 +525,7 @@ fn a_watch_is_about_the_rows_its_where_names_and_nothing_else_in_its_file() {
 
 fn watch(name: &str, state: &str) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: "urgent".into(),
         ..Default::default()

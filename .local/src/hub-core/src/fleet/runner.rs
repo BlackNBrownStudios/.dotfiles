@@ -45,11 +45,12 @@ const INTAKE: [&str; 7] = [
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Runner {
     pub at: i64,
-    pub name: String,
+    #[serde(rename = "name")]
+    pub runner: String,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
     pub errors: Vec<Shown>,
     pub lane: String,
-    pub description: String,
+    pub description: Shown,
     pub enabled: bool,
     /// running, idle or off, the Workers row's words.
     pub state: String,
@@ -74,13 +75,16 @@ pub struct Runner {
     pub extras: Extras,
     /// For a lane, `judge-eval prompts <name>` as printed: its prompt files, schema and gates.
     /// Empty for any other runner; a lane whose text cannot be read has an `instructions:` error.
-    pub instructions: String,
+    /// Many lines of markdown, shown as a block.
+    #[serde(rename = "instructions")]
+    pub prompt_md: String,
 }
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct ConfLine {
     pub key: String,
-    pub value: String,
+    #[serde(rename = "value")]
+    pub setting: String,
 }
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
@@ -114,7 +118,8 @@ pub struct Totals {
 /// One Sentinel watch as its state files say.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Watch {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub watch: String,
     /// TRIP, OK, ERROR, or `new` before its first run.
     pub state: String,
     /// The hue of `state`, judged here for both surfaces: tripped or failing red, ok green, new grey.
@@ -128,14 +133,15 @@ pub struct Watch {
     pub lastrun: Option<i64>,
     pub lasttrip: Option<i64>,
     /// What it looks at: the text of its `where:`.
-    pub place: String,
+    pub place: Shown,
     /// What it checks: its `what:`.
     pub what: crate::display::Shown,
     /// What to do when it trips: its `action:`.
-    pub action: String,
+    pub action: Shown,
     /// Its last probe output (`<state>/<name>.out`, kept only while it is red), the first
     /// `EVIDENCE_LINES` lines.
-    pub evidence: String,
+    #[serde(rename = "evidence")]
+    pub probe_output: String,
 }
 
 /// The longest a watch's reason runs on one hover or table cell, in characters.
@@ -158,7 +164,7 @@ impl Watch {
     /// status header (`TRIP exit 1 (want 0)`), cut to `REASON_CHARS`. Empty when the probe said
     /// nothing past the header, so a surface can say "no reason recorded".
     pub fn reason(&self) -> String {
-        let mut lines = self.evidence.lines();
+        let mut lines = self.probe_output.lines();
         let first = lines.next().unwrap_or_default();
         let header = ["TRIP exit ", "ERROR exit ", "OK exit "]
             .iter()
@@ -284,7 +290,7 @@ fn runner_with(
     let c = parse_conf(name, &text, &home, state);
     let keys = kv(&text, &["SENTINEL_WATCHES", "SENTINEL_STATE"], &home);
     let key = |k: &str| keys.get(k).cloned().unwrap_or_default();
-    let detail = c.detail.clone();
+    let detail = c.extras_block.clone();
     let mut errors = vec![];
 
     let (runs, runs_total, runs_older, failed_total, days, running_since) =
@@ -370,7 +376,7 @@ fn runner_with(
         }
     };
 
-    let (instructions, e) = instructions(paths, &c);
+    let (prompt_md, e) = instructions(paths, &c);
     errors.extend(e);
     let next = timers
         .get(&format!("{AGENTCTL_PREFIX}{name}.service"))
@@ -379,7 +385,7 @@ fn runner_with(
         .or_else(|| own_next(&status));
     Ok(Runner {
         at,
-        name: name.to_string(),
+        runner: name.to_string(),
         errors: Shown::notes(errors),
         state: match (running_since, c.enabled) {
             (Some(_), _) => "running",
@@ -396,7 +402,7 @@ fn runner_with(
         conf: assignments(&text, &home)
             .into_iter()
             .map(|(key, value)| ConfLine {
-                value: if secret(&key) { "(set)".into() } else { value },
+                setting: if secret(&key) { "(set)".into() } else { value },
                 key,
             })
             .collect(),
@@ -409,7 +415,7 @@ fn runner_with(
         days,
         calls: page_calls,
         extras,
-        instructions,
+        prompt_md,
     })
 }
 
@@ -419,7 +425,7 @@ fn instructions(paths: &Paths, c: &Conf) -> (String, Vec<String>) {
     if !c.instructed() {
         return Default::default();
     }
-    let (text, e) = super::judge_prompts(paths, &c.name);
+    let (text, e) = super::judge_prompts(paths, &c.runner);
     (
         masked(&text),
         e.into_iter()
@@ -720,15 +726,15 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
                 since: read(&name, "since").parse().ok(),
                 lastrun: read(&name, "lastrun").parse().ok(),
                 lasttrip: read(&name, "lasttrip").parse().ok(),
-                place: field(&yaml, "where"),
+                place: Shown::sub(&field(&yaml, "where")),
                 what: Shown::note(&field(&yaml, "what")),
-                action: field(&yaml, "action"),
-                evidence: out
+                action: Shown::next(&field(&yaml, "action")),
+                probe_output: out
                     .lines()
                     .take(EVIDENCE_LINES)
                     .collect::<Vec<_>>()
                     .join("\n"),
-                name,
+                watch: name,
             })
         })
         .collect();
@@ -737,7 +743,7 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
         "ERROR" => 1,
         _ => 2,
     };
-    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.watch.cmp(&b.watch)));
     Ok(out)
 }
 
@@ -983,7 +989,7 @@ mod tests {
         let conf: Vec<(&str, &str)> = r
             .conf
             .iter()
-            .map(|c| (c.key.as_str(), c.value.as_str()))
+            .map(|c| (c.key.as_str(), c.setting.as_str()))
             .collect();
         assert_eq!(conf[0], ("NAME", "inbox-triage"));
         assert!(conf.contains(&("LANGFUSE_SECRET_KEY", "(set)")));
@@ -1036,7 +1042,7 @@ mod tests {
         assert_eq!(
             r.activity
                 .iter()
-                .map(|o| o.word.as_str())
+                .map(|o| o.verdict.as_str())
                 .collect::<Vec<_>>(),
             ["FAILED", "NOOP"]
         );
@@ -1227,7 +1233,7 @@ mod tests {
                 assert_eq!(*tripped, 1, "bravo trips; charlie's ERROR is no trip");
                 let got: Vec<(&str, &str)> = watches
                     .iter()
-                    .map(|w| (w.name.as_str(), w.state.as_str()))
+                    .map(|w| (w.watch.as_str(), w.state.as_str()))
                     .collect();
                 assert_eq!(
                     got,
@@ -1245,11 +1251,11 @@ mod tests {
                 // The fields a row opens to: folded blocks on one line, the probe's output.
                 let b = &watches[0];
                 assert_eq!(
-                    (b.what.full(), b.place.as_str(), b.action.as_str()),
+                    (b.what.full(), b.place.full(), b.action.full()),
                     ("The pool has a slot free.", "one host", "Free a slot.")
                 );
-                assert_eq!(b.evidence, "line one\nline two");
-                assert_eq!(watches[1].evidence, "", "no .out: nothing red to show");
+                assert_eq!(b.probe_output, "line one\nline two");
+                assert_eq!(watches[1].probe_output, "", "no .out: nothing red to show");
             }
             e => panic!("{e:?}"),
         }
@@ -1285,7 +1291,7 @@ mod tests {
 
         let r = page(&paths, "lane");
         assert_eq!(
-            r.instructions,
+            r.prompt_md,
             format!("instructions for lane from {}\n", paths.agents.display()),
             "judge-eval is asked about the confs this page reads"
         );
@@ -1293,7 +1299,7 @@ mod tests {
 
         // SCORE alone makes a lane too (its judges read fails here: the stand-in only does prompts).
         let r = page(&paths, "scored");
-        assert!(r.instructions.starts_with("instructions for scored"));
+        assert!(r.prompt_md.starts_with("instructions for scored"));
         assert!(
             !errors(&r).iter().any(|e| e.starts_with("instructions")),
             "{:?}",
@@ -1301,17 +1307,17 @@ mod tests {
         );
 
         let r = page(&paths, "plain");
-        assert_eq!((r.instructions.as_str(), r.errors.len()), ("", 0));
+        assert_eq!((r.prompt_md.as_str(), r.errors.len()), ("", 0));
 
         // A failed read is an error line beside the text it did print, never an empty section.
         let r = page(&paths, "broken");
-        assert_eq!(r.instructions, "model: sonnet\n");
+        assert_eq!(r.prompt_md, "model: sonnet\n");
         assert_eq!(
             r.errors,
             ["instructions: broken: PROMPT=/gone.md is not a readable file"]
         );
         let r = page(&paths, "silent");
-        assert_eq!(r.instructions, "");
+        assert_eq!(r.prompt_md, "");
         assert_eq!(r.errors.len(), 1);
         assert!(
             errors(&r)[0].starts_with("instructions: ")
@@ -1322,7 +1328,7 @@ mod tests {
 
         paths.judge_eval = missing;
         let r = page(&paths, "lane");
-        assert_eq!(r.instructions, "");
+        assert_eq!(r.prompt_md, "");
         assert!(
             errors(&r)[0].starts_with(&format!("instructions: {}: ", paths.judge_eval)),
             "{:?}",

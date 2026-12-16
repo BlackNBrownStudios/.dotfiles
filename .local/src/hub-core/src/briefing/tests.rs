@@ -17,7 +17,7 @@ fn run(name: &str, ok: Option<bool>, result: &str, finished: i64) -> Job {
 
 fn watch(name: &str, state: &str, since: i64) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: "normal".into(),
         since: Some(since),

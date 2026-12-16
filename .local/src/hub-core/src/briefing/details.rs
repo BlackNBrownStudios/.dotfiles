@@ -77,7 +77,7 @@ pub(super) fn build(i: &Inputs, areas: &[Area]) -> (Vec<Shown>, Document) {
         let back: Vec<String> = ws
             .iter()
             .filter(|w| w.state == "OK" && w.since.is_some_and(|s| s >= i.since))
-            .map(|w| w.name.clone())
+            .map(|w| w.watch.clone())
             .collect();
         if !back.is_empty() {
             also.push(format!(

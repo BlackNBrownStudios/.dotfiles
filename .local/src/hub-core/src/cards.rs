@@ -897,7 +897,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
     (c.big, c.unit) = if fc.why.is_some() {
         ("-".into(), NO_DATA.into())
     } else {
-        (fc.usd.clone(), "estimated, 24h".into())
+        (fc.usd.full().to_string(), "estimated, 24h".into())
     };
     c = c
         .part("Month", &k.budget.spent, Level::Ok)
@@ -945,7 +945,7 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
         .card_errors
         .iter()
         .map(Shown::full)
-        .chain(fc.why.as_deref())
+        .chain(fc.why.as_ref().map(Shown::full))
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
