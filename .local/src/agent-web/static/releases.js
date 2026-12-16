@@ -482,21 +482,21 @@ const flagsData = () => (relPage() ? afst.data : flst.data);
 // One flag file: its app, whether the cluster holds what master says, the commit that last
 // changed it and its path.
 function flagsFile(a) {
-  return `<div class="cline"><span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span> ` +
+  return `<div class="cline"><span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(shownFull(a.commit_text))}</span> ` +
     `<code>${esc(a.path)}</code> <span class="muted">${esc(shownFull(a.commit_what))}</span></div>`;
 }
 
 // A read's flags: how a flip lands, each flag file, the in-app flag screens, then every flag in
 // one table. Releases > Flags draws every app's, an app's page its own.
 function flagsBody(d) {
-  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.label))}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
   return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
     `${d.apps.map(flagsFile).join("")}${links}</div>${relList("flags", "No flag in these files.")}`;
 }
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return readPanel(flst.err, "Reading the app flags...");
-  if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
+  if (d.error) return secHead("flags", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
   return secHead("flags", "Flags", relN("flags")) + stalePanel(flst.err) + flagsBody(d);
 }
 
@@ -526,7 +526,7 @@ const refreshAppFlags = flagsRefresh;
 function appFlags() {
   const d = afst.data, all = `<a href="${esc(hrefTo("section", "releases/flags"))}">Releases &gt; Flags</a>`;
   if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
-  if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
+  if (d.error) return secHead("", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
   if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
   return secHead("", "Flags", relN("flags")) + stalePanel(afst.err) + flagsBody(d);
 }
@@ -664,7 +664,7 @@ const dayLabel = (t) => new Date(t * 1e3).toLocaleDateString([], { month: "short
 // Every bar the same height, its colour the day's word; the tip says the day and its uptime.
 const dayBars = (days) => `<div class="appdays">${columns(days.map((d) => ({
   key: "d" + d.at, label: "", segs: [{ v: 1, color: dayColor(d) }],
-  tip: `${dayLabel(d.at)}: ${d.text}${d.fail ? `, ${d.fail} failed of ${d.ok + d.fail}` : ""}`,
+  tip: `${dayLabel(d.at)}: ${shownFull(d.text)}${d.fail ? `, ${d.fail} failed of ${d.ok + d.fail}` : ""}`,
 })), { height: 34, yfmt: () => "" })}<div class="appdx muted"><span class="appd90">${days.length} days ago</span><span class="appd30">30 days ago</span><span>today</span></div></div>`;
 // The last 24 whole hours' response time, one column an hour ending with the one before this, each
 // that hour's average result, keyed by its start (hub_core::app_status); an hour with none is empty.
@@ -684,7 +684,7 @@ function appCheck(c, now) {
   const up = c.uptime.map(([w, v]) => `<span class="appup"><span class="muted">${esc(w)}</span> ${esc(v)}</span>`).join("");
   return `<div class="panel appchk"><div class="bhead"><span><b>${esc(c.name)}</b> <span class="muted">${esc(c.group)}</span></span>` +
     `<span class="chip sm" style="--c:${LEVEL_COLOR[c.level] || APP_DAY_COLOR.none}">${esc(pillWord(c.state))}</span></div>` +
-    `<div class="cline appups">${up}<span class="appup"><span class="muted">latency</span> ${esc(c.latency_text)}</span></div>` +
+    `<div class="cline appups">${up}<span class="appup"><span class="muted">latency</span> ${esc(shownFull(c.latency_text))}</span></div>` +
     dayBars(c.days) + `<div class="cline muted">Response time, hourly average, 24 hours</div>` + latencyBars(c.latency, now) + `</div>`;
 }
 const LEVEL_COLOR = { ok: "var(--idle)", warn: "var(--busy)", bad: "var(--wait)" };
@@ -701,7 +701,7 @@ function appStatus() {
   if (!d) return secHead("", "Status") + readPanel(apst.err, "reading...");
   const checked = d.newest ? `checked ${clock(d.newest * 1e3)} (${ago(d.newest)} ago)` : "no result yet";
   let h = secHead("", "Status") +
-    `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(d.banner)}</span> <span class="muted">${esc(checked)}</span>` +
+    `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(shownFull(d.banner))}</span> <span class="muted">${esc(checked)}</span>` +
     (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
     d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
   h += stalePanel(apst.err) + errPanels(d.errors);

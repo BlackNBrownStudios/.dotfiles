@@ -826,12 +826,12 @@ test("the Board count is written only from a current answer with a number", asyn
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", step: "rows", brief_says: "yes", plan_says: "2 of 7", prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", step: "landed", brief_says: "no", plan_says: "", prs: 0, eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: shown("chip", "75% 3/4"), step: "rows", brief_says: shown("chip", "yes"), plan_says: shown("chip", "2/7"), prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: shown("chip", "100% 2/2"), step: "landed", brief_says: shown("chip", "no"), plan_says: shown("note", ""), prs: 0, eta: null, eta_day: "", track: "verify" },
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
-    coverage_says: "Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config", legend: "percent is by size, then rows done/all",
+    coverage_says: sh("Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config"), legend: "percent is by size, then rows done/all",
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
       states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
@@ -856,7 +856,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
   assert.match(html, /home-config; percent is by size, then rows done\/all/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2 of 7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);
 });
@@ -975,7 +975,7 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
 // A display::Shown as the page sends it.
 const sh = (text) => ({ role: "note", text });
 // hub_core::departments for one product, as /api/projects/{key}/departments sends it.
-const dept = (id, title, o = {}) => ({ id, title: sh(title), question: `Is ${title} in hand?`, cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: "no kb_project_number series for it", pipes: [], checks: [], grafana: null, outbound: [], outbound_says: "", ...o });
+const dept = (id, title, o = {}) => ({ id, title: sh(title), question: shown("sub", `Is ${title} in hand?`), cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: sh("no kb_project_number series for it"), pipes: [], checks: [], grafana: null, outbound: [], outbound_says: sh(""), ...o });
 const depts = () => ({
   says: "",
   product: {
@@ -988,10 +988,10 @@ const depts = () => ({
       dept("legal", "Legal", {
         cell: "red", required: true, due_at: "beta",
         needs: [{ level: "bad", says: sh("privacy policy: no privacyUrl in game.json") }],
-        checks: [{ item: "privacy policy", state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
-          { item: "support URL", state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
+        checks: [{ item: shown("name", "privacy policy"), state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
+          { item: shown("name", "support URL"), state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
         numbers: [{ metric: "reviews", value: 3, says: sh("3 store reviews") }], grafana: "https://grafana.example/d/kb-project?var-project=demo",
-        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: "never ran", verdict: "", level: "warn" }],
+        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: sh("never ran"), verdict: "", level: "warn" }],
       }),
       dept("support", "Support"), dept("money", "Money")],
   },
@@ -1167,7 +1167,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
-  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
+  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: shown("note", "13 flags") }, { app: "demo-<old>", flags: 0, text: shown("note", "no flags") }] };
   const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";
   ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts,
     [PL + "versions"]: plist(VC, release_tab.versions), [PL + "apps"]: plist(AC, release_tab.apps),

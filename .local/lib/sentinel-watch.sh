@@ -47,7 +47,7 @@ watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
 # store-sync), never beside a machine's watch state: Sentinel runs on whichever machine holds the
 # fleet lease, and a copy kept on the old holder was lost at each handover (ar-7628).
 # <name>.quarantine is one line `UNTIL OWNER AT WHY...` (UNTIL and AT epochs), <name>.quarantine.covers
-# the evidence it was taken on; an empty file is no quarantine (an end truncates it, since a delete on
+# the evidence it was taken on and <name>.quarantine.taken the epoch it was last taken; an empty file is no quarantine (an end truncates it, since a delete on
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
@@ -62,9 +62,11 @@ watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; print
 # whose key (a leading timestamp dropped, each number N) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
+# Exit 2 when it could not compare (no quarantine dir, or the store call failed): its empty output is
+# then no proof every red is covered, and watch-companion-loop's quarantine does not hold (ar-9547).
 watch_uncovered() {
   local q
-  q="$(watch_quarantine_dir)" || return 0
+  q="$(watch_quarantine_dir)" || return 2
   _watch_store watch-uncovered "$1" "$2" --quarantine "$q"
 }
 

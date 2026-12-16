@@ -571,14 +571,15 @@ test("a Quarantine chip re-reads the tests under the q keys, and the suites' key
 });
 
 const FCOLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
-const fcase = (o) => ({ case: "P.Gate.Opens", class: "P.Gate", verdict: "flaky", level: "warn", f: 9, n: 400, fails: "9/400", upper: 0.041, bound: "4.1%", flip_count: 3, flips: "3o", cause: "clock", patterns: ["wait", "clock"], ...o });
+const fchip = (text) => ({ role: "chip", text });
+const fcase = (o) => ({ case: "P.Gate.Opens", class: "P.Gate", verdict: "flaky", level: "warn", f: 9, n: 400, fails: fchip("9/400"), upper: 0.041, bound: fchip("4.1%"), flip_count: 3, flips: fchip("3o"), cause: "clock", patterns: ["wait", "clock"], ...o });
 const FSAYS = "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%";
 const fdata = (o = {}) => ({
   repo: "O/yard", scored: NOW() - 120, cases: 4, gate: { says: FSAYS, level: "bad" }, stale: null, error: null,
   rows: [
-    fcase({ case: "P.Gate.Locks", verdict: "broken", level: "bad", f: 50, n: 50, fails: "50/50", upper: 1, bound: "100.0%", flip_count: 0, flips: "0", cause: "", patterns: [] }),
+    fcase({ case: "P.Gate.Locks", verdict: "broken", level: "bad", f: 50, n: 50, fails: fchip("50/50"), upper: 1, bound: fchip("100.0%"), flip_count: 0, flips: fchip("0"), cause: "", patterns: [] }),
     fcase(),
-    fcase({ case: "P.Fence.Shuts", fails: "4/200", bound: "8.0%", flip_count: 2, flips: "2", cause: "order", patterns: ["static"] }),
+    fcase({ case: "P.Fence.Shuts", fails: fchip("4/200"), bound: fchip("8.0%"), flip_count: 2, flips: fchip("2"), cause: "order", patterns: ["static"] }),
   ],
   table: { q: "", state: "", sort: "", dir: "", total: 3, shown: 3, states: [{ name: "flagged", n: 3 }, { name: "flaky", n: 2 }, { name: "broken", n: 1 }, { name: "thin", n: 0 }, { name: "stable", n: 1 }, { name: "all", n: 4 }], columns: FCOLS.map(tcol),
     facets: [{ key: "verdict", on: [], clear: "", values: [{ value: "flaky", n: 2, pct: 67, on: false, q: "verdict:flaky" }, { value: "broken", n: 1, pct: 33, on: false, q: "verdict:broken" }] }] },

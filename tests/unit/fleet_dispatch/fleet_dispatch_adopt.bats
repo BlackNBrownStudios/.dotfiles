@@ -321,15 +321,18 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
-  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never filed its row.
-  # Held DISPATCH_ORPHAN_HOURS, it files one agent row, logged once, then nothing more.
+  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never asked.
+  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once, then nothing more (ar-9811: no row). sheet_asks lists no
+  # ask item_ask can read, so the park on it is not tested here (fleet_dispatch_reap_ended_part3.bats does).
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash'
+  local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "queue item fix-crash (ask $id)"
+  grep -q 'reap has not read the close comment of PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
-  refute_output --partial 'agent row'
+  refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read the close comment of PR o/game#12' "$NOTES_FIXTURE/calls.log")" 1
+  assert_not_called 'ptask game --agent add'
   # read again, it settles and its wait ends
   gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   run cmd_reap

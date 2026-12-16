@@ -469,13 +469,7 @@ fn check_proof(proof: &str) -> Result<String, &'static str> {
     match kind {
         "row" | "note" => {}
         "pr" => {
-            let ok = val.split_once('#').is_some_and(|(repo, n)| {
-                repo.split_once('/')
-                    .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty())
-                    && !n.is_empty()
-                    && n.chars().all(|c| c.is_ascii_digit())
-            });
-            if !ok {
+            if !md::is_pr_ref(val) {
                 return Err("a pr proof is owner/repo#N");
             }
         }

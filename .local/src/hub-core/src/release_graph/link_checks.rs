@@ -199,7 +199,7 @@ impl Graph<'_> {
             .filter_map(|(k, t)| Some((repo_key(t.get("github")?.as_str()?), *k)))
             .collect();
         for r in runs.iter().filter(|r| {
-            r.conclusion.as_deref() == Some("success")
+            r.result.as_deref() == Some("success")
                 && crate::fleet::ts(&r.created_at).is_some_and(|c| c >= from)
         }) {
             let Some(key) = key_of.get(&repo_key(&r.repo)) else {

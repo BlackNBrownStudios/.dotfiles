@@ -587,6 +587,28 @@ EOF
   assert_equal "$(merges)" 0
 }
 
+@test "validate: a fail on an older head holds across git's own merge of main; a merge that resolved a conflict gets a new validate item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json failure 'validate-crit-aaaaaaaa: keep one slug rule'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-aaaaaaaa failed #42 on 01234567 (keep one slug rule): a fix is a new head'
+  # the merge resolved a conflict: its tree is not git's own, so the fail does not hold and the head is reviewed again
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
@@ -819,6 +841,73 @@ EOF
   printf '%s\n' apps/govx/main.go >"$NOTES_FIXTURE/files"
   "$REPO_ROOT/.local/bin/agent-hold" set lock --kind resource --by coordinator --scope 'r:apps/gov,home-config' "locked"
   run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
+# An idle lander under a hold holds a dispatch slot and its area until someone notices, so the item's own session
+# parks the item behind the refusing hold and exits 6; release wakes dispatch, which starts it again (plan
+# plsea-look-at-all-composed-chipmunk P2, ar-9776).
+@test "the item's own session refused by the land hold or a scoped hold requeues it behind that hold and exits 6; release frees it (ar-9776)" {
+  # NEGATIVE CONTROL: before ar-9776 the hold gate failed exit 1 in the item's own session too, leaving it running.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  ln -sf "$HOLD" "$SANDBOX/bin/agent-hold"   # agent-queue reads hold:<res> through the agent-hold beside it
+  item ship
+  "$HOLD" set land --kind resource --by coordinator "release freeze"
+  # a hand session still fails, and the item stays running
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'the hold gate refused #42 while land since'
+  assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:land'
+  assert_line 'open_pr: o/r#42'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  run agent-queue next --json
+  refute_output --partial '"slug":"ship"'
+  run agent-queue show ship --json
+  refute_output --partial 'check failed'
+  "$HOLD" release land
+  run agent-queue next --json
+  assert_output --partial '"slug":"ship"'
+}
+
+@test "the item's own session refused by a hold whose --scope covers its files requeues it behind that hold (ar-9776)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "the human locked the governor"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:lock'
+}
+
+@test "the item's own session is refused, not parked, under human.in_loop or a hold granted to it (ar-9776)" {
+  # NEGATIVE CONTROL: human.in_loop has no hold file, so a requeue behind it would never be released.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'human.in_loop parked the item'
+  # a scoped hold granted to the item lets it land in its own session
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "locked"
+  "$HOLD" grant lock "$(agent-queue grant-names ship | cut -d' ' -f1)"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
 }

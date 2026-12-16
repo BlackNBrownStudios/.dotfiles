@@ -1236,7 +1236,7 @@ impl App {
         std::thread::spawn(move || {
             let add = hub_core::queue::Add {
                 project: fix.project.into(),
-                task: fix.task,
+                task: fix.item_text,
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());

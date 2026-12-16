@@ -734,23 +734,25 @@ ahead() {
     '{ref: $r, head: $h, commits: $n, cut_workflow: (if $c == "" then null else $c end)}'
 }
 
-# telemetry <target-json> -> [{watch, state, since}]; state OK|TRIP|pending|paused|missing. A watch set
-# aside as <name>.yaml.paused is paused on purpose, not missing.
+# telemetry <target-json> -> [{watch, state, since, severity}]; state OK|TRIP|pending|paused|missing. A watch set
+# aside as <name>.yaml.paused is paused on purpose, not missing. severity is the manifest's, which the hub's
+# colour reads (red only at urgent); empty for a paused or missing watch.
 telemetry() {
-  local t="$1" w st since out="[]"
+  local t="$1" w st since sev out="[]"
   while IFS= read -r w; do
     [ -n "$w" ] || continue
     if [ -f "$WATCH_DIR/$w.yaml" ]; then
       st="$(cat "$WATCH_STATE_DIR/$w.state" 2>/dev/null || true)"
       st="${st:-pending}"
       since="$(cat "$WATCH_STATE_DIR/$w.since" 2>/dev/null || true)"
+      sev="$(sed -n 's/^severity:[[:space:]]*//p;T;q' "$WATCH_DIR/$w.yaml")"
     elif [ -f "$WATCH_DIR/$w.yaml.paused" ]; then
-      st=paused; since=""
+      st=paused; since=""; sev=""
     else
-      st=missing; since=""
+      st=missing; since=""; sev=""
     fi
-    out="$(jq -c --arg w "$w" --arg s "$st" --arg since "$since" \
-      '. + [{watch: $w, state: $s, since: (if $since == "" then null else ($since | tonumber? // null) end)}]' <<<"$out")"
+    out="$(jq -c --arg w "$w" --arg s "$st" --arg since "$since" --arg sev "$sev" \
+      '. + [{watch: $w, state: $s, since: (if $since == "" then null else ($since | tonumber? // null) end), severity: $sev}]' <<<"$out")"
   done < <(jq -r '.telemetry // [] | .[]' <<<"$t")
   printf '%s' "$out"
 }

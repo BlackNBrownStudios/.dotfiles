@@ -792,7 +792,7 @@ enum PtaskCmd {
     },
     /// Add a task to the open version, or aim it at a later release with --to. Exit 3 and
     /// write nothing when an open row on the sheet has the same text, nearly the same text,
-    /// or lands the same PR
+    /// or lands the same PR, or a live queue item owns its --cause or --pr
     Add {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
@@ -819,6 +819,19 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
+        /// in the row's marker with the writer's name, out of reach of a title edit: an open row
+        /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
+        /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
+        /// writer's vouched --origin must, but for an origin whose rows another record owns (a
+        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
+        #[arg(long, value_name = "ID")]
+        cause: Option<String>,
+        /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
+        /// asks `agent-queue owner-check` and is refused (exit 3, the owning item's line on stdout)
+        /// when a live item owns either
+        #[arg(long, value_name = "PR")]
+        pr: Option<String>,
         /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
         /// owner). The sheet it lands on is still the lane's
         #[arg(long, value_name = "WHO")]
@@ -864,6 +877,11 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
+    /// Close the open rows a writer filed with --cause whose cause is no longer live: each open
+    /// row whose marker names `origin:<writer>` and a cause not given to --keep is checked off
+    /// with --proof. Only that writer may run it; a started row stays. Call it only after a
+    /// complete read of the source: an unreadable source keeps everything, so do not call it then
+    Retire(project_tasks::RetireArgs),
     /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
     /// picked by its id and must already be closed with a `done:` day
     Redate {
@@ -975,7 +993,7 @@ enum PtaskCmd {
         #[arg(
             long,
             conflicts_with = "append",
-            required_unless_present_any = ["append", "detail", "brief"]
+            required_unless_present_any = ["append", "detail", "brief", "cause"]
         )]
         text: Option<String>,
         /// Words to add to the end of the task's text
@@ -997,6 +1015,13 @@ enum PtaskCmd {
         /// other leaf with no `#of/` is refused and nothing is edited
         #[arg(long, requires = "text")]
         link: bool,
+        /// Stamp this cause on a row filed before causes were (a one-time backfill): only the
+        /// writer named by --origin may, and a row that names a cause keeps it
+        #[arg(long, value_name = "ID", requires = "origin", conflicts_with_all = ["text", "append", "detail", "brief"])]
+        cause: Option<String>,
+        /// The writer the stamped cause belongs to (its runner name, or an --origin it vouches for)
+        #[arg(long, value_name = "NAME", requires = "cause")]
+        origin: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },

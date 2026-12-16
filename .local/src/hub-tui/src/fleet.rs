@@ -227,7 +227,7 @@ pub fn changes(watch: &Watch, p: Palette, now: i64, w: usize) -> Vec<Line<'stati
             Line::from(vec![
                 Span::styled(format!("  {when:<11} "), p.dim()),
                 Span::raw(format!("{}  ", short(&t.target))),
-                Span::styled(t.text.clone(), style),
+                Span::styled(t.log_line.clone(), style),
             ]),
             w,
         ));

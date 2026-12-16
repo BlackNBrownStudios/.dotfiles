@@ -630,6 +630,8 @@ nightly_item_owners() {
       | @tsv' <<<"${qjson:-}" 2>/dev/null)
 }
 
+# A repo's PR-only workflow that fails to start on every PR (pr_stuck, facts.sh) is a second NIGHTLY row, id prstuck-<repo slug>,
+# due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
 # escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
@@ -643,7 +645,7 @@ nightly_item_owners() {
 # itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
 # 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
 main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
+  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
   nightly_item_owners >> "$CACHE/owners"
   sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   for f in "$CACHE"/main_*; do
@@ -659,6 +661,13 @@ main_rows() {
     esac
     owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
     nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
+  done
+  for f in "$CACHE"/prstuck_*; do
+    [ -s "$f" ] || continue
+    slug="${f##*/prstuck_}"
+    IFS=$'\t' read -r pw pi pn repo < "$f"
+    reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
+    nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
   done
   [ -n "$down" ] || return 0
   cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"
