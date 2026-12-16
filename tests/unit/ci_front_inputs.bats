@@ -85,14 +85,18 @@ PY
   assert_line '.config/agent-panel/time-use.conf'
 }
 
-# fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries, queue-bin-base's uploaded
-# and --version-checked ones, the action's chmod list and fleet-bin.sh fronts, each sorted on one line
+# fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
+# its key step's output), queue-bin-base's uploaded and --version-checked ones, the action's chmod list
+# and fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
   python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
 import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+fronts = sorted(p.rsplit("/", 1)[-1] for p in os.fdopen(3).read().split())
 def up(job):
     s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
+    if s["with"]["path"].strip() == "${{ steps.key.outputs.paths }}":
+        return fronts
     return sorted(l.strip().rsplit("/", 1)[-1] for l in s["with"]["path"].splitlines() if l.strip())
 loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
 checked = sorted(re.search(r"for b in ([^;]+); do", loop).group(1).split())
@@ -101,7 +105,7 @@ print(" ".join(up("queue-bin")))
 print(" ".join(up("queue-bin-base")))
 print(" ".join(checked))
 print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))))
-print(" ".join(sorted(p.rsplit("/", 1)[-1] for p in os.fdopen(3).read().split())))
+print(" ".join(fronts))
 PY
 }
 
@@ -120,5 +124,5 @@ PY
   sed 's# fleet-forge;#;#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
-  [ "${lines[0]}" != "${lines[4]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+  [ "${lines[0]}" != "${lines[1]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
 }

@@ -1252,10 +1252,22 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleet-bin
+          path: ${{ steps.key.outputs.paths }}
+          if-no-files-found: error
+          # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
+          # must outlive a PR parked over a day (ar-8803). 14 days matches the junit and screens artifacts;
+          # a rerun past it needs a fresh push.
+          retention-days: 14
       # A merge_group run saves too, so the tree that lands on main is in the registry before the
-      # Forgejo mirror shows it to the private repo's jobs.
+      # Forgejo mirror shows it to the private repo's jobs. There a failed save shows as an error on
+      # the step but does not fail the merge: this run's own jobs read the artifact, and a private
+      # job that finds no copy fails with the remedy (fleet-bin.sh). The schedule's save stays red.
       - name: Save the front binaries
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
@@ -1264,20 +1276,6 @@ jobs:
           key: ${{ steps.key.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fleet-bin
-          path: |
-            .local/src/fleet/target/release/agent-queue
-            .local/src/fleet/target/release/claude-acct
-            .local/src/fleet/target/release/agent-ask
-            .local/src/fleet/target/release/fleet-bench
-            .local/src/fleet/target/release/fleet-forge
-          if-no-files-found: error
-          # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
-          # must outlive a PR parked over a day (ar-8803). 14 days matches the junit and screens artifacts;
-          # a rerun past it needs a fresh push.
-          retention-days: 14
 
   # The merge base's own fleet fronts, for fail-before (ar-8489): its worktree of the base has the
   # tracked links into the crate's build and no build, and this checkout's build would run a fix to
