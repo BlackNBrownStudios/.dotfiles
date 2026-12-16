@@ -168,11 +168,11 @@ attach_manager() {
 # so the order systemctl prints the two properties in does not matter.
 stale_units() {
   capped "$MANAGER_SECS" systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
-    function flush() { if (s && id != "") { n++; if (n <= 3) out = out (out == "" ? "" : " ") id } id = ""; s = 0 }
-    /^$/ { flush(); next }
+    function end_unit() { if (s && id != "") { n++; if (n <= 3) out = out (out == "" ? "" : " ") id } id = ""; s = 0 }
+    /^$/ { end_unit(); next }
     $1 == "Id" { id = $2 }
     $1 == "NeedDaemonReload" && $2 == "yes" { s = 1 }
-    END { flush(); if (n > 3) out = out " and " n - 3 " more"; printf "%s", out }'
+    END { end_unit(); if (n > 3) out = out " and " n - 3 " more"; printf "%s", out }'
 }
 
 # attach_skills -> one line when it changed a link or failed, nothing otherwise. Idempotent and quiet,
