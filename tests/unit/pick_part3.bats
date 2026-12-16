@@ -185,6 +185,7 @@ load 'pick'
 .local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
 .local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
+.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench
 .local/src/fleet/src/forge.rs|.local/bin/fleet-forge
 .local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
 .local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge

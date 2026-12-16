@@ -126,7 +126,7 @@ dependents() {
 }
 
 # fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
-# .local/src/<crate>/target/, today the four fleet fronts tests.yml's queue-bin job builds for every
+# .local/src/<crate>/target/, today the fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
 # names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
 # (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
@@ -189,9 +189,9 @@ fronts() {
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
 crate_bins() {
-  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges seen new k
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges
   local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
-  local -A refs=() changed=() bfile=() bpath=()
+  local -A changed=() bfile=() bpath=()
   [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
   mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
   # name<TAB>path of each [[bin]], from Cargo.toml.
@@ -215,24 +215,33 @@ crate_bins() {
     m=${f#"$src"/} m=${m%%[/.]*}
     grep -qxF "$m" <<<"$mods" && echo "$m $f"
   done || true)
-  refs[@root]=$(grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin)
-  for m in $mods; do refs[$m]=$(crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list")); done
+  # The reach graph, one "<from> <to>" edge a line: the root and each module to the modules it
+  # names, each bin to the root and to the modules its own file names.
   # A method or trait impl a module writes for a type of another runs wherever that type is used,
   # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
   # from each module that declares the type or the trait to it, from the root when none does.
   # A parse that fails reads as every bin, never as no edge.
   edges=$(impl_edges "$list") || { echo '*'; return 0; }
-  while read -r m k; do [ -n "$k" ] && refs[$k]+=$m$'\n'; done <<<"$edges"
-  for b in "${!bfile[@]}"; do
-    [ -n "${changed[${bfile[$b]}]+x}" ] && { echo "$b"; continue; }
-    seen=$(printf '%s\n%s' "$(crate_refs "$mods" "$ROOT/$c/${bfile[$b]}")" "${refs[@root]}" | grep . | sort -u || true)
-    new=$seen
-    while [ -n "$new" ]; do
-      new=$(for k in $new; do printf '%s' "${refs[$k]-}"; done | grep . | sort -u | grep -vxFf <(printf '%s\n' "$seen") || true)
-      seen=$(printf '%s\n%s\n' "$seen" "$new" | grep . | sort -u)
+  { {
+    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin | sed 's/^/@root /'
+    for m in $mods; do
+      crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
     done
-    for k in $seen; do [ -n "${changed[$k]+x}" ] && { echo "$b"; break; }; done
-  done | sort -u
+    awk 'NF == 2 { print $2, $1 }' <<<"$edges"
+    for b in "${!bfile[@]}"; do
+      echo "@bin:$b @root"
+      crate_refs "$mods" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
+    done
+    } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
+    { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
+    END { for (s in bin) {
+      split("", seen); seen[s] = 1; q[1] = s; h = 1; t = 1
+      while (h <= t) {
+        u = q[h++]; if (u in hit) { print substr(s, 6); break }
+        n = split(adj[u], v, " "); for (i = 1; i <= n; i++) if (!(v[i] in seen)) { seen[v[i]] = 1; q[++t] = v[i] }
+      } } }'
+    for b in "${!bfile[@]}"; do [ -z "${changed[${bfile[$b]}]+x}" ] || echo "$b"; done
+  } | sort -u
 }
 
 # crate_refs <modules> <files...>: those of the modules the files name as a path (`json::`) or as a
@@ -240,6 +249,7 @@ crate_bins() {
 crate_refs() {
   local mods=$1 text
   shift
+  [ "$#" -gt 0 ] || return 0
   text=$(cat "$@" 2>/dev/null || true)
   { grep -oE '[A-Za-z0-9_]+::' <<<"$text" | sed 's/::$//'
     tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' | grep -oE '[A-Za-z0-9_]+'
