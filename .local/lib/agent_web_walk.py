@@ -31,7 +31,8 @@ The controls, in the order they run (return with a why closes the item, so it ru
   unpark         Unpark session on it once its page offers Unpark: ok on "done."
   return-no-why  arm Return to board with no why: ok when Yes stays disabled and the input reads (required)
   bump           change the item's priority select: ok when the select keeps the new priority
-  tag            the row's Tags... dialog on the Board, adding WALK_TAG: ok on "Tags saved."
+  tag            the row's Tags... dialog on the Board (its `id:=` link, once the row reads the priority
+                 bump left), adding WALK_TAG: ok on "Tags saved."
   action-load    /api/action refused in this browser only, then restored: ok when the item's bar
                  says "Actions not read" with a Retry, and the Retry after the restore draws its buttons
   return-why     Return to board with a why: ok on the bar's "done."
@@ -380,10 +381,14 @@ SEEN_ITEM = PRELUDE + r"""
 until(() => bar() && (bar().querySelector("[data-abn]") || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
 """
 
-# The row's line on the Board (its id in a <code> cell): true once there.
+# The row's line on the Board (its id in a <code> cell), and with a priority given, its priority cell
+# (board.js bLine, .qprio) reading it: true once there. agent-web answers the first read after a write
+# from its kept copy and redraws on `ready` (cache.rs ReadCache::clear), so a row the bump retagged
+# (agent-queue contract.md, bump) first draws with its old line, which Save tags' --exact write refuses.
 SEEN_ROW = PRELUDE + r"""
-const rid = arguments[2];
-until(() => [...document.querySelectorAll("tr.jr code")].some((c) => c.textContent.trim() === rid)).then((b) => done(!!b));
+const [, , rid, prio] = arguments;
+const line = () => [...document.querySelectorAll("tr.jr code")].find((c) => c.textContent.trim() === rid)?.closest("tr");
+until(() => line() && (!prio || line().querySelector(".qprio")?.textContent.trim() === prio)).then((b) => done(!!b));
 """
 
 RETURN_NO_WHY = PRELUDE + r"""
@@ -532,6 +537,8 @@ class Walk:
 
     def __init__(self, m, rec, ready, shoot):
         self.m, self.rec, self.ready, self.shoot = m, rec, ready, shoot
+        # The priority the item's row carries now, as bump left it; None once a bump's outcome is unknown.
+        self.prio = WALK_FROM
 
     def js(self, script, *args, wait_ms=WAIT_MS):
         try:
@@ -583,12 +590,17 @@ class Walk:
 
     def bump(self):
         r = self.js(BUMP, WALK_TO)
+        got = r if isinstance(r, dict) else {}
+        self.prio = WALK_TO if "ok" in got else WALK_FROM if "refused" in got else None
         return r, self.shoot("bump")
 
     def tag(self):
         rid = self.rec.row.partition(":")[2]
-        if not self.seen(f"projects/all?q={rid}", SEEN_ROW, rid):
-            return {"fail": f"row {rid} never showed on the Board"}, self.shoot("tag")
+        # The row link's pinned term (hub-core links::Kind::Row): Board opens on `mine`, the human's
+        # rows, and lists an agent's row there only when an exact `id:=` names it (table.rs on_chip).
+        if not self.seen(f"projects/all?q=id:={rid}", SEEN_ROW, rid, self.prio):
+            at = f" at priority {self.prio}" if self.prio else ""
+            return {"fail": f"row {rid} never showed on the Board{at}"}, self.shoot("tag")
         r = self.js(TAG, rid, WALK_TAG)
         return r, self.shoot("tag")
 
