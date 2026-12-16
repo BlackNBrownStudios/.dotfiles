@@ -6,8 +6,9 @@
 // channels, its releases, builds and changelog, and its flags. Every list on a page is a shared
 // table too (relTable, hub_core::release_lists), its view keys under its own prefix (REL_TABLES).
 // A new snapshot pushes the `releases` event.
-// The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the head, the
-// table or an app's page) and Flow (swimlanes, hub_core::lanes), the strip above them. Release runs
+// The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the table or an
+// app's page), Flow (swimlanes, hub_core::lanes) and Flags, the strip above them; each draws its own
+// pageHead (ui.md rule 7). Release runs
 // are Infra's Runs with the release facet: the Apps footer counts them and links there.
 // CI runs and Tests are Infra's.
 
@@ -304,7 +305,7 @@ const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no s
 
 function releasesHead(d) {
   const t = d.table, gaps = shownFull(d.gaps);
-  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), gaps || relStale(d) ? "warn" : "");
+  let html = pageHead("releases", "Apps", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), gaps || relStale(d) ? "warn" : "");
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (gaps) html += `<div class="cline warn">${esc(gaps)}</div>`;
   if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
@@ -441,7 +442,7 @@ const relFlowLanes = (d, lanes) => swimlanes(lanes.map((l) => ({ ...l, label: sh
 const relFlowDays = (w) => (/^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/.test(w) ? [w.slice(0, 10), w.slice(-10)] : ["", ""]);
 function relFlowBlock() {
   const d = relFlow.data;
-  if (!d) return secHead("", "Flow") + readPanel(relFlow.err, "reading...");
+  if (!d) return pageHead("", "Flow") + readPanel(relFlow.err, "reading...");
   const pick = `<select class="rel-flow" aria-label="project">${d.projects.concat(d.projects.includes(d.project) ? [] : [d.project]).map((p) => `<option${p === d.project ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>`;
   const [from, to] = relFlowDays(d.window);
   // The ledger's days are the only ones with runs: the pickers reach no further back.
@@ -450,7 +451,7 @@ function relFlowBlock() {
   const lim = d.keep_days ? ` min="${ymd(lo)}" max="${ymd(hi)}"` : "";
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
-  let h = `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
+  let h = pageHead("", "Flow") + `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
   h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(shownFull(empty))}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
@@ -500,9 +501,9 @@ function flagsBody(d) {
 }
 function relFlagsBlock() {
   const d = flst.data;
-  if (!d) return readPanel(flst.err, "Reading the app flags...");
-  if (d.error) return secHead("flags", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
-  return secHead("flags", "Flags", relN("flags")) + stalePanel(flst.err) + flagsBody(d);
+  if (!d) return pageHead("flags", "Flags") + readPanel(flst.err, "Reading the app flags...");
+  if (d.error) return pageHead("flags", "Flags", 0) + errPanel(shownFull(d.error), { card: true });
+  return pageHead("flags", "Flags", relN("flags")) + stalePanel(flst.err) + flagsBody(d);
 }
 
 // After a flip, the flags (every app's, or the open app's: one key) are read again.

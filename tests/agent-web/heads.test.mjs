@@ -60,23 +60,25 @@ test("every tab draws a pageHead", () => {
 // ui.md rule 7 holds per page, and an inner tab (app.js INNER_TABS) is a page. A tab named here
 // draws one head, its own title, above whichever inner tab shows; every other tab's inner tabs each
 // draw a pageHead titled as the layout names them (Log's Day, Projects' Ladder), so an inner tab
-// added to the layout is refused until its page draws one. Log and Projects drew none on 11 inner
-// pages until ar-9926 (live probe, 2026-12-15).
+// added to the layout is refused until its page draws one. The head counts only in a file that names
+// its tab ("releases"), so Flow's on the queue page never stands in for Releases' Flow. Log and
+// Projects drew none on 11 inner pages until ar-9926 (live probe, 2026-12-15), Releases' Flow and
+// Flags none until ar-9958 (live probe, 2026-12-16).
 /** True when `src` draws a pageHead whose title is the literal `title`. */
 export const drawsHead = (src, title) =>
   new RegExp(`\\bpageHead\\([^,]*, ${JSON.stringify(title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[,)]`).test(src);
 
-const ONE_HEAD = { reports: "Reports", sessions: "Sessions", releases: "Releases", alerts: "Alerts", infra: "Infra", costs: "Costs", stack: "Stack", settings: "Settings" };
+const ONE_HEAD = { reports: "Reports", sessions: "Sessions", alerts: "Alerts", infra: "Infra", costs: "Costs", stack: "Stack", settings: "Settings" };
 
 test("every inner tab draws a pageHead", () => {
-  const all = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
+  const srcs = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(f, dir), "utf8"));
   const inner = JSON.parse(/^const INNER_TABS = (\{.*\});$/m.exec(readFileSync(new URL("app.js", dir), "utf8"))[1]);
-  const drawn = (title) => drawsHead(all, title);
+  const drawn = (tab, title) => srcs.some((src) => src.includes(`"${tab}"`) && drawsHead(src, title));
   assert.ok(Object.keys(inner).length > 5, "app.js INNER_TABS was read");
   const bad = Object.keys(ONE_HEAD).filter((t) => !inner[t]).map((t) => `${t}: no inner tabs, drop it from ONE_HEAD`);
   for (const [tab, g] of Object.entries(inner)) {
-    if (ONE_HEAD[tab]) { if (!drawn(ONE_HEAD[tab])) bad.push(`${tab}: no pageHead("${ONE_HEAD[tab]}")`); continue; }
-    for (const [id, title] of g.tabs) if (!drawn(title)) bad.push(`${tab}/${id}: no pageHead titled "${title}"`);
+    if (ONE_HEAD[tab]) { if (!drawn(tab, ONE_HEAD[tab])) bad.push(`${tab}: no pageHead("${ONE_HEAD[tab]}")`); continue; }
+    for (const [id, title] of g.tabs) if (!drawn(tab, title)) bad.push(`${tab}/${id}: no pageHead titled "${title}"`);
   }
   assert.deepEqual(bad, [], "draw each inner page's title with kbUi.pageHead (ui.md rule 7)");
 });

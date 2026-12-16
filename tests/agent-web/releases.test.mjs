@@ -154,7 +154,7 @@ const clickChannel = (id) => fire("click", { type: "click", target: target({}, n
 test("the head counts the apps, names what it could not read under it, and folds the coverage shut at the bottom", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
   // When the snapshot was taken is a quiet line at the apps table's foot, never a tile.
@@ -166,11 +166,11 @@ test("the head counts the apps, names what it could not read under it, and folds
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
   const old = { at: NOW() - 7200, reading: { state: "stale", detail: NOW() - 7200 } };
   show(data({ ...old, gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Releases /, "a stale snapshot hues the head");
+  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Apps /, "a stale snapshot hues the head");
   assert.doesNotMatch(box.innerHTML, /not read:/);
   assert.match(box.innerHTML, /<div class="cline warn">Snapshot taken 2h00m ago, older than the collector's cadence\.<\/div>/, "and says why while it holds");
   show(data({ gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Releases /, "fresh and fully read: a plain head");
+  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Apps /, "fresh and fully read: a plain head");
 });
 
 test("no snapshot names the error instead of drawing a stale table", () => {
@@ -588,6 +588,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
   assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">Flow<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Flow's page head, then its pickers (ui.md rule 7)");
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");
@@ -826,7 +827,7 @@ const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, 
 
 test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
   const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
-  assert.match(h, /id="sec-flags">Flags <span class="n">2<\/span>/, "the head counts the flags");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags <span class="n">2<\/span><\/h2><\/div>/, "the page head counts the flags (ui.md rule 7)");
   assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
   assert.match(h, /<div data-tbl="rf">/, "the flags are a table with their own view keys");
   assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
@@ -838,7 +839,7 @@ test("a Flags read that failed says so, and one not yet answered says it is read
   assert.match(await showFlags(flagData([], { error: shownText("no token: FORGEJO_TOKEN unset") })), /no token: FORGEJO_TOKEN unset/);
   Object.assign(run("flst"), { data: null, err: null });
   run("relst.render()");
-  assert.match(box.innerHTML, /Reading the app flags\.\.\./);
+  assert.match(box.innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags<\/h2><\/div>.*Reading the app flags\.\.\./s, "the head shows while the read is out");
 });
 
 test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
