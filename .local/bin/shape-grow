@@ -902,8 +902,9 @@ def word_end(code, i):
 
 ASSIGN = re.compile(r'(?<![\w$-])(' + UPPER + r')(?:\[[^\]\n=]*\])?\+?=(?!=)')
 LEAD = re.compile(r'(?:^|[;&|({}]|\b(?:then|do|else|elif|if|while|until|in)\b|!)[ \t]*(?:\(?[^\s();&]+\)[ \t]*)?'
-                  r'(?:(local|declare|typeset|readonly|export)((?:[ \t]+-[a-zA-Z]+)*)[ \t]+)?'
-                  r'(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=[^\s;&|]*[ \t]+)*$', re.M)
+                  r'(?:(local|declare|typeset|readonly|export)((?:[ \t]+-[a-zA-Z]+)*)[ \t]+'
+                  r'(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?(?:\+?=[^\s;&|]*)?[ \t]+)*'  # a verb's list may hold bare names
+                  r'|(?:[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=[^\s;&|]*[ \t]+)*)$', re.M)
 OTHER_WRITE = [re.compile(p.replace('UP', UPPER), re.M) for p in (
     r'\bprintf[ \t]+-v[ \t]+(UP)\b',
     r'\b(?:mapfile|readarray)\b[^;&|\n]*?[ \t](UP)[ \t]*(?=$|[;&|<)])',

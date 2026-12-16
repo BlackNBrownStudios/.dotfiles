@@ -247,6 +247,54 @@ load 'common'
   assert_output 1
 }
 
+# ar-9866: a group's row is marked by the member that led it when filed (a unit that failed before its
+# runner); its other members are its detail lines. The lead recovering closed the row while the runner
+# was still red, and the next pass filed the runner a new row.
+@test "triage: a cause group's row stays while a member it records is live, takes that member, and closes once all clear (ar-9866)" {
+  triage_setup
+  printf "NAME=gc\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/gc.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/gc"
+  printf FAILED > "$AGENTCTL_STATE_DIR/gc/last-outcome"
+  printf '[2026-10-30T03:00:00-07:00] outcome=FAILED why: disk full\n' > "$AGENTCTL_STATE_DIR/gc/activity.log"
+  # the unit led the group and has recovered (no failed unit); the runner is a detail line on its row
+  board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'
+  # a detail that is not text is skipped, not a failed read of every row's members
+  printf '{"rows":[{"id":"ar-7001","details":[{"x":1},"fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_line --partial 'retire: fix(unit): agentctl@gc'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'id:ar-7001' "$BOARD"
+  assert_output 1
+  # the runner files onto the group's row: no row of its own
+  run grep -c 'fix(runner): gc is' "$BOARD"
+  assert_output 0
+  run grep -Ec -- '--agent (add|done|drop) ' "$NLOG"
+  assert_output 0
+  # NEGATIVE CONTROL: members that cannot be read keep the row too; unknown is not cleared
+  echo 'not json' > "$BOARD.feed"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_line --partial 'retire: fix(unit): agentctl@gc'
+  # every member clear: the row closes
+  printf '{"rows":[{"id":"ar-7001","details":["fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
+  printf WORKED > "$AGENTCTL_STATE_DIR/gc/last-outcome"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'id:ar-7001' "$BOARD"
+  assert_output 0
+  # a member filed on its own row since is that row's: the old group row it is a detail of retires
+  printf FAILED > "$AGENTCTL_STATE_DIR/gc/last-outcome"
+  board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7002 -->'
+  board_row ' ' 'fix(runner): gc is FAILED: 2026-10-30 why: disk full <!-- id:ar-7003 -->'
+  printf '{"rows":[{"id":"ar-7002","details":["fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --partial 'retire: fix(unit): agentctl@gc'
+  refute_line --partial 'retire: fix(runner): gc'
+}
+
 # lease_stub: a fleet-lease whose `tenure --lane <lane>` answers from the lane's conf, as the real one
 # does: an every-node lane is held, a singleton exits $LEASE_RC_<its LEASE=, fleet when unset> (0) and,
 # held, prints $LEASE_TENURE, the epoch this machine's tenure began.
