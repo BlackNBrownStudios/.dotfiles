@@ -1103,7 +1103,7 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
 }
 
 /// Whether `--stats NAME` reads this project: every project with no `only`, else the one named.
-fn wanted(only: Option<&str>, name: &str) -> bool {
+pub(super) fn wanted(only: Option<&str>, name: &str) -> bool {
     only.is_none_or(|o| o == name)
 }
 
