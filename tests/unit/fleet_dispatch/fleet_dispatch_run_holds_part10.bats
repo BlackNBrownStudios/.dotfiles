@@ -180,3 +180,38 @@ load 'fleet_dispatch_run_holds'
   assert_failure
   assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
 }
+
+
+# ar-9861: room_fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
+# recorded room the pass could not start, and close_to_start_p90_s counted closes waiting on it. The line's room is
+# what the read's own picks readied (room_flush).
+@test "room record: a read whose runnable item a hold keeps from starting records room 0; one it starts records its room (ar-9861)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # over this machine's load pace, and no worker
+  agent-queue add --project game --slug held-by-load --priority high "held by load" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -s "$f" ] || fail "no room record: $output"
+  assert_not_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  # NEGATIVE CONTROL: under the load pace the same item starts, and the read that started it owed that start
+  echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}
+
+# /code-review high on ar-9861: the room line waits for its read's picks, and only a timed pass arms pass_stopped, so a
+# kick its unit stopped mid-start lost the read it had made. main's kick arm writes it on TERM, owing what fit.
+@test "room record: a kick stopped by TERM in its start still writes its room read, owing what fit (ar-9861)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug stopped-kick --priority high "stopped in its start" >/dev/null
+  # A stub the kick's start calls TERMs the kick's main shell, as its unit's stop does (the walk of ar-8757's test).
+  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch kick" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no kick found}"; echo game-agent-1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_failure 143
+  [ -s "$f" ] || fail "the stopped kick wrote no room line: $output"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}

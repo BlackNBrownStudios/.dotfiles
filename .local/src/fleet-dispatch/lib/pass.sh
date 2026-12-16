@@ -93,22 +93,41 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit a runnable item (room_fits: free units and workers, up to the target), live and target are the pace's
-# (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
-# null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
-# DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
+# starts that fit a runnable item (room_fits: free units and workers, up to the target) and that the read's own picks
+# did not hold (room_flush), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
+# round serves (KICK_WAKE), else null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
+# (ar-8065). The line is built at the read, its ts the read's, and written once the read's picks are known
+# (ROOM_LINE, room_flush). A dry run or an unread queue writes nothing.
 room_record() {
+  room_flush
   [ "$DRY" != 1 ] && [ -n "$1" ] && [[ "${2:-}" =~ ^[0-9]+$ ]] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
-  declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
-  local f ts wake=null
-  f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
+  local ts wake=null
   printf -v ts '%(%Y-%m-%dT%H:%M:%S%z)T' -1
   [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
+  # bounded: room, live, target and wake are numbers; the items come on stdin
+  ROOM_LINE=$(jq -sc --arg ts "$ts" --argjson m "$2" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
+    "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
+      room: $m, live: $l, target: $g, wake: $w}' <<<"$1" 2>/dev/null) || ROOM_LINE=''
+  ROOM_FITS=$2 ROOM_PICKS=0 ROOM_OWED_ALL=0
+}
+
+# room_flush -- write the pending room line (room_record), its room capped at the items the read's picks readied
+# (ROOM_PICKS, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
+# free, not pick_item's and start_item_prep's holds (core-only, a red cluster, no checkout here, the run-units
+# reserve, overlap, the gate, no account room), so a read whose every runnable item was held owed no start: from
+# 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
+# nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
+# (ROOM_OWED_ALL: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
+# Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped). Past twice
+# DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP.
+room_flush() {
+  [ -n "${ROOM_LINE:-}" ] || return 0
+  local line=$ROOM_LINE m=$ROOM_FITS f; ROOM_LINE=''
+  [ "$ROOM_OWED_ALL" = 1 ] || [ "$ROOM_PICKS" -ge "$m" ] || m=$ROOM_PICKS   # both set with ROOM_LINE (room_record)
+  declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
+  f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
   [ -d "${f%/*}" ] || mkdir -p "${f%/*}" 2>/dev/null &&
-    # bounded: room, live, target and wake are numbers; the items come on stdin
-    jq -sc --arg ts "$ts" --argjson m "$2" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
-      "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
-        room: $m, live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
+    jq -c --argjson m "$m" '.room = $m' <<<"$line" >> "$f" 2>/dev/null || return 0   # bounded: m is a number
   [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
   [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
@@ -198,6 +217,7 @@ pass_steps_end() {
 # it got, records it, exits 143.
 pass_stopped() {
   trap - TERM
+  ROOM_OWED_ALL=1 room_flush   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
