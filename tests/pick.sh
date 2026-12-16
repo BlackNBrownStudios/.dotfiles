@@ -182,7 +182,8 @@ fronts() {
 # paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
 # every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
 # module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
-# depth. A change to src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
+# depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
+# src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
 # that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
 # macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
 # word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
@@ -221,9 +222,15 @@ crate_bins() {
     printf '%s' "$out"
   }
   refs[@root]=$(grep -vE '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;' "$src/lib.rs" | _refs /dev/stdin)
-  for m in $mods; do
-    refs[$m]=$(_refs $( { [ -f "$src/$m.rs" ] && echo "$src/$m.rs"; [ -d "$src/$m" ] && find "$src/$m" -name '*.rs'; } | sort))
-  done
+  local list
+  list=$(for m in $mods; do
+    { [ -f "$src/$m.rs" ] && echo "$src/$m.rs"; [ -d "$src/$m" ] && find "$src/$m" -name '*.rs'; } | sort | sed "s|^|$m |"
+  done)
+  for m in $mods; do refs[$m]=$(_refs $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list")); done
+  # A method or trait impl a module writes for a type of another runs wherever that type is used,
+  # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
+  # from each module that declares the type or the trait to it, from the root when none does.
+  while read -r m k; do refs[$k]+=$m$'\n'; done < <(impl_edges <(printf '%s\n' "$list") $(cut -d' ' -f2 <<<"$list"))
   local seen new k
   for b in "${!bfile[@]}"; do
     [ -n "${changed[${bfile[$b]}]+x}" ] && { echo "$b"; continue; }
@@ -235,6 +242,30 @@ crate_bins() {
     done
     for k in $seen; do [ -n "${changed[$k]+x}" ] && { echo "$b"; break; }; done
   done | sort -u
+}
+
+# impl_edges <module list> <files...>: for each impl in a top module whose self type and trait are
+# both declared outside it, "<module> <declaring module>", or "<module> @root" when no top module
+# declares either. The list has "<module> <file>" lines. A header that spans lines parses to no
+# names, so it lands on the root: over-reading again, never under.
+impl_edges() {
+  awk 'NR == FNR { mod[$2] = $1; next }
+    { m = mod[FILENAME] }
+    match($0, /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(unsafe[ \t]+)?(struct|enum|union|type|trait)[ \t]+[A-Z][A-Za-z0-9_]*/) {
+      w = substr($0, RSTART, RLENGTH); sub(/.*[ \t]/, "", w); decl[w] = decl[w] " " m; in_[m, w] = 1
+    }
+    /^[ \t]*(unsafe[ \t]+)?impl([ \t<]|$)/ { hdr[++n] = $0; hm[n] = m }
+    function last(s) { sub(/<.*/, "", s); r = ""; while (match(s, /[A-Z][A-Za-z0-9_]*/)) { r = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }; return r }
+    END { for (i = 1; i <= n; i++) {
+      h = hdr[i]; m = hm[i]; sub(/\{.*/, "", h); sub(/[ \t]where[ \t].*/, "", h); sub(/^[ \t]*(unsafe[ \t]+)?impl/, "", h)
+      if (substr(h, 1, 1) == "<") { d = 0; for (j = 1; j <= length(h); j++) { c = substr(h, j, 1); if (c == "<") d++; else if (c == ">" && --d == 0) break }; h = substr(h, j + 1) }
+      tr = ""; self = h; if (index(h, " for ")) { tr = substr(h, 1, index(h, " for ") - 1); self = substr(h, index(h, " for ") + 5) }
+      sn = last(self); tn = last(tr)
+      if ((sn != "" && in_[m, sn]) || (tn != "" && in_[m, tn])) continue
+      split(decl[sn] (tn != "" ? decl[tn] : ""), ks, " "); f = 0
+      for (k in ks) if (ks[k] != "" && ks[k] != m) { print m, ks[k]; f = 1 }
+      if (!f) print m, "@root"
+    } }' "$@" | sort -u
 }
 
 [ -n "$base" ] || full "not a pull request"
