@@ -1,7 +1,6 @@
 //! The costs tab's burn, consumers, sections and history blocks.
 
 use super::*;
-use hub_core::display::Shown;
 
 /// The Burn section, first on the tab: the headline coloured by `level`, the drip and its hold
 /// badge, when each account is back on pace, and one row per source claude-acct reads. The keys
