@@ -594,8 +594,11 @@ cmd_requested_stalled() {
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # shellcheck disable=SC2064
-  trap "rm -rf '$facts'" RETURN
+  scratch_run "$facts" requested_stalled_rows
+}
+
+# requested_stalled_rows -- cmd_requested_stalled's read past its scratch dir $facts, in cmd_requested_stalled's locals.
+requested_stalled_rows() {
   REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
@@ -894,8 +897,11 @@ cmd_row_state() {
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # shellcheck disable=SC2064
-  trap "rm -rf '$facts'" RETURN
+  scratch_run "$facts" row_state_report
+}
+
+# row_state_report -- cmd_row_state's read past its scratch dir $facts, in cmd_row_state's locals.
+row_state_report() {
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
   owned_started "$items" "$board" > "$facts/owned.txt" || { echo "unreadable: the started rows' owners could not be read"; return 2; }
@@ -1317,8 +1323,11 @@ kick_lag() {
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   dir=$(mktemp -d) || return 1
-  # shellcheck disable=SC2064
-  trap "rm -rf '$dir'; trap - RETURN" RETURN
+  scratch_run "$dir" kick_lag_read
+}
+
+# kick_lag_read -- kick_lag's read past its scratch dir $dir, in kick_lag's locals.
+kick_lag_read() {
   fleet_hosts >/dev/null
   mapfile -t peers < <(fleet_peers)
   bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null

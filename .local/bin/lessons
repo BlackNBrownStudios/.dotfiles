@@ -592,8 +592,15 @@ cmd_archive() {
   fi
 
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-archive.XXXXXX")
+  # The scratch goes however archive_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; archive_into)
+}
+
+# archive_into -- cmd_archive's work past its scratch, in cmd_archive's locals.
+archive_into() {
   # Keys picked inside the window, and sigs that hit in a session updated inside it.
   { cat "$deliv"/20[0-9][0-9]-[01][0-9].tsv 2>/dev/null || true; } |
     awk -F'\t' -v c="$cutoff" '$1 >= c { n = split($3, k, ","); for (i = 1; i <= n; i++) print k[i] }' |
@@ -648,8 +655,15 @@ cmd_supersede() {
   done
   dir="${1:-$LESSONS_DIR_DEFAULT}"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-supersede.XXXXXX")
+  # The scratch goes however supersede_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; supersede_into)
+}
+
+# supersede_into -- cmd_supersede's work past its scratch, in cmd_supersede's locals.
+supersede_into() {
   for f in "$dir"/*.md; do
     [ -f "$f" ] || continue
     proj=$(basename "$f" .md)
@@ -702,8 +716,15 @@ cmd_compact() {
   fi
   [ -d "$dir" ] || { echo "lessons compact: no dir $dir" >&2; return 2; }
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-compact.XXXXXX")
+  # The scratch goes however compact_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; compact_into)
+}
+
+# compact_into -- cmd_compact's work past its scratch, in cmd_compact's locals.
+compact_into() {
   cp -p "$f" "$tmp/snap"
   find "$dir" -maxdepth 1 -name '*.md' -printf '%f\n' | sed -n 's/^\([0-9a-f]\{8\}\)\.md$/\1/p' > "$tmp/keys"
   local out count refused before after

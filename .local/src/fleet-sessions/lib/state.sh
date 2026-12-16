@@ -626,7 +626,17 @@ held_pr_now() {
   # Its own pass cache (prs_for and store_refresh write under CACHE), local so a caller's pass cache is untouched.
   local CACHE
   CACHE="$(mktemp -d)"
-  trap 'rm -rf "$CACHE"; trap - RETURN' RETURN
+  # The scratch goes however held_pr_now_read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; fleet-sessions runs without it (set -uo pipefail), so nothing changes.
+  local rc=0
+  held_pr_now_read || rc=$?
+  rm -rf "$CACHE"
+  return "$rc"
+}
+
+# held_pr_now_read -- held_pr_now's work past its scratch, in held_pr_now's locals.
+held_pr_now_read() {
   if [ -n "$pr" ]; then what="PR #$pr" line="$(prs_for "$cwd" | awk -F'\t' -v n="$pr" '$2 == n {print; exit}')"
   else what="branch $branch" line="$(prs_for "$cwd" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')"; fi
   # Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
