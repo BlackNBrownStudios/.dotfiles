@@ -249,6 +249,7 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         writer: project_tasks::Writer::from_env(origin.as_deref())
             .keyed(key.clone())
             .caused(cause.as_deref())?
+            .cause_door(origin.as_deref())?
             .for_pr(pr.as_deref())?,
     }))
 }
