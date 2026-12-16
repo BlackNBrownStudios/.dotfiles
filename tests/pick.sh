@@ -166,8 +166,7 @@ fronts() {
     # are all that changed in its build, only those that reach the change.
     if [ -z "${reach[$c]+x}" ]; then
       rest=$(grep -vxF "$c" <<<"$seed" || true)
-      if ! grep -qxF "$c" <<<"$own" || grep -qxF "$c" <<<"$files" ||
-        { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
+      if grep -qxF "$c" <<<"$files" || { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
         reach[$c]='*'
       else
         reach[$c]=$(crate_bins "$c" "$(awk -v p="$c/" 'index($0, p) == 1' <<<"$1")")
@@ -190,51 +189,43 @@ fronts() {
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
 crate_bins() {
-  local c=$1 src=$ROOT/$1/src p rel m mods bins f
-  local -A refs=() changed=() bfile=()
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges seen new k
+  local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
+  local -A refs=() changed=() bfile=() bpath=()
   [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
-  mods=$(sed -nE 's/^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;.*/\3/p' "$src/lib.rs" | sort -u)
+  mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
   # name<TAB>path of each [[bin]], from Cargo.toml.
   bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
     s && /^name[[:space:]]*=/ { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n) }
     s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
     s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
   [ -n "$bins" ] || { echo '*'; return 0; }
-  while IFS=$'\t' read -r b f; do bfile[$b]=$f; done <<<"$bins"
+  while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
   while read -r p; do
     [ -n "$p" ] || continue
     rel=${p#"$c"/}
     m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
-    if awk -F'\t' -v r="$rel" '$2 == r { f = 1 } END { exit !f }' <<<"$bins"; then changed[$rel]=1
+    if [ -n "${bpath[$rel]+x}" ]; then changed[$rel]=1
     elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
     else echo '*'; return 0
     fi
   done <<<"$2"
-  # refs <files...>: the top modules the files name as a path or in a use statement.
-  _refs() {
-    local text uses w out=""
-    text=$(cat "$@" 2>/dev/null)
-    uses=$(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' || true)
-    for w in $mods; do
-      grep -qE "(^|[^A-Za-z0-9_])$w::" <<<"$text" || grep -qE "(^|[^A-Za-z0-9_])$w([^A-Za-z0-9_]|$)" <<<"$uses" || continue
-      out+=$w$'\n'
-    done
-    printf '%s' "$out"
-  }
-  refs[@root]=$(grep -vE '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;' "$src/lib.rs" | _refs /dev/stdin)
-  local list
-  list=$(for m in $mods; do
-    { [ -f "$src/$m.rs" ] && echo "$src/$m.rs"; [ -d "$src/$m" ] && find "$src/$m" -name '*.rs'; } | sort | sed "s|^|$m |"
-  done)
-  for m in $mods; do refs[$m]=$(_refs $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list")); done
+  # "<module> <file>" for every file of a module lib.rs declares.
+  list=$(find "$src" -name '*.rs' | sort | while read -r f; do
+    m=${f#"$src"/} m=${m%%[/.]*}
+    grep -qxF "$m" <<<"$mods" && echo "$m $f"
+  done || true)
+  refs[@root]=$(grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin)
+  for m in $mods; do refs[$m]=$(crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list")); done
   # A method or trait impl a module writes for a type of another runs wherever that type is used,
   # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
   # from each module that declares the type or the trait to it, from the root when none does.
-  while read -r m k; do refs[$k]+=$m$'\n'; done < <(impl_edges <(printf '%s\n' "$list") $(cut -d' ' -f2 <<<"$list"))
-  local seen new k
+  # A parse that fails reads as every bin, never as no edge.
+  edges=$(impl_edges "$list") || { echo '*'; return 0; }
+  while read -r m k; do [ -n "$k" ] && refs[$k]+=$m$'\n'; done <<<"$edges"
   for b in "${!bfile[@]}"; do
     [ -n "${changed[${bfile[$b]}]+x}" ] && { echo "$b"; continue; }
-    seen=$(printf '%s\n%s' "$(_refs "$ROOT/$c/${bfile[$b]}")" "${refs[@root]}" | grep . | sort -u || true)
+    seen=$(printf '%s\n%s' "$(crate_refs "$mods" "$ROOT/$c/${bfile[$b]}")" "${refs[@root]}" | grep . | sort -u || true)
     new=$seen
     while [ -n "$new" ]; do
       new=$(for k in $new; do printf '%s' "${refs[$k]-}"; done | grep . | sort -u | grep -vxFf <(printf '%s\n' "$seen") || true)
@@ -244,12 +235,23 @@ crate_bins() {
   done | sort -u
 }
 
-# impl_edges <module list> <files...>: for each impl in a top module whose self type and trait are
-# both declared outside it, "<module> <declaring module>", or "<module> @root" when no top module
-# declares either. The list has "<module> <file>" lines. A header that spans lines parses to no
+# crate_refs <modules> <files...>: those of the modules the files name as a path (`json::`) or as a
+# word in a use statement. A token is a whole identifier, so `foo_json::` does not name json.
+crate_refs() {
+  local mods=$1 text
+  shift
+  text=$(cat "$@" 2>/dev/null || true)
+  { grep -oE '[A-Za-z0-9_]+::' <<<"$text" | sed 's/::$//'
+    tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' | grep -oE '[A-Za-z0-9_]+'
+  } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
+}
+
+# impl_edges <list>: for each impl in a top module whose self type and trait are both declared
+# outside it, "<module> <declaring module>", or "<module> @root" when no top module declares
+# either. The list has "<module> <file>" lines. A header that spans lines parses to no
 # names, so it lands on the root: over-reading again, never under.
 impl_edges() {
-  awk 'NR == FNR { mod[$2] = $1; next }
+  awk 'BEGIN { n = split(ARGV[1], l, "\n"); ARGV[1] = ""; for (i = 1; i <= n; i++) if (split(l[i], lf, " ") == 2) { mod[lf[2]] = lf[1]; ARGV[ARGC++] = lf[2] } }
     { m = mod[FILENAME] }
     match($0, /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(unsafe[ \t]+)?(struct|enum|union|type|trait)[ \t]+[A-Z][A-Za-z0-9_]*/) {
       w = substr($0, RSTART, RLENGTH); sub(/.*[ \t]/, "", w); decl[w] = decl[w] " " m; in_[m, w] = 1
@@ -262,8 +264,8 @@ impl_edges() {
       tr = ""; self = h; if (index(h, " for ")) { tr = substr(h, 1, index(h, " for ") - 1); self = substr(h, index(h, " for ") + 5) }
       sn = last(self); tn = last(tr)
       if ((sn != "" && in_[m, sn]) || (tn != "" && in_[m, tn])) continue
-      split(decl[sn] (tn != "" ? decl[tn] : ""), ks, " "); f = 0
-      for (k in ks) if (ks[k] != "" && ks[k] != m) { print m, ks[k]; f = 1 }
+      split(decl[sn] decl[tn], ks, " "); f = 0
+      for (k in ks) if (ks[k] != m) { print m, ks[k]; f = 1 }
       if (!f) print m, "@root"
     } }' "$@" | sort -u
 }
