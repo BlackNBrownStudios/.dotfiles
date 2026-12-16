@@ -456,7 +456,7 @@ impl App {
             let records = hub_core::release_page::records(&jobs, &keys);
             let r = hub_core::release_page::build(&a, &runs, &records, &version)
                 .ok_or_else(|| format!("{} has no tag of version {version}", a.project));
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Release(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Release(want, Box::new(r))));
         });
     }
 
@@ -510,7 +510,7 @@ impl App {
             .ok_or_else(|| {
                 format!("{project} has no cut of version {version} and no row names it")
             });
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Version(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Version(want, Box::new(r))));
         });
     }
 

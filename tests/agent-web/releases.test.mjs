@@ -100,8 +100,8 @@ const binks = {
     { tag: "binks-v2", workflow: "Steam (binks)", state_text: { role: "note", text: "cancelled" }, level: "ok", live: false, started_text: { role: "note", text: "11-05 10:00" }, ended_text: { role: "note", text: "11-05 10:01" }, url: "javascript:alert(1)" },
   ],
   line: "release", released_text: { role: "note", text: "v2 11-05" }, history: [
-    { tag: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2", version: "2", at: 1793900000, at_text: "11-05", prev: "binks-v1", prev_text: "binks-v1", reached: [{ id: "binks-prod", channel: "prod", at: 1793942000, how: "deploy" }], reached_text: "binks-prod 11-06", prs: [12, 14], prs_text: "#12, #14", rows: ["agent-runtime:ar-7"], rows_text: "ar-7" },
-    { tag: "binks-v1", href: "#releases/apps/binks%2Fbinks-v1", version: "1", at: 1793000000, at_text: "10-26", prev: null, prev_text: "first tag", reached: [], reached_text: "not recorded", prs: [], prs_text: "none merged", rows: [], rows_text: "none merged" },
+    { tag: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2", version: "2", at: 1793900000, at_text: { role: "note", text: "11-05" }, prev: "binks-v1", prev_text: { role: "sub", text: "binks-v1" }, reached: [{ id: "binks-prod", channel: "prod", at: 1793942000, how: "deploy" }], reached_text: { role: "note", text: "binks-prod 11-06" }, prs: [12, 14], prs_text: { role: "note", text: "#12, #14" }, rows: ["agent-runtime:ar-7"], rows_text: { role: "note", text: "ar-7" } },
+    { tag: "binks-v1", href: "#releases/apps/binks%2Fbinks-v1", version: "1", at: 1793000000, at_text: { role: "note", text: "10-26" }, prev: null, prev_text: { role: "sub", text: "first tag" }, reached: [], reached_text: { role: "note", text: "not recorded" }, prs: [], prs_text: { role: "note", text: "none merged" }, rows: [], rows_text: { role: "note", text: "none merged" } },
   ],
 };
 // A list as the server serves it (hub_core::table::Summary over one Row): every row on one page,
@@ -642,22 +642,22 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
 
 test("a release's page draws its cut as a pipeline, then every cut with each workflow's result", async () => {
   const job = (name, state, failing = "") => ({ id: 1, name, state, took_text: "1m", failing, log: "" });
-  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text, jobs_note: "" });
+  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: { role: "note", text: "11-05 10:00" }, took_text: { role: "note", text: "4m" }, href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text: { role: "note", text: wait_text }, jobs_note: { role: "note", text: "" } });
   relpage = { asked: "2", errors: [], page: {
-    project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
-    cut: { label: "The cut", actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
+    project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
+    cut: { label: { role: "sub", text: "The cut" }, actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
     stages: [
-      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
-      { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
+      { label: { role: "sub", text: "Started by the tag" }, actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
+      { label: { role: "sub", text: "Started by a run" }, actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],
-    channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
+    channels: [{ id: "binks-prod", channel: "prod", reached: false, text: { role: "note", text: "not reached, live binks-v1" } }], channels_note: { role: "note", text: "" },
     workflows: ["Release builds", "iOS release"],
     before_version: "1",
     cuts: [
-      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
-      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
+      { tag: "binks-v2", at_text: { role: "note", text: "11-05" }, state: "red", level: "bad", results: ["red", "green"], wall_text: { role: "note", text: "14m" }, wall_vs_text: { role: "note", text: "+2m" }, wait_text: { role: "note", text: "40s" }, times: [{ took_text: { role: "note", text: "12m" }, wait_text: { role: "note", text: "10s" }, attempts: 2, vs_text: { role: "note", text: "+2m" } }, { took_text: { role: "note", text: "3m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "not recorded" }, prs_text: { role: "note", text: "#12" }, href: "#releases/apps/binks%2Fbinks-v2" },
+      { tag: "binks-v2b", at_text: { role: "note", text: "11-04" }, state: "green", level: "ok", results: ["green", "-"], wall_text: { role: "note", text: "12m" }, wall_vs_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, times: [{ took_text: { role: "note", text: "10m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }, { took_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, attempts: 0, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "binks-prod 11-04" }, prs_text: { role: "note", text: "none merged" }, href: "#releases/apps/binks%2Fbinks-v2b" },
     ],
-    prs_text: "#12", rows_text: "ar-7", note: { role: "note", text: "" },
+    prs_text: { role: "note", text: "#12" }, rows_text: { role: "note", text: "ar-7" }, note: { role: "note", text: "" },
   } };
   relpage.tables = { cuts: served(relpage.page.cuts.map((c) => ({ app: "binks", ...c })), ["app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs"], "tag", ["at", "state", "wall"]) };
   await page(data(PAGE), "binks/2");
@@ -683,7 +683,7 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
 });
 
 test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
-  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: "11-05", app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: "", workflows: [], cuts: [], prs_text: "", rows_text: "", note: { role: "note", text: "" } } };
+  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: { role: "note", text: "" }, workflows: [], cuts: [], prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, note: { role: "note", text: "" } } };
   await page(data(PAGE), "binks/2");
   run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
@@ -697,9 +697,9 @@ test("a release page whose first read failed says why, never that it shows the l
 });
 
 test("a version's page draws its status, the rows bar and table, then each app's pipeline", async () => {
-  const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: "11-19", stages: [], channels: [], channels_note: "the app declares no channel",
-    workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: "11-19", state: "red", level: "bad", results: [], reached_text: "", prs_text: "", href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
-    prs_text: "", rows_text: "", app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
+  const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: { role: "note", text: "11-19" }, stages: [], channels: [], channels_note: { role: "note", text: "the app declares no channel" },
+    workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: { role: "note", text: "11-19" }, state: "red", level: "bad", results: [], reached_text: { role: "note", text: "" }, prs_text: { role: "note", text: "" }, href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
+    prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
   verpage = { errors: [], page: {
     project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: "v0.5.3-dodginballs5 11-19", opened_text: "2026-11-18", due_text: "2026-11-19",
     bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: "", errors: ["notes: slow"], project_href: "#projects/ucp",

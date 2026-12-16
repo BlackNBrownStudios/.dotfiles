@@ -77,11 +77,11 @@ impl Row for Shipment {
     fn val(&self, col: &str) -> Val {
         match col {
             "tag" => Val::word(&self.tag),
-            "at" => Val::word(&self.at_text),
-            "prev" => Val::word(&self.prev_text),
-            "reached" => Val::word(&self.reached_text),
-            "prs" => Val::word(&self.prs_text),
-            "rows" => Val::word(&self.rows_text),
+            "at" => Val::word(self.at_text.full()),
+            "prev" => Val::word(self.prev_text.full()),
+            "reached" => Val::word(self.reached_text.full()),
+            "prs" => Val::word(self.prs_text.full()),
+            "rows" => Val::word(self.rows_text.full()),
             _ => Val::None,
         }
     }
@@ -215,13 +215,13 @@ impl Row for Cut {
         match col {
             "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
-            "at" => Val::word(&self.at_text),
+            "at" => Val::word(self.at_text.full()),
             "state" => Val::word(&self.state),
-            "runs" => Val::word(&self.results.join(" ")),
-            "wall" => Val::word(&self.wall_text),
-            "wait" => Val::word(&self.wait_text),
-            "reached" => Val::word(&self.reached_text),
-            "prs" => Val::word(&self.prs_text),
+            "runs" => Val::word(&self.states.join(" ")),
+            "wall" => Val::word(self.wall_text.full()),
+            "wait" => Val::word(self.wait_text.full()),
+            "reached" => Val::word(self.reached_text.full()),
+            "prs" => Val::word(self.prs_text.full()),
             _ => Val::None,
         }
     }

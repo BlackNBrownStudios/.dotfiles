@@ -146,7 +146,7 @@ fn shipped_versions<'l>(links: &'l Links, p: &str) -> Option<&'l Vec<LabVersion>
 /// A project whose tag glob matches nothing while the lab has shipped versions of it.
 fn unmatched_glob(p: &str, line: &Line, versions: &[LabVersion]) -> Option<String> {
     let glob = line.glob.as_ref()?;
-    (line.line == "none" && line.error.is_none() && !versions.is_empty()).then(|| {
+    (line.kind == "none" && line.error.is_none() && !versions.is_empty()).then(|| {
         format!(
             "{p}: tag glob {glob} matches no tag, and the lab has {} shipped version(s)",
             versions.len()
@@ -230,7 +230,7 @@ impl Graph<'_> {
                 continue;
             };
             out.extend(unmatched_glob(p, line, versions));
-            if line.line != "release" {
+            if line.kind != "release" {
                 continue;
             }
             out.extend(self.tag_findings(p, line, versions, links.since, now));

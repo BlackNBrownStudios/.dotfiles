@@ -485,6 +485,7 @@ fn the_pane_ends_in_the_changelog_of_the_tag_on_show_and_where_it_sits_in_the_pi
 
 #[test]
 fn the_pane_lists_the_releases_with_when_the_one_before_and_where_each_reached() {
+    use hub_core::display::Shown;
     use hub_core::release_graph::Shipment;
     let s = sample();
     let mut a = app(&s, "binks").clone();
@@ -495,18 +496,18 @@ fn the_pane_lists_the_releases_with_when_the_one_before_and_where_each_reached()
     a.history = (0..10)
         .map(|i| Shipment {
             tag: format!("v0.5.0-binks{}", 10 - i),
-            at_text: "11-10".into(),
+            at_text: Shown::note("11-10"),
             prev: (i < 9).then(|| format!("v0.5.0-binks{}", 9 - i)),
-            prev_text: if i < 9 {
+            prev_text: Shown::sub(&if i < 9 {
                 format!("v0.5.0-binks{}", 9 - i)
             } else {
                 "first tag".into()
-            },
-            reached_text: if i == 0 {
-                "binks-steam-beta 11-10".into()
+            }),
+            reached_text: Shown::note_kept(if i == 0 {
+                "binks-steam-beta 11-10"
             } else {
-                "not recorded".into()
-            },
+                "not recorded"
+            }),
             ..Default::default()
         })
         .collect();

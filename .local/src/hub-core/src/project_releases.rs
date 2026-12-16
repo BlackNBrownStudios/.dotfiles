@@ -221,7 +221,7 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
             .iter()
             .cloned()
             .chain(labs.iter().filter_map(|l| {
-                let e = rel.versions.get(l)?.error.as_ref()?;
+                let e = rel.versions.get(l)?.error.as_ref()?.full();
                 Some(Shown::note(&format!("{l} lab versions: {e}")))
             }))
             .collect(),
@@ -237,7 +237,7 @@ mod tests {
         Shipment {
             tag: tag.into(),
             at: Some(at),
-            at_text: format!("11-{at:02}"),
+            at_text: Shown::note(&format!("11-{at:02}")),
             provenance: prov.into(),
             reached: if reached {
                 vec![Reached {
@@ -406,7 +406,7 @@ mod tests {
             "game-c".into(),
             Versions {
                 list: vec![],
-                error: Some("exit 1".into()),
+                error: Some(Shown::note("exit 1")),
             },
         );
         let r = rel(

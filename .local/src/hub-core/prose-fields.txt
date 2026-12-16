@@ -157,6 +157,7 @@ key image
 key inbox
 key inner
 key intake
+key item_ids
 key item_text
 key items_from
 key job
@@ -327,6 +328,7 @@ key stamp
 key started
 key started_at
 key state
+key states
 key status
 key status_date
 key stream
@@ -433,32 +435,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open release_graph.rs at_text 1
-open release_graph.rs error 6
-open release_graph.rs head 1
-open release_graph.rs how 1
-open release_graph.rs items 1
-open release_graph.rs line 1
-open release_graph.rs prev_text 1
-open release_graph.rs prs_text 1
-open release_graph.rs reached_text 1
-open release_graph.rs rows 1
-open release_graph.rs rows_text 1
-open release_page.rs at_text 2
-open release_page.rs channels_note 1
-open release_page.rs jobs_note 1
-open release_page.rs label 1
-open release_page.rs prs_text 2
-open release_page.rs reached_text 1
-open release_page.rs results 1
-open release_page.rs rows_text 1
-open release_page.rs started_text 1
-open release_page.rs text 1
-open release_page.rs took_text 2
-open release_page.rs vs_text 1
-open release_page.rs wait_text 3
-open release_page.rs wall_text 1
-open release_page.rs wall_vs_text 1
 open run_detail.rs conclusion 4
 open run_detail.rs cost_text 2
 open run_detail.rs coverage 1
