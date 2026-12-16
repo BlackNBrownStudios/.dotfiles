@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 220 (main run 48349454627's per-test JUnit times for these tests, plus 20 for the ar-9893 test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 220 (main run 48349454627's per-test JUnit times for these tests, plus 20 for the ar-9893 test, measured: 16 s alone on the workstation, 2026-12-16; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
