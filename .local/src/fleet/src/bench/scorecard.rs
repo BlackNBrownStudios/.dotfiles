@@ -1383,7 +1383,10 @@ mod tests {
         let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "null", "");
         assert!(bottleneck_pools(&d, &v("2"), "24").is_err(), "a count of 0");
         let d = bottleneck("pools", r#"{"a":2}"#, "null", "");
-        assert!(bottleneck_pools(&d, &v("2"), "24").is_err(), "no count read");
+        assert!(
+            bottleneck_pools(&d, &v("2"), "24").is_err(),
+            "no count read"
+        );
         let d = bottleneck("pools", "null", "null", "");
         assert!(
             bottleneck_pools(&d, &v("1"), "24").is_err(),
