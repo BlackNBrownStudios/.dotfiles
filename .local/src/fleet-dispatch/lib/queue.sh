@@ -485,25 +485,32 @@ round_wait() {
 # round_watch <fifo> -- start inotifywait on $DIR/.wake for round_wait and return once it listens (it says "Watches
 # established." on stderr, read here through <fifo>), 10 s at most; sets round_wait's w to its pid. It exits 0 on the
 # first write. This shell's end of the fifo is closed once it listens, so the launches a serve starts inherit no fd
-# of it. rc 1 when it did not start, died, or did not listen in time.
+# of it. rc 1 when it did not start, died, or did not listen in time. The ticks run in a reader this shell waits on:
+# a TERM in this shell's own `read -t` ran main's kick trap inside the read, whose timeout bash checks while the trap
+# runs, so past the tick it jumped back into the read and dropped the trap, and bash 5.2 aborted (134, ar-9931).
+# A TERM ends a wait, and the trap runs once the wait returns.
 round_watch() {
-  local fd line tick ticks=10   # 1 s ticks: the 10 s an arming watch gets
+  local fd rd rc ticks=10   # 1 s ticks: the 10 s an arming watch gets
   [ -p "$1" ] || mkfifo "$1" 2>/dev/null || return 1
-  # Not the kick's lock fds (9, beside_fd): a watch a killed kick orphans would hold the lock until the next wake.
+  # Not the kick's lock fds (9, beside_fd): a watch or reader a killed kick orphans would hold the lock until it ends.
   # No create event: a new .wake's write is a close_write, and the create before it would serve an empty file.
   ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
     exec inotifywait -e close_write -e moved_to --include '/\.wake$' "$DIR" ) >/dev/null 2>"$1" 9>&- &
   w=$!
   exec {fd}<>"$1"   # read-write: never blocks on the open, whether or not the watch got as far as its own
-  # Sampled: a fifo this shell holds read-write never reads EOF, so a watch that died (no inotify room) says
-  # nothing, and its pid is the only sign; each tick is a 1 s read of its stderr.
-  for ((tick = 0; tick < ticks; tick++)); do
-    if IFS= read -r -t 1 -u "$fd" line; then
-      [ "$line" != "Watches established." ] || { exec {fd}<&-; return 0; }
-    fi
-    kill -0 "$w" 2>/dev/null || break
-  done
+  # Sampled: a fifo held read-write never reads EOF, so a watch that died (no inotify room) says nothing, and its
+  # pid is the only sign; each tick is a 1 s read of its stderr.
+  ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
+    for ((tick = 0; tick < ticks; tick++)); do
+      if IFS= read -r -t 1 -u "$fd" line; then [ "$line" != "Watches established." ] || exit 0; fi
+      kill -0 "$w" 2>/dev/null || exit 1
+    done
+    exit 1 ) >/dev/null 2>&1 9>&- &
+  rd=$!
   exec {fd}<&-
+  # A trap that returns ends the wait too (rc above 128) and leaves the reader running; it exits only 0 or 1, so wait on.
+  while wait "$rd"; rc=$?; [ "$rc" -gt 128 ]; do :; done
+  [ "$rc" != 0 ] || return 0
   round_unwatch
   return 1
 }
