@@ -142,7 +142,8 @@ pub struct Document {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Push {
-    pub register: String,
+    #[serde(rename = "register")]
+    pub register_url: String,
 }
 
 impl Document {
@@ -747,7 +748,7 @@ mod tests {
             Some("https://agents.example.com"),
         );
         d.push = Some(Push {
-            register: "https://agents.example.com/widget/push-register".into(),
+            register_url: "https://agents.example.com/widget/push-register".into(),
         });
         std::fs::write(out, serde_json::to_string_pretty(&d).unwrap()).unwrap();
     }

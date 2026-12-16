@@ -27,7 +27,7 @@ fn part_key(r: &Share) -> &str {
     if r.other {
         "Other"
     } else {
-        &r.name
+        &r.tool
     }
 }
 
@@ -194,8 +194,9 @@ pub fn langfuse(
         return out;
     }
     let Some(f) = f else {
-        let why = t.langfuse.why.as_deref().unwrap_or(
+        let why = t.langfuse.why.as_ref().map_or(
             "the snapshot has no langfuse section: written before the reader, or the run stopped",
+            |w| w.full(),
         );
         out.push(clip_line(Line::styled(format!("  {why}"), p.warn()), w));
         return out;
@@ -305,7 +306,7 @@ fn token_table(tools: &[Share], part: &[String], p: Palette, w: usize) -> Vec<Li
                 (false, true) => "- ",
             };
             rows.push(vec![
-                format!("{}{mark}{}", "    ".repeat(depth), r.name).into(),
+                format!("{}{mark}{}", "    ".repeat(depth), r.tool).into(),
                 r.calls.to_string().into(),
                 format!("{} ch", agent_core::fmt::tokens(Some(r.chars as f64))).into(),
                 format!("{:.1}%", r.share * 100.0).into(),
@@ -346,6 +347,7 @@ fn token_table(tools: &[Share], part: &[String], p: Palette, w: usize) -> Vec<Li
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
     use hub_core::tokens::Count;
     use hub_core::tokens::{LangfuseView, LfModel, LfTool};
 
@@ -353,7 +355,7 @@ mod tests {
 
     fn token_fixture(stale: bool) -> Tokens {
         let row = |name: &str, chars: u64, share| Share {
-            name: name.into(),
+            tool: name.into(),
             calls: 141_812,
             chars,
             share,
@@ -419,18 +421,18 @@ mod tests {
             tool_errors: 854,
             tool_error_share: Some(0.0219),
             tool_error_classes: vec![Count {
-                name: "ShellError".into(),
+                class: "ShellError".into(),
                 n: 781,
             }],
-            tool_error_line: "ShellError 781".into(),
+            tool_error_line: Shown::note_kept("ShellError 781"),
             gateway_calls: 194,
             gateway_errors: 26,
             gateway_error_share: Some(0.134),
             gateway_error_classes: vec![Count {
-                name: "invalid_key".into(),
+                class: "invalid_key".into(),
                 n: 16,
             }],
-            gateway_error_line: "invalid_key 16".into(),
+            gateway_error_line: Shown::note_kept("invalid_key 16"),
             gateway_cost_usd: 3.59,
             gateway_tokens: 2_271_863,
             gateway_models: vec![LfModel {
@@ -496,7 +498,7 @@ mod tests {
         let mut t = token_fixture(false);
         t.langfuse = LangfuseView {
             figures: None,
-            why: Some("no key (rbw langfuse-api)".into()),
+            why: Some(Shown::note("no key (rbw langfuse-api)")),
             table: None,
         };
         let l = lf_text(Some(&t), None, 80);

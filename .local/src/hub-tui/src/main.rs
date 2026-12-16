@@ -824,9 +824,9 @@ fn vitals(args: Vec<String>) -> i32 {
         println!("{}", serde_json::to_string(&v).unwrap_or_default());
         return 0;
     }
-    println!("{}", v.line);
+    println!("{}", v.line.full());
     for r in &v.rows {
-        println!("{:<8}{}  {}", r.question, r.mark(), r.text());
+        println!("{:<8}{}  {}", r.question.text(), r.mark(), r.text());
     }
     0
 }

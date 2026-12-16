@@ -3,6 +3,7 @@
 //! machines, pools and CI rows `hub_core` builds once for both surfaces (`infratables` draws
 //! them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
+use hub_core::display::Shown;
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
 
@@ -43,7 +44,7 @@ impl<'a> Board<'a> {
         let sp = &self.infra.space;
         let mut head = vec![
             Span::styled("SPACE", self.p.head()),
-            Span::raw(format!("  {}", sp.head)),
+            Span::raw(format!("  {}", sp.head.full())),
         ];
         if sp.done > 0 {
             head.push(Span::styled(
@@ -55,8 +56,8 @@ impl<'a> Board<'a> {
             return vec![clip_line(Line::from(head), w)];
         }
         let other = match sp.other_warn {
-            true => Span::styled(sp.other_line.clone(), self.p.warn()),
-            false => Span::raw(sp.other_line.clone()),
+            true => Span::styled(sp.other_line.full().to_string(), self.p.warn()),
+            false => Span::raw(sp.other_line.full().to_string()),
         };
         // Other's share rides the head where it fits, else its own line, never clipped away.
         let used: usize = head.iter().map(|s| crate::fit::len(&s.content)).sum();
@@ -75,7 +76,8 @@ impl<'a> Board<'a> {
     /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&*sp.notes, &*sp.no_split_note, sp.no_owner_note.text()]
+        [&sp.notes, &sp.no_split_note, &sp.no_owner_note]
+            .map(Shown::full)
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))

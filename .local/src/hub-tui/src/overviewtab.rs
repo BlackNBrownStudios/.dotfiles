@@ -187,7 +187,7 @@ pub fn vitals(v: &Vitals, p: Palette, w: usize) -> Vec<Line<'static>> {
     let head = if v.all_ok { p.good() } else { p.warn() };
     let mut out = vec![Line::from(vec![
         Span::styled("VITALS    ", p.head()),
-        Span::styled(v.head.clone(), head),
+        Span::styled(v.head.full().to_string(), head),
     ])];
     if v.all_ok {
         return out;
@@ -198,12 +198,12 @@ pub fn vitals(v: &Vitals, p: Palette, w: usize) -> Vec<Line<'static>> {
         } else {
             p.dim()
         };
-        let lead = format!("  {:<8}{}  ", r.question, r.mark());
+        let lead = format!("  {:<8}{}  ", r.question.text(), r.mark());
         let room = w.saturating_sub(lead.len());
         let parts = if r.text().len() <= room {
             vec![r.text()]
         } else {
-            r.parts.clone()
+            r.parts.iter().map(|s| s.full().to_string()).collect()
         };
         for (i, part) in parts.into_iter().enumerate() {
             let label = if i == 0 {
@@ -228,13 +228,13 @@ mod tests {
     fn fleet_vitals() -> Vitals {
         use hub_core::vitals::Row;
         let row = |q: &str, level, parts: &[&str]| Row {
-            question: q.into(),
+            question: Shown::name(q),
             level,
-            parts: parts.iter().map(|s| s.to_string()).collect(),
+            parts: Shown::notes(parts),
         };
         Vitals {
-            head: "1 of 2 off target".into(),
-            line: "1 of 2 off target: Outcome".into(),
+            head: Shown::sub("1 of 2 off target"),
+            line: Shown::note("1 of 2 off target: Outcome"),
             all_ok: false,
             rows: vec![
                 row("Cost", Level::Ok, &["$12.54 per merged item"]),
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn vitals_all_on_target_is_one_line() {
         let v = Vitals {
-            head: "2 of 2 on target".into(),
+            head: Shown::sub("2 of 2 on target"),
             all_ok: true,
             ..fleet_vitals()
         };
