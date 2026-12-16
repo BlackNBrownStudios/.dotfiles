@@ -83,7 +83,7 @@ pub(super) fn overview(
         ));
         if pv.needs {
             for i in &g.items {
-                out.extend(wrapped("      ", i, Default::default(), p, w));
+                out.extend(wrapped("      ", i.full(), Default::default(), p, w));
             }
         }
     }
@@ -107,7 +107,7 @@ pub(super) fn overview(
     out.push(Line::raw(""));
     out.push(sec_head(
         "SYSTEMS",
-        &pg.systems_says,
+        pg.systems_says.full(),
         "  j/k pick, Enter opens Deliverables filtered to it",
         p,
         w,
@@ -136,11 +136,11 @@ pub(super) fn overview(
 
 /// Stage: the next stage's checks not met, failing first, then a human's, then the rest.
 pub(super) fn stage(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("NEXT STAGE", &pg.next_says, "", p, w)];
+    let mut out = vec![sec_head("NEXT STAGE", pg.next_says.full(), "", p, w)];
     for r in &pg.next_rows {
         out.extend(wrapped(
             &format!("  {:<6} ", r.result),
-            &format!("{} ({})", r.requirement, r.stage),
+            &format!("{} ({})", r.requirement.full(), r.stage),
             warn_if(r.result == "FAIL", p),
             p,
             w,
@@ -240,9 +240,9 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
 
 /// Activity: the shipped versions, the dev timeline and the agent's status note.
 pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("SHIPPED", &pg.shipped_says, "", p, w)];
+    let mut out = vec![sec_head("SHIPPED", pg.shipped_says.full(), "", p, w)];
     for s in &pg.shipped {
-        out.extend(wrapped("  ", s, Default::default(), p, w));
+        out.extend(wrapped("  ", s.full(), Default::default(), p, w));
     }
     if let Some(t) = &pg.timeline {
         out.push(Line::raw(""));

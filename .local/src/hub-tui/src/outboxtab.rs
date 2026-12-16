@@ -56,10 +56,10 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
         ]),
         w,
     )];
-    if v.doc.text.trim().is_empty() {
+    if v.doc.body_md.trim().is_empty() {
         out.push(Line::styled("Empty. Enter opens it to write in.", p.dim()));
     }
-    for l in v.doc.text.lines() {
+    for l in v.doc.body_md.lines() {
         out.push(clip_line(Line::raw(format!("  {l}")), w));
     }
     out.push(Line::raw(""));
@@ -74,7 +74,7 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(Line::styled("Nothing yet today.", p.dim()));
     }
     for s in &v.handled {
-        let style = if matches!(s.action.as_str(), "left" | "asked" | "refused") {
+        let style = if matches!(s.verb.as_str(), "left" | "asked" | "refused") {
             p.warn()
         } else {
             ratatui::style::Style::default()
@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn the_waiting_lines_then_todays_steps() {
         let doc = Doc {
-            text: "- [ ] the gun shot is late".into(),
+            body_md: "- [ ] the gun shot is late".into(),
             waiting: 1,
             ..Doc::default()
         };

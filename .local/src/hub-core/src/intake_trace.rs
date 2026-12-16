@@ -59,7 +59,7 @@ impl Ev {
     fn line(&self) -> String {
         self.key
             .clone()
-            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+            .unwrap_or_else(|| agent_core::lines::fold_line(self.text.full()))
     }
 }
 
@@ -163,7 +163,12 @@ fn step(e: &Ev, phase: &'static str, word: impl Into<String>) -> Step {
         phase,
         at,
         word: word.into(),
-        why: e.why.clone().filter(|w| !w.trim().is_empty()),
+        why: e
+            .why
+            .as_ref()
+            .map(crate::display::Shown::full)
+            .filter(|w| !w.trim().is_empty())
+            .map(String::from),
         tone: None,
         by: e.by.clone(),
         n: 1,
@@ -234,7 +239,7 @@ fn opened(e: &Ev, id: &str) -> Step {
 
 /// Inbox and triage: a line captured, split, routed, filed, left or answered.
 fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "added" if CAPTURE_FROM.contains(&e.from.as_str()) => {
             step(e, "inbox", format!("captured from {}", e.from))
         }
@@ -262,7 +267,7 @@ fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// The gate and the board row: a row admitted, refused, opened, dropped, done or reopened.
 fn row_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "added" => {
             let mut v: Vec<Step> = admission(e).into_iter().collect();
             v.extend(id_of(e).map(|i| opened(e, i)));
@@ -286,7 +291,7 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// Dispatch and the session.
 fn run_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "started" => {
             let to_item = item_of(e).map(queue_link);
             let mut v = vec![linked(
@@ -308,7 +313,11 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
         "unparked" => step(e, "session", "unparked"),
         // `why` holds the claiming session's id.
         "item-claimed" => {
-            let sid = e.why.as_deref().filter(|s| !s.is_empty())?;
+            let sid = e
+                .why
+                .as_ref()
+                .map(crate::display::Shown::full)
+                .filter(|s| !s.is_empty())?;
             let word = format!("claimed by session {}", short(sid));
             linked(quiet(step(e, "session", word)), Some(session_link(sid)))
         }
@@ -319,7 +328,7 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// The queue item and its PR.
 fn item_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "item-added" => {
             let i = item_of(e)?;
             linked(
@@ -332,8 +341,8 @@ fn item_steps(e: &Ev) -> Option<Vec<Step>> {
             let i = item_of(e)?;
             let w = e
                 .why
-                .clone()
-                .unwrap_or_else(|| format!("moved to {}", e.to));
+                .as_ref()
+                .map_or_else(|| format!("moved to {}", e.to), |w| w.full().to_string());
             linked(
                 quiet(step(e, "item", format!("{i}: {w}"))),
                 Some(queue_link(i)),
@@ -369,7 +378,7 @@ fn item_steps(e: &Ev) -> Option<Vec<Step>> {
 /// Whether the event joins its line by its words: the intake ones. A row's later events carry
 /// the row's id and its words as the row now reads, which two rows of one title would share.
 fn by_words(e: &Ev) -> bool {
-    match e.action.as_str() {
+    match e.verb.as_str() {
         "added" => CAPTURE_FROM.contains(&e.from.as_str()) || e.id.is_some(),
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
         // A promote `refused` is a row's later event: it joins by the row's id.
@@ -425,7 +434,7 @@ impl Joins {
 
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
-    if by_words(e) && !e.text.trim().is_empty() {
+    if by_words(e) && !e.text.is_empty() {
         k.push(format!("line:{}", e.line()));
     }
     if let Some(i) = id_of(e) {
@@ -603,12 +612,14 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
-        .find(|(e, _)| matches!(e.action.as_str(), "filed" | "added") && e.id.is_some())
+        .find(|(e, _)| matches!(e.verb.as_str(), "filed" | "added") && e.id.is_some())
         .or_else(|| evs.first())
-        .map_or(String::new(), |(e, _)| clip(&plain(&e.text), LINE_MAX));
+        .map_or(String::new(), |(e, _)| {
+            clip(&plain(e.text.full()), LINE_MAX)
+        });
     let project = evs
         .iter()
-        .find_map(|(e, _)| match e.action.as_str() {
+        .find_map(|(e, _)| match e.verb.as_str() {
             "filed" | "moved" | "planned" => Some(e.to.clone()).filter(|t| !t.is_empty()),
             "added" => Some(e.from.clone()).filter(|t| !CAPTURE_FROM.contains(&t.as_str())),
             _ => None,
@@ -625,7 +636,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         .rev()
         .find(|(e, _)| {
             matches!(
-                e.action.as_str(),
+                e.verb.as_str(),
                 "item-added" | "item-moved" | "item-cancelled"
             ) && !e.to.is_empty()
         })

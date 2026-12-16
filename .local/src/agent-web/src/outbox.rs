@@ -181,9 +181,9 @@ mod tests {
     fn step(action: &str, to: &str, text: &str) -> Step {
         Step {
             ts: "2026-12-07T09:10:00-08:00".into(),
-            action: action.into(),
+            verb: action.into(),
             to: to.into(),
-            text: text.into(),
+            text: hub_core::display::Shown::note(text),
             ..Step::default()
         }
     }

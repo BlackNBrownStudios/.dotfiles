@@ -75,7 +75,8 @@ pub fn config(text: &str) -> Result<Config, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub priority: &'static str,
-    pub text: String,
+    /// The notification body; `full()` is the whole of it, up to `PAGE_MAX`.
+    pub text: crate::display::Shown,
     /// `ask:<id>` or `tmux:<target>` for the top row, what `agent-notify open` resolves.
     pub reference: Option<String>,
 }
@@ -142,12 +143,12 @@ pub fn decide(needs: &[Need], paged: &HashSet<String>, buzzed: usize, cfg: &Conf
         } else {
             "normal"
         },
-        text: text(
+        text: crate::display::Shown::note(&text(
             &due,
             due.iter().filter(|n| paged.contains(&n.id)).count(),
             human.len(),
             cfg.top.max(1),
-        ),
+        )),
         reference: match top.kind {
             Kind::Ask => Some(format!("ask:{}", top.id)),
             _ => top.target.as_ref().map(|t| format!("tmux:{t}")),
@@ -343,7 +344,7 @@ pub fn run(
         if let Some(r) = &page.reference {
             argv.extend(["-r", r]);
         }
-        argv.push(&page.text);
+        argv.push(page.text.full());
         r.run(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())?;
     }
     // The paged set only empties when no listed row is left, so the human has nothing to act
@@ -457,7 +458,7 @@ mod tests {
         let p = decide(&needs, &set(&[]), 6, &cfg()).page.unwrap();
         assert_eq!(p.priority, "normal");
         assert_eq!(p.reference.as_deref(), Some("ask:a1"));
-        assert!(p.text.starts_with("1 new needs you, 1 waiting."));
+        assert!(p.text.full().starts_with("1 new needs you, 1 waiting."));
     }
 
     #[test]
@@ -478,7 +479,7 @@ mod tests {
         assert_eq!(p.priority, "high");
         assert_eq!(p.reference.as_deref(), Some("ask:a1"));
         assert!(
-            p.text.starts_with("1 needs you again, 1 waiting."),
+            p.text.full().starts_with("1 needs you again, 1 waiting."),
             "{}",
             p.text
         );
@@ -516,7 +517,7 @@ mod tests {
         old.score.as_mut().unwrap().age_min = cfg().repage_after_min;
         let new = row(Kind::Ask, "a2", true, 90);
         let d = decide(&[old, new], &set(&["a1"]), 0, &cfg());
-        let text = d.page.unwrap().text;
+        let text = d.page.unwrap().text.full().to_string();
         assert!(
             text.starts_with("1 new needs you, 1 needs you again, 2 waiting."),
             "{text}"
@@ -570,7 +571,7 @@ mod tests {
         .page
         .unwrap();
         assert!(
-            p.text.starts_with("1 new needs you, 1 waiting."),
+            p.text.full().starts_with("1 new needs you, 1 waiting."),
             "{}",
             p.text
         );
@@ -620,8 +621,12 @@ mod tests {
             n.text = "word ".repeat(40);
         }
         let p = decide(&needs, &set(&[]), 0, &cfg()).page.unwrap();
-        assert!(p.text.chars().count() <= PAGE_MAX, "{}", p.text);
-        assert!(p.text.ends_with("more. List: hub Home."), "{}", p.text);
+        assert!(p.text.full().chars().count() <= PAGE_MAX, "{}", p.text);
+        assert!(
+            p.text.full().ends_with("more. List: hub Home."),
+            "{}",
+            p.text.full()
+        );
     }
 
     #[test]
@@ -775,7 +780,7 @@ mod tests {
                 "ask:a1"
             ]
         );
-        assert_eq!(sent[0][11], page.text);
+        assert_eq!(sent[0][11], page.text.full());
         // comms-standard rule 12: the page as sent passes the page channel's lint.
         // The repo's channels file, not the stowed one: CI has no ~/.config.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -802,7 +807,7 @@ mod tests {
         c.stdin
             .take()
             .unwrap()
-            .write_all(page.text.as_bytes())
+            .write_all(page.text.full().as_bytes())
             .unwrap();
         let out = c.wait_with_output().unwrap();
         let said = [out.stdout, out.stderr].concat();

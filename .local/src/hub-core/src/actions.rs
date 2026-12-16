@@ -742,8 +742,8 @@ pub fn parse_ingest(text: &str) -> Vec<Action> {
 fn intake_action(e: crate::outbox::Step) -> Option<Action> {
     // Log lists the intake steps and a capture: a row put on the outbox. A row added anywhere
     // else is a row write, and row and queue writes have their own sources.
-    let capture = e.action == "added" && e.from == "outbox";
-    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.action.as_str()) {
+    let capture = e.verb == "added" && e.from == "outbox";
+    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.verb.as_str()) {
         return None;
     }
     let at = crate::fleet::ts(&e.ts)?;
@@ -754,26 +754,28 @@ fn intake_action(e: crate::outbox::Step) -> Option<Action> {
     let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
     let row = e
         .row
-        .as_deref()
-        .filter(|r| *r != e.text)
+        .as_ref()
+        .map(Shown::full)
+        .filter(|r| *r != e.text.full())
         .map(|r| format!(" => {r}"))
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" (why: {w})"))
         .unwrap_or_default();
     let actor = if e.by.is_empty() { "intake" } else { &e.by };
-    let text = format!("{place}{id}: {}{row}{why}", e.text);
-    Some(Action::new(at, actor, &e.action, &text, "ingest"))
+    let text = format!("{place}{id}: {}{row}{why}", e.text.full());
+    Some(Action::new(at, actor, &e.verb, &text, "ingest"))
 }
 
 /// A dispatch step (`fleet-dispatch`'s start, reap, requeue, rerun, park or skip) as the `dispatch`
 /// actor: `<project>: <item or row>: <text>[ on <session>][ (<why>)]`, a start's verb `start` and a reap's `reap`.
 fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action> {
     let at = crate::fleet::ts(&e.ts)?;
-    let verb = match e.action.as_str() {
+    let verb = match e.verb.as_str() {
         "started" => "start",
         "reaped" => "reap",
         a => a,
@@ -788,7 +790,8 @@ fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action>
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();

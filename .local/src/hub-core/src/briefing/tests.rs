@@ -826,26 +826,28 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
     let mut i = green();
     i.sales = Some(vec![
         Source {
-            name: "App Store".into(),
-            basis: "proceeds".into(),
+            account: "App Store".into(),
+            kind: "proceeds".into(),
             made: Some(vec![Amount {
                 currency: "USD".into(),
                 amount: 7.0,
             }]),
             sales: 2,
-            titles: vec!["Shape City".into()],
+            titles: vec![crate::display::Shown::name("Shape City")],
             ..Default::default()
         },
         Source {
-            name: "Google Play".into(),
-            basis: "charged".into(),
-            error: Some("no rbw entry store_sales_play".into()),
+            account: "Google Play".into(),
+            kind: "charged".into(),
+            error: Some(crate::display::Shown::note("no rbw entry store_sales_play")),
             ..Default::default()
         },
         Source {
-            name: "Steam".into(),
-            basis: "net".into(),
-            error: Some("no rbw entry store_sales_steam".into()),
+            account: "Steam".into(),
+            kind: "net".into(),
+            error: Some(crate::display::Shown::note(
+                "no rbw entry store_sales_steam",
+            )),
             ..Default::default()
         },
     ]);
@@ -861,8 +863,8 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
     assert_eq!(m.len(), 5, "{m:?}");
     i.trader = Some(vec![
         Source {
-            name: "Alpaca (paper)".into(),
-            basis: crate::money::PNL.into(),
+            account: "Alpaca (paper)".into(),
+            kind: crate::money::PNL.into(),
             made: Some(vec![Amount {
                 currency: "USD".into(),
                 amount: 12.5,
@@ -870,9 +872,9 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
             ..Default::default()
         },
         Source {
-            name: "Kalshi paper league".into(),
-            basis: crate::money::PNL.into(),
-            error: Some("no data at 2026-11-13 00:00".into()),
+            account: "Kalshi paper league".into(),
+            kind: crate::money::PNL.into(),
+            error: Some(crate::display::Shown::note("no data at 2026-11-13 00:00")),
             ..Default::default()
         },
     ]);

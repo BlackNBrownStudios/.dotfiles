@@ -56,7 +56,14 @@ pub fn page(
         Some(Ok(m)) => m,
     };
     let mut out = vec![clip_line(
-        page_head(&page.host, &page.head, page.at as i64, PAGE_KEYS, now, p),
+        page_head(
+            &page.host,
+            page.head.text(),
+            page.at as i64,
+            PAGE_KEYS,
+            now,
+            p,
+        ),
         w,
     )];
     for e in &page.errors {
@@ -124,19 +131,19 @@ fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .slots
                 .iter()
                 .map(|s| {
-                    let name = if s.now.is_empty() {
+                    let name = if s.state.is_empty() {
                         cell(s.slot.clone(), p.dim())
                     } else {
                         s.slot.clone().into()
                     };
                     vec![
                         name,
-                        if s.now == "off" {
-                            cell(s.now.clone(), p.warn())
+                        if s.state == "off" {
+                            cell(s.state.clone(), p.warn())
                         } else {
-                            s.now.clone().into()
+                            s.state.clone().into()
                         },
-                        if s.now.is_empty() {
+                        if s.state.is_empty() {
                             "".into()
                         } else {
                             dash(&s.job).into()
@@ -581,7 +588,7 @@ fn recent(rows: &[RecentJob], p: Palette, now: i64, w: usize) -> Vec<Line<'stati
                 .iter()
                 .take(RECENT_ROWS)
                 .map(|j| {
-                    let c = match j.conclusion.as_str() {
+                    let c = match j.result.as_str() {
                         "" => cell("running", p.dim()),
                         "failure" => cell("failure", p.bad()),
                         "success" => cell("success", p.good()),
@@ -668,7 +675,7 @@ mod tests {
     fn fixture() -> MachinePage {
         MachinePage {
             host: "workstation".into(),
-            head: "workstation, local, up".into(),
+            head: hub_core::display::Shown::sub("workstation, local, up"),
             parts: vec![
                 Part::new("Now", "cpu 62%, load 12.0 of 24 cores"),
                 Part::new("Grafana", "its fleet board").link(Link::Url(
@@ -676,24 +683,24 @@ mod tests {
                 )),
             ],
             cores: Some(24.0),
-            slots_head: "1 of 2 runners busy, 2 pods".into(),
+            slots_head: hub_core::display::Shown::note("1 of 2 runners busy, 2 pods"),
             slots: vec![
                 SlotUse {
                     slot: "ms-a2-unity-1".into(),
-                    now: "busy".into(),
+                    state: "busy".into(),
                     job: "playground / test PlayMode".into(),
                     ..SlotUse::default()
                 },
                 SlotUse {
                     slot: "arc-org-light".into(),
-                    now: "busy".into(),
+                    state: "busy".into(),
                     job: "2 pods".into(),
                     cores: Some(2.8),
                     mem: Some(11.2 * GIB),
                 },
                 SlotUse {
                     slot: "ms-a2-unity-2".into(),
-                    now: "idle".into(),
+                    state: "idle".into(),
                     ..SlotUse::default()
                 },
                 SlotUse {
@@ -778,7 +785,7 @@ mod tests {
                 repo: "dotfiles".into(),
                 job: "bats".into(),
                 runner: "workstation-1".into(),
-                conclusion: "failure".into(),
+                result: "failure".into(),
                 ..RecentJob::default()
             }],
             ..MachinePage::default()

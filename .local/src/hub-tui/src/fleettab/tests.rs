@@ -787,10 +787,10 @@ fn a_narrow_runner_page_fits() {
             counts_7d: [("filed".to_string(), 3)].into(),
             steps: vec![hub_core::outbox::Step {
                 ts: "2026-11-06T09:00:00Z".into(),
-                action: "filed".into(),
+                verb: "filed".into(),
                 from: "inbox".into(),
                 to: "agent-runtime".into(),
-                text: "a scheduled docker prune".into(),
+                text: hub_core::display::Shown::note("a scheduled docker prune"),
                 ..Default::default()
             }],
             partial: false,

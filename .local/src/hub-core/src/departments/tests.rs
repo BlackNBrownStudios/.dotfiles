@@ -39,7 +39,13 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
     let got: Vec<_> = p
         .need_groups()
         .into_iter()
-        .map(|g| (g.kind, g.says, g.items))
+        .map(|g| {
+            (
+                g.kind,
+                g.says,
+                g.items.iter().map(|i| i.full().to_string()).collect(),
+            )
+        })
         .collect();
     assert_eq!(
         got,
@@ -86,7 +92,7 @@ fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_t
         need_groups: vec![crate::page::NeedGroup {
             kind: "verify".into(),
             says: crate::display::Shown::default(),
-            items: vec!["a".into(), "b".into(), "c".into()],
+            items: crate::display::Shown::notes(["a", "b", "c"]),
         }],
         ..Default::default()
     };

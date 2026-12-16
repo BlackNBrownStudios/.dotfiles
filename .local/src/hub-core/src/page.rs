@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::epics::{self, Chain, Epic};
 use crate::projects::Card;
 use crate::session_actions::Runner;
@@ -28,7 +28,7 @@ pub const NO_NEXT: &str = "no stage after this one";
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct EpicLine {
     pub id: String,
-    pub line: String,
+    pub line: Shown,
     /// Behind its frozen baseline, which a surface marks.
     pub behind: bool,
 }
@@ -61,7 +61,7 @@ pub struct Gate {
 pub struct NeedGroup {
     pub kind: String,
     pub says: crate::display::Shown,
-    pub items: Vec<String>,
+    pub items: Vec<Shown>,
 }
 
 /// A system: its progress and criteria, then its open epics; closed ones are a count.
@@ -71,7 +71,7 @@ pub struct System {
     /// `gameplay  41%  4 features, 0 done, 1 standard epic  criteria 3 of 5`; a system with no
     /// epic has no percent (`ui  criteria 5 of 7`), and one the project type does not list says
     /// `no criteria`.
-    pub head: String,
+    pub head: Shown,
     /// The weighted done share of its leaves over its open epics and the epics closed in the
     /// open version; None with no epic to count.
     pub percent: Option<u32>,
@@ -98,7 +98,8 @@ pub struct System {
 pub struct Requirement {
     pub stage: String,
     pub result: String,
-    pub requirement: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub requirement: Shown,
 }
 
 impl Requirement {
@@ -116,7 +117,7 @@ impl Requirement {
 pub struct Page {
     pub project: String,
     /// `ideas 19 | briefs 2 | ...`; None when the chain could not be read.
-    pub flow_line: Option<String>,
+    pub flow_line: Option<Shown>,
     /// What needs the human, grouped by kind, each with its count and every item: the chain's
     /// (`need_groups`), then the next stage's failing and human checks (kind `stage`).
     pub need_groups: Vec<NeedGroup>,
@@ -128,11 +129,11 @@ pub struct Page {
     #[serde(skip)]
     pub build: crate::deliverables::Deliverables,
     /// Build by system's head: `3 systems, 2 open epics (438 rows with no epic)`.
-    pub systems_says: String,
+    pub systems_says: Shown,
     pub systems: Vec<System>,
     /// Next stage's head: `beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet`, or
     /// `no stage after this one` at the top.
-    pub next_says: String,
+    pub next_says: Shown,
     /// The maturity ladder, least to most real (`notes projects --stages`), the stages agent-web's
     /// Set stage offers; empty when it could not be read.
     pub ladder: Vec<String>,
@@ -140,9 +141,9 @@ pub struct Page {
     pub gate: Option<Gate>,
     pub next_rows: Vec<Requirement>,
     /// Shipped's head: `2 versions`, `1 version` or `none yet`.
-    pub shipped_says: String,
+    pub shipped_says: Shown,
     /// `v0.0.0: 20 rows closed; feat 9, fix 7, docs 4`, newest first.
-    pub shipped: Vec<String>,
+    pub shipped: Vec<Shown>,
     /// The channels' one-line badge, linking to the Releases tab; None with no channels.
     pub releases: Option<crate::releases::Badge>,
     /// The Releases inner tab: the project's versions, its apps and the Legacy fold.
@@ -366,7 +367,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
                 "{} landed with no live proof",
                 agent_core::fmt::counted(verify.len(), "epic")
             )),
-            items: verify,
+            items: Shown::notes(verify),
         });
     }
     if !plans.is_empty() {
@@ -376,7 +377,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
                 "{} with no epic",
                 agent_core::fmt::counted(plans.len(), "plan")
             )),
-            items: plans,
+            items: Shown::notes(plans),
         });
     }
     out
@@ -399,7 +400,7 @@ fn stage_group(p: &Page) -> Option<NeedGroup> {
             .next_rows
             .iter()
             .filter(|r| r.result == "FAIL" || r.result == "HUMAN")
-            .map(|r| format!("{} {}", r.result, r.requirement))
+            .map(|r| Shown::note(&format!("{} {}", r.result, r.requirement.full())))
             .collect(),
     })
 }
@@ -479,13 +480,13 @@ pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -
             if !parts.is_empty() {
                 head += &format!("  {}", parts.join(", "));
             }
-            s.head = format!("{head}  {criteria}");
+            s.head = Shown::sub(&format!("{head}  {criteria}"));
             s.epics = es
                 .iter()
                 .filter(|e| e.state == "open")
                 .map(|e| EpicLine {
                     id: e.id.clone(),
-                    line: epic_line(e, now),
+                    line: Shown::note(&epic_line(e, now)),
                     behind: e.track.as_deref() == Some("behind"),
                 })
                 .collect();
@@ -528,7 +529,7 @@ pub fn closed_in_open(roadmap: &Value) -> Vec<String> {
 }
 
 /// `--roadmap --json`'s shipped versions, newest first, each as its closes by kind.
-pub fn shipped(roadmap: &Value) -> Vec<String> {
+pub fn shipped(roadmap: &Value) -> Vec<Shown> {
     let Some(rel) = roadmap.as_array() else {
         return vec![];
     };
@@ -555,7 +556,7 @@ pub fn shipped(roadmap: &Value) -> Vec<String> {
                 let k: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
                 s += &format!("; {}", k.join(", "));
             }
-            s
+            Shown::note(&s)
         })
         .collect()
 }
@@ -627,20 +628,20 @@ pub fn read_with(
         vec![]
     });
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
-    p.next_says = if p.ladder.iter().any(|s| s == stage) {
-        NO_NEXT.into()
+    p.next_says = Shown::sub(if p.ladder.iter().any(|s| s == stage) {
+        NO_NEXT
     } else {
         if !p.ladder.is_empty() {
             p.errors
                 .note(format!("notes projects --stages: no stage {stage}"));
         }
-        "next stage  not read".into()
-    };
+        "next stage  not read"
+    });
     if let Some((next, read)) = own.next {
-        p.next_says = format!("{next}  not read");
+        p.next_says = Shown::sub(&format!("{next}  not read"));
         match read {
             Ok(o) => {
-                p.next_says = stage_line(&o);
+                p.next_says = Shown::sub(&stage_line(&o));
                 p.gate = Some(Gate {
                     stage: o.stage.clone(),
                     met: o.met,
@@ -691,7 +692,7 @@ pub fn read_with(
     p.space = own.space.map_err(|e| p.errors.note(e)).ok();
     let chain = chain().map_err(|e| p.errors.note(e)).ok();
     if let Some(c) = &chain {
-        p.flow_line = Some(epics::flow_line(&c.flow));
+        p.flow_line = Some(Shown::note(&epics::flow_line(&c.flow)));
         p.need_groups = need_groups(c);
         p.build =
             crate::deliverables::build(std::slice::from_ref(c), *chrono::Local::now().offset());
@@ -700,15 +701,16 @@ pub fn read_with(
     }
     close_needs(&mut p);
     let open_epics: usize = p.systems.iter().map(|s| s.epics.len()).sum();
-    p.systems_says = format!("{} systems, {open_epics} open epics", p.systems.len());
+    let mut systems_says = format!("{} systems, {open_epics} open epics", p.systems.len());
     if let Some(n) = chain
         .as_ref()
         .map(|c| c.unlinked.row_ids.len())
         .filter(|n| *n > 0)
     {
-        p.systems_says += &format!(" ({n} rows with no epic)");
+        systems_says += &format!(" ({n} rows with no epic)");
     }
-    p.shipped_says = shipped_says(p.shipped.len());
+    p.systems_says = Shown::sub(&systems_says);
+    p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
     p
 }
 
@@ -1097,7 +1099,7 @@ mod tests {
             .iter()
             .any(|e| e == "fleet-bench epics lists no project other"));
         assert!(
-            none.next_says != "next stage  not read",
+            none.next_says != "next stage not read",
             "the rest of the page still reads"
         );
     }
@@ -1109,7 +1111,7 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         assert_eq!(p.sprint_past.len(), 1, "the scored windows join the page");
         assert_eq!(
-            p.flow_line.as_deref(),
+            p.flow_line.as_ref().map(Shown::text),
             Some("ideas 3 | briefs 1 | plans 1 | epics 3 | rows 5 | landed 1 | verified 1")
         );
         // Grouped by kind with every item, the next stage's failing and human checks last.
@@ -1145,13 +1147,13 @@ mod tests {
         );
         let none = &p.systems[2];
         assert_eq!((none.criteria_met, none.criteria_total), (None, None));
-        let heads: Vec<&str> = p.systems.iter().map(|s| s.head.as_str()).collect();
+        let heads: Vec<&str> = p.systems.iter().map(|s| s.head.text()).collect();
         assert_eq!(
             heads,
             vec![
-                "ui  58%  3 features, 1 done, 1 standard epic  criteria 5 of 7",
+                "ui 58% 3 features, 1 done, 1 standard epic criteria 5 of 7",
                 "ci  criteria 1 of 2",
-                "no system  1 feature, 0 done  no criteria"
+                "no system 1 feature, 0 done no criteria"
             ],
             "every system the type has, in its order, then epics with no system; a system with no \
              epic, or none with a weight, shows no percent, never 0%"
@@ -1164,11 +1166,11 @@ mod tests {
         );
         assert_eq!(p.systems[1].percent, None);
         assert_eq!(
-            ui.epics.iter().map(|e| e.line.as_str()).collect::<Vec<_>>(),
+            ui.epics.iter().map(|e| e.line.text()).collect::<Vec<_>>(),
             vec![
-                "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  PRs 1  ETA 3d  behind",
-                "Saves  100%  [landed]  brief no  plan no  rows 4 of 4  PRs 2",
-                "ui to standard  0%  [rows]  brief no  plan no  rows 0 of 1",
+                "Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 PRs 1 ETA 3d behind",
+                "Saves 100% [landed] brief no plan no rows 4 of 4 PRs 2",
+                "ui to standard 0% [rows] brief no plan no rows 0 of 1",
             ]
         );
         assert_eq!(
@@ -1177,7 +1179,7 @@ mod tests {
         );
         assert_eq!(ui.closed, "+2 closed, 2 verified");
         assert_eq!(
-            p.systems[2].epics[0].line, "Odd  [epic]  brief no  plan no  rows 0 of 0  ETA overdue",
+            p.systems[2].epics[0].line, "Odd [epic] brief no plan no rows 0 of 0 ETA overdue",
             "an estimate already past says so, never 0d"
         );
         assert!(p.systems[1].epics.is_empty() && p.systems[1].closed.is_empty());
@@ -1187,7 +1189,7 @@ mod tests {
         );
         assert_eq!(
             p.next_says,
-            "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet"
+            "beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet"
         );
         assert_eq!(
             p.next_rows
@@ -1227,9 +1229,9 @@ mod tests {
             p.errors.is_empty(),
             "exit 1 is a failing row, not a failed read"
         );
-        assert!(p.next_says.starts_with("beta  4 of 12 met"));
+        assert!(p.next_says.text().starts_with("beta 4 of 12 met"));
         let p = read(&fake(2), "game", "alpha", NOW);
-        assert_eq!(p.next_says, "beta  not read", "never the top stage's words");
+        assert_eq!(p.next_says, "beta not read", "never the top stage's words");
         assert_eq!(
             p.ladder,
             ["draft", "dev", "alpha", "beta", "prod"],
@@ -1280,7 +1282,7 @@ mod tests {
             ),
         );
         let p = named(&f, "game", NOW).unwrap();
-        assert!(p.next_says.starts_with("beta"), "{p:?}");
+        assert!(p.next_says.text().starts_with("beta"), "{p:?}");
         let e = named(&f, "nosuch", NOW).unwrap_err();
         assert!(e.contains("no project nosuch"), "{e}");
     }

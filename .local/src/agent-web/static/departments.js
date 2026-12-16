@@ -67,7 +67,7 @@ const D_LISTS = {
       item: (i) => `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>`,
       review: (i) => `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>`,
       state: (i) => `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td>`,
-      result: (i) => `<td>${pDash(i.results)}</td>`,
+      result: (i) => `<td>${pDash(shownFull(i.results))}</td>`,
     },
   },
   checks: {

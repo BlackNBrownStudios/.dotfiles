@@ -1054,9 +1054,9 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                 };
                 out.push(clip_line(
                     Line::from(vec![
-                        Span::raw(format!("  {at} {} ", t.action)),
+                        Span::raw(format!("  {at} {} ", t.verb)),
                         Span::styled(format!("{}{to} ", t.from), p.dim()),
-                        Span::raw(t.text.clone()),
+                        Span::raw(t.text.full().to_string()),
                     ]),
                     w,
                 ));

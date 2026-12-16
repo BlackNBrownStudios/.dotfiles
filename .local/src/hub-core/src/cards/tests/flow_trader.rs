@@ -4,15 +4,17 @@ use crate::flow::tests::rail::fixture as rail;
 
 fn trader_src(name: &str, made: Option<f64>) -> crate::money::Source {
     crate::money::Source {
-        name: name.into(),
-        basis: crate::money::PNL.into(),
+        account: name.into(),
+        kind: crate::money::PNL.into(),
         made: made.map(|amount| {
             vec![crate::money::Amount {
                 currency: "USD".into(),
                 amount,
             }]
         }),
-        error: made.is_none().then(|| "no data at 2026-11-13 00:00".into()),
+        error: made
+            .is_none()
+            .then(|| crate::display::Shown::note("no data at 2026-11-13 00:00")),
         ..Default::default()
     }
 }

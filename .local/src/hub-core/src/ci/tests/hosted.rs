@@ -166,7 +166,7 @@ fn github_hosted_is_a_machine_row_counted_once() {
         .find(|m| m.host == HOSTED)
         .expect("github-hosted row");
     assert_eq!(
-        (m.place.as_str(), m.state.as_str(), m.busy),
+        (m.site.as_str(), m.state.as_str(), m.busy),
         ("cloud", "github", 40)
     );
     assert_eq!(m.running, ["[personal] .dotfiles x32", "[other] web x8"]);

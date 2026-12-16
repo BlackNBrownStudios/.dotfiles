@@ -251,7 +251,7 @@ impl Row for Item {
             "item" => Val::word(self.title.text()),
             "id" => Val::word(&self.id),
             "review" => Val::word(
-                &[self.verdict.as_str(), self.reviewed_by.as_str()]
+                &[self.verdict.as_str(), self.reviewer.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
                     .copied()
@@ -259,7 +259,7 @@ impl Row for Item {
                     .join(" by "),
             ),
             "state" => Val::word(&self.state),
-            "result" => Val::word(&self.results),
+            "result" => Val::word(self.results.full()),
             _ => Val::None,
         }
     }
