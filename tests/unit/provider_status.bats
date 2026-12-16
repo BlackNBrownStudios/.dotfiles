@@ -401,11 +401,33 @@ fj() {
     assert_line 'page: normal'
     refute_line --partial 'Forgejo: forge.test health'
   done
+  # a status string that is not the health+json fail, on a 4xx, is no outage either
+  for code in 403 404 429; do
+    fj forge.test error "$code"
+    run "$REPO_ROOT/.local/bin/provider-status"
+    assert_failure 2
+    assert_line 'UNREACHABLE Forgejo: forge.test'
+    refute_line 'page: urgent'
+  done
   # an open incident on another host still outranks the unreadable one
   fj alt.test fail 424
   FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Forgejo: alt.test health: fail (critical)'
+  assert_line 'page: urgent'
+}
+
+@test "a Forgejo pass alias (ok, up) is clear, and a 5xx with another status string is critical" {
+  for st in pass ok up; do
+    fj forge.test "$st"
+    run "$REPO_ROOT/.local/bin/provider-status"
+    assert_success
+    assert_output ''
+  done
+  fj forge.test down 503
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: HTTP 503 down (critical)'
   assert_line 'page: urgent'
 }
 
