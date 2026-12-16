@@ -637,7 +637,8 @@ jobs:
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       sweep: ${{ env.SWEEP }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
-    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only.
+    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only. The same
+    # run traces its fast tier for the function trace map (fast FN_TRACE, the gate's trace steps).
     env:
       SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
@@ -838,9 +839,10 @@ jobs:
           SHARD_STOP: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
           SHARD_GUARD: 600        # the job's timeout-minutes, in seconds
           SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
-          # A full run records which functions each test's run called (tests/run-bats.sh), and the gate builds the
-          # function trace map a PR's pick reads from them (tests/fn-trace.sh, tests/pick.sh PICK_FN_MAP).
-          FN_TRACE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+          # The sweep run records which functions each test's run called (tests/run-bats.sh), and the gate builds
+          # the function trace map a PR's pick reads from them (tests/fn-trace.sh, tests/pick.sh PICK_FN_MAP).
+          # Once a day only: tracing slows a shard by a measured 18% of test time (run 49774759492).
+          FN_TRACE: ${{ needs.image.outputs.sweep == 'true' && '1' || '' }}
         # A shard the split gave files reads them, or fails: an empty read is not "nothing picked".
         run: |
           files=$(<"$RUNNER_TEMP/files")
@@ -876,7 +878,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Upload the function trace
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ !cancelled() && needs.image.outputs.sweep == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}
@@ -991,7 +993,8 @@ jobs:
     # run only when a tier ran.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
-      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+      # A traced run (the sweep) keeps out of the shard weights table: its times run slow by the trace.
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' && needs.image.outputs.sweep != 'true' }}
       FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
@@ -1070,13 +1073,13 @@ jobs:
           overwrite: true
           retention-days: 30
           if-no-files-found: error
-      # The function trace map (tests/fn-trace.sh) from every shard's trace, only from a full run whose fast
+      # The function trace map (tests/fn-trace.sh) from every shard's trace, only from a sweep run whose fast
       # tier passed: a failed test's trace stops where it failed, so it would understate what the test reaches.
       # A PR's weights job reads the newest main one (tests/weights-run.sh fn-trace), and its pick of a
       # fleet-dispatch or agent-queue change then runs only the tests whose run called a changed function.
       - uses: actions/download-artifact@v4
         id: traces
-        if: ${{ env.FULL == 'true' && steps.checkout.outcome == 'success' }}
+        if: ${{ env.FULL == 'true' && needs.image.outputs.sweep == 'true' && steps.checkout.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         with:

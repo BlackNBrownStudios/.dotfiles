@@ -1011,10 +1011,11 @@ print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["uses"].
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges. A fast tier with a shard past its timeout reads cancelled and
   # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
+  # The traced sweep run saves none: the trace slows its tests.
   run python3 -I -c 'import sys, yaml
 env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
 print(env["TABLE"]); print("needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
-  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' && needs.image.outputs.sweep != 'true' }}
 True"
   # Negative control: a step that lays a full run over the old table keeps a deleted file.
   sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
@@ -1410,7 +1411,7 @@ weights_run() {
   assert_failure
 }
 
-@test "the function trace map: a full run traces its shards and the gate builds the map, a PR's pick reads it, and a missing map never fails weights (ci-queue-run-pick P5)" {
+@test "the function trace map: the daily sweep run traces its shards and the gate builds the map, a PR's pick reads it, and a missing map never fails weights (ci-queue-run-pick P5)" {
   # weights-run.sh looks up the artifact it is named, and refuses a name it would put in the URL unchecked.
   run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}' fn-trace
   assert_success
@@ -1428,9 +1429,10 @@ up = [s for s in jobs["fast"]["steps"] if s.get("name") == "Upload the function 
 g = {s.get("id"): s for s in jobs["gate"]["steps"]}
 print(w["find-trace"]["run"].count("tests/weights-run.sh fn-trace"), w["find-trace"].get("continue-on-error"), w["trace"].get("continue-on-error"),
   order.index("trace") < order.index("plan"), "PICK_FN_MAP=" in w["plan"]["run"])
-print("schedule" in fast["env"]["FN_TRACE"] and "workflow_dispatch" in fast["env"]["FN_TRACE"], up["with"]["path"])
-print("env.FULL == " in g["traces"]["if"], "tests/fn-trace.sh fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))' "$WF"
-  assert_output "$(printf '%s\n' '1 True True True True' 'True tests/artifacts/fn-trace/' 'True True True')"
+sweep = "needs.image.outputs.sweep == " + chr(39) + "true" + chr(39)
+print(sweep in fast["env"]["FN_TRACE"], sweep in up["if"], up["with"]["path"])
+print("env.FULL == " in g["traces"]["if"] and sweep in g["traces"]["if"], "tests/fn-trace.sh fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))' "$WF"
+  assert_output "$(printf '%s\n' '1 True True True True' 'True True tests/artifacts/fn-trace/' 'True True True')"
   # run-bats.sh writes the traces where that upload reads them.
   run grep -c 'trace_dir=$trace_root/tests/artifacts/fn-trace$' "$BATS_TEST_DIRNAME/../run-bats.sh"
   assert_output 1
