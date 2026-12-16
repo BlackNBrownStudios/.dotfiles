@@ -304,10 +304,13 @@ reap_prs() {
 # pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
 pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
 
-# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails.
+# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails, or reads an open PR's
+# mergeable UNKNOWN: GitHub reads that while it recomputes after each push to the base, so the item reads live and
+# own_parked_pr routes a conflict on that read (ar-9893: on a base that moves every few minutes, 37 of 94 skips in 36h).
 pr_snap_read() {
   local line
   line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
+  [[ ! "$line" =~ ^OPEN( [^ ]+){3}\ UNKNOWN( |$) ]] || return 0
   printf '%s\t%s\n' "$1" "$line"
 }
 
@@ -321,13 +324,16 @@ pr_snap_line() {
 # pr_snap_live <slug> <item json> -- rc 0 when the item's PR reading did not come from the reap's prefetch, or a live
 # read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
 # requeues an item or reruns its jobs, since the prefetch is up to one reap old. A confirmed reading leaves PR_SNAP, so a
-# second ask for the same PR in this reap reads live once, not twice.
+# second ask for the same PR in this reap reads live once, not twice. A live mergeable of UNKNOWN (GitHub recomputing
+# after a base push) agrees with the prefetch's, as no live read did before ar-9642 (ar-9893: 9 of 94 skips in 36h).
 pr_snap_live() {
-  local pr project snap live
+  local pr project snap live s l
   IFS=$'\t' read -r pr project < <(jq -r '[.pr // "", .project // ""] | @tsv' <<<"$2" 2>/dev/null)
   snap=$(pr_snap_line "$pr") || return 0
   live=$(pr_live_line "$pr" "$project" 2>/dev/null) || live=''
-  [ "$live" != "$snap" ] || { unset 'PR_SNAP[$pr]'; return 0; }
+  read -ra s <<<"$snap"; read -ra l <<<"$live"
+  [ "${l[4]:-}" != UNKNOWN ] || l[4]=${s[4]:-}
+  [ "${l[*]}" != "${s[*]}" ] || { unset 'PR_SNAP[$pr]'; return 0; }
   logline "queue item $1: PR $pr read ${live:-unreadable} live, ${snap} at the reap's start; left for the next pass"
   return 1
 }
