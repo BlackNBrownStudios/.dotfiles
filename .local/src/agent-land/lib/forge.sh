@@ -24,7 +24,7 @@ gh_read() {
 # sh script) on a success too, into a caller's 2>&1 and on to jq (ar-9819). So the whole call runs from
 # / (off_reaped).
 gh() {
-  pwd -P >/dev/null 2>&1 || { (off_reaped && gh "$@"); return; }
+  pwd -P >/dev/null 2>&1 || { (off_reaped gh "$@"); return; }
   local err rc=0
   err=$(mktemp) || return
   command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
@@ -32,13 +32,15 @@ gh() {
   return "$rc"
 }
 
-# off_reaped: in a subshell whose cwd was reaped, cd to / and name the PR's repo in GH_REPO, which the
-# checkout named before (pr_ref, from the PR's URL); -R, when R carries it, still wins. A cwd that is
-# still there is left as it is.
+# off_reaped CMD...: CMD, run in a subshell. A cwd reaped under the landing is left for /, with the PR's
+# repo in GH_REPO for CMD, as the checkout named it before (pr_ref, from the PR's URL); -R, when R
+# carries it, still wins. A cwd that is still there runs CMD as it is.
 off_reaped() {
-  pwd -P >/dev/null 2>&1 && return 0
-  cd / 2>/dev/null || return
-  [[ "${pr_ref:-}" != */*#* ]] || export GH_REPO="${GH_REPO:-${pr_ref%#*}}"
+  if ! pwd -P >/dev/null 2>&1; then
+    cd / 2>/dev/null || return
+    [[ "${pr_ref:-}" != */*#* ]] || [ -n "${GH_REPO:-}" ] || local -x GH_REPO="${pr_ref%#*}"
+  fi
+  "$@"
 }
 
 fj_detect() {
@@ -506,7 +508,7 @@ pr_checks_watch() {
     [ "$left" -gt 0 ] || return 124
     rc=0
     # timeout runs the gh on PATH, not the gh() above, so it leaves a reaped cwd itself.
-    out=$(off_reaped && timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    out=$(off_reaped timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
     [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
     sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
   done
