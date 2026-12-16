@@ -96,3 +96,21 @@ for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" 
   run kill -0 "$held"
   assert_failure
 }
+
+@test "a Ctrl-C (INT to the process group) stops path-trace, COMMAND and the traced call under it" {
+  mkfifo "$BATS_TEST_TMPDIR/ready"
+  export READY="$BATS_TEST_TMPDIR/ready"
+  stub hold 'echo $$ >"$READY"; exec sleep 300'
+  stub top 'hold; echo after-hold'
+  # Its own process group, as a terminal's foreground job is; `trap - INT` undoes the ignore `&` sets.
+  (trap - INT; exec setsid "$PT" --bin "$B" -- top >"$BATS_TEST_TMPDIR/out" 2>/dev/null) &
+  pt=$!
+  read -r held <"$READY"
+  kill -INT -- -"$pt"
+  st=0; wait "$pt" || st=$?
+  assert_equal "$st" 130
+  run kill -0 "$held"
+  assert_failure
+  run cat "$BATS_TEST_TMPDIR/out"
+  refute_output --partial after-hold
+}
