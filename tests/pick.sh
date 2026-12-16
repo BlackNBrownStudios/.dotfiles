@@ -398,11 +398,13 @@ picked=$(
     # code or a helper beside it (a .bash file it may load), comments left out.
     named_dirs=
     for d in $(printf '%s\n' $all | sed 's#/[^/]*$##' | sort -u); do
-      ! compgen -G "$d/*.bash" >/dev/null || ! cat "$d"/*.bash | uncomment | grep -qE "$_TEST_PICK_TRACE_NAMED" || named_dirs+=$d$'\n'
+      # The text is read whole before grep: grep -q stops at its first match, and under pipefail the
+      # writer's SIGPIPE would fail the pipe and drop the test (code-review).
+      ! compgen -G "$d/*.bash" >/dev/null || ! grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(cat "$d"/*.bash | uncomment)" || named_dirs+=$d$'\n'
     done
     for t in $all; do
       grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && continue
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || uncomment <"$t" | grep -qE "$_TEST_PICK_TRACE_NAMED"; then
+      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(uncomment <"$t")"; then
         echo "$t"
       elif [ -n "$_TEST_PICK_TRACE_REST" ] && test_picked "$_TEST_PICK_TRACE_REST" "tests/$t" <"$t"; then
         echo "$t"

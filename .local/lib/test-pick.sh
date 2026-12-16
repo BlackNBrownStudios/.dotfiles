@@ -1312,11 +1312,12 @@ _test_pick_trace_sums() {
   done < <(_test_pick_trace_files)
   [ "$k" -gt 0 ] || return 0
   (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK"'
-    FNR == 1 { k++ }
+    # The index comes from the file name, src.<k>: an empty file has no first record to count.
+    FNR == 1 { k = substr(FILENAME, 5) + 0 }
     { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
     END {
-      finish(); split(ENVIRON["PICK_FILES"], name, "\n")
-      for (f = 1; f <= k; f++) {
+      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n")
+      for (f = 1; f <= nf; f++) {
         if (bad[f]) { print "-\t" name[f] > "index"; continue }
         printf "" >> ("t" f)
         for (i = 1; i <= n[f]; i++) {

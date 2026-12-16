@@ -67,9 +67,23 @@ EOF
   assert_equal "${#lines[@]}" 5
 }
 
+@test "the hook records a function a process exits inside under the script's own EXIT trap, which still runs and reads the status" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf '#!/usr/bin/env bash\nset -e\ntrap '"'"'echo "saw $?" >"$OUT"'"'"' EXIT\nrefuse() {\n  exit 3\n}\nrefuse\n' >"$FIX/.local/src/agent-queue/aq"
+  OUT="$BATS_TEST_TMPDIR/out" BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_failure 3
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/out")" "saw 3"
+  run cat "$TRACE/unit%aq.bats.trace"
+  assert_line ".local/src/agent-queue/aq"$'\t'"refuse"
+}
+
 @test "the map has each traced test's calls, each scope function's sum, and marks a test it cannot see into" {
   fix_init
   printf '@test "e" {\n  env -i fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/blind.bats"
+  # An empty scope file sorted before start.sh must not shift start.sh's functions onto its name.
+  : >"$FIX/.local/src/fleet-dispatch/lib/a.sh"
   git -C "$FIX" add -A && fix_commit blind
   : >"$TRACE/unit%fleet_dispatch%blind.bats.trace"
   run --separate-stderr "$FIX/tests/fn-trace.sh" "$TRACE"
