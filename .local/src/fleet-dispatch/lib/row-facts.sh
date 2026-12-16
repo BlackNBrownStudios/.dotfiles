@@ -567,7 +567,7 @@ area_holders() {
     if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
     gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
   done
-  q=$(agent-queue list --json --state active 2>/dev/null) || return 1
+  q=$(active_items) || return 1
   m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
       | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     def partial: (.partial // "" | tostring) == "yes";

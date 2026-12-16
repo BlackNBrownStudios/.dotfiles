@@ -260,7 +260,8 @@ outside_mark() {
 }
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# pass_room's one read of them (ACTIVE_SNAP) while it counts. item_sessions and live_where read through it.
+# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and area_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi
