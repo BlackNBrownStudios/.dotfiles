@@ -231,7 +231,7 @@ mod tests {
             items: vec![crate::queue::Item {
                 slug: "a".into(),
                 state: crate::queue::State::Running,
-                row: Some("db:db-2".into()),
+                row_id: Some("db:db-2".into()),
                 ..Default::default()
             }],
             ..Default::default()
@@ -257,7 +257,7 @@ mod tests {
             items: vec![crate::queue::Item {
                 slug: "a".into(),
                 state: crate::queue::State::Running,
-                row: Some("db:db-2".into()),
+                row_id: Some("db:db-2".into()),
                 ..Default::default()
             }],
             errors: vec![crate::display::Shown::note("queue: stale")],

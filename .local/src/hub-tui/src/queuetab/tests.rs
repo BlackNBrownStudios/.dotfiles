@@ -33,8 +33,10 @@ pub fn fixture() -> Queue {
         verdict: Some(Verdict {
             exceptions: vec![VerdictLine {
                 level: Level::Warn,
-                text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
-                act: "See the fleet-pace skill".into(),
+                text: hub_core::display::Shown::note(
+                    "Dispatch paused 2h00m: load 31 is over its cap of 24",
+                ),
+                act: hub_core::display::Shown::next("See the fleet-pace skill"),
                 run: "",
                 to: String::new(),
                 node: "dispatch",

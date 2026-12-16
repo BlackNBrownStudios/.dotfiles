@@ -285,7 +285,7 @@ fn provider_rows(
             };
             let st = p.hue(r.level());
             vec![
-                cell(r.name.clone(), st),
+                cell(r.provider.clone(), st),
                 cell(r.state.clone(), st),
                 cell(incident, st),
             ]

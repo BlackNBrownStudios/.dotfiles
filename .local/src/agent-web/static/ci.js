@@ -661,7 +661,7 @@ function qtnBody(q) {
   const row = (r, i) => {
     const L = tblLinks(t, i);
     return `<tr><td class="wrap">${dotted(r.test)}</td><td>${tblLink(L.repo, r.repo)}</td><td>${r.row ? tblLink(L.row, r.row) : "-"}</td>` +
-      `<td>${esc(r.ends)}</td><td class="n ${levelClass(r.level)}">${esc(r.left)}</td><td class="${r.nightly === "now passing" ? "" : "muted"}">${esc(r.nightly)}</td></tr>`;
+      `<td>${esc(r.ends)}</td><td class="n ${levelClass(r.level)}">${esc(shownFull(r.left))}</td><td class="${r.nightly === "now passing" ? "" : "muted"}">${esc(r.nightly)}</td></tr>`;
   };
   return tblPanel(tblHead(t, QTN_COLS), rows.map(row));
 }

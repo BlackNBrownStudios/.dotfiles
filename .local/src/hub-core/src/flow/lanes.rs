@@ -102,7 +102,7 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
     let missing = live.iter().filter(|i| !drawn.contains(i.slug.as_str()));
     let newer = missing
         .clone()
-        .filter(|i| !before(i.queued.as_deref(), p.as_of))
+        .filter(|i| !before(i.filed.as_deref(), p.as_of))
         .count();
     Some(Lanes {
         cols: IN_FLIGHT
@@ -133,7 +133,7 @@ mod tests {
         Item {
             slug: slug.into(),
             state,
-            queued: Some("2026-12-08T10:00:00Z".into()),
+            filed: Some("2026-12-08T10:00:00Z".into()),
             project: "agent-runtime".into(),
             ..Item::default()
         }
@@ -157,7 +157,7 @@ mod tests {
                 item("gone", State::Done),
                 item("old", State::Queued),
                 Item {
-                    queued: Some("2026-12-08T12:00:00Z".into()),
+                    filed: Some("2026-12-08T12:00:00Z".into()),
                     ..item("new", State::Queued)
                 },
             ],

@@ -296,7 +296,7 @@ impl crate::table::Row for QueueRow<'_> {
                     .map(|h| session_name(&h.target))
                     .filter(|t| !t.is_empty()),
             ),
-            "plan" => text(i.plan_label.as_deref()),
+            "plan" => text(i.plan_label.as_ref().map(Shown::full)),
             "title" => Val::Text(i.title()),
             _ => Val::None,
         }
@@ -368,7 +368,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// A bare word also finds the slug, the tags and the task the title was cut from.
     fn text(&self) -> String {
         let i = self.item;
-        [i.title.full(), &i.slug, &i.project, &i.tags, &i.task]
+        [i.title.full(), &i.slug, &i.project, &i.tags, &i.item_text]
             .join("\n")
             .to_lowercase()
     }

@@ -48,7 +48,7 @@ fn item(slug: &str, state: State, session: Option<&str>) -> Item {
         slug: slug.into(),
         state,
         project: "p".into(),
-        task: format!("Do {slug}."),
+        item_text: format!("Do {slug}."),
         session: session.map(String::from),
         ..Default::default()
     }
@@ -309,7 +309,7 @@ fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
 /// A waiting item with `after:` and `session` as given.
 fn waiting_on(slug: &str, after: Option<&str>, session: Option<&str>) -> Item {
     let mut i = item(slug, State::Waiting, session);
-    i.after = after.map(String::from);
+    i.deps = after.map(String::from);
     i
 }
 
@@ -698,7 +698,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     busy.from = Some("board:Trader:tr-9".into());
     // No session: its PR is its own, a Forgejo one with no checks page, and no CI is said.
     let mut lone = item("lone", State::Running, None);
-    lone.row = Some("trader:tr-50".into());
+    lone.row_id = Some("trader:tr-50".into());
     lone.pr = Some("https://forge.example.internal/k/r/pulls/3".into());
     let q = Queue {
         items: vec![busy, lone],
@@ -835,7 +835,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
         let mut i = item(slug, State::Queued, None);
-        i.after = Some(after.into());
+        i.deps = Some(after.into());
         i
     };
     // `after:` is a list: k2 waits on parent among others; k3 names only a look-alike slug.
@@ -1058,7 +1058,7 @@ fn board() -> Result<Feed, String> {
 #[test]
 fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
     let mut asked = item("asked", State::Waiting, Some("lab:repo-agent-1"));
-    asked.row = Some("trader:tr-51".into());
+    asked.row_id = Some("trader:tr-51".into());
     let q = Queue {
         items: vec![asked],
         ..Default::default()
@@ -1113,7 +1113,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     // Running with no session, so it is no need itself, and its row was never started: its `row:`
     // and `takes:` still name open human rows.
     let mut running = item("works", State::Running, None);
-    running.row = Some("trader:tr-117".into());
+    running.row_id = Some("trader:tr-117".into());
     running.takes = Some("trader:tr-50".into());
     let mut q = Queue {
         items: vec![running],
@@ -1122,7 +1122,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     assert!(sheet_ids(&q).is_empty());
     // Negative control: with `takes` and `row` gone, every open row is listed again.
     q.items[0].takes = None;
-    q.items[0].row = None;
+    q.items[0].row_id = None;
     assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
     // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
     // nothing.

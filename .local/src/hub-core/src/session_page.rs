@@ -188,9 +188,8 @@ pub fn read(
                 .ok()
         })
         .flatten();
-    let budget = item
-        .as_ref()
-        .and_then(|i| budget(runner, &i.task).map_err(|e| fail("budget", e)).ok());
+    let words = item.as_ref().map(|i| i.item_text.as_str());
+    let budget = words.and_then(|t| budget(runner, t).map_err(|e| fail("budget", e)).ok());
     let board = item
         .as_ref()
         .and_then(|i| i.board_row())

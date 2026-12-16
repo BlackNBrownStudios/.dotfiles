@@ -612,7 +612,7 @@ mod tests {
                 open: (0..n)
                     .map(|i| Red {
                         slug: format!("ar-{i}"),
-                        outcome: "fixing".into(),
+                        result: "fixing".into(),
                         ..Default::default()
                     })
                     .collect(),
@@ -648,7 +648,7 @@ mod tests {
         let red = |slug: &str, project: &str, outcome: &str| Red {
             slug: slug.into(),
             project: project.into(),
-            outcome: outcome.into(),
+            result: outcome.into(),
             ..Default::default()
         };
         let page = |priority: &str, title: &str| Pending {

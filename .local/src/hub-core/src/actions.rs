@@ -307,7 +307,7 @@ pub fn triage(
                 if let Some((project, id)) = item.and_then(Item::board_row) {
                     parts.push(format!("row {project} {id}"));
                 }
-                parts.push(format!("item {} {}", fix.slug, fix.outcome));
+                parts.push(format!("item {} {}", fix.slug, fix.result));
                 if let Some(pr) = &fix.pr {
                     parts.push(format!("PR {pr}"));
                 }
@@ -323,7 +323,7 @@ pub fn triage(
 /// after it and before that watch's next trip at `before`: triage files one row per key, so a trip
 /// while a fix is in hand is that fix's.
 fn fix_for<'a>(reds: &'a [Red], key: &str, at: i64, before: i64) -> Option<&'a Red> {
-    let mine = || reds.iter().filter(move |r| r.red == key);
+    let mine = || reds.iter().filter(move |r| r.red_key == key);
     mine()
         .filter(|r| {
             r.queued_at().is_some_and(|q| q <= at) && r.finished_at().map_or(r.open(), |f| f >= at)
@@ -696,7 +696,7 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     };
     let mut out = vec![];
     for i in items {
-        if let Some(t) = at(&i.queued) {
+        if let Some(t) = at(&i.filed) {
             let text = format!("{} ({}): {}", i.slug, i.project, i.title());
             out.push(Action::new(t, &source_of(i), "queue", &text, "queue"));
         }

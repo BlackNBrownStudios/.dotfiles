@@ -410,7 +410,7 @@ fn quarantined_builds() -> Builds {
     let held = |test: &str, row: &str, days_left: i64| Held {
         test: test.into(),
         ends: "2026-11-20".into(),
-        row: row.into(),
+        row_id: row.into(),
         owner: format!("{row} fix: it"),
         days_left,
     };
@@ -421,7 +421,7 @@ fn quarantined_builds() -> Builds {
             report: Some(Report {
                 entries: 3,
                 rows: vec![OwnerRow {
-                    row: "ucp-2".into(),
+                    row_id: "ucp-2".into(),
                     entries: 1,
                     ends: "2026-11-11".into(),
                     days_left: -1,
@@ -519,7 +519,7 @@ fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
         .collect();
     assert_eq!(tests, ["A.gone", "B.t0", "A.t1"], "the soonest end first");
     assert_eq!(q["rows"][1]["nightly"], "now passing");
-    assert_eq!(q["rows"][0]["left"], "ended");
+    assert_eq!(q["rows"][0]["left"]["text"], "ended");
     assert_eq!(q["table"]["total"], 3);
     assert_eq!(q["table"]["links"][0]["row"], "#projects/all?q=id:=ucp-2");
     let v = held_body(

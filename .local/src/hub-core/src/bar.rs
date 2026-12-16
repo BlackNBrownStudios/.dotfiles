@@ -632,7 +632,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
             .take(READY_SENT)
             .map(|i| {
                 // An item added with no `type` header still has its `type(area):` in the task.
-                let said = crate::text::clean(&i.task);
+                let said = crate::text::clean(&i.item_text);
                 BarItem {
                     slug: i.slug.clone(),
                     project: i.project.clone(),

@@ -1289,20 +1289,19 @@ impl Ctx<'_> {
     /// paused link's stop already, so it is not said twice. Returns the lines that name neither.
     fn seat_said(&self, nodes: &mut [Node], links: &mut [Link], gate: Option<&str>) -> Vec<Said> {
         let mut unplaced = vec![];
+        let gate = gate.map(|g| Shown::note(&format!("Paused: {g}")));
         let (Some(q), Some(v)) = (self.queue, self.queue.and_then(|q| q.verdict.as_ref())) else {
             return unplaced;
         };
         for l in v.lines(|| crate::bar::ready(q, self.now)) {
             let said = Said {
-                line: Shown::note(&l.said()),
+                line: Shown::note_kept(&l.said()),
                 tone: Level::from(l.level),
                 to: l.to,
                 run: l.run,
             };
             if let Some(k) = links.iter_mut().find(|k| k.key == l.node) {
-                let gate_line = gate.is_some_and(|g| {
-                    k.state == LinkState::Paused && l.text == format!("Paused: {g}")
-                });
+                let gate_line = k.state == LinkState::Paused && gate.as_ref() == Some(&l.text);
                 if !gate_line {
                     k.said.push(said);
                 }
@@ -1390,7 +1389,7 @@ impl Rail {
         let unseated = cx.seat_moves(&mut nodes);
         let gate = queue
             .and_then(|q| q.verdict.as_ref())
-            .and_then(|v| v.paused.clone());
+            .and_then(|v| v.paused.as_ref().map(|p| p.full().to_string()));
         let mut links: Vec<Link> = stages
             .rows
             .iter()

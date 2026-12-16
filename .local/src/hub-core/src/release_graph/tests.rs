@@ -138,7 +138,7 @@ fn item(slug: &str, project: &str, pr: &str, session: &str, row: &str) -> Item {
         project: project.into(),
         pr: Some(pr.into()),
         session: Some(session.into()),
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         merged: Some("abc".into()),
         finished: Some("2026-11-10T12:00:00Z".into()),
         ..Default::default()

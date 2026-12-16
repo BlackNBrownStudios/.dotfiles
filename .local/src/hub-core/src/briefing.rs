@@ -1134,7 +1134,7 @@ pub fn night(i: &Inputs) -> Night {
         i.queue.as_ref().and_then(|q| {
             q.items
                 .iter()
-                .find(|it| it.state != queue::State::Done && it.task.starts_with(&head))
+                .find(|it| it.state != queue::State::Done && it.item_text.starts_with(&head))
                 .map(|it| it.slug.clone())
         })
     };

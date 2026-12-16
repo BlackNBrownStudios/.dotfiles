@@ -415,7 +415,7 @@ function qOpened() {
 }
 
 // What the item names, each to its page (hub-core Item::links): session, project, row, each PR and its CI runs.
-const qLinks = (i) => ((i.links || []).length ? `<div class="cline qlinks">${i.links.map((l) => `${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, l.text)}`).join(", ")}</div>` : "");
+const qLinks = (i) => ((i.links || []).length ? `<div class="cline qlinks">${i.links.map((l) => `${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, shownFull(l.text))}`).join(", ")}</div>` : "");
 
 // An opened row, drawn under it: every header, the stages with the minutes between them (hub-core's `timeline`),
 // the task as typed, its history (read on opening), and for an active item what it needs from the human and its actions.
@@ -443,7 +443,7 @@ function qDetail(i) {
     cfold(`task:${i.slug}`, "Full task and details", facts([
       ["state", i.state === "done" ? `done, ${i.status || "ok"}` : i.state], ["in state", qMin(t.in_state)], ["wait", qMin(t.wait)], ["run", qMin(t.run)],
       ["project", i.project], ["row", i.row_id], ["hold", i.waits_for], ["kind", i.type], ["size", i.size], ["points", i.points], ["acct", i.account], ["pr", i.pr_label || i.pr],
-      ["cancelled by", i.cancelled_by], ["cancel reason", i.cancel_why], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
+      ["cancelled by", i.cancelled_by], ["cancel reason", shownFull(i.cancel_why)], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
 }
@@ -648,8 +648,8 @@ function qCandCell(key, c, L) {
     case "id": return `<td>${esc(c.id || "")}</td>`;
     case "title": return `<td class="wrap">${esc(shownFull(c.title))}</td>`;
     case "start": return `<td class="${c.held ? "warn" : ""}">${esc(c.start || "")} ${qCandActs(c)}</td>`;
-    case "why": return `<td class="wrap muted">${esc(c.why || "")}</td>`;
-    case "blocked": return `<td>${(c.blocked || []).map((b) => `<span class="cchip ${c.priority === "urgent" ? "bad" : "warn"}">${esc(b)}</span>`).join(" ") || "-"}</td>`;
+    case "why": return `<td class="wrap muted">${esc(shownFull(c.why))}</td>`;
+    case "blocked": return `<td>${(c.blocked || []).map((b) => `<span class="cchip ${c.priority === "urgent" ? "bad" : "warn"}">${esc(shownFull(b))}</span>`).join(" ") || "-"}</td>`;
     default: return `<td></td>`;
   }
 }

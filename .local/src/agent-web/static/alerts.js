@@ -192,11 +192,11 @@ const FIX_COLS = { outcome: ["outcome"], row: ["row"], red: ["red"], project: ["
 // CI pages hub-core's `Red::links` names, its project and age.
 function alertsFixRow(r) {
   const links = r.links || [], ticket = links.find((l) => l.what === "row");
-  const rest = links.filter((l) => l !== ticket).map((l) => `<span class="by">${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, l.text)}</span>`).join("");
+  const rest = links.filter((l) => l !== ticket).map((l) => `<span class="by">${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, shownFull(l.text))}</span>`).join("");
   // Each PR that names no repo (a bare number) has no page, so it stays as its label.
   const bare = (r.pr || "").split(/[\s,]+/).filter((t) => t && !/^https?:/.test(t) && !t.includes("/")).map((t) => `<span class="by">PR ${esc(t)}</span>`).join("");
   return `<tr><td><span class="chip sm" style="--c:${FIX_LEVEL_COLOR[r.level] || "var(--c-other)"}">${esc(pillWord(r.outcome))}</span></td>` +
-    `<td>${ticket ? tblLink(ticket.href, ticket.text) : "-"}</td><td class="wrap">${esc(r.red)}${rest}${bare}</td><td class="muted">${esc(r.project || "-")}</td><td class="n">${r.queued ? ago(r.queued) : "-"}</td></tr>`;
+    `<td>${ticket ? tblLink(ticket.href, shownFull(ticket.text)) : "-"}</td><td class="wrap">${esc(r.red)}${rest}${bare}</td><td class="muted">${esc(r.project || "-")}</td><td class="n">${r.queued ? ago(r.queued) : "-"}</td></tr>`;
 }
 
 function fixesBody(d) {

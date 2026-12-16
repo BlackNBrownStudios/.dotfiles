@@ -66,7 +66,7 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
         slug: slug.into(),
         state: State::Done,
         status: Some(status.into()),
-        outcome: outcome.map(Into::into),
+        result: outcome.map(Into::into),
         finished: Some(stamp.clone()),
         ..Item::default()
     };
@@ -430,7 +430,7 @@ fn the_inbox_says_its_arrivals_by_source_and_its_growth_while_past_bound() {
 fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
@@ -577,7 +577,7 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     // A gate on dispatch is amber, so the hold still heads the rail.
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let r = build(Some(&q), None, &held);
@@ -600,7 +600,7 @@ fn switched() -> Rail {
     };
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let reg = agent_core::stages::fixture();
@@ -705,8 +705,8 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
 fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
     let line = |level, text: &str, node: &'static str| Line {
         level,
-        text: text.into(),
-        act: String::new(),
+        text: Shown::note(text),
+        act: Shown::default(),
         to: String::new(),
         run: "",
         node,
@@ -1025,7 +1025,7 @@ fn on_a_pr_says_why_its_items_wait() {
             item("b", |i| i.pr = Some("o/r#2".into())),
             item("c", |i| {
                 i.pr = Some("o/r#3".into());
-                i.partial = Some("yes".into());
+                i.partial_flag = Some("yes".into());
             }),
         ],
         ..Queue::default()
@@ -1077,8 +1077,8 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
 fn line(level: crate::home::Level, text: &str, node: &'static str) -> Line {
     Line {
         level,
-        text: text.into(),
-        act: String::new(),
+        text: Shown::note(text),
+        act: Shown::default(),
         to: crate::queue_verdict::UP_NEXT.into(),
         run: "",
         node,
@@ -1124,7 +1124,7 @@ fn a_verdict_about_itself_or_an_unknown_node_rides_the_rail() {
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     assert!(r.nodes.iter().all(|n| n.said.is_empty()) && r.unplaced.is_empty());
     q.verdict = Some(Verdict {
-        error: Some("prometheus is down".into()),
+        error: Some(Shown::note("prometheus is down")),
         ..Verdict::default()
     });
     let r = build(Some(&q), Some(pipe(0.5)), &stages());

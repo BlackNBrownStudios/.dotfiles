@@ -1085,14 +1085,14 @@ fn join(
     night: &str,
 ) {
     let keys = red_keys(row, mine);
-    let open: Vec<&Red> = reds.iter().filter(|r| keys.contains(&r.red)).collect();
+    let open: Vec<&Red> = reds.iter().filter(|r| keys.contains(&r.red_key)).collect();
     row.open = open
         .iter()
-        .map(|r| format!("{} ({})", r.slug, r.outcome))
+        .map(|r| format!("{} ({})", r.slug, r.result))
         .collect();
     let route = keys.iter().find_map(|k| routes.get(k));
     row.triage = match (open.first(), &route) {
-        (Some(r), _) => format!("{} {}", r.outcome, r.slug),
+        (Some(r), _) => format!("{} {}", r.result, r.slug),
         (None, Some(r)) => r.word(),
         _ => "-".into(),
     };

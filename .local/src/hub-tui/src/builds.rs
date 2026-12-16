@@ -575,9 +575,9 @@ pub fn quarantine(b: &Builds, p: Palette, w: usize, rows: usize) -> Vec<Line<'st
             vec![
                 e.test.clone().into(),
                 e.repo.clone().into(),
-                e.row.clone().into(),
+                e.row_id.clone().into(),
                 e.ends.clone().into(),
-                cell(&e.left, level(e.level, p)),
+                cell(e.left.text(), level(e.level, p)),
                 nightly,
             ]
         })
@@ -811,14 +811,14 @@ pub mod tests {
     fn quarantined() -> Builds {
         use hub_core::quarantine::{Held, Lane, Nightly, OwnerRow, Report};
         let row = |row: &str, entries, ends: &str, days_left| OwnerRow {
-            row: row.into(),
+            row_id: row.into(),
             entries,
             ends: ends.into(),
             days_left,
         };
         let held = |test: &str, row: &str, ends: &str, days_left| Held {
             test: test.into(),
-            row: row.into(),
+            row_id: row.into(),
             ends: ends.into(),
             days_left,
             ..Default::default()

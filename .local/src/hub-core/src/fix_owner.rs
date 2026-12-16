@@ -25,7 +25,7 @@ pub struct FixOwner<'a> {
 /// on time. A `needs merge` fix is not in hand: its session ended with the PR open, so someone
 /// has to land it.
 pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -> FixOwner<'a> {
-    let in_hand = |r: &Red| matches!(r.outcome.as_str(), "queued" | "fixing");
+    let in_hand = |r: &Red| matches!(r.result.as_str(), "queued" | "fixing");
     let mut rows = fixes.iter().filter(|r| filed(r));
     let first = rows.clone().next();
     let fix = rows.find(|r| in_hand(r)).or(first);
@@ -43,7 +43,7 @@ pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -
         && r.due.is_some_and(|d| now <= d);
     FixOwner {
         fix,
-        owner: format!("{} {}", r.slug, r.outcome),
+        owner: format!("{} {}", r.slug, r.result),
         fixer: if on_time {
             r.session
                 .as_deref()
@@ -52,7 +52,7 @@ pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -
         } else {
             String::new()
         },
-        state: match r.outcome.as_str() {
+        state: match r.result.as_str() {
             "fixing" | "needs merge" => "fixing",
             "queued" => "queued",
             _ => "unfixed",
@@ -67,8 +67,8 @@ mod tests {
     fn red(slug: &str, key: &str, outcome: &str) -> Red {
         Red {
             slug: slug.into(),
-            red: key.into(),
-            outcome: outcome.into(),
+            red_key: key.into(),
+            result: outcome.into(),
             state: "running".into(),
             ..Red::default()
         }
@@ -81,12 +81,12 @@ mod tests {
             red("new", "watch w", "fixing"),
             red("other", "watch x", "fixing"),
         ];
-        let o = fix_owner(&fixes, |r| r.red == "watch w", 0);
+        let o = fix_owner(&fixes, |r| r.red_key == "watch w", 0);
         assert_eq!((o.owner.as_str(), o.state), ("new fixing", "fixing"));
-        let o = fix_owner(&fixes[..1], |r| r.red == "watch w", 0);
+        let o = fix_owner(&fixes[..1], |r| r.red_key == "watch w", 0);
         assert_eq!((o.owner.as_str(), o.state), ("old came back", "unfixed"));
         // Negative control: a row filed under another key never owns this red.
-        let o = fix_owner(&fixes, |r| r.red == "watch y", 0);
+        let o = fix_owner(&fixes, |r| r.red_key == "watch y", 0);
         assert_eq!((o.owner.as_str(), o.state, o.fix), ("-", "no owner", None));
     }
 

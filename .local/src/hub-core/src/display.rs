@@ -167,6 +167,12 @@ impl Shown {
         Shown::fit(Role::Note, &whole, &whole)
     }
 
+    /// A note kept as written, past [`one_line`] and the caps: a list of reasons whose `#high`
+    /// is a word the reader ranks by, which the cleaning would take for a tag and drop.
+    pub fn note_kept(raw: &str) -> Shown {
+        Shown::note_led("", raw)
+    }
+
     /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
     /// leave the tail room under the caps, so a long text never cuts the count off.
     pub fn note_ending(raw: &str, tail: &str) -> Shown {
@@ -409,6 +415,16 @@ pub mod read {
         list(d, Role::Note, Shown::note)
     }
 
+    /// [`Shown::note_kept`] read from a snapshot.
+    pub fn note_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_kept)
+    }
+
+    /// [`note_kept`] for a list of them.
+    pub fn notes_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note_kept)
+    }
+
     /// [`next`] for a list of them.
     pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
         list(d, Role::Next, Shown::next)
@@ -435,6 +451,11 @@ pub mod read {
     /// [`name`] for an optional field, read as `note_opt` is.
     pub fn name_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Title, Shown::name)
+    }
+
+    /// [`sub`] for an optional field, read as `note_opt` is.
+    pub fn sub_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Sub, Shown::sub)
     }
 
     /// [`next`] for an optional field, read as `note_opt` is.
