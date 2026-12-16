@@ -349,6 +349,18 @@ pub struct Department {
     pub owns: Shown,
 }
 
+/// The `Filer` line of a live snapshot: when the nightly pass ran and what it did.
+fn filer_says(f: &Filed, when: &str) -> String {
+    let mut says = format!(
+        "nightly, last {when}: {} filed, {} met and closed, {} epics opened",
+        f.filed, f.met, f.epics
+    );
+    if f.errors > 0 {
+        says += &format!(", {} failed to write", f.errors);
+    }
+    says
+}
+
 /// What `project-stage-check --requirements --json` prints.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -482,15 +494,10 @@ fn build(
                     t.format("%m-%d %H:%M").to_string()
                 }
             });
-            let mut says = format!(
-                "nightly, last {when}: {} filed, {} met and closed, {} epics opened",
-                f.filed, f.met, f.epics
-            );
+            out.filer_says = Shown::note(&filer_says(f, &when));
             if f.errors > 0 {
-                says += &format!(", {} failed to write", f.errors);
                 out.filer_level = Level::Bad;
             }
-            out.filer_says = Shown::note(&says);
         }
         // The rows of a stale snapshot still show, under a filer line that says it stopped.
         s => {

@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::builds::Run;
+use crate::display::Shown;
 use crate::releases::{Level, Release};
 use crate::session_actions::Runner;
 
@@ -72,9 +73,9 @@ pub struct Facts {
     pub runs: Vec<Run>,
     pub tags: Vec<Tag>,
     #[serde(deserialize_with = "crate::display::read::notes")]
-    pub notes: Vec<crate::display::Shown>,
+    pub notes: Vec<Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
-    pub errors: Vec<crate::display::Shown>,
+    pub errors: Vec<Shown>,
     #[serde(skip)]
     pub channels: Vec<Release>,
 }
@@ -83,7 +84,7 @@ pub struct Facts {
 /// Its words keep their column spacing in `full`.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Line {
-    pub line: crate::display::Shown,
+    pub line: Shown,
     pub level: Level,
     /// The PR, run or deploy page; empty for a commit or tag.
     pub url: String,
@@ -92,12 +93,12 @@ pub struct Line {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Timeline {
     /// The fold's head: `7d: 12 commits (1 red on CI), 4 PRs, 30 runs, 2 red, 1 tag`.
-    pub says: crate::display::Shown,
+    pub says: Shown,
     /// The newest `layout::FOLD_ROWS`, newest first.
     pub lines: Vec<Line>,
     /// How many older lines the cap left out: the `+N older` line.
     pub older: usize,
-    pub notes: Vec<crate::display::Shown>,
+    pub notes: Vec<Shown>,
 }
 
 /// A line before its time stamp: [`build`] stamps the newest and makes each a [`Line`].
@@ -106,6 +107,18 @@ struct Event {
     line: String,
     level: Level,
     url: String,
+}
+
+impl Event {
+    /// The drawn line: the event's time stamp ahead of its words.
+    fn stamped(self, at: i64, now: i64) -> Line {
+        let line = format!("{}  {}", crate::pipeline::stamp(at, now), self.line);
+        Line {
+            line: Shown::note_lines(&line),
+            level: self.level,
+            url: self.url,
+        }
+    }
 }
 
 /// Red outranks live, live outranks green; `other` (cancelled, skipped) says nothing.
@@ -238,18 +251,10 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
     let lines = events
         .into_iter()
         .take(crate::layout::FOLD_ROWS)
-        .map(|(at, e)| Line {
-            line: crate::display::Shown::note_lines(&format!(
-                "{}  {}",
-                crate::pipeline::stamp(at, now),
-                e.line
-            )),
-            level: e.level,
-            url: e.url,
-        })
+        .map(|(at, e)| e.stamped(at, now))
         .collect();
     Timeline {
-        says: crate::display::Shown::note(&says(f, ci_red, runs, red, deploys)),
+        says: Shown::note(&says(f, ci_red, runs, red, deploys)),
         lines,
         older,
         notes: f.notes.clone(),
@@ -427,9 +432,7 @@ mod tests {
                 },
                 ..Default::default()
             }],
-            notes: crate::display::Shown::notes([
-                "PRs: the newest 100 of those updated in the window only",
-            ]),
+            notes: Shown::notes(["PRs: the newest 100 of those updated in the window only"]),
             errors: vec![],
         }
     }

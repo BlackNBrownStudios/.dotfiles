@@ -160,7 +160,7 @@ impl TaskView {
 
     fn submit(&mut self, p: Prompt) -> Ask {
         let r = p.row;
-        let at = group(&r);
+        let (at, raw) = (group(&r), &r.raw_line);
         let (label, verb) = match p.kind {
             Kind::Add => (
                 format!("add to {at} ({})", r.lane),
@@ -183,16 +183,10 @@ impl TaskView {
                     };
                     *slot = Some(word.to_string());
                 }
-                (
-                    format!("move in {at}"),
-                    Verb::moved(&r.raw_line, project, to),
-                )
+                (format!("move in {at}"), Verb::moved(raw, project, to))
             }
-            Kind::Edit => (
-                format!("edit in {at}"),
-                Verb::new_text(&r.raw_line, &p.text),
-            ),
-            Kind::Priority => match tasks::set_priority(&r.raw_line, &p.text) {
+            Kind::Edit => (format!("edit in {at}"), Verb::new_text(raw, &p.text)),
+            Kind::Priority => match tasks::set_priority(raw, &p.text) {
                 Some(verb) => (format!("priority in {at}"), verb),
                 None => {
                     self.said = Some(Err(tasks::NOT_A_PRIORITY.into()));
@@ -209,7 +203,7 @@ impl TaskView {
                 (
                     format!("tag in {at}"),
                     Verb::Tag {
-                        raw: r.raw_line.clone(),
+                        raw: raw.clone(),
                         add,
                         remove,
                     },
@@ -224,7 +218,7 @@ impl TaskView {
                 (
                     format!("done in {at}"),
                     Verb::Done {
-                        raw: r.raw_line.clone(),
+                        raw: raw.clone(),
                         proof,
                         unverified,
                     },
@@ -239,7 +233,7 @@ impl TaskView {
                 (
                     format!("drop in {at}"),
                     Verb::Drop {
-                        raw: r.raw_line.clone(),
+                        raw: raw.clone(),
                         why,
                         dup,
                     },
@@ -308,15 +302,8 @@ impl TaskView {
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
-                    return self.ask(
-                        label,
-                        on(
-                            &r,
-                            Verb::Start {
-                                raw: r.raw_line.clone(),
-                            },
-                        ),
-                    );
+                    let raw = r.raw_line.clone();
+                    return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
             KeyCode::Char(c @ ('d' | 'D')) => {
@@ -348,11 +335,7 @@ impl TaskView {
             }
             KeyCode::Char('p') => {
                 if let Some(r) = self.target(f) {
-                    self.prompt = Some(Prompt {
-                        kind: Kind::Priority,
-                        text: String::new(),
-                        row: r,
-                    });
+                    self.prompt = prompt(Kind::Priority, r);
                 }
             }
             KeyCode::Char('e') => {
@@ -366,20 +349,11 @@ impl TaskView {
             }
             KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
+                    let raw = r.raw_line.clone();
                     let (word, verb) = if c == '+' {
-                        (
-                            "sooner",
-                            Verb::Promote {
-                                raw: r.raw_line.clone(),
-                            },
-                        )
+                        ("sooner", Verb::Promote { raw })
                     } else {
-                        (
-                            "later",
-                            Verb::Demote {
-                                raw: r.raw_line.clone(),
-                            },
-                        )
+                        ("later", Verb::Demote { raw })
                     };
                     return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
                 }

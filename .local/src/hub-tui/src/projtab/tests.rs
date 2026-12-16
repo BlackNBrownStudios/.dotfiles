@@ -132,6 +132,26 @@ fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
         .collect()
 }
 
+/// IN FLIGHT carries the agent board and epic counts once the feed joined them in.
+#[test]
+fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
+    let pr = fixture();
+    let mut pg = a_page();
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    let mut tiered = pr.cards[0].clone();
+    tiered.agent_tiers = Some(hub_core::tasks::Tiers {
+        words: Some(Shown::note(
+            "Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5",
+        )),
+        ..Default::default()
+    });
+    let t = draw(&tiered, Some(&pg), &ProjView::default()).join("\n");
+    assert!(
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
+            "{t}"
+        );
+}
+
 #[test]
 fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first() {
     let pr = fixture();
@@ -163,18 +183,6 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert!(body.contains("SYSTEMS  2 systems, 1 open epics"), "{body}");
     // IN FLIGHT carries the agent board and epic counts once the feed joined them in.
     assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
-    let mut tiered = pr.cards[0].clone();
-    tiered.agent_tiers = Some(hub_core::tasks::Tiers {
-        words: Some(Shown::note(
-            "Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5",
-        )),
-        ..Default::default()
-    });
-    let t = draw(&tiered, Some(&pg), &pv).join("\n");
-    assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
-            "{t}"
-        );
     // In flight is a linked count to the Queue filtered to the project, never a table.
     let mut busy = pr.cards[0].clone();
     busy.running = vec![hub_core::home::Running {
