@@ -214,6 +214,9 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output --partial 'is in the queue, phase 1 running under this session'
   run cat "$CALLS"
   assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans --keep 1"
+  # ar-9990: the started line goes before the add, so a killed hook still leaves one; each line carries the open count
+  run jq -c '[.outcome, .open, .rc, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null,"agame","s-1"]\n["filed",2,0,"agame","s-1"]'
 }
 
 @test "a session that works a queue item keeps no phase: every phase goes to a fresh session" {
@@ -230,6 +233,8 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   [ ! -s "$CALLS" ] || fail "agent-queue called: $(cat "$CALLS")"
+  run jq -c '[.outcome, .open]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["not a chain",1]'
 }
 
 @test "a plan already queued says nothing on a second approval; a held or failed add is told only when it failed" {
@@ -243,6 +248,21 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   assert_output --partial 'was not queued (agent-queue exit 1)'
   assert_output --partial 'File it with agent-queue add --plan'
+  run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
+}
+
+# ar-9990: an add that runs past its bound is told at once, naming reap, and logged as timed out.
+# The lock-held case runs the real queue: tests/integ/agent_queue/agent_queue_plan.bats.
+@test "an add killed past its bound is told and logged timed out" {
+  chaining "$HUMAN"
+  AQ_RC=124 AQ_OUT='' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not queued: agent-queue gave up'
+  assert_output --partial 'past 60s'
+  assert_output --partial 'fleet-dispatch reap files it'
+  run jq -c '[.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null]\n["timed out",2,124]'
 }
 
 @test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
