@@ -151,14 +151,14 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["pipeline"].as_str().unwrap())
+            .map(|r| r["pipeline"]["text"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["tests"], "one word of a joined trigger finds it");
         let v = body(Query {
             ls: "ok".into(),
             ..Default::default()
         });
-        assert_eq!(v["rows"][0]["pipeline"], "lint");
+        assert_eq!(v["rows"][0]["pipeline"]["text"], "lint");
     }
 
     #[test]

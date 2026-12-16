@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(got["cards"][0]["pace"], 0.0);
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["table"]["shown"], 1);
-        assert_eq!(got["unlinked"][0], "dotfiles: tidy");
+        assert_eq!(got["unlinked"][0]["text"], "dotfiles: tidy");
         assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);
