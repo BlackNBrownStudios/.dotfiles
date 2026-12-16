@@ -360,7 +360,7 @@ const sections = (sort = null) => ({
   days: 7, head: "598 PRs in 7d, 52% first try, 145 gate min per PR, 116 greens lost", columns: SEC_KEYS, headers: ["section", "PRs", "first try", "gate reds/PR", "gate min/PR", "gate h", "greens lost", "cost/PR", "tokens/PR", "work min/PR"],
   all: ["All PRs", "598", "52%", "0.98", "145", "1109", "116", "$7.33", "14M", "34"],
   rows: [["Assets/Playground/Tests", "417", "48%", "1.07", "156", "1035", "107", "$6.96", "13M", "36"], ["docs", "472", "45%", "1.13", "163", "1002", "103", "-", "-", "-"]],
-  notes: ["A PR counts in every section it touches, so the rows add up to more than All PRs.", "Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs)."],
+  notes: [sh("A PR counts in every section it touches, so the rows add up to more than All PRs."), sh("Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs).")],
   table: { ...board().table, total: 2, shown: 2, columns: SEC_KEYS.map((k) => (k === sort ? col(k, "desc", [k, "asc"]) : col(k, null, [k, "desc"]))) },
 });
 
