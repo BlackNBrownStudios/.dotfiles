@@ -252,8 +252,7 @@ reap_close_ok() {
     && watch_close_held "$w" "$held"; then
     rc=6
   else
-    reap_red_causes "$2"
-    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
@@ -275,13 +274,13 @@ reap_close_ok() {
   return 1
 }
 
-# reap_red_causes <item json>: the first close of a reap pass that red_close_check reads the red causes list for
-# (red_cause_needs) reads it once into $DIR/red-causes, and RED_CAUSES_FILE names it to every close after it, so N
-# parked red items cost one read of about 8 s, not N (code-review of ar-9813). cmd_reap clears both a pass. A list that
-# cannot be read is said once and leaves the file empty: the pass's closes find no cause listed, as one close does.
+# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
+# the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
+# (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
+# no cause listed, as one close that cannot read it goes through.
 reap_red_causes() {
   local f="$DIR/red-causes" t
-  [ -z "${RED_CAUSES_FILE:-}" ] || return 0
   t=$(jq -r '[.tags // "", .title // ((.task // "") | split("\n")[0]), .merged // "", .proves_at // ""] | join("\u001f")' <<<"$1") || return 0
   IFS=$'\x1f' read -r -a t <<<"$t"
   [ -n "$(red_cause_needs "${t[0]-}" "${t[1]-}" "${t[2]-}" "${t[3]-}")" ] || return 0
@@ -289,7 +288,7 @@ reap_red_causes() {
     red_causes > "$f.tmp" || { : > "$f.tmp"; logline "reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed"; }
     mv "$f.tmp" "$f"
   fi
-  RED_CAUSES_FILE=$f
+  echo "$f"
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -1284,9 +1283,7 @@ cmd_reap() {
     say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down (held by: ${held:-no process found})"; pass_mark "reap wait"; return 0
   }
   pass_mark "reap wait"
-  # one red causes list a pass, read by the first red close that needs it (reap_red_causes)
-  local -x RED_CAUSES_FILE=''
-  rm -f "$DIR/red-causes"
+  rm -f "$DIR/red-causes"   # one red causes list a pass, read by the first red close that needs it (reap_red_causes)
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"

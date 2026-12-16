@@ -104,6 +104,9 @@ red_close_check() {
   exit "$AQ_EX_WATCH_OPEN"
 }
 
+# red_item_close_check <slug>: both checks of a red item's done ok, the watch's then the cause's; each exits AQ_EX_WATCH_OPEN.
+red_item_close_check() { watch_close_check "$1"; red_close_check "$1"; }
+
 # pr_close_check <item file> <slug> -> returns when done ok may close the item's PR record, else refuses.
 # Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
 # reads that item again and its after: items start on work that never landed (#1145, #1146).
@@ -302,8 +305,7 @@ cmd_move() {
     lock_read; f="$(find_item "$slug")"; unlock_read
     [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
     [ "$end" != landed_by_other ] || [ -z "$why" ] || landed_pr "$slug" "$why"
-    watch_close_check "$slug"
-    red_close_check "$slug"
+    red_item_close_check "$slug"
   fi
   [ -n "${AQ_LOCKED-}" ] || lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
