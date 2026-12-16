@@ -147,6 +147,76 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
 }
 
 #[test]
+fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_the_outbox() {
+    // notes-admit-walk (ask HyR3Vo, ar-9999): the walk tags its item's row and drops it before it
+    // ends, so that one story row skips the outbox while triage reads it.
+    let v = vault("walk-story", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let add = |name: Option<&str>, item: &str, text: &str| {
+        let w = Writer::of(None, Some("c1".into()), None, name, &parent, false);
+        let mut details = brief();
+        details.push(format!("item: {item}"));
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &details,
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let board =
+        || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+    let story = Some(crate::ingest::ORIGIN_STORY);
+    assert_eq!(
+        add(
+            story,
+            "aw-walk-261216-1200",
+            "test(views): the walk item #size/s"
+        ),
+        0
+    );
+    assert!(board().contains("the walk item"), "{}", board());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: another item's story row, and a walk slug on a row with no story origin,
+    // wait in the outbox as before.
+    assert_eq!(
+        add(story, "fix-thing", "test(views): another item #size/s"),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add(
+            None,
+            "aw-walk-261216-1201",
+            "test(views): not a story #size/s"
+        ),
+        EXIT_INBOXED
+    );
+    assert!(!board().contains("another item"), "{}", board());
+    assert!(!board().contains("not a story"), "{}", board());
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+}
+
+#[test]
+fn the_walk_makes_its_item_slug_from_walk_item() {
+    // The walk's slug and WALK_ITEM change together: a walk item named another way would wait in
+    // the outbox and the walk would refuse setup.
+    let walk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/agent_web_walk.py");
+    let src = std::fs::read_to_string(&walk).unwrap();
+    let line = format!("slug = slug or \"{WALK_ITEM}\" + time.strftime(");
+    assert!(
+        src.contains(&line),
+        "{} makes its slug without {WALK_ITEM}",
+        walk.display()
+    );
+}
+
+#[test]
 fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
     // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());

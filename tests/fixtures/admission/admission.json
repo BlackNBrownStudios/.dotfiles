@@ -271,6 +271,16 @@
       "reason": "a critical mail's Needs-you row on the human sheet, which the human closes once the mail is handled",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-admit-walk",
+      "layer": "notes-cli",
+      "who": "agent-queue (the story row of an agent-web-shot --walk item)",
+      "trigger": "a vouched --origin agent-queue row whose item: detail names an aw-walk- slug",
+      "skips": "outbox",
+      "reason": "the walk's own test item: its row files at once so the walk tags it and drops it before it ends, leaving no outbox line for triage (ask HyR3Vo, ar-9999)",
+      "owner": "human",
+      "active": true
     }
   ]
 }
