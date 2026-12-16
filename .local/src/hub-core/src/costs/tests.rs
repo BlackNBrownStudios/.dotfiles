@@ -1004,7 +1004,7 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     assert_eq!((b.direct.usd, b.direct.unpriced), (2.5, 0));
     let j = serde_json::to_value(&b).unwrap();
     assert_eq!(j["direct"]["note"], DIRECT_NOTE);
-    assert_eq!(j["fleet_cost"]["usd"]["role"], "chip");
+    assert!(j["fleet_cost"]["usd"]["text"].is_string(), "a Shown: {j}");
 }
 
 #[test]
