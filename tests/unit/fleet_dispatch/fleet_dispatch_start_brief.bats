@@ -367,7 +367,7 @@ load 'common'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
   INVOCATION_ID=kick1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
-  assert_called "systemd-run --user --scope --quiet --collect wt new"
+  assert_called "systemd-run --user --scope --quiet --collect timeout --kill-after=5 600 wt new"
   [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
   # The scope keeps no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
