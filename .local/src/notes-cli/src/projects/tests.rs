@@ -365,6 +365,48 @@ fn the_new_kinds_parse_as_row_types() {
 }
 
 #[test]
+fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
+    let rows = [
+        "- [ ] feat(ui): menus open #high #size/m <!-- id:gm-1 filed:2026-12-01 -->",
+        "- [x] fix(store): #urgent the cart empties <!-- id:gm-2 done:2026-12-02 -->",
+        "- [ ] research(market): who buys this",
+        "- [ ] bug(store): a title",
+        "- [ ] feat(Store): bad area",
+        "- [ ] feat(ui): ",
+        "- [ ] a plain untyped row #low",
+        "- [ ] ",
+    ];
+    for row in rows {
+        let parts = RowParts::of(row);
+        assert_eq!(parts.kind, row_kind(row), "{row}");
+        assert_eq!(
+            parts.area,
+            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            "{row}"
+        );
+        assert_eq!(parts.title, row_title(row), "{row}");
+    }
+    let typed = RowParts::of(rows[0]);
+    assert_eq!(
+        (
+            typed.kind.as_str(),
+            typed.area.as_str(),
+            typed.title.as_str()
+        ),
+        ("feat", "ui", "menus open")
+    );
+    let plain = RowParts::of(rows[6]);
+    assert_eq!(
+        (
+            plain.kind.as_str(),
+            plain.area.as_str(),
+            plain.title.as_str()
+        ),
+        (UNTYPED, "", "a plain untyped row")
+    );
+}
+
+#[test]
 fn row_parse_prints_four_columns_for_every_line() {
     assert_eq!(
         row_parse_tsv("fix(audio): the gun sound plays late #high #size/s"),

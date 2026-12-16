@@ -1291,6 +1291,8 @@ fleet-bench	queue_slots	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	progress_pace	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	pace_compact	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	forecast_json	.local/src/fleet-bench/lib/forecast.sh
+fleet-bench	forecast_items	.local/src/fleet-bench/lib/forecast.sh
+fleet-bench	forecast_iphases	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	cmd_forecast	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	progress_since	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	baseline_pick	.local/src/fleet-bench/lib/forecast.sh
@@ -1301,6 +1303,7 @@ fleet-bench	epic_projects	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epic_scores	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epics_read_projects	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epics_read_items	.local/src/fleet-bench/lib/forecast.sh
+fleet-bench	epics_read_accuracy	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epics_read_forecast	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epics_json	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	epic_freeze	.local/src/fleet-bench/lib/forecast.sh

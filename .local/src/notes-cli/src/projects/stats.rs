@@ -592,11 +592,12 @@ pub(crate) struct LeafRow {
 
 impl LeafRow {
     pub(super) fn of(line: &str) -> LeafRow {
+        let RowParts { kind, area, title } = RowParts::of(line);
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
-            kind: row_kind(line),
-            area: row_type_area(line).map(|(_, a)| a).unwrap_or_default(),
-            title: row_title(line),
+            kind,
+            area,
+            title,
             parent: crate::epics::parent_of(line).unwrap_or_default(),
             size: size_name(line).unwrap_or_default(),
             weight: size_weight(line),
@@ -741,12 +742,19 @@ impl Progress {
 
     /// Count a row filed in the last 28 days toward scope growth.
     pub(super) fn filed(&mut self, line: &str, weight: u32, today: chrono::NaiveDate) {
+        self.filed_as(line, None, weight, today);
+    }
+
+    /// [`Progress::filed`] for a row whose kind its [`LeafRow`] already read: a row's text is
+    /// parsed once, not once per count (ar-10008).
+    fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: chrono::NaiveDate) {
         let on = project_tasks::filed_on(line)
             .and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
             .or_else(|| md::find_since(line, today));
         if on.is_some_and(|d| (0..28).contains(&(today - d).num_days())) {
             self.filed_weight_28d += weight;
-            self.kind(&row_kind(line)).filed_28d += 1;
+            let kind = kind.map_or_else(|| row_kind(line), str::to_string);
+            self.kind(&kind).filed_28d += 1;
         }
     }
 
@@ -766,7 +774,9 @@ impl Progress {
             if !l.starts_with("- [") || !in_version(l, cur, ver) || !ix.counts(l) {
                 continue;
             }
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.open += 1;
@@ -775,7 +785,7 @@ impl Progress {
                 self.unsized_open += 1;
             }
             let prio = md::task_priority(l);
-            let k = self.kind(&row_kind(l));
+            let k = self.kind(&kind);
             k.open += 1;
             k.open_weight += w;
             match prio {
@@ -785,7 +795,7 @@ impl Progress {
                 Some("#low") => k.low += 1,
                 _ => {}
             }
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
         self.closed(
             project_tasks::done_rows(content)
@@ -804,7 +814,9 @@ impl Progress {
         today: chrono::NaiveDate,
     ) {
         for l in rows.filter(|l| !md::is_dropped(l) && ix.counts(l)) {
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.done += 1;
@@ -812,10 +824,9 @@ impl Progress {
             if size.is_none() {
                 self.unsized_done += 1;
             }
-            let kind = row_kind(l);
             self.kind(&kind).done += 1;
             self.close(&kind, project_tasks::done_on(l), w, today);
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
     }
 

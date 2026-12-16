@@ -576,6 +576,32 @@ epics_fixture() {
   assert_output '[7200,1]'
 }
 
+@test "epics counts a plan's queued items by its plan: name and by its path in a task, each item once (ar-10008)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  jq -cn --arg p "$SANDBOX/plans/p.md" '
+    {slug: "n1", project: "game", mode: "plan", state: "queued", plan: $p, task: "phase two of \($p)"},
+    {slug: "n2", project: "game", mode: "oneshot", state: "queued", task: "phase 3 of the plan ~/x/plans/p.md"},
+    {slug: "n3", project: "game", mode: "oneshot", state: "done", plan: $p},
+    {slug: "n4", project: "game", mode: "oneshot", state: "queued", task: "see ~/x/plans/xp.md and p.md"}' >> "$SANDBOX/all-items.jsonl"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0].epics | INDEX(.id) | .["gm-1"].plans | map(.queued)' <<<"$output"
+  assert_output '[2]'
+}
+
+@test "forecast_items - lets go of the queue read's lock before it writes, so a reader of the same read beside it never waits on it for good (ar-10008)" {
+  epics_fixture
+  # 6000 open items of 300 bytes, 2 MB: a pipe and jq held 0.34 MB and not 0.7 MB on the workstation. The reader takes the first line, so the
+  # writer is under way, then reads the queue through bench_read, as forecast_iphases does beside the forecast's items
+  jq -cn --arg pad "$(printf '%0300d' 0)" 'range(6000) | {slug: "b\(.)", project: "game", mode: "oneshot", state: "queued", task: $pad}' >> "$SANDBOX/all-items.jsonl"
+  run timeout 60 bash -c 'source "$1"
+    side() { forecast_items - | { IFS= read -r _; bench_read $BENCH_ALL_ITEMS_CMD | wc -l; wc -l; }; }
+    with_reads side' items "$SUBJECT_SRC"
+  assert_success
+  assert_output $'6003\n6001'
+}
+
 @test "epics --project reads only that project's roadmap, and a project not listed fails naming it" {
   epics_fixture
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
