@@ -600,3 +600,33 @@ PY
   assert_line --partial "aw-walk-t or its row is left: see above"
   assert_line "left: "
 }
+
+@test "agent-web-shot --walk's tag step opens the Board on the row's pinned id:= link and waits for the row at the priority its bump left" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys, types
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+loaded, probes = [], []
+class M:
+    def __init__(self, bump):
+        self.bump = bump
+    def cmd(self, name, script=None, args=None, **_):
+        if script == w.SEEN_ROW:
+            probes.append(args[2:])
+            return {"value": True}
+        return {"value": self.bump if script == w.BUMP else {"ok": ""}}
+rec = types.SimpleNamespace(slug="aw-walk-t", row="agent-runtime:ar-7")
+for bump in ({"ok": ""}, {"refused": "no"}, {"fail": "never settled"}, None):
+    walk = w.Walk(M(bump), rec, lambda h: loaded.append(h) or True, lambda n: f"/out/walk-{n}.png")
+    walk.bump()
+    print(walk.tag())
+print("loaded: " + " ".join(sorted(set(loaded))))
+print("probes: " + " ".join(str(p) for p in probes))
+PY
+  assert_success
+  assert_line --index 0 "({'ok': ''}, '/out/walk-tag.png')"
+  # Board opens on `mine`; only the pinned link lists the agent's row there (hub-core table.rs on_chip)
+  assert_line "loaded: projects/all?q=id:=ar-7"
+  # agent-web's first read after the bump is its kept copy, the row's old line, which Save tags refuses
+  assert_line "probes: ['ar-7', 'normal'] ['ar-7', 'low'] ['ar-7', None] ['ar-7', None]"
+}
