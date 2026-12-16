@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# path-trace - time every command another command spawns through PATH, and name the one that ends last.
+#
+#   path-trace [--bin DIR]... [--cmd NAME]... [--] COMMAND [ARGS...]
+#
+# Puts a shim in front of each executable in every --bin DIR (default ~/.local/bin) and each --cmd NAME,
+# runs COMMAND with the shims first on PATH, and prints on stderr one line per traced call, ordered by
+# start: start and end in ms from the start of COMMAND, its duration, exit code and argv, indented by
+# depth (a call a traced call made is one level deeper). The last line names the direct child of
+# COMMAND that ended last, the read that sets the total when COMMAND runs its reads in parallel.
+# COMMAND's own stdout, stderr and exit code pass through, so `path-trace hub projects --page X >/dev/null`
+# shows only the trace. COMMAND itself is run unshimmed. Each traced call pays one bash start (a few
+# ms), so read the order and the gaps, not the absolute total. A call by absolute path is not seen, nor
+# is a call still running when COMMAND ends or one whose shim was killed by KILL. Linux.
+# A name with several copies on PATH: a call of it inside copy k's process tree (COMMAND included) runs
+# copy k+1, so a wrapper that walks PATH past itself reaches the next copy. So does any other nested call
+# of that name (`--cmd node` and a node script that runs node), where untraced it would run copy 0 again.
+
+set -uo pipefail
+
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+
+(( BASH_VERSINFO[0] >= 5 )) || { echo "path-trace: needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
+
+# A nesting cap: a wrapper this tool did not foresee that calls itself through PATH fails here, never
+# forks without end (a gh wrapper that takes the shim for the real gh did, 2026-12-16).
+MAX_DEPTH=64
+
+bins=() cmds=()
+while (( $# )); do
+  case $1 in
+    --bin) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; bins+=("$2"); shift 2 ;;
+    --cmd) [[ -n ${2:-} && $2 != */* ]] || { echo "path-trace: --cmd takes a command name, not a path" >&2; exit 2; }; cmds+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "path-trace: unknown option $1" >&2; usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+(( $# )) || { usage >&2; exit 2; }
+(( ${#bins[@]} )) || bins=("$HOME/.local/bin")
+
+[[ $BASH != *[[:space:]]* ]] || { echo "path-trace: bash at '$BASH' has a space, which a shim's #! line cannot hold" >&2; exit 2; }
+dir=$(mktemp -d "${TMPDIR:-/tmp}/path-trace.XXXXXX") && dir=$(cd -- "$dir" && pwd) || exit 1 # absolute: COMMAND may cd
+trap 'rm -rf "$dir"' EXIT
+mkdir "$dir/shims"
+log="$dir/log"
+: >"$log"
+# A shim on a noexec mount fails at its first call with a bare "Permission denied"; say why up front.
+printf '#!%s\n' "$BASH" >"$dir/probe" && chmod +x "$dir/probe" && "$dir/probe" ||
+  { echo "path-trace: cannot write and run a shim in $dir (noexec or full?); set TMPDIR to a dir that can" >&2; exit 1; }
+
+names=("${cmds[@]}")
+for b in "${bins[@]}"; do
+  # A shim runs what PATH finds for the name, so a dir off PATH traces some other copy, or nothing.
+  [[ ":$PATH:" == *":${b%/}:"* ]] || echo "path-trace: $b is not on PATH; its names trace whatever PATH finds for them" >&2
+  for f in "$b"/*; do [[ -f $f && -x $f ]] && names+=("${f##*/}"); done
+done
+
+# One shim per name, each match PATH holds for it baked in, so a call costs one bash start.
+# The shim cannot exec (it logs the end), so a caller's kill reaches the shim, not the command: it
+# forwards TERM, INT and HUP, or an orphaned reader holds its pipe open and the caller hangs. `<&0`
+# keeps stdin, which bash points at /dev/null for a background child, and `trap - INT QUIT` undoes the
+# ignore bash sets on one (a signal ignored when the shim started stays ignored, as it would untraced).
+# When the child dies by a signal (rc 129 to 159), the shim dies by the same one, so a calling bash
+# stops on a Ctrl-C as it would untraced. A child that exits 130 by itself reads the same way. Only a
+# signal whose default action ends the process is re-raised, by name since the numbers vary by arch:
+# a stop signal would suspend the shim and hang its caller (a child that exits 148 is SIGTSTP's code).
+# A wrapper that shadows a command (~/.local/bin/gh) finds the real one by walking PATH past itself,
+# and finds the shim, often through timeout, a pipe or $( ). So a shim passes the index of the match it
+# runs to that match's whole process tree in an env var, and a call of the same name inside the tree
+# runs the next match on PATH. Untraced, a helper of the wrapper that calls the name back would reach
+# the wrapper again; traced it reaches the next match. The var is keyed by this run's pid and the shim's
+# index, so `a-b` and `a_b` never share one, nor does a path-trace traced inside another.
+IFS=: read -ra pdirs <<<"$PATH"
+cname=${1##*/} cvar= creals=()
+i=0
+for n in "${names[@]}"; do
+  [[ -e $dir/shims/$n ]] && continue
+  # What `type -a -P` prints, without a fork per name (~/.local/bin holds hundreds).
+  reals=()
+  for p in "${pdirs[@]}"; do f=${p:-.}/$n; [[ -f $f && -x $f ]] && reals+=("$f"); done
+  (( ${#reals[@]} )) || continue
+  # One file reached through two PATH dirs (/bin and /usr/bin on a merged /usr) is one copy, or a
+  # call inside it would skip to itself. Resolved only for a name with several hits, one path per call
+  # so a path that fails to resolve cannot shift the rest.
+  if (( ${#reals[@]} > 1 )); then
+    declare -A seen=() && u=()
+    for f in "${reals[@]}"; do
+      rp=$(readlink -f -- "$f") || rp=$f
+      [[ -n ${seen[$rp]:-} ]] || { seen[$rp]=1; u+=("$f"); }
+    done
+    reals=("${u[@]}")
+  fi
+  v=PATH_TRACE_K$$_$(( i++ )) kx=
+  {
+    # The bash running this, by path: `env bash` would find a `bash` shim and run it as its own
+    # interpreter, a kernel-level loop the depth cap never sees.
+    printf '%s\n' "#!$BASH" 's=$EPOCHREALTIME d=${PATH_TRACE_DEPTH:-0}' # mechanism: the depth the calling shim passes down, none above COMMAND
+    printf '(( d < %d )) || { echo "path-trace: %s nested %d deep, stopped" >&2; exit 126; }\n' "$MAX_DEPTH" "${n//[^A-Za-z0-9_.-]/_}" "$MAX_DEPTH"
+    printf 'r=(%s)\nk=0\n' "$(printf '%q ' "${reals[@]}")"
+    if (( ${#reals[@]} > 1 )); then
+      printf '%s\n' "[[ \${$v:-} =~ ^[0-9]+\$ ]] && { k=\$(( $v + 1 )); (( k < \${#r[@]} )) || k=\$(( \${#r[@]} - 1 )); }"
+      kx=" $v=\$k"
+      [[ $n == "$cname" ]] && cvar=$v creals=("${reals[@]}")
+    fi
+    printf '%s\n' \
+      "(trap - INT QUIT; export PATH_TRACE_DEPTH=\$((d+1))$kx; exec \"\${r[k]}\" \"\$@\") <&0 & c=\$!" \
+      'for g in TERM INT HUP; do trap "kill -$g $c 2>/dev/null" "$g"; done' \
+      'wait "$c"; rc=$?' \
+      'while kill -0 "$c" 2>/dev/null; do wait "$c"; rc=$?; done'
+    printf 'a=%q; (( k )) && a+=" (${r[k]})"\n' "$n"
+    printf '%s\n' \
+      '(( $# )) && a+=" $*"; a=${a//$'"'"'\n'"'"'/ }; a=${a//$'"'"'\t'"'"'/ }' \
+      'printf "%s\t%s\t%s\t%s\t%s\n" "$s" "$EPOCHREALTIME" "$rc" "$((d+1))" "$a" >>"$PATH_TRACE_LOG"' \
+      'if (( rc > 128 && rc < 160 )); then' \
+      '  g=$(kill -l "$((rc-128))" 2>/dev/null) || g=' \
+      '  case $g in ""|CHLD|CONT|STOP|TSTP|TTIN|TTOU|URG|WINCH) ;; *) trap - "$g"; kill -"$g" $$ ;; esac' \
+      'fi' \
+      'exit "$rc"'
+  } >"$dir/shims/$n"
+  chmod +x "$dir/shims/$n"
+done
+
+top=$(type -P -- "$1") || top=$1
+# COMMAND, when it is one copy of a traced name (`path-trace -- gh pr list` with the gh wrapper), runs
+# as that copy: a wrapper's walk past itself then reaches the next one, not the shim's copy 0 (itself).
+cenv=()
+if [[ -n $cvar ]]; then
+  rt=$(readlink -f -- "$top") || rt=$top
+  for j in "${!creals[@]}"; do
+    rj=$(readlink -f -- "${creals[j]}") || rj=${creals[j]}
+    [[ $rj == "$rt" ]] && { cenv=("$cvar=$j"); break; }
+  done
+fi
+t0=$EPOCHREALTIME
+(trap - INT QUIT; export PATH="$dir/shims:$PATH" PATH_TRACE_LOG="$log" PATH_TRACE_DEPTH=0 "${cenv[@]}"; exec "$top" "${@:2}") <&0 &
+c=$!
+for g in TERM INT HUP; do trap "kill -$g $c 2>/dev/null" "$g"; done
+wait "$c"; rc=$?
+while kill -0 "$c" 2>/dev/null; do wait "$c"; rc=$?; done
+t1=$EPOCHREALTIME
+
+# EPOCHREALTIME takes the locale's radix; awk reads a dot.
+total=$(awk -v a="${t0/,/.}" -v b="${t1/,/.}" 'BEGIN { print int((b - a) * 1000 + 0.5) }')
+awk -F'\t' -v t0="${t0/,/.}" '
+  function ms(t) { sub(",", ".", t); return int((t - t0) * 1000 + 0.5) }
+  { s = ms($1); e = ms($2); printf "%08d\t%d\t%d\t%d\t%s\t%s\n", s, e, e - s, $3, $4, $5 }
+' "$log" | sort -t$'\t' -k1,1n -k5,5n | PATH_TRACE_CMD="$*" awk -F'\t' -v total="$total" '
+  BEGIN { printf "path-trace: %s\ntotal %d ms\n%7s %7s %7s %3s  %s\n", ENVIRON["PATH_TRACE_CMD"], total, "start", "end", "ms", "rc", "call" }
+  {
+    pad = ""; for (i = 1; i < $5; i++) pad = pad "  "
+    printf "%7d %7d %7d %3d  %s%s\n", $1 + 0, $2, $3, $4, pad, substr($6, 1, 160)
+    if ($5 == 1 && (last == "" || $2 >= lastend)) { last = $6; lastend = $2; lastdur = $3 }
+    n++
+  }
+  END {
+    if (last == "") print "no traced call"
+    else printf "%d traced call%s; last to end: %s at %d ms (took %d ms)\n", n, (n == 1 ? "" : "s"), last, lastend, lastdur
+  }
+' >&2
+
+exit "$rc"
