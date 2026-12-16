@@ -654,7 +654,7 @@ impl crate::table::Row for Card {
         format!(
             "{}\n{}\n{}",
             self.project,
-            self.goal,
+            self.goal.full(),
             self.status.search_text()
         )
         .to_lowercase()
@@ -1103,7 +1103,7 @@ pub fn wait_word(min: Option<i64>) -> String {
 
 /// An item no card owns, as the unlinked list words it: its project and whole title.
 fn unlinked(project: &str, title: &str) -> Shown {
-    Shown::note(&format!("{project}: {title}"))
+    Shown::note_led(project, title)
 }
 
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.

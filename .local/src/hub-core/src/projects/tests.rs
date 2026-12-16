@@ -126,6 +126,23 @@ fn the_note_folds_to_one_labelled_line_and_none_says_none() {
 }
 
 #[test]
+fn a_search_reads_the_whole_goal_past_its_cut() {
+    use crate::table::Row as _;
+    let card = Card {
+        project: "trader".into(),
+        goal: Shown::note(&format!("{}zebra", "word ".repeat(80))),
+        ..Default::default()
+    };
+    assert_ne!(card.goal.text(), card.goal.full(), "the goal is cut");
+    assert!(card.text().contains("zebra"));
+}
+
+#[test]
+fn an_unlinked_line_keeps_a_project_named_like_a_commit_type() {
+    assert_eq!(unlinked("docs", "fix(hub): Do d").text(), "docs: Do d");
+}
+
+#[test]
 fn the_list_sorts_filters_and_searches_on_the_one_view() {
     use crate::table::View;
     let card = |name: &str, stage: &str, prio: &str, version: &str, closed: u32| Card {

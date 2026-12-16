@@ -153,6 +153,18 @@ impl Shown {
         Shown::fit(role, &whole, &whole)
     }
 
+    /// [`Shown::note`] led by `lead` as written (a project name, which the cleaning would take
+    /// for a `docs:` head and drop): only the words after it are cleaned.
+    pub fn note_led(lead: &str, raw: &str) -> Shown {
+        let words = one_line(&text::clean(raw).shown());
+        let whole = [lead.trim(), words.as_str()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(": ");
+        Shown::fit(Role::Note, &whole, &whole)
+    }
+
     /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
     /// leave the tail room under the caps, so a long text never cuts the count off.
     pub fn note_ending(raw: &str, tail: &str) -> Shown {
@@ -865,6 +877,14 @@ mod tests {
     fn nothing_cut_leaves_no_full() {
         let v = serde_json::to_value(Shown::sub("Lab status")).unwrap();
         assert_eq!(v, json!({"role": "sub", "text": "Lab status"}));
+    }
+
+    #[test]
+    fn a_led_note_keeps_its_lead_and_cleans_the_rest() {
+        let n = Shown::note_led("ci", "fix(hub): Do d (ar-1)");
+        assert_eq!(n.text(), "ci: Do d");
+        assert_eq!(Shown::note_led("docs", "").text(), "docs");
+        assert_eq!(Shown::note_led("", "Do d"), Shown::note("Do d"));
     }
 
     #[test]
