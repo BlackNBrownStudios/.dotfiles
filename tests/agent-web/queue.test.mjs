@@ -408,7 +408,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
   let h = draw();
   assert.match(h, /<h3 class="sec">running <span class="n">9<\/span><\/h3>/);
   assert.deepEqual(heads(h), ["title", "project", "run", "pr", "ci"]);
-  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td><td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td><td class="bad">fail<\/td>/, "run, the PR linked, a failed CI red");
+  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td><td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td><td><span class="cchip state bad">Fail<\/span><\/td>/, "run, the PR linked, a failed CI red pill");
   // NEGATIVE CONTROL: a row with no PR or CI draws a dash in each, never a blank hue.
   assert.match(h, /data-slug="s1">.*?<td class="n">2h10<\/td><td class="muted">-<\/td><td class="muted">-<\/td>/);
   const pr = [item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } })];

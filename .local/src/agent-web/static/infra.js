@@ -383,11 +383,11 @@ const RECENT_CELLS = {
 };
 const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };
 const PAGE_ALERT_CELLS = {
-  sev: (a) => td("warn", esc(a.sev)),
+  sev: (a) => td("", statePill(a.sev, a.sev_level)),
   what: (a, l) => td("wrap", tblLink(l.what, shownFull(a.what))),
   source: (a) => td("muted", esc(a.source)),
   since: (a) => td("n", a.since ? stamp(a.since) : "-"),
-  state: (a) => td("muted", esc(a.state)),
+  state: (a) => td("", statePill(a.state, a.state_level)),
 };
 // The third-party services we depend on (hub_core::providers): the open incidents first, by
 // hub-core's verdict, then every provider with its status page. An answer that was not read is a
@@ -395,7 +395,7 @@ const PAGE_ALERT_CELLS = {
 const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incident"] };
 const PROV_CELLS = {
   provider: (r, l) => td("", tblLink(l.provider, r.name)),
-  state: (r) => td(lvl(r.level).trim(), esc(r.state)),
+  state: (r) => td("", statePill(r.state, r.level)),
   incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
 };
 const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");

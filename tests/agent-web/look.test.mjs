@@ -77,9 +77,15 @@ test("every status hue and the accent have a dark value (rule 2)", () => {
   for (const t of ["--idle", "--busy", "--wait", "--accent"]) assert.match(dark, new RegExp(`${t}:`), `${t} has no dark value`);
 });
 
-// A row's state word, by the field hub-core names it in: a cell that shows one of these is a state cell.
-const STATE_FIELD = /\b\w+\??\.(state|state_text|status|status_text|stage_text|verdict|sev|streak_word)\b/;
-// What one levelClass call hues: from the open `${` before it (`stackCell(r.state, levelClass(...))`) to the
+// A row's state word, by the field hub-core names it in (`d.ci`, not `d.ci.says`): a cell that shows one is a state cell.
+const FIELDS = "state|state_text|state_word|status|status_text|stage_text|verdict|sev|streak_word|result|conclusion|word|ci";
+const STATE_FIELD = new RegExp(`\\b\\w+\\??\\.(${FIELDS})\\b(?!\\.)`);
+// The same field as the printed value (`esc(r.state)`, `${r.state}`), not a word the class test reads.
+const PRINTED = new RegExp(`(?:esc\\(|\\$\\{)\\w+\\??\\.(${FIELDS})\\b(?!\\.)`);
+// A hand hue: levelClass or any other *Class( mapper, a *CLASS[ table, an interpolated class, a coloured
+// literal class, or a td() whose class is an expression or a colour. A grey `muted` label is not a hue.
+const HAND = /\b\w+Class\(|\b[A-Z_]+CLASS\[|class="\$\{|class="[^"$]*\b(?:bad|warn|ok|down)\b|\btd\((?!["`])|\btd\("[^"]*\b(?:bad|warn|ok|down)\b|<td\$\{/g;
+// What one hue colours: from the open `${` before it (`stackCell(r.state, levelClass(...))`) to the
 // element's close after it (`<td class="${levelClass(r.level)}">${esc(r.state)}</td>`, `td(levelClass(..), esc(..))`).
 const hued = (line, i) => {
   const before = line.slice(0, i), open = before.lastIndexOf("${");
@@ -89,9 +95,11 @@ const hued = (line, i) => {
 const static_ = new URL("agent-web/static/", root);
 const JS = readdirSync(static_).filter((f) => f.endsWith(".js"));
 
-test("a state word is a pill with a dot, never levelClass coloured text (rule 4)", () => {
+test("a state word is a pill with a dot, never hand-hued text (rule 4)", () => {
   assert.ok(JS.length > 20, `read ${JS.length} files from ${static_.pathname}`);
   const hits = JS.flatMap((f) => readFileSync(new URL(f, static_), "utf8").split("\n").flatMap((line, n) =>
-    [...line.matchAll(/levelClass\(/g)].map((m) => hued(line, m.index)).filter((h) => STATE_FIELD.test(h)).map((h) => `${f}:${n + 1}: ${h.trim()}`)));
+    [...line.matchAll(HAND)].map((m) => [m[0], hued(line, m.index)])
+      .filter(([op, h]) => !h.includes("statePill(") && (op === "levelClass(" ? STATE_FIELD : PRINTED).test(h))
+      .slice(0, 1).map(([, h]) => `${f}:${n + 1}: ${h.trim()}`)));
   assert.equal(hits.length, 0, `draw it with statePill(word, level) from ui.js:\n${hits.join("\n")}`);
 });
