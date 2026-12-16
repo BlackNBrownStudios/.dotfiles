@@ -126,40 +126,158 @@ dependents() {
 }
 
 # fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
-# .local/src/<crate>/target/, today the four fleet fronts tests.yml's queue-bin job builds for every
+# .local/src/<crate>/target/, today the fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
 # names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
 # (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
 # directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
 # in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
 # agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
-# went green while two agent_queue_holds.bats tests failed (ar-9382).
+# went green while two agent_queue_holds.bats tests failed (ar-9382). A change only to a crate's own
+# files rebuilds only the binaries whose code reaches it (crate_bins): a binary is affected only when
+# it runs changed code, and a bin that names no path into a module runs none of it (ci-queue-run-pick P4).
 fronts() {
-  local name t c l links crates seed
+  local name t c b l links all crates seed own files rest
+  local -A reach=()
   # shellcheck source=../.local/lib/crate-links.sh
   . "$ROOT/.local/lib/crate-links.sh"
   links=$(
     crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
       t=${t#"$ROOT/"}
-      printf '%s .local/bin/%s\n' "${t%%/target/*}" "$name"
+      printf '%s %s .local/bin/%s\n' "${t%%/target/*}" "${t##*/}" "$name"
     done
   )
   [ -n "$links" ] || return 0
-  crates=$("$DIR/rust-crates.sh")
-  seed=$(
-    for c in $crates; do
+  all=$("$DIR/rust-crates.sh")
+  own=$(
+    for c in $all; do
       awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
     done
-    # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
-    awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
-      ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n'
   )
+  # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
+  files=$(awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
+    ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n' | grep . | sort -u || true)
+  seed=$(printf '%s\n%s\n' "$own" "$files" | grep . | sort -u || true)
   [ -n "$seed" ] || return 0
-  crates=$(dependents "$crates" "$(sort -u <<<"$seed")")
-  while read -r c l; do
-    grep -qxF "$c" <<<"$crates" && echo "$l"
+  crates=$(dependents "$all" "$seed")
+  while read -r c b l; do
+    grep -qxF "$c" <<<"$crates" || continue
+    # Every binary of a crate a dependency or an embedded file rebuilt; of a crate whose own files
+    # are all that changed in its build, only those that reach the change.
+    if [ -z "${reach[$c]+x}" ]; then
+      rest=$(grep -vxF "$c" <<<"$seed" || true)
+      if grep -qxF "$c" <<<"$files" || { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
+        reach[$c]='*'
+      else
+        reach[$c]=$(crate_bins "$c" "$(awk -v p="$c/" 'index($0, p) == 1' <<<"$1")")
+      fi
+    fi
+    { [ "${reach[$c]}" = '*' ] || grep -qxF "$b" <<<"${reach[$c]}"; } && echo "$l"
   done <<<"$links"
   return 0
+}
+
+# crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
+# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
+# every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
+# module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
+# depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
+# src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
+# that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
+# macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
+# word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
+# of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
+# src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
+crate_bins() {
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges
+  local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
+  local -A changed=() bfile=() bpath=()
+  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
+  mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
+  # name<TAB>path of each [[bin]], from Cargo.toml.
+  bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
+    s && /^name[[:space:]]*=/ { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n) }
+    s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
+    s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
+  [ -n "$bins" ] || { echo '*'; return 0; }
+  while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
+  while read -r p; do
+    [ -n "$p" ] || continue
+    rel=${p#"$c"/}
+    m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
+    if [ -n "${bpath[$rel]+x}" ]; then changed[$rel]=1
+    elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
+    else echo '*'; return 0
+    fi
+  done <<<"$2"
+  # "<module> <file>" for every file of a module lib.rs declares.
+  list=$(find "$src" -name '*.rs' | sort | while read -r f; do
+    m=${f#"$src"/} m=${m%%[/.]*}
+    grep -qxF "$m" <<<"$mods" && echo "$m $f"
+  done || true)
+  # The reach graph, one "<from> <to>" edge a line: the root and each module to the modules it
+  # names, each bin to the root and to the modules its own file names.
+  # A method or trait impl a module writes for a type of another runs wherever that type is used,
+  # with no path to the module that holds it (acct and queue add methods to call::Call): an edge
+  # from each module that declares the type or the trait to it, from the root when none does.
+  # A parse that fails reads as every bin, never as no edge.
+  edges=$(impl_edges "$list") || { echo '*'; return 0; }
+  { {
+    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin | sed 's/^/@root /'
+    for m in $mods; do
+      crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
+    done
+    awk 'NF == 2 { print $2, $1 }' <<<"$edges"
+    for b in "${!bfile[@]}"; do
+      echo "@bin:$b @root"
+      crate_refs "$mods" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
+    done
+    } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
+    { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
+    END { for (s in bin) {
+      split("", seen); seen[s] = 1; q[1] = s; h = 1; t = 1
+      while (h <= t) {
+        u = q[h++]; if (u in hit) { print substr(s, 6); break }
+        n = split(adj[u], v, " "); for (i = 1; i <= n; i++) if (!(v[i] in seen)) { seen[v[i]] = 1; q[++t] = v[i] }
+      } } }'
+    for b in "${!bfile[@]}"; do [ -z "${changed[${bfile[$b]}]+x}" ] || echo "$b"; done
+  } | sort -u
+}
+
+# crate_refs <modules> <files...>: those of the modules the files name as a path (`json::`) or as a
+# word in a use statement. A token is a whole identifier, so `foo_json::` does not name json.
+crate_refs() {
+  local mods=$1 text
+  shift
+  [ "$#" -gt 0 ] || return 0
+  text=$(cat "$@" 2>/dev/null || true)
+  { grep -oE '[A-Za-z0-9_]+::' <<<"$text" | sed 's/::$//'
+    tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' | grep -oE '[A-Za-z0-9_]+'
+  } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
+}
+
+# impl_edges <list>: for each impl in a top module whose self type and trait are both declared
+# outside it, "<module> <declaring module>", or "<module> @root" when no top module declares
+# either. The list has "<module> <file>" lines. A header that spans lines parses to no
+# names, so it lands on the root: over-reading again, never under.
+impl_edges() {
+  awk 'BEGIN { n = split(ARGV[1], l, "\n"); ARGV[1] = ""; for (i = 1; i <= n; i++) if (split(l[i], lf, " ") == 2) { mod[lf[2]] = lf[1]; ARGV[ARGC++] = lf[2] } }
+    { m = mod[FILENAME] }
+    match($0, /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(unsafe[ \t]+)?(struct|enum|union|type|trait)[ \t]+[A-Z][A-Za-z0-9_]*/) {
+      w = substr($0, RSTART, RLENGTH); sub(/.*[ \t]/, "", w); decl[w] = decl[w] " " m; in_[m, w] = 1
+    }
+    /^[ \t]*(unsafe[ \t]+)?impl([ \t<]|$)/ { hdr[++n] = $0; hm[n] = m }
+    function last(s) { sub(/<.*/, "", s); r = ""; while (match(s, /[A-Z][A-Za-z0-9_]*/)) { r = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }; return r }
+    END { for (i = 1; i <= n; i++) {
+      h = hdr[i]; m = hm[i]; sub(/\{.*/, "", h); sub(/[ \t]where[ \t].*/, "", h); sub(/^[ \t]*(unsafe[ \t]+)?impl/, "", h)
+      if (substr(h, 1, 1) == "<") { d = 0; for (j = 1; j <= length(h); j++) { c = substr(h, j, 1); if (c == "<") d++; else if (c == ">" && --d == 0) break }; h = substr(h, j + 1) }
+      tr = ""; self = h; if (index(h, " for ")) { tr = substr(h, 1, index(h, " for ") - 1); self = substr(h, index(h, " for ") + 5) }
+      sn = last(self); tn = last(tr)
+      if ((sn != "" && in_[m, sn]) || (tn != "" && in_[m, tn])) continue
+      split(decl[sn] decl[tn], ks, " "); f = 0
+      for (k in ks) if (ks[k] != m) { print m, ks[k]; f = 1 }
+      if (!f) print m, "@root"
+    } }' "$@" | sort -u
 }
 
 [ -n "$base" ] || full "not a pull request"

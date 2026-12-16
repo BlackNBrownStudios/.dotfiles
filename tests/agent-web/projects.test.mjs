@@ -516,7 +516,7 @@ test("Projects > Sprints is the windows' shared table, its version a link to its
   ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], sprLastOf([{ profile: "bnb", project: "demo", version: "v0.2.0", line: "delivered 3 of 4" }])) };
   vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
-  assert.match(box("p-sprints").innerHTML, /<h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2><div id="p-sw-all"><\/div>.*Last score <span class="n">1<\/span>.*<div id="p-sl"><\/div>/s);
+  assert.match(box("p-sprints").innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2><\/div><div id="p-sw-all"><\/div>.*Last score <span class="n">1<\/span>.*<div id="p-sl"><\/div>/s);
   const html = box("p-sw-all").innerHTML, last = box("p-sl").innerHTML;
   assert.match(html, /<div data-tbl="sw">.*id="p-sw-all-q"/s, "the windows draw with their own bar, under their own prefix");
   assert.match(html, /<td><a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.3\.1">v0\.3\.1<\/a><\/td><td>11-19 15:59<\/td><td>11-20 15:59<\/td><td class="muted">queued<\/td>/, "a queued sprint starts at the open one's cut");
@@ -850,7 +850,7 @@ const drawDeliv = async (d) => {
 
 test("Deliverables is its own inner tab's table: the head, one row per epic, then the coverage line", async () => {
   const html = await drawDeliv(deliv());
-  assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><h2 class="sec warn" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "an epic behind hues the head");
+  assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><div class="kb-phead"><h2 class="sec warn" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "an epic behind hues the head");
   assert.match(await drawDeliv(deliv({ behind: 0 })), /<h2 class="sec" id="sec-deliverables">/, "the control: none behind, a plain head");
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
   assert.match(html, />behind<.*>on track<.*>verify</s);
@@ -938,6 +938,7 @@ const drawLadder = async (l) => {
 
 test("Ladder: the gate, filer and kinds lines, projects failing in red, a check that could not run, the requirements", async () => {
   const { stages, reqs: r } = await drawLadder(ladder());
+  assert.match(stages, /^<div id="p-lad-head"><div class="kb-phead"><h2 class="sec">Ladder<\/h2><\/div><h2 class="sec bad" id="sec-stages">/, "the page head, then the stages section's");
   assert.match(stages, /<h2 class="sec bad" id="sec-stages">Projects by stage <span class="n">2<\/span><\/h2>/, "a failing project reddens the head");
   assert.match(stages, /<div class="cline vital warn"><b>Gate<\/b> report only until 2026-11-19 \(in 6 days\)<\/div>/);
   assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">nightly, last 04:30 today: 2 filed<\/a>/);
@@ -1144,7 +1145,7 @@ test("Coverage is one row per typed project, a cell its department's word linked
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
-  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
+  assert.match(cov, /<div class="kb-phead"><h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
   assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
   assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);

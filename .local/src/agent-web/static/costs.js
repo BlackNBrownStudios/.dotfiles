@@ -350,7 +350,9 @@ const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</
 // Open like every section (rule 4), its level on the head; a MISMATCH is its table's amber tile.
 function consumerRows(c) {
   const labels = Object.fromEntries(c.columns.map((k, i) => [k, [c.headers[i].toLowerCase()]]));
-  const row = (r) => `<tr>${c.columns.map((k) => `<td${r.level === "bad" ? ' class="bad"' : ""}>${esc(r[k])}</td>`).join("")}</tr>`;
+  // budget, spent and fallback are display::Shown; the other cells are names and states.
+  const cellText = (v) => (typeof v === "string" ? v : shownFull(v));
+  const row = (r) => `<tr>${c.columns.map((k) => `<td${r.level === "bad" ? ' class="bad"' : ""}>${esc(cellText(r[k]))}</td>`).join("")}</tr>`;
   return c.rows.length ? tblPanel(tblHead(c.table, labels), c.rows.map(row))
     : `<div class="panel muted">${c.table.total ? "No consumer matches." : "No consumer configured."}</div>`;
 }
@@ -363,7 +365,7 @@ function costsConsumers(d) {
   return fold("csec", secHead("", "Consumers", tblCount(c.table), c.level === "ok" ? null : c.level),
     (notes ? `<div class="panel">${notes}</div>` : "") +
     tblBlock("c", "costs-cons", c.table, "search, or priority:low -status:ok", () => consumerRows(c)) +
-    `<div class="panel muted">${c.pools.map((l) => `<div>${esc(l)}</div>`).join("")}<div>${esc(c.routes)}</div></div>` +
+    `<div class="panel muted">${c.pools.map((l) => `<div>${esc(l)}</div>`).join("")}<div>${esc(shownFull(c.routes))}</div></div>` +
     `<div class="muted fold">${c.legend.map(([t, x]) => `${esc(t.toLowerCase())}: ${esc(x)}`).join("; ")}</div>`,
     { k: "consumers", id: "sec-consumers", open });
 }

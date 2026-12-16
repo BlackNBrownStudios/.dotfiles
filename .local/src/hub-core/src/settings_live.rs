@@ -196,7 +196,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
             by: h.by.clone(),
             since: h.since.map_or("-".into(), at),
             until: h.until.map_or("-".into(), at),
-            reason: Shown::note(&h.reason),
+            reason: h.reason.clone(),
             can_release: h.kind != "claim",
             level: if h.standing(now) { "warn" } else { "ok" },
             since_at: h.since,

@@ -33,9 +33,9 @@ const day = {
     target: "daily", profile: "personal", path: "/n/journal/daily/2026-11-05.md", rel: "journal/daily/2026-11-05",
     title: { role: "title", text: "2026-11-05" }, exists: true, date: "2026-11-05", prev: "2026-11-04", next: null, hash: "aa",
     markdown: "# 2026-11-05\n\n## Focus\n- [ ] fix the menu #p:demo\n",
-    links: [{ target: "outbox", label: "outbox", exists: true }, { target: "status/inbox", label: "status/inbox", exists: true },
-      { target: "journal/refs/2026-11-05/briefing", label: "journal/refs/2026-11-05/briefing", exists: true },
-      { target: "lab/projects/index", label: "lab/projects/index", exists: true }, { target: "gone", label: "gone", exists: false }],
+    links: [{ target: "outbox", label: { role: "name", text: "outbox" }, exists: true }, { target: "status/inbox", label: { role: "name", text: "status/inbox" }, exists: true },
+      { target: "journal/refs/2026-11-05/briefing", label: { role: "name", text: "journal/refs/2026-11-05/briefing" }, exists: true },
+      { target: "lab/projects/index", label: { role: "name", text: "lab/projects/index" }, exists: true }, { target: "gone", label: { role: "name", text: "gone" }, exists: false }],
   },
   focus: {
     lanes: [lane("Urgent", "- [ ] fix the menu #p:demo #urgent\n- [/] wire the bar", 2, 0), lane("High", "", 0, 0), lane("Done", "- [x] water plants", 0, 1)],
