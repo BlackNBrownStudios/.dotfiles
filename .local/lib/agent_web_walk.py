@@ -382,7 +382,8 @@ const armReturn = async () => {
 # The item's bar once agent-web shows the item queued, holding that state's own Return to board
 # (flow.json gives item-return to queued alone), or the failed read's line (not read): true once there.
 # A session's item is added running and moved queued, and agent-web may still draw the running bar
-# (Comment, Stop and cancel) a minute after the move, so any button is not enough (ar-10029).
+# (Comment, Stop and cancel) after the move (measured: over a minute in 2 of 3 live walks, 2026-12-16,
+# ar-10021), so any button is not enough (ar-10029).
 SEEN_ITEM = PRELUDE + r"""
 until(() => bar() && (bar().querySelector('[data-abn="item-return"]') || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
 """
