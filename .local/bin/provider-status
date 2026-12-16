@@ -58,29 +58,46 @@ verdict() {
     '{$name, $kind, $page, $state, incidents: $incidents[0]}' >> "$tmp/rows"
 }
 
-# forgejo_incidents <path>: our Forgejo, so no answer is an outage, never an unreadable feed. The
-# health endpoint (IETF health+json) at <path> on each host in $forge_hosts, read at once so two
-# dead hosts cost one timeout. No -f: Forgejo answers fail with HTTP 424, so the body is read on
-# any status. An answered fail, or an error status with no health body (a proxy's 502), is
-# critical; no answer, or a 2xx with no status, is major, since it may be this machine's path (one
-# name is tailnet-only); warn is minor. Prints the incidents array; always succeeds.
+# forgejo_incidents <path>: our Forgejo, read at its health endpoint (IETF health+json) at <path>
+# on each host in $forge_hosts, at once so two dead hosts cost one timeout. No -f: Forgejo answers
+# fail with HTTP 424, so the body is read on any status. An answered fail, or a 5xx with no health
+# body (a proxy in front of a dead Forgejo), is critical; warn is minor. Any other answer with no
+# health status (a redirect, an Access 403, a moved endpoint's 404, a 429, a login page) proves
+# nothing about Forgejo, so it is unreadable, never an outage. A host that does not answer is
+# major when no host answered; while another name answers it is minor (pages normal), since it may
+# be only this machine's path (one name is tailnet-only) but users of that name are cut off
+# too. Prints the incidents array; nonzero when none is open and a host was unreadable.
 forgejo_incidents() {
-  local h i=0
+  local h hits st impact i=0 unread=0
   for h in $forge_hosts; do
     i=$((i + 1))
-    ( st="no answer" impact=major
-      if code="$(curl -s -m 10 --retry 1 --retry-all-errors --retry-delay 2 -o "$tmp/forge$i" -w '%{http_code}' "https://$h$1")"; then
-        if st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)"; then
-          case "$st" in pass) exit 0 ;; warn) impact=minor ;; *) impact=critical ;; esac
-        elif [[ "$code" == 2* ]]; then st="no health status"
-        else st="HTTP $code" impact=critical; fi
+    ( if ! code="$(curl -s -m 10 --retry 1 --retry-all-errors --retry-delay 2 -o "$tmp/forge$i" -w '%{http_code}' "https://$h$1")"; then
+        printf '%s' "$h" > "$tmp/forge$i.silent"; exit 0
+      fi
+      : > "$tmp/forge$i.answered"
+      if st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)"; then
+        case "$st" in pass) exit 0 ;; warn) impact=minor ;; *) impact=critical ;; esac
+      elif [[ "$code" == 5* ]]; then st="HTTP $code" impact=critical
+      else
+        echo "provider-status: Forgejo $h answered HTTP $code with no health status" >&2
+        : > "$tmp/forge$i.unread"; exit 0
       fi
       jq -nc --arg name "$h health: $st" --arg impact "$impact" --arg url "https://$h$1" \
         '{$name, $impact, components: [], shortlink: $url}' > "$tmp/forge$i.hit" ) &
   done
   wait
-  cat "$tmp"/forge*.hit 2>/dev/null | jq -cs .
+  st="no answer" impact=major
+  compgen -G "$tmp/forge*.answered" > /dev/null && st="no answer, another name answers" impact=minor
+  for h in "$tmp"/forge*.silent; do
+    [ -e "$h" ] || continue
+    jq -nc --arg name "$(cat "$h") health: $st" --arg impact "$impact" --arg url "https://$(cat "$h")$1" \
+      '{$name, $impact, components: [], shortlink: $url}' > "${h%.silent}.hit"
+  done
+  hits="$(cat "$tmp"/forge*.hit 2>/dev/null | jq -cs .)"
+  compgen -G "$tmp/forge*.unread" > /dev/null && unread=1
   rm -f "$tmp"/forge*
+  [ "$hits" = '[]' ] && [ "$unread" = 1 ] && return 1
+  printf '%s\n' "$hits"
 }
 
 # hetzner_incidents <page file>: the status.hetzner.com page's Next.js data, as the incidents

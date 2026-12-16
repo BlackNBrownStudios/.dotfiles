@@ -348,9 +348,23 @@ fj() {
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
   assert_line 'UNREACHABLE Hetzner: status.hetzner.com'
+
+  # an outage filed on a whole parent (Cloud, a location tree) covers our server too, but one on a
+  # sibling product (Object Storage, whose chain also holds Cloud) does not
+  hz "[$(hi 30 'Cloud API down' in_progress outage 2)]"
+  run "$REPO_ROOT/.local/bin/provider-status" Hetzner
+  assert_failure 1
+  assert_line 'Hetzner: Cloud API down (major)'
+  hz "[$(hi 31 'Buckets slow' in_progress outage 91)]"
+  run "$REPO_ROOT/.local/bin/provider-status" Hetzner
+  assert_success
+  hz "[$(hi 32 'All locations' in_progress outage 13)]"
+  run "$REPO_ROOT/.local/bin/provider-status" Hetzner
+  assert_failure 1
+  assert_line 'Hetzner: All locations (major)'
 }
 
-@test "Forgejo is our own: warn is minor, fail critical, no answer major, and no host listed unreachable" {
+@test "Forgejo is our own: warn is minor, fail or a 5xx critical, no answer from every host major, and no host listed unreachable" {
   fj forge.test warn
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
@@ -364,33 +378,56 @@ fj() {
   assert_line 'Forgejo: forge.test health: fail (critical)'
   assert_line 'page: urgent'
 
-  # a proxy's error page in front of a dead Forgejo is an answered failure, but a 2xx with no
-  # health status is not proof of one
+  # a proxy's 5xx in front of a dead Forgejo is an answered failure
   printf '<html>Bad Gateway</html>' > "$SANDBOX/feeds/forge.test.json"; printf 502 > "$SANDBOX/feeds/forge.test.code"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Forgejo: forge.test health: HTTP 502 (critical)'
   assert_line 'page: urgent'
-  printf 200 > "$SANDBOX/feeds/forge.test.code"
-  run "$REPO_ROOT/.local/bin/provider-status"
-  assert_failure 1
-  assert_line 'Forgejo: forge.test health: no health status (major)'
-  assert_line 'page: high'
 
-  # every listed host is read, and a host that does not answer is down, never unreachable
-  fj forge.test pass
-  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
-  assert_failure 1
-  assert_line 'Forgejo: alt.test health: no answer (major)'
-  assert_line 'page: high'
-  refute_line --partial 'forge.test health'
-  refute_line --partial 'UNREACHABLE'
-  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status" --json Forgejo
-  jq -e '.[0].page == "https://forge.test" and .[0].incidents[0].url == "https://alt.test/api/healthz"' <<<"$output"
-
+  # no host listed is unreachable
   FORGE_HOSTS='' run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 2
   assert_line 'UNREACHABLE Forgejo: fleet-forge hosts'
+}
+
+@test "a Forgejo answer with no health status (2xx, 3xx, 4xx) is unreadable, never an outage" {
+  printf '<html>Sign in</html>' > "$SANDBOX/feeds/forge.test.json"
+  for code in 200 302 403 404 429; do
+    printf '%s' "$code" > "$SANDBOX/feeds/forge.test.code"
+    run "$REPO_ROOT/.local/bin/provider-status"
+    assert_failure 2
+    assert_line 'UNREACHABLE Forgejo: forge.test'
+    assert_line 'page: normal'
+    refute_line --partial 'Forgejo: forge.test health'
+  done
+  # an open incident on another host still outranks the unreadable one
+  fj alt.test fail 424
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: alt.test health: fail (critical)'
+  assert_line 'page: urgent'
+}
+
+@test "a Forgejo host that does not answer is major when no host answers, minor while another does" {
+  # another name answers pass: the silent one may be only this machine's path (a tailnet-only name
+  # off the tailnet), but users of that name are cut off too, so it pages normal
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: alt.test health: no answer, another name answers (minor)'
+  assert_line 'page: normal'
+  refute_line --partial 'forge.test health'
+
+  # no host answers: Forgejo is down, never unreachable
+  rm "$SANDBOX/feeds/forge.test.json"
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: no answer (major)'
+  assert_line 'Forgejo: alt.test health: no answer (major)'
+  assert_line 'page: high'
+  refute_line --partial 'UNREACHABLE'
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status" --json Forgejo
+  jq -e '.[0].page == "https://forge.test" and (.[0].incidents | map(.url) | sort) == ["https://alt.test/api/healthz","https://forge.test/api/healthz"]' <<<"$output"
 }
 
 @test "Tailscale trips on its coordination service or relays, or an incident naming nothing" {

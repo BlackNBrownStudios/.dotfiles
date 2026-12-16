@@ -18,9 +18,11 @@
 #               components are the system it names and that system's parents (HEL1-DC2, HEL1).
 #   forgejo     our Forgejo: the feed is a path, its health endpoint (IETF health+json), read on
 #               each host `fleet-forge hosts` lists, since this public file cannot name them. pass is
-#               clear, warn minor, an answered fail (HTTP 424) or an error status with no health
-#               body critical, and no answer major (the reader's own path may be the fault). No
-#               host listed is unreachable.
+#               clear, warn minor, an answered fail (HTTP 424) or a 5xx with no health body
+#               critical. Any other answer with no health status (3xx, 403, 404, 429) is
+#               unreachable, never an outage. A host that does not answer is major when no host
+#               answered, and minor while another does (that name's path, maybe only the reader's).
+#               No host listed is unreachable.
 # A feed that cannot be read, or a kind the script does not know, reads unreachable, never ok.
 #
 # GitHub: the components CI, pushes and landing go through; its feed is mostly Copilot.
@@ -45,7 +47,8 @@
 # region-wide event, and IAM, which is global.
 # Hetzner: forge-hel1, a Cloud server in HEL1 with a Cloud Volume (/mnt/forgejo), the Forgejo host.
 # Its systems a Cloud incident names carry no location, so any Cloud Server incident counts, and so
-# does an incident naming no system (or one not in the page's tree), as for Tailscale.
+# does an incident naming no system (or one not in the page's tree), as for Tailscale, and one filed
+# on a whole parent (Cloud, Locations, Network: its first component is the system it names).
 # Object Storage, dedicated servers, vSwitch and the other locations are not ours.
 # Forgejo: the origin every repo lands on (home-config apps/forgejo), at each of its host names.
 # Tailscale: the tailnet the fleet's ssh and the Forgejo runner reach each other over; its
@@ -58,6 +61,6 @@ Cerebras	statuspage	https://status.cerebras.ai/api/v2/incidents/unresolved.json	
 SambaNova	statuspage	https://status.sambanova.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; . == "SambaCloud API Gateway")
 DigitalOcean	statuspage	https://status.digitalocean.com/api/v2/incidents/unresolved.json	any(.components[]?; (.group_id == null and .name == "API") or (.group_id != null and IN(.name; "Global","NYC3") and (IN(.group_id; "gg1fsz7m9gvs","jjs48vwjlqjr","b3tklvcyzvh0","q6r6dg0ss2js","hz17hg2dwjj5","w58nj58q89nt","2d23wwyqgq6m","yvtl1p0j2qd7","x3cbs997brly") | not)))
 AWS	aws-health	https://health.aws.amazon.com/public/currentevents	any(.components[]?.name; IN("ec2-us-east-2","ec2systemsmanager-us-east-2","s3-us-east-2","sts-us-east-2","vpc-us-east-2","internetconnectivity-us-east-2","multipleservices-us-east-2","iam"))
-Hetzner	hetzner	https://status.hetzner.com/	.components == [] or any(.components[]?.name; IN("Cloud Server","Cloud Volume","Networks","Cloud-Network","HEL1","Network-HEL1","Backbone"))
+Hetzner	hetzner	https://status.hetzner.com/	.components == [] or (.components[0].name | IN("Cloud","Locations","Network")) or any(.components[]?.name; IN("Cloud Server","Cloud Volume","Networks","Cloud-Network","HEL1","Network-HEL1","Backbone"))
 Forgejo	forgejo	/api/healthz	true
 Tailscale	incidentio	https://status.tailscale.com/api/v1/summary	.components == [] or any(.components[]?.name; IN("Coordination service","DERP relay servers"))
