@@ -438,9 +438,13 @@ own_parked_pr() {
 # ended without landing), or stamped on another host, which this host cannot read: 1, said in the log, and the
 # lander requeue runs as before, so one headless try per head and no time limit. Also 1, with no start, for a
 # Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is
-# settle_partial's), and when the unit does not start (no user manager).
+# settle_partial's), and when the stamp or the unit's start fails (no user manager). The stamp goes first, so a
+# started unit always has one and the bound holds. A start is gated as a session's is: none under the dispatch
+# hold or this machine's own load (machine_why: agent-land's overlay_gate runs bats here), and one a pass, so a
+# backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace, never all at
+# once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks again.
 headless_land() {
-  local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host plan=()
+  local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] && [ -z "$(pr_fj "$it" "$pr")" ] || return 1
   host=$(hostname -s 2>/dev/null) || host=$(hostname)
   stamp=$(jq -r '.headless_land // ""' <<<"$it")
@@ -450,12 +454,22 @@ headless_land() {
     logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} (unit $unit on ${stamp#* }) ended without landing it, or runs on that host where this reap cannot see it ($(journalctl --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null | tail -n 1)); a lander session takes it"
     return 1
   fi
+  why=$(stage_held dispatch) || why=$(machine_why)
+  [ -n "$why" ] || [ -z "${HEADLESS_STARTED:-}" ] || why="this pass started its one headless land"
+  if [ -n "$why" ]; then
+    logline "queue item $slug: PR $pr green at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
+    return 0
+  fi
+  agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr green at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null || {
+    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} not started: its headless_land stamp did not write, so a lander session takes it"
+    return 1
+  }
   eval "plan=($(plan_land_args "$it"))"
   dispatch_land "$unit" "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" || {
     logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so a lander session takes it"
     return 1
   }
-  agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr green at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null || :
+  HEADLESS_STARTED=1
   logline "queue item $slug: PR $pr green at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
   echo "landing queue item $slug headless (PR $pr green at ${head:0:12}, unit $unit)"
 }

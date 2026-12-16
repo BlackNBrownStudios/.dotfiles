@@ -275,7 +275,8 @@ load 'fleet_dispatch_reap_pr'
 }
 
 @test "reap: a green PR whose headless unit does not start goes to its lander; a red PR never lands headless" {
-  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 host
+  host=$(hostname -s 2>/dev/null) || host=$(hostname)
   pr_item OPEN
   run cmd_reap
   fix_ended "$h1" FAIL
@@ -288,7 +289,39 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} did not start" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" ""
+  # The stamp went first, so a start that failed still spent this head's one headless try.
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" "$h2 $host"
+}
+
+# The validation of #5882: a reap started a unit for every green PR, past the dispatch hold and the load pace, and
+# agent-land's overlay_gate runs bats here, so a backlog of 11 green PRs ran 11 at once.
+@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace, and after the pass's one start" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  fix_ended "$h1" PASS
+  stub agent-hold '[ "$2" = dispatch ] && { echo "held: dispatch since 2026-12-16T09:00 by human: reboot"; exit 1; }; exit 0'
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: .*reboot" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  stub agent-hold 'exit 0'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run cmd_reap
+  refute_output --partial 'fix-crash'
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  HEADLESS_STARTED=1 run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
+  assert_success
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: this pass started its one headless land" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
+  # NEGATIVE CONTROL: with every gate open the same reap starts it, a start the environment names included (cmd_reap's own count).
+  HEADLESS_STARTED=1 run cmd_reap
+  assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
 
 # 2026-12-15: agent-ask post ran the judge inline, which answered retry seconds after each ask; the answer went to the
