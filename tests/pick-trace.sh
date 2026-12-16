@@ -99,7 +99,8 @@ _test_pick_trace_names() {
 # _test_pick_trace_read <map> <dir>: the map against HEAD, run in <dir> (its sums and tests files) with
 # PICK_S0 the changed functions, `<file>\t<func>` a line. Prints `S <test>` for each test the map cannot
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
-# run called a function the change reaches and `R <name>` for each such function (test_pick_trace).
+# run called a function the change reaches and `R <name>` for each function at HEAD that names a changed
+# one, to any depth (test_pick_trace).
 _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
@@ -112,7 +113,7 @@ _test_pick_trace_read() {
     }
     FILENAME == ARGV[2] {
       if ($1 == "-") { print "W\tspan() cannot read " $2 " at HEAD"; bad = 1; exit }
-      k = $1 FS $2; if (!(k in mapsum) || mapsum[k] != $3) { D[k]; ids[k] = $4 }
+      k = $1 FS $2; ids[k] = $4; if (!(k in mapsum) || mapsum[k] != $3) D[k]
       next
     }
     { if (!($1 in mapt) || mapt[$1] == "-" || mapt[$1] != $2) print "S\t" $1 }
@@ -122,31 +123,37 @@ _test_pick_trace_read() {
       for (i = 1; i <= n; i++) if (a[i] != "") {
         split(a[i], kf, "\t"); k = kf[1] FS kf[2]
         if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is not in the map"; exit }
-        inS[k]; sname[kf[2]]; prefixes(kf[2], P)
+        inS[k]; if (!(kf[2] in rname)) { rname[kf[2]]; q[++nq] = kf[2] }
       }
-      # What each function that changed since the map names: a word that can call (scan()), or a
-      # name it builds (`"cmd_$v"`), as " w " and " b:w ".
-      for (k in D) {
+      # Who names what, for every function at HEAD: by[w] the functions with a word w that can call
+      # (scan()), bb[w] those that build a name from w (`"cmd_$v"`).
+      for (k in ids) {
         split("", c); split("", b); m = split(ids[k], il, ",")
         for (j = 1; j <= m; j++) while ((getline ln < il[j]) > 0) scan(ln, c, b)
         for (j = 1; j <= m; j++) close(il[j])
-        s = " "; for (t in c) s = s t " "; for (t in b) s = s "b:" t " "; names[k] = s
+        for (t in c) by[t] = by[t] "\n" k
+        for (t in b) bb[t] = bb[t] "\n" k
       }
-      for (more = 1; more; ) {
-        more = 0
-        for (k in D) if (!(k in inS)) {
-          hit = ""
-          for (t in sname) if (index(names[k], " " t " ")) { hit = t; break }
-          if (hit == "") for (t in P) if (index(names[k], " b:" t " ")) { hit = t; break }
-          if (hit == "") continue
-          split(k, kf, FS)
-          if (kf[2] == "(top)") { print "W\tthe top-level code of " kf[1] " changed since the map and names " hit; exit }
-          if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " hit; exit }
-          inS[k]; sname[kf[2]]; prefixes(kf[2], P); more = 1
+      # The functions at HEAD that name a changed one, to any depth (rname). One that also changed
+      # since the map joins the changed ones: the trace of a test that ran it predates the code that
+      # can now take it to the change, through a function that did not change too (validation). Its
+      # top-level code, or one new since the map, leaves the change to the read.
+      for (qi = 1; qi <= nq; qi++) {
+        t = q[qi]; l = by[t]; split("", P); prefixes(t, P); for (p in P) l = l bb[p]
+        m = split(l, kl, "\n")
+        for (j = 2; j <= m; j++) {
+          k = kl[j]; if (k in seen) continue
+          seen[k]; split(k, kf, FS)
+          if (k in D) {
+            if (kf[2] == "(top)") { print "W\tthe top-level code of " kf[1] " changed since the map and names " t; exit }
+            if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " t; exit }
+            inS[k]
+          }
+          if (kf[2] != "(top)" && !(kf[2] in rname)) { rname[kf[2]]; q[++nq] = kf[2] }
         }
       }
       for (k in inS) { m = split(calls[k], tl, "\n"); for (j = 2; j <= m; j++) print "H\t" tl[j] }
-      for (t in sname) print "R\t" t
+      for (t in rname) print "R\t" t
     }' "$map" sums tests)
 }
 
@@ -155,34 +162,35 @@ _test_pick_trace_read() {
 # agent-queue), one a line. Such a file may call into the scope in a way the trace never saw (a script that
 # now runs `agent-queue add`), so the tests that run it are judged by the read (test_pick_trace). A test
 # file of the fast tiers and a .bash beside it are left out: their own change since the map already marks
-# them (_test_pick_trace_tests' blobs).
+# them (_test_pick_trace_tests' blobs). So are docs and media, which no test runs. The paths are named
+# first and the diff reads only the rest: in the weights job's blob:none checkout each blob the diff reads
+# is fetched (validation; measured on 3 days of main in a blob:none clone: 781 files, 9 MB packed in 3.7 s
+# unfiltered, 5 MB in 3.1 s so).
+_TEST_PICK_TRACE_INERT_RE='\.(md|txt|svg|png|jpe?g|gif|webp|ico|ttf|otf|woff2?|wav|mp3|ogg|pdf|pb)$'
 _test_pick_trace_since() {
-  local tools=${_TEST_PICK_TRACE_RE#*\(}
+  local tools=${_TEST_PICK_TRACE_RE#*\(} list diff paths=()
   tools=${tools%%\)*}
-  git -C "$_TEST_PICK_REPO" -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$1" "$2" |
-    PICK_NAMES=$3$'\n'${tools//|/$'\n'} PICK_RE=$_TEST_PICK_TRACE_RE awk '
-      BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
-      /^\+\+\+ / {
-        f = substr($0, 5)
-        if (f !~ /^b\//) { f = ""; next }
-        f = substr(f, 3)
-        if (f ~ ENVIRON["PICK_RE"] || f ~ /^tests\/(unit|integ)\/.*\.(bats|bash)$/) f = ""
-        next
+  list=$(git -C "$_TEST_PICK_REPO" -c core.quotePath=false diff --name-only --no-renames "$1" "$2") || return 1
+  mapfile -t paths < <(grep -vE -e "$_TEST_PICK_TRACE_RE" -e '^tests/(unit|integ)/.*\.(bats|bash)$' -e "$_TEST_PICK_TRACE_INERT_RE" <<<"$list" | grep . || true)
+  [ ${#paths[@]} -gt 0 ] || return 0
+  diff=$(git -C "$_TEST_PICK_REPO" --literal-pathspecs -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$1" "$2" -- "${paths[@]}") || return 1
+  PICK_NAMES=$3$'\n'${tools//|/$'\n'} awk '
+    BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
+    /^\+\+\+ / { f = substr($0, 5); f = f ~ /^b\// ? substr(f, 3) : ""; next }
+    /^\+/ && f != "" && !(f in out) {
+      s = substr($0, 2)
+      while (match(s, /[A-Za-z0-9_:.-]+/)) {
+        t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+        if (t in N) { out[f]; print f; break }
       }
-      /^\+/ && f != "" && !(f in out) {
-        s = substr($0, 2)
-        while (match(s, /[A-Za-z0-9_:.-]+/)) {
-          t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
-          if (t in N) { out[f]; print f; break }
-        }
-      }'
+    }' <<<"$diff"
 }
 
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
 # changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
 # each such function must be in the map, and so must each function that changed since the map (its
-# sum differs) and names one the change reaches, which joins them; a changed top-level line that
-# names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
+# sum differs) and names a changed one at HEAD, directly or through other functions, which joins them;
+# a changed top-level line that names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
 # change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
 # why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
 # every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
@@ -191,8 +199,8 @@ _test_pick_trace_since() {
 # _TEST_PICK_TRACE_NAMED (one ERE for the ways a test names a changed file, _test_pick_trace_names: a
 # test that names one reads or sources it, which no trace shows), _TEST_PICK_TRACE_COVERED (those files,
 # one a line), _TEST_PICK_TRACE_SHA (the map's commit) and _TEST_PICK_TRACE_SINCE (the files outside the
-# scope that changed from the map's commit to the base and name a function the change reaches or a traced
-# tool, _test_pick_trace_since: pick.sh judges the tests that run them as it does a stale one). A map
+# scope that changed from the map's commit to the base and name a function that names a changed one, to
+# any depth, or a traced tool, _test_pick_trace_since: pick.sh judges the tests that run them as it does a stale one). A map
 # whose commit is not in the checkout, or more than _TEST_PICK_TRACE_DAYS older than the base, leaves the
 # whole change to the read.
 test_pick_trace() {

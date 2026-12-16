@@ -100,6 +100,18 @@ EOF
   assert_line ".local/src/agent-queue/aq"$'\t'"quit"
 }
 
+@test "the hook lets a set -e process go on when a function's file is gone by the time it returns" {
+  fix_init
+  local sb="$BATS_TEST_TMPDIR/sb"
+  mkdir -p "$sb" "$FIX/.local/src/agent-queue"
+  printf 'f() {\n  rm -rf "$SB"\n}\n' >"$sb/lib.sh"
+  printf '#!/usr/bin/env bash\nset -e\n. "$SB/lib.sh"\nf\necho after\n' >"$FIX/.local/src/agent-queue/aq"
+  SB=$sb BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_success
+  assert_output after
+}
+
 @test "the map has each traced test's calls, each scope function's sum, and marks a test it cannot see into" {
   fix_init
   printf '@test "e" {\n  env -i fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/blind.bats"
@@ -212,6 +224,33 @@ EOF
   PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
   assert_success
   assert_line unit/wrap.bats
+}
+
+@test "a function or a script changed since the map to call an unchanged function that calls a changed one has its tests picked" {
+  fix_init
+  # outer calls land_brief and is in the map; wrap sources start.sh, and its test is traced, calling nothing.
+  printf 'outer() {\n  land_brief\n}\n' >>"$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  mkdir -p "$FIX/.local/bin"
+  printf '#!/usr/bin/env bash\n. "$(dirname "$0")/../src/fleet-dispatch/lib/start.sh"\n' >"$FIX/.local/bin/wrap"
+  chmod +x "$FIX/.local/bin/wrap"
+  printf '@test "w" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/wrap"\n}\n' >"$FIX/tests/unit/wrap.bats"
+  git -C "$FIX" add -A && fix_commit outer
+  BATS_TEST_FILENAME="$FIX/tests/unit/wrap.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" "$FIX/.local/bin/wrap"
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  # On the base, after the trace: wrap and cmd_status each call outer, which did not change.
+  printf 'outer\n' >>"$FIX/.local/bin/wrap"
+  sed -i 's/^  status_line$/  status_line; outer/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+  fix_commit after-trace
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/wrap.bats
+  assert_line unit/fleet_dispatch/status.bats
+  assert_line unit/fleet_dispatch/run_land.bats
+  refute_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"naming what the change reaches: .local/bin/wrap;"* ]]
 }
 
 @test "a map more than three days older than the base, or whose commit the checkout lacks, leaves the change to the read" {

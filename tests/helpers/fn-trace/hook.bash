@@ -34,7 +34,9 @@ _pick_trace() {
     case $_pt_s in
       "$PICK_TRACE_ROOT"/*) ;;
       *)
-        [ -n "${_PICK_TRACE_REAL[$_pt_s]+x}" ] || _PICK_TRACE_REAL[$_pt_s]=$(readlink -f -- "$_pt_s" 2>/dev/null)
+        # `|| :`: a frame whose directory the test removed fails readlink, and as the last command of
+        # an || list that failure would end a set -e process the untraced run lets go on (validation).
+        [ -n "${_PICK_TRACE_REAL[$_pt_s]+x}" ] || _PICK_TRACE_REAL[$_pt_s]=$(readlink -f -- "$_pt_s" 2>/dev/null) || :
         _pt_s=${_PICK_TRACE_REAL[$_pt_s]}
         ;;
     esac
