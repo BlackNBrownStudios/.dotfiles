@@ -258,7 +258,8 @@ load 'common'
   printf '[2026-10-30T03:00:00-07:00] outcome=FAILED why: disk full\n' > "$AGENTCTL_STATE_DIR/gc/activity.log"
   # the unit led the group and has recovered (no failed unit); the runner is a detail line on its row
   board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'
-  printf '{"rows":[{"id":"ar-7001","details":["fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
+  # a detail that is not text is skipped, not a failed read of every row's members
+  printf '{"rows":[{"id":"ar-7001","details":[{"x":1},"fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_line --partial 'retire: fix(unit): agentctl@gc'
@@ -283,6 +284,15 @@ load 'common'
   assert_success
   run grep -c 'id:ar-7001' "$BOARD"
   assert_output 0
+  # a member filed on its own row since is that row's: the old group row it is a detail of retires
+  printf FAILED > "$AGENTCTL_STATE_DIR/gc/last-outcome"
+  board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7002 -->'
+  board_row ' ' 'fix(runner): gc is FAILED: 2026-10-30 why: disk full <!-- id:ar-7003 -->'
+  printf '{"rows":[{"id":"ar-7002","details":["fix(runner): gc is FAILED: 2026-10-30 why: disk full"]}]}\n' > "$BOARD.feed"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --partial 'retire: fix(unit): agentctl@gc'
+  refute_line --partial 'retire: fix(runner): gc'
 }
 
 # lease_stub: a fleet-lease whose `tenure --lane <lane>` answers from the lane's conf, as the real one

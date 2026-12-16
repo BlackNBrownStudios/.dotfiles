@@ -188,14 +188,15 @@ upsert_twins() {
 }
 
 # key_rows <board> <key> -> the open fleet-bench rows of <board> (board_key_rows lines) that are <key>'s, board
-# order: the row its cause marks, or a row that records it as a member of the cause group it holds
-# (member_ids). Why: a group's row is marked by the member that led it when filed; once that lead recovers,
+# order: the rows its cause marks, else (none marked) a row that records it as a member of the cause group it
+# holds (member_ids), so a key with a row of its own never resolves to an older group row. Why: a group's row is marked by the member that led it when filed; once that lead recovers,
 # the members still live find the row by its detail lines, not by a marker of their own (ar-9866).
 key_rows() {
   local c
   c=$(key_cause "$2") || return 0
-  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" -v ids="$(member_ids "$2")" '$6 == w && ($5 == c ||
-    (match($4, /<!-- id:[^ ]+/) && index(ids, " " substr($4, RSTART + 8, RLENGTH - 8) " ")))' <<<"$1"
+  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" -v ids="$(member_ids "$2")" '$6 != w { next } $5 == c { own[++o] = $0; next }
+    match($4, /<!-- id:[^ ]+/) && index(ids, " " substr($4, RSTART + 8, RLENGTH - 8) " ") { mem[++m] = $0 }
+    END { if (o) for (i = 1; i <= o; i++) print own[i]; else for (i = 1; i <= m; i++) print mem[i] }' <<<"$1"
 }
 
 # member_ids <key> -> " <id> ... ", the rows board_members read <key> off as a group member ("  " when none).
@@ -212,7 +213,7 @@ board_members() {
   mapfile -t ids < <(awk -F'\t' -v w="$TRIAGE_WRITER" '$6 == w && match($4, /<!-- id:[^ ]+/) { print "--id"; print substr($4, RSTART + 8, RLENGTH - 8) }' <<<"$1")
   [ "${#ids[@]}" -gt 0 ] || return 0
   $BENCH_NOTES_CMD board --json "${ids[@]}" 2>/dev/null </dev/null | jq -r --arg re "$BOARD_KEY_ERE" --arg tags "$BOARD_TAGS_ERE" \
-    '.rows[] | .id as $id | (.details // [])[] | ascii_downcase | sub($tags; "") | match($re) | [$id, (.captures[0].string | sub(" +$"; ""))] | @tsv'
+    '.rows[] | .id as $id | (.details // [])[] | select(type == "string") | ascii_downcase | sub($tags; "") | match($re) | [$id, (.captures[0].string | sub(" +$"; ""))] | @tsv'
 }
 
 # upsert_edit <id> <key> <edit arg>... -> rc 0 when notes edited row <id>, 2 when it wrote nothing (it writes
@@ -787,7 +788,8 @@ triage_snap() {
     # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
     sheet=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
     TRIAGE_BOARD=$(triage_backfill "$1" <<<"$TRIAGE_BOARD")
-    TRIAGE_MEMBERS=$(board_members "$(cut -f2- <<<"$TRIAGE_BOARD")") || TRIAGE_MEMBERS_READ=0
+    TRIAGE_MEMBERS=$(board_members "$(cut -f2- <<<"$TRIAGE_BOARD")" | members_unowned "$TRIAGE_BOARD") ||
+      { TRIAGE_MEMBERS_READ=0; say "retire: the group members of $KPI_BOARD's rows are unreadable, so no row retires this pass"; }
   fi
   TRIAGE_T=$(now)
   TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
@@ -852,6 +854,18 @@ row_in_hand() {
 # not FAILED or STALLED. A runner this machine does not read, or reads no verdict of, keeps its row.
 runner_cleared() {
   awk -F'\t' -v n="$1" '$1 == n && $2 != "" && $2 != "FAILED" && $2 != "STALLED" { ok = 1 } END { exit !ok }' <<<"$2"
+}
+
+# members_unowned <board rows, scope-prefixed> -> the "id TAB key" lines on stdin whose key has no open
+# fleet-bench row of its own: a member filed on its own row since is that row's, not the older group row's,
+# so a detail line that named it once neither holds that row open nor takes its filings.
+members_unowned() {
+  local id k c
+  while IFS=$'\t' read -r id k; do
+    [ -n "$k" ] || continue
+    c=$(key_cause "$k") && awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$6 == c && $7 == w { f = 1 } END { exit !f }' <<<"$1" && continue
+    printf '%s\t%s\n' "$id" "$k"
+  done
 }
 
 # group_live <id> <live keys> -> rc 0 when a member board_members read off row <id> is live, or when the members
