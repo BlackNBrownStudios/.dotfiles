@@ -81,8 +81,8 @@ load 'common'
   red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
   parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
   # the row as triage files it, a writer's leading tag on it (board_key_rows cuts it)
-  printf 'board.md\t6\t%s\t- [ ] %s <!-- id:ar-77 -->\n' '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' \
-    '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' >> "$BOARD"
+  printf 'board.md\t6\t%s\t- [ ] %s <!-- %s -->\n' '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' \
+    '#from/fleet-bench check(watch): stuck tripped since 2026-11-01' "$(caused 'check(watch): stuck tripped since' ar-77)" >> "$BOARD"
   run "$SUBJECT" reds --json
   assert_success
   assert_output --partial '"slug":"c"'

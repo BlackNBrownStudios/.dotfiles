@@ -233,6 +233,35 @@ held_slot() {
   assert_output --partial 'not merged'
 }
 
+@test "the head pass never fetches a merged head a partial clone lacks from its promisor (ar-9783)" {
+  # 2026-12-15 workstation: platform and unity-core are blob:none clones, so each of the store's
+  # 16783 merged heads they lacked was fetched from GitHub, and agentctl@gc ran past its 3600s step.
+  make_squash_candidate
+  printf '#!/bin/sh\ntouch "%s/fetched"\nexit 1\n' "$SANDBOX" > "$SANDBOX/spy-upload-pack"
+  chmod +x "$SANDBOX/spy-upload-pack"
+  git -C "$MAIN" config core.repositoryformatversion 1
+  git -C "$MAIN" config extensions.partialclone spy
+  git -C "$MAIN" remote add spy "$ORIGIN"
+  git -C "$MAIN" config remote.spy.promisor true
+  # git runs uploadpack through sh, and the sandbox path has a space
+  git -C "$MAIN" config remote.spy.uploadpack "'$SANDBOX/spy-upload-pack'"
+  local absent=0123456789abcdef0123456789abcdef01234567
+  # NEGATIVE CONTROL: a plain lookup of the absent head does fetch from the promisor
+  run git -C "$MAIN" cat-file -e "$absent"
+  assert_failure
+  assert [ -e "$SANDBOX/fetched" ]
+  rm "$SANDBOX/fetched"
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$absent")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  assert [ ! -e "$SANDBOX/fetched" ]
+  # bundle-state's walk of a rev that is not HEAD
+  run wt_in_merged_pr "$MAIN" feat/x "$HEAD_OID"
+  assert_failure
+  assert [ ! -e "$SANDBOX/fetched" ]
+}
+
 @test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
   # 2026-12-12: the store is 11 MB on a worker and the slot scan read it once per held tree, so a
   # remote `wt new` ran past fleet-dispatch's 90s ssh deadline. Three trees with unpushed work: the

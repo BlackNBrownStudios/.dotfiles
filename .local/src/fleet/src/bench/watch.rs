@@ -136,7 +136,9 @@ impl Sed {
     }
 
     /// log_norm: a line with what varies between runs taken out, so one error is one signature: a
-    /// leading timestamp, quoted strings, paths, hex ids and numbers become placeholders.
+    /// leading timestamp, quoted strings, paths, hex ids and numbers become placeholders, and so
+    /// does a queue item slug (four or more hyphenated words, `have-bee-gone-for-snoopy-dewdrop-p8`;
+    /// no runner name is that long), so "worktree: no free slot" over many items is one row.
     pub fn log_norm() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
@@ -145,6 +147,7 @@ impl Sed {
             (r#"(~|\.)?(/[^[:space:]/:"']+)+/?"#, "P", true),
             (r"\b[0-9a-f]{7,}\b", "H", true),
             ("[0-9]+", "N", true),
+            (r"\b[[:alnum:]]+(-[[:alnum:]]+){3,}\b", "S", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
         ])
@@ -335,6 +338,18 @@ mod tests {
             "failed \"Q\" at P:N sha H 'Q'"
         );
         assert_eq!(n.run("open ./rel/path/ and ~/x"), "open P and P");
+        // Negative control (P3): two item slugs, one fault, one signature; a runner name stays.
+        let slug = |s: &str| {
+            n.run(&format!("fleet-dispatch-kick: could not start queue item {s} (exit 1): worktree: no free slot"))
+        };
+        assert_eq!(
+            slug("have-bee-gone-for-snoopy-dewdrop-p8"),
+            slug("pasted-content-id-4d39-abstract-p3")
+        );
+        assert_eq!(
+            slug("ar-9015"),
+            "fleet-dispatch-kick: could not start queue item ar-N (exit N): worktree: no free slot"
+        );
         let k = Sed::red_key();
         assert_eq!(
             k.run("[t] RED  b.service 12 failed "),

@@ -214,6 +214,7 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
         origin: "fleet-bench".into(),
         keep: keep.clone(),
         proof: Some("run:fleet-bench-test".into()),
+        within: None,
         dry_run,
     };
     let before = v.read();
@@ -242,6 +243,109 @@ fn retire_closes_only_its_writers_rows_whose_cause_left_the_live_set() {
     assert!(
         row("taken by").starts_with("- [/]"),
         "a started row is in hand: {after}"
+    );
+}
+
+#[test]
+fn retire_within_a_prefix_closes_only_that_namespace_of_its_writer() {
+    // fleet-bench files triage rows and retro's lesson rows: retro read only the lessons.
+    let tasks =
+        "- [ ] check(lesson): guard a1 <!-- cause:check.lesson:guard+a1: origin:fleet-bench -->\n\
+- [ ] check(lesson): guard b2 <!-- cause:check.lesson:guard+b2: origin:fleet-bench -->\n\
+- [ ] fix(runner): gc is FAILED <!-- cause:fix.runner:gc+is origin:fleet-bench -->\n";
+    let v = vault("cause-within", "", tasks);
+    let me = Writer::of(None, None, s("fleet-bench"), None, &[], false);
+    let r = |within: Option<&str>| RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["check.lesson:guard+b2:".into()],
+        proof: None,
+        within: within.map(str::to_string),
+        dry_run: false,
+    };
+    assert_eq!(
+        retire(
+            &v.p,
+            &v.log,
+            "scratch",
+            Lane::Human,
+            &r(Some("check.lesson:")),
+            &me
+        )
+        .unwrap(),
+        0
+    );
+    let after = v.read();
+    let row = |w: &str| after.lines().find(|l| l.contains(w)).unwrap().to_string();
+    assert!(row("guard a1").starts_with("- [x]"), "{after}");
+    assert!(row("guard b2").starts_with("- [ ]"), "kept: {after}");
+    assert!(
+        row("gc is FAILED").starts_with("- [ ]"),
+        "outside the prefix, not this read's: {after}"
+    );
+    // NEGATIVE CONTROL: with no prefix the same keep closes the runner row too.
+    assert_eq!(
+        retire(&v.p, &v.log, "scratch", Lane::Human, &r(None), &me).unwrap(),
+        0
+    );
+    assert!(v
+        .read()
+        .lines()
+        .any(|l| l.starts_with("- [x]") && l.contains("gc is FAILED")));
+}
+
+#[test]
+fn a_backfill_stamps_its_writers_cause_on_an_old_row_which_then_retires_by_it() {
+    let tasks = "- [ ] check(alert): disk full firing <!-- id:sc-1 -->\n\
+- [ ] check(red): gc is red <!-- id:sc-2 cause:runner:gc origin:fleet-bench -->\n";
+    let v = vault("cause-stamp", "", tasks);
+    let me = || Writer::of(None, None, s("fleet-bench"), None, &[], false);
+    let stamp = |row: &str, id: &str, w: Writer| {
+        let pick = Pick::new(row, false).unwrap();
+        stamp_cause(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Lane::Human,
+            id,
+            "fleet-bench",
+            w,
+        )
+    };
+    // NEGATIVE CONTROL: another writer may not stamp fleet-bench's cause.
+    let scout = Writer::of(None, None, s("scout"), None, &[], false);
+    let before = v.read();
+    assert!(stamp("sc-1", "a1b2c3d4", scout).is_err());
+    assert_eq!(v.read(), before);
+    assert_eq!(stamp("sc-1", "a1b2c3d4", me()).unwrap(), 0);
+    // A row that names a cause keeps it.
+    assert_eq!(stamp("sc-2", "e5f6a7b8", me()).unwrap(), 0);
+    let after = v.read();
+    let row = |w: &str| after.lines().find(|l| l.contains(w)).unwrap().to_string();
+    for (id, key, want) in [
+        ("sc-1", "cause:", "a1b2c3d4"),
+        ("sc-1", "origin:", "fleet-bench"),
+        ("sc-2", "cause:", "runner:gc"),
+    ] {
+        assert_eq!(md::marker_token(&row(id), key), Some(want), "{after}");
+    }
+    // The stamped row is fleet-bench's now: its retire closes it once the cause leaves the set.
+    let r = RetireArgs {
+        origin: "fleet-bench".into(),
+        keep: vec!["runner:gc".into()],
+        proof: None,
+        within: None,
+        dry_run: false,
+    };
+    assert_eq!(
+        retire(&v.p, &v.log, "scratch", Lane::Human, &r, &me()).unwrap(),
+        0
+    );
+    let done = v.read();
+    assert!(
+        done.lines()
+            .any(|l| l.starts_with("- [x]") && l.contains("disk full")),
+        "{done}"
     );
 }
 
@@ -291,4 +395,35 @@ fn session_none() -> Writer {
     Writer::of(s("q1"), s("c1"), None, None, &[], false)
         .caused(None)
         .unwrap()
+}
+
+#[test]
+fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
+    let runner = |name: &str| Writer::of(None, None, s(name), Some(name), &[], false);
+    let err = runner("fleet-bench")
+        .cause_door(Some("fleet-bench"))
+        .err()
+        .expect("a machine origin with no cause is refused");
+    assert!(err.to_string().contains("carries --cause"), "{err}");
+    // NEGATIVE CONTROL: the same writer keyed by its cause passes.
+    assert!(runner("fleet-bench")
+        .caused(Some("runner:gc"))
+        .unwrap()
+        .cause_door(Some("fleet-bench"))
+        .is_ok());
+    // An origin whose rows another record owns passes while its admission row is active.
+    for owned in [
+        "agent-ask",
+        "project-stage-check",
+        "credit-backfill",
+        "comms",
+    ] {
+        assert!(runner(owned).cause_door(Some(owned)).is_ok(), "{owned}");
+    }
+    // A person's --origin, a session's unvouched one and no --origin at all are no machine origin.
+    let person = Writer::of(None, None, None, Some("fleet-bench"), &[], false);
+    assert!(person.cause_door(Some("fleet-bench")).is_ok());
+    let session = Writer::of(None, s("abc123"), None, Some("fleet-bench"), &[], false);
+    assert!(session.cause_door(Some("fleet-bench")).is_ok());
+    assert!(runner("fleet-bench").cause_door(None).is_ok());
 }

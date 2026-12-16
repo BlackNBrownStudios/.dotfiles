@@ -424,7 +424,7 @@ mod tests {
             file: format!("2026-11-05T12{n:02}Z.md"),
             title: hub_core::display::Shown::name(&format!("what needs me {n}")),
             stamp: format!("2026-11-05 12:{n:02} UTC"),
-            body: "x".into(),
+            body_md: "x".into(),
         };
         let t = text(&rundowns(&[r(1), r(0)], 4, p, 120));
         assert!(t.find("12:01 UTC  what needs me 1") < t.find("12:00 UTC  what needs me 0"));

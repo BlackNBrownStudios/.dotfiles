@@ -107,15 +107,17 @@
 #       set title= retitles an item, a done one too, on one line as add --title writes it
 #       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
 #       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
-#       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
-#       but one: done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another
+#       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does. --why also goes with --status failed (fail_stamp)
+#       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
+#       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as cancel's who) closing ok with no PR is refused without it; the human at a terminal owes
+#       none (ar-9097). done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another
 #       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (ok_close_check, ar-8838)
 #       An untyped plan item closed ok with no PR whose plan ticks each of its phases "no PR" or "board only" is stamped
-#       type: check first (phase_kind), so its outcome is unrated, not no-pr
+#       type: check first (phase_kind), so its outcome is unrated, not no-pr, and it owes no --why
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
 #       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
 #       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
-#       A failed close of an `auto:train` item with no --end records `stopped`: its runner has no session to classify (ar-8501).
+#       A failed close with no --end and no end_reason on the item records `stopped` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764).
 #       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
 #       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
 #       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (OUTCOME_JQ),
@@ -133,6 +135,8 @@
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
 #       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
 #       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
+#   owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...   the live item that owns the cause,
+#       PR or a row, "<what>\t<slug>\t<state>\t<session>", exit 3; none, exit 0: the board door (`notes ptask add`) refuses a filing on 3 (ar-9810)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
 #   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
 #       resource (hold:<res>): dispatch starts it once that frees
@@ -656,7 +660,8 @@ LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
 # probe can take a while. A PR that fixed one KPI of a many-KPI watch leaves the item in review. A
 # watch routed to alert or owned: is exempt (watch_route_owned), before any probe; one quarantined under an owner is probed, and watch_probe says the trip is quarantined and lets the close through, though cause_tries still reads that close as a try, not the owner's. The exemption and a skipped probe (no
 # loop here, a watch not known here) are said on stderr. A busy loop lock exits LOCK_BUSY, and a
-# watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code.
+# watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code. So does a
+# red item whose cause triage still lists, closed with no merge and no proves_at (red_close_check, lib/move.sh).
 AQ_EX_WATCH_OPEN=6
 # cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
 # AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).
@@ -710,7 +715,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps grant-names ask-holds human-work glue"
+AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps owner-check grant-names ask-holds human-work glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -733,6 +738,7 @@ case "${1:-}" in
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
   overlaps) shift; cmd_overlaps "$@" ;;
+  owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
   ask-holds) shift; cmd_ask_holds "$@" ;;

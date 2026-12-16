@@ -93,6 +93,7 @@ git -C . merge-base --is-ancestor fedcba9876543210fedcba9876543210fedcba98 origi
 git -C . rev-parse --short fedcba9876543210fedcba9876543210fedcba98
 dotfiles-autopull --now . --bg
 schedules-sync sync-prs o/r
+notes ptask agent-runtime --agent retire --origin agent-land --within ledger:o/r:unlisted --keep
 notes ingest record --stage land --action merged --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 -- ship
 gh pr view 42 --json body -q .body
 git show origin/main:.agent-land/after-merge

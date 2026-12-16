@@ -77,8 +77,14 @@ log_lines() {
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
 # intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
-# signature are the binary's (triage-log-rows).
-triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
+# signature are the binary's (triage-log-rows). A signature whose line names its runner's recorded
+# failure why (the runner's activity.log) is that runner's fault: its row carries the runner row's
+# key as a 4th column, and triage_route gives it the runner's cause, so the two are one board row.
+triage_log_rows() {
+  local sd=
+  proof_lib && sd=$(proof_state_dir)
+  log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR" ${sd:+--state-dir "$sd"}
+}
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
@@ -94,10 +100,17 @@ bench_red_items() {
 # item went red (red_since), so a dropped red holds only that red (ar-9641). Only `triage_red_rows keep`,
 # a triage pass that files, rewrites that file, and not when TRIAGE_RED_CMD failed: a read that failed
 # lists no reds, and keeping it would mark each one gone. A dry run and reds_live only read the file.
+# In a triage pass (TRIAGE_RED_READ set) it answers from the one read triage_snap kept, which
+# triage_retire also reads: a check(red) row closes only on a read that says its item is not red.
 triage_red_rows() {
   local t items keep=(); t=$(now)
   [ "${1:-}" = keep ] && keep=(--keep)
-  items=$($TRIAGE_RED_CMD "$t") || keep=()
+  if [ -n "${TRIAGE_RED_READ:-}" ]; then
+    items=$TRIAGE_RED_ITEMS
+    [ "$TRIAGE_RED_READ" = 1 ] || keep=()
+  else
+    items=$($TRIAGE_RED_CMD "$t") || keep=()
+  fi
   printf '%s\n' "$items" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR" \
     --since-file "$TRIAGE_RED_SINCE_FILE" --now "$t" --gap "$TRIAGE_RED_GAP" "${keep[@]}"
 }
@@ -382,6 +395,15 @@ quarantined_watches() {
   return 0
 }
 
+# reds_rowed < board_key_rows -> "id TAB key" for each open or started row fleet-bench filed with a cause.
+reds_rowed() {
+  local raw cause origin key id='<!-- id:([a-z]+-[0-9]+)'
+  while IFS=$'\t' read -r _ _ _ raw cause origin; do
+    [[ $raw =~ ^-\ \[[\ /]\] ]] && [ "$origin" = fleet-bench ] && key=$(cause_key "$cause") && [[ $raw =~ $id ]] || continue
+    printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$key"
+  done
+}
+
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
@@ -407,10 +429,10 @@ reds_json() {
   quarantined=$(quarantined_watches "$t")
   holds=$(hold_reds "$t" "$items") || partial=3
   live=$(reds_live "$holds" | sort -u)
-  # each open or started row's id and key-led text (board_key_rows cuts its leading #tags), for owners; a row
-  # owns a miss only while its red is live, so with nothing live the board is not read
+  # each open or started fleet-bench row's id and key, read off its cause (cause_key) whatever its title says,
+  # for owners; a row owns a miss only while its red is live, so with nothing live the board is not read
   [ -z "$live" ] || board=$(bench_read board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
-  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[[ \/]\]/ && match($4, /<!-- id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 8, RLENGTH - 8), $3 }' <<<"$board")
+  rowed=$(reds_rowed <<<"$board")
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files

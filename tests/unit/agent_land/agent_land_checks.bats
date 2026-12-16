@@ -626,7 +626,9 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","completedAt":"2026-11-22T10:00:00Z","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
   printf '#!/usr/bin/env bash\nprintf "timeout %%s\\n" "$1" >>"$NOTES_FIXTURE/calls.log"\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
-  AGENT_LAND_CHECKS_WATCH_TIMEOUT=45 run "$LAND" 42 --item ship
+  # the land's clock is held at 0, so the watch's time left is exactly 45 and never a second less
+  echo 0 >"$NOTES_FIXTURE/clock"
+  AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock" AGENT_LAND_CHECKS_WATCH_TIMEOUT=45 run "$LAND" 42 --item ship
   assert_success
   assert_line 'checks: green'
   assert_line 'landed #42'

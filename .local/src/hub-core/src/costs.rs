@@ -403,7 +403,7 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
     c.budget = match crate::budget::load(&paths.budget) {
         Ok(f) => crate::budget::build(&f, now),
         Err(e) => Budget {
-            why: Some(reading::nothing_read(&e)),
+            why: Some(crate::display::Shown::note(&reading::nothing_read(&e))),
             ..Budget::default()
         },
     };
