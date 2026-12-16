@@ -461,7 +461,8 @@ add_plan_start() {
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend at ptags pprio pwhy f
-  local -A rowof rowph landed key landed_as holder unpicked
+  # holder starts empty, not unset: bash 5.3 under set -u calls ${#holder[@]} of an unset array unbound
+  local -A rowof rowph landed key landed_as holder=() unpicked
   local kph kat
   add_plan_load
   add_plan_scan
