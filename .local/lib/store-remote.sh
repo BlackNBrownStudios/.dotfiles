@@ -21,11 +21,16 @@ MUX_ALIVE="-o ServerAliveInterval=3 -o ServerAliveCountMax=3"
 # call that started it, and systemd kills it with that unit or scope, so only calls in the same cgroup share it
 # (INVOCATION_ID is not that: a tmux server a unit starts passes it on to every session it runs). Fails with no
 # XDG_RUNTIME_DIR (macOS, cron): /tmp is shared with other users, so each call then connects on its own.
+# <key> is the identity the call offers (empty for ssh's default). A master answers with the key that opened
+# it, and %C hashes only host, port and user, so the path carries the key too: a Forgejo deploy key opens one
+# repo, and the notes fetch riding the agent key's master was refused, which held every dispatch fill from
+# 2026-12-15 20:40 (two stores' fresh run at once in stores_fresh).
 mux_path() {
-  local cg=''
+  local cg='' k
   [ -n "${XDG_RUNTIME_DIR-}" ] || return 1
   [ ! -r /proc/self/cgroup ] || { cg=$(cksum </proc/self/cgroup) && cg=-${cg%% *}; }
-  printf '%s/store-ssh-%%C%s' "$XDG_RUNTIME_DIR" "$cg"
+  k=$(printf '%s' "${1-}" | cksum) && k=${k%% *}
+  printf '%s/store-ssh-%%C-%s%s' "$XDG_RUNTIME_DIR" "$k" "$cg"
 }
 
 # ssh for one remote: the store's deploy key, when this machine has one, only for origin; backup
@@ -36,9 +41,10 @@ mux_path() {
 # holds no queue lock (fd 8); a master gone stale is replaced by the next call, and two first calls at once
 # leave one master, the other connecting on its own ("disabling multiplexing" on stderr).
 ssh_cmd() {
-  local mux c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
-  ! mux=$(mux_path) || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
-  [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || c="$c -i $(printf %q "$SSH_KEY") -o IdentitiesOnly=yes"
+  local mux key='' c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
+  [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || key=$SSH_KEY
+  ! mux=$(mux_path "$key") || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
+  [ -z "$key" ] || c="$c -i $(printf %q "$key") -o IdentitiesOnly=yes"
   printf '%s' "$c"
 }
 

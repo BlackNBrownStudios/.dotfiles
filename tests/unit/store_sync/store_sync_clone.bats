@@ -954,6 +954,31 @@ EOF
   assert_line --regexp "^ControlPath=$XDG_RUNTIME_DIR/store-ssh-"
 }
 
+# A master answers with the key that opened it, and a Forgejo deploy key opens one repo: the notes store's fetch
+# through the agent key's master was refused, and every dispatch fill held from 2026-12-15 20:40. So each key gets
+# its own shared connection, and the same key keeps sharing one.
+@test "two deploy keys never share one ssh connection; one key keeps its own" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+  peer a
+  touch "$SANDBOX/id_agent" "$SANDBOX/id_notes"
+  conf "ssh://git@forge.invalid:2222/x/store.git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local p1 p2 p3
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p1=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: notes' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_notes" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p2=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: agent' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p3=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  [ -n "$p1" ] && [ -n "$p2" ]
+  [ "$p1" != "$p2" ]
+  assert_equal "$p3" "$p1"
+}
+
 # A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the
 # only place, so each call connects on its own (ar-9667).
 @test "with no runtime dir, a store call keeps its ssh connection to itself" {
