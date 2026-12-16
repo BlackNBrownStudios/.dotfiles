@@ -50,19 +50,44 @@ trap '[ "${#said[@]}" -eq 0 ] || jq -nc --arg c "plan-approved: ${said[*]}" '"'"
 # its record, and every phase goes to a fresh session. A plan with one open phase files nothing: that work is
 # this session's own. A plan whose `epic: new` is still proposed files whole after the verdict (reconcile_plans),
 # keeping none: its session should not start phase 1 on its own. Re-approving a filed plan files nothing new (add --plan refuses a plan already queued).
+# Every outcome is one line in the chain log beside the ledger, with the open-phase count at approval, so reap and
+# fleet-bench can tell a chain filed here from one given up on; the started line goes first, so a hook killed past
+# its timeout still leaves one. The add is bounded well under the hook's 120 s timeout, which six lock tries of two
+# LOCK_WAITs filled exactly, so a busy queue killed the hook with nothing told or logged (ar-9990).
+CHAIN_LOCK_TRIES=2   # mechanism: two tries of two 10 s lock waits, 40 s, under CHAIN_ADD_TIMEOUT
+CHAIN_ADD_TIMEOUT=60 # mechanism: the add's hard bound, half the hook's 120 s timeout in settings.json
+chain_log="$(dirname "$ledger")/approved-chains.jsonl"
+# chain_note <outcome> <open phases> [rc] [seconds]
+chain_note() {
+  # bounded: an epoch second and a phase count
+  jq -nc --argjson epoch "$(date +%s)" --arg plan "$plan" --arg project "$project" --arg session "$session" \
+    --arg outcome "$1" --argjson open "$2" --arg rc "${3-}" --arg secs "${4-}" \
+    '{epoch: $epoch, plan: $plan, project: $project, session: $session, open: $open, outcome: $outcome}
+      + (if $rc == "" then {} else {rc: ($rc | tonumber)} end) + (if $secs == "" then {} else {secs: ($secs | tonumber)} end)' \
+    >> "$chain_log" 2>/dev/null || true
+}
 file_chain() {
   declare -F plan_phase_list >/dev/null || return 0
-  local open count first keep='' out rc=0
+  local open count first keep='' out rc=0 t0 secs
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open" and (.n | type) == "number") | .n] | "\(length) \(first // "")"' 2>/dev/null) || return 0
   read -r count first <<<"$open"
-  [ "${count:-0}" -gt 1 ] || return 0
+  [ "${count:-0}" -gt 1 ] || { chain_note "not a chain" "${count:-0}"; return 0; }
   if declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
-  out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans ${keep:+--keep "$keep"} 2>&1) || rc=$?
+  chain_note started "$count"
+  t0=$SECONDS
+  out=$(AGENT_QUEUE_START=0 AGENT_QUEUE_PLAN_LOCK_TRIES=$CHAIN_LOCK_TRIES timeout -k 5 "$CHAIN_ADD_TIMEOUT" \
+    agent-queue add --plan "$plan" --project "$project" --from auto:plans ${keep:+--keep "$keep"} 2>&1) || rc=$?
+  secs=$((SECONDS - t0))
   case "$rc:$out" in
-    0:*) tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;
-    5:*) ;;                                     # held: its epic proposal waits for a verdict, the next add files it
-    *"already queued or filed"*) ;;             # approved again: nothing new
-    *) tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
+    0:*) chain_note filed "$count" 0 "$secs"
+         tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;
+    5:*) chain_note held "$count" 5 "$secs" ;;  # its epic proposal waits for a verdict, the next add files it
+    *"already queued or filed"*) chain_note "already queued" "$count" "$rc" "$secs" ;; # approved again: nothing new
+    75:* | 124:* | 137:*)                       # the lock stayed busy past its tries, or the add ran past its bound
+      chain_note "timed out" "$count" "$rc" "$secs"
+      tell "the chain of $(basename "$plan") was not queued: agent-queue gave up after ${secs}s (exit $rc, $([ "$rc" = 75 ] && echo "the queue stayed locked" || echo "past ${CHAIN_ADD_TIMEOUT}s")). Run agent-queue add --plan $plan --project $project now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour." ;;
+    *) chain_note refused "$count" "$rc" "$secs"
+       tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
   esac
 }
 

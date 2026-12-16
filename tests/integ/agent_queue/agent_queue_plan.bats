@@ -683,6 +683,41 @@ EOF
   exec 9>&- 6>&-
 }
 
+# ar-9990: plan-approved.sh's add filled the hook's 120 s timeout on a busy queue (6 tries of two LOCK_WAITs), so the
+# hook was killed with nothing told or logged. Now it tries twice, tells the session and logs each outcome.
+@test "plan-approved.sh on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
+  printf '# hk\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/hk.md"
+  mkdir -p "$AGENT_QUEUE_DIR" "$HOME/.config/shared-hooks" "$SANDBOX/aq"
+  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$AQ" > "$SANDBOX/aq/agent-queue"
+  chmod +x "$SANDBOX/aq/agent-queue"
+  hook() {
+    jq -nc --arg f "$SANDBOX/hk.md" --arg c "$REPO" '{session_id: "s-1", cwd: $c, tool_name: "ExitPlanMode", tool_response: {filePath: $f}}' \
+      | PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" PATH="$SANDBOX/aq:$PATH" AGENT_QUEUE_LOCK_WAIT=1 bash "$REPO_ROOT/.claude/hooks/plan-approved.sh" 9>&-
+  }
+  LOG="$HOME/.agent/plans/approved-chains.jsonl"
+  exec 9> "$AGENT_QUEUE_DIR/.lock"
+  flock 9
+  run hook
+  assert_success
+  assert_output --partial 'was not queued: agent-queue gave up'
+  assert_output --partial 'the queue stayed locked'
+  assert_output --partial 'fleet-dispatch reap files it'
+  run jq -c '[.outcome, .open, .rc, .project]' "$LOG"
+  assert_output $'["started",2,null,"game"]\n["timed out",2,75,"game"]'
+  # two tries, not six: each logs at least one lock miss, so six tries would leave six or more
+  [ "$(wc -l < "$AGENT_QUEUE_DIR/lock-miss.jsonl")" -lt 6 ] || fail "misses: $(wc -l < "$AGENT_QUEUE_DIR/lock-miss.jsonl")"
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+  flock -u 9
+  exec 9>&-
+  run hook
+  assert_success
+  assert_output --partial 'is in the queue'
+  run jq -c 'select(.outcome == "filed") | [.open, .rc]' "$LOG"
+  assert_output '[2,0]'
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
+}
+
 @test "a 1b sub-phase takes no place: items keep their phase numbers, and a 1b is read by its label" {
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
