@@ -19,6 +19,7 @@ login	item	the item needs a cluster login where it would be placed
 scope	item	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
 cluster	item	cluster work waits while the cluster is red or unreadable
 overlap	item	live work overlaps the item's row
+area	item	another queue item holds the item's area, or an earlier queued item of that area goes first (one change an area at a time)
 live	item	a run of the item's own is still live (a Claude conversation its sessions: lists, or its codex run), so a second start is refused
 checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
 harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it

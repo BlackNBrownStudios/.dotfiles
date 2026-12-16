@@ -220,6 +220,28 @@ held_return() {
   return 0
 }
 
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: area (another
+# item holds its area, or an earlier queued one of that area goes first) or live (a run of its own is live). item_skip
+# writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
+# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
+# area rule on 2026-12-15 with no line saying why (ar-9880).
+held_mark() {
+  local it by project
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
+    project=$(jq -r '.project // ""' <<<"$it")
+    [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+    if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
+    by=$(jq -r '.held.by // ""' <<<"$it")
+    case $(jq -r '.held.gate // ""' <<<"$it") in
+      area) item_skip "$it" area "$(item_headline "$it") (area $(jq -r '.held.area // ""' <<<"$it") is held by $by)" ;;
+      live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
+    esac
+  done < <(runnable_held 2>/dev/null)
+  return 0
+}
+
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
 # `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
 # policy for its row (core_gate's reason, the words start_item_prep refuses it with). It clears the mark with an
