@@ -116,9 +116,9 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   run runnable
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | paste -sd,)" 'validate-ar-9120-19fe819e'
-  run held_mark
-  assert_success
-  run held_mark
+  # Two passes: each names what runnable held, and the second writes nothing new.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run skipped
   assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item waiter --why gate=area --by fleet-dispatch -- waiter (area agent-runtime/views is held by holder)'
   assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item again --why gate=live --by fleet-dispatch -- again (session conv-live is still live)'
