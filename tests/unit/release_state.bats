@@ -217,10 +217,11 @@ EOF2
   run "$RS" check
   assert_success
   refute_output --partial 'TELEMETRY'
-  : > "$WATCH_DIR/web-health.yaml"
+  echo "severity: urgent" > "$WATCH_DIR/web-health.yaml"
   echo OK > "$WATCH_STATE_DIR/web-health.state"
   "$RS" refresh >/dev/null
   [ "$(field web-prod '.telemetry[0].state')" = OK ]
+  [ "$(field web-prod '.telemetry[0].severity')" = urgent ]
 }
 
 @test "a declared telemetry watch set aside as .yaml.paused reads paused, not missing" {

@@ -174,7 +174,7 @@ process_run_live() {
   pids=$(pgrep -u "$(id -u)" -f "$pat" 2>/dev/null); [ $? -le 1 ] || return 0
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
-    [ -r "$DISPATCH_PROC/$p/environ" ] || return 0
+    [ -r "$DISPATCH_PROC/$p/environ" ] || { [ -e "$DISPATCH_PROC/$p" ] || continue; return 0; }
     tr '\0' '\n' <"$DISPATCH_PROC/$p/environ" | grep -qxF "AGENT_QUEUE_ITEM=$1" && return 0
   done
   return 1
@@ -252,7 +252,7 @@ reap_close_ok() {
     && watch_close_held "$w" "$held"; then
     rc=6
   else
-    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
+    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then

@@ -199,7 +199,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output 'tests/unit/x.bats'
 }
 
-# jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's weights step that decides
+# jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's picks step that decides
 # the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
 # <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
@@ -208,7 +208,7 @@ jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
   python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["picks"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
@@ -251,7 +251,7 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   refute_output --partial 'prove that fix with a Rust test and change no bats case'
 }
 
-@test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
+@test "the picks job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$w/tests/integ/h"
   # n.bats has the guard itself, h/via.bats loads a helper that has it (as inbox_triage's and agent_land's do),
@@ -281,7 +281,7 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output "$(printf '%s\n' fail-before= fail-before-notes=)"
 }
 
-@test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {
+@test "the picks job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {
   local t
   for t in 'fix(ci): a' 'fix: a' 'fix!: a'; do
     run jobs_step pull_request "$t" tests/unit/x.bats .local/src/hub-core
@@ -304,14 +304,14 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output "$(printf '%s\n' rust=true notes= fail-before=true 'idle=["notes"]')"
   run jobs_step pull_request 'ci: a' '' '' ''
   assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
-  # The three jobs run on exactly those outputs: the gate passes their skip only because weights named
+  # The three jobs run on exactly those outputs: the gate passes their skip only because picks named
   # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
   # queue-bin, whose failure the gate reads itself (it needs queue-bin).
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "rust"):
     qb = j != "rust"
-    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.weights.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
-    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image"] + (["queue-bin"] if qb else []) + ["weights"])' "$SRC/../.github/workflows/tests.yml"
+    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
+    print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image", "picks"] + (["queue-bin"] if qb else []))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }

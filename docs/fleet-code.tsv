@@ -833,6 +833,10 @@ fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	plan_wait	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	held_areas	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	area_holder_map	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	unlisted_reasons	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	unlisted_row_why	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh

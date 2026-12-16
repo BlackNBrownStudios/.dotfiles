@@ -8,7 +8,7 @@
 #                                      any: the job runs the whole tier
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
-# main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
+# main's full suite. With a base (a pull request's first parent, in tests.yml's weights and picks jobs) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt; a change that
 # rebuilds a binary the tests run (a fleet front) counts as a change to its .local/bin link (fronts). It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
@@ -61,7 +61,9 @@ full() {
 # workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
 # jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
 # removed, or any line of weights (the pick and the shard table), image (the environment the
-# files run in) and fast (the run). Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
+# files run in) and fast (the run). picks (the rust, notes, ui and fail-before picks) is outside on
+# purpose: it reaches no unit or integ result, and ci_gate.bats and fail_before.bats, which pin it, name
+# tests.yml, so they are picked. Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
 PICK_GATE_JOBS='weights|image|fast'
 workflow_reaches_tier() {
   local wf=.github/workflows/tests.yml diff

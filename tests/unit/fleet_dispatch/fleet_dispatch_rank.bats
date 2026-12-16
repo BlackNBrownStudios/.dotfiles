@@ -158,6 +158,21 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,fresh,noarea'
 }
 
+@test "runnable: a validate item works no area, so a running one holds none and queued ones never wait on each other (ar-9852)" {
+  started_item vlive '' '' validate '' running agent-runtime
+  started_item v1 '' '' validate '' queued agent-runtime
+  started_item v2 '' '' validate '' queued agent-runtime
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
+  # An item that changes code in that area is neither held by the validate items nor holds them.
+  started_item fix '' '' validate '' queued agent-runtime
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"

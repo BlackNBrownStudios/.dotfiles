@@ -154,8 +154,22 @@ load 'common'
   assert_output 0
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run grep -c -- '--agent drop check(watch): puck tripped since --why moved to the home-config sheet' "$NLOG"
+  run grep -cE -- '--agent drop ar-5[0-9]+ --why moved to the home-config sheet' "$NLOG"
   assert_output 1
+}
+
+@test "triage: an agent row retitled by hand is still its cause's twin: a human route drops it by id; a hand row of that title stays (ar-9808)" {
+  log_triage_setup
+  watch puck TRIP -25200 high
+  route 'watch.: puck' human:home-config - 'check the puck'
+  printf 'board.md\t5\t%s\t- [ ] %s <!-- %s -->\n' 'puck is flaky again' 'puck is flaky again' "$(caused 'check(watch): puck tripped since' ar-91)" >> "$BOARD"
+  hand_row ' ' 'check(watch): puck tripped since 2026-11-01, by hand'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent drop ar-91 --why moved to the home-config sheet' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent drop check(watch): puck' "$NLOG"
+  assert_output 0
 }
 
 @test "triage: a twin left on the human's sheet by an earlier route is dropped on a pass that adds nothing" {
@@ -199,7 +213,8 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 2 ]
-  [ "$(grep -o 'cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
+  # the item's own cause tag, not the row's marker cause its --raw carries
+  [ "$(grep -o -- '--tags red watch cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
   refute_output --partial 'cause:-'
   ! grep -q 'fix(logs)' "$PLOG"
 }
@@ -430,7 +445,19 @@ ROWS
   watch local-one TRIP -3600 low
   printf 'NAME=alpha\n' > "$LEDGER_CONF_DIR/alpha.conf"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line 'check(red): watch voice_kitchen_puck is red #low'
+  assert_line --regexp '^check\(red\): watch voice_kitchen_puck is red since [0-9]{4}-[0-9]{2}-[0-9]{2} #low$'
   refute_line --partial 'local_one'
   refute_line --partial 'runner alpha'
+  # a dry run reads the since file and writes nothing; a pass that files keeps the day each red began (ar-9641)
+  [ ! -e "$TRIAGE_RED_SINCE_FILE" ]
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cut -f1 "$TRIAGE_RED_SINCE_FILE"
+  assert_line 'watch voice_kitchen_puck'
+  # a pass whose read failed leaves the file as it was, so no red is marked gone
+  local kept; kept=$(cat "$TRIAGE_RED_SINCE_FILE")
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/red-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_equal "$(cat "$TRIAGE_RED_SINCE_FILE")" "$kept"
 }
