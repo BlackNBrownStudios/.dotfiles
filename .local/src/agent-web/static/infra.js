@@ -44,7 +44,7 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 // hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
 // SPEND, a link to Costs, is fixed.
 function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
+  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub)), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile(TILE_WORD.spend, "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
@@ -113,7 +113,7 @@ function poolSection(u) {
   const role = (i) => (i === 0 ? ' data-role="lead"' : i >= u.columns.length - 2 ? ' data-role="glance" data-named' : "");
   const th = u.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
   const rows = u.rows.map((r) => `<tr>${r.map((x, i) => td(i ? "n" : "", esc(x))).join("")}</tr>`).join("");
-  return `<div class="cline"><b>${esc(u.head)}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(u.line)}</div>` +
+  return `<div class="cline"><b>${esc(shownFull(u.head))}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(shownFull(u.line))}</div>` +
     tblPanel(`<tr>${th}</tr>`, rows);
 }
 // hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
@@ -370,7 +370,7 @@ const DOWN_CELLS = {
   to: (r) => td("", stamp(r.to)),
   took: (r) => td("n", secs(r.to - r.from)),
   cause: (r) => td(r.cause === "unknown" ? "warn" : "", esc(r.cause)),
-  why: (r) => td("muted", esc(r.why)),
+  why: (r) => td("muted", esc(shownFull(r.why))),
 };
 const RECENT_COLS = { started: ["started"], repo: ["repo"], job: ["job"], runner: ["runner"], conclusion: ["conclusion"], took: ["took", "n"] };
 const RECENT_CELLS = {
@@ -448,7 +448,7 @@ const SCOPE_CELLS = {
   item: (r) => td("wrap", r.item ? esc(r.item) : "-"),
   cpu: (r) => td("n", cpuCores(r.cpu)),
   mem: (r) => td("n", bytes(r.mem)),
-  tests: (r) => td("muted wrap", r.tests ? esc(r.tests) : "-"),
+  tests: (r) => td("muted wrap", shownFull(r.tests) ? esc(shownFull(r.tests)) : "-"),
 };
 
 // The machine page's lists on the machine's Running panel: the runners' columns but its host.
@@ -524,7 +524,7 @@ function machineBody(d) {
   if (hist) {
     h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + historyChart(hist, d.cores, colors) + tempChart(hist);
     // An unread list says not read and why, never the empty text; a record lands once its downtime ends.
-    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(hist.down_unread)}</div>` : pageList(d, "machines", "down"));
+    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(shownFull(hist.down_unread))}</div>` : pageList(d, "machines", "down"));
   }
   h += secHead("", "Recent CI jobs", pageN(d, "recent"), "", "h3") + pageList(d, "machines", "recent");
   h += secHead("", "Alerts", pageN(d, "alerts"), d.tables.alerts.table.total ? "warn" : "", "h3") + pageList(d, "machines", "alerts");
@@ -577,7 +577,7 @@ function drawInfra() {
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;

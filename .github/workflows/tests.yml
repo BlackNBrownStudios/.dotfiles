@@ -422,6 +422,16 @@ jobs:
           path: ${{ runner.temp }}/fn-trace
           run-id: ${{ steps.find-trace.outputs.run }}
           github-token: ${{ github.token }}
+      # The pick reads what changed from the map's commit to the base (its age, and the files outside the
+      # scope that may now call into it), so the shallow checkout fetches that one commit. Without it the
+      # pick says the commit is not in the checkout and reads the change statically.
+      - name: Fetch the function trace map's commit
+        if: ${{ steps.trace.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          sha=$(sed -n '1s/^# fn-trace \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/fn-trace/fn-trace.tsv")
+          [ -n "$sha" ] || { echo "::warning::the function trace map has no commit line"; exit 1; }
+          git fetch -q --no-tags --depth=1 origin "$sha"
       - name: Shard weights
         id: table
         env:
@@ -569,7 +579,7 @@ jobs:
           EVENT_TITLE: ${{ github.event.pull_request.title }}
           # What the fleet fronts are built from: queue-bin's cache key list, plus each outside path
           # tests/rust-inputs.txt lists for their crates (unit/ci_front_inputs.bats holds it to both).
-          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel/*.conf .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
+          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .local/src/fleet-sessions .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel/*.conf .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
         run: |
           base=$PICK_BASE fix= fixnotes= fixbase= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
@@ -1262,7 +1272,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask and .local/bin/fleet-bench link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1293,8 +1303,9 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.local/src/fleet-sessions/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1318,6 +1329,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
           key: ${{ steps.bin.outputs.cache-primary-key }}
       # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
@@ -1328,6 +1340,7 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
+          tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
       - uses: actions/upload-artifact@v4
         with:
@@ -1337,6 +1350,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
           if-no-files-found: error
           # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
@@ -1383,13 +1397,15 @@ jobs:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
+      # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           mkdir -p base/.local/src/fleet/target/release
-          for b in agent-queue claude-acct agent-ask fleet-bench fleet-forge; do
+          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+            grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
           done
@@ -1402,6 +1418,7 @@ jobs:
             base/.local/src/fleet/target/release/claude-acct
             base/.local/src/fleet/target/release/agent-ask
             base/.local/src/fleet/target/release/fleet-bench
+            base/.local/src/fleet/target/release/fleet-sessions
             base/.local/src/fleet/target/release/fleet-forge
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).

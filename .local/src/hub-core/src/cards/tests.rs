@@ -659,7 +659,7 @@ fn the_old_infra_id_still_names_its_card_now_health() {
 fn health_that_did_not_answer_is_no_data_with_why() {
     let i = crate::infra::Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let c = health(&i);
@@ -1030,7 +1030,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     assert_ne!(health(&i).level, Level::Red);
     // A reader that did not answer is no data with why, never a green zero.
     i.ok = false;
-    i.error = Some("timeout".into());
+    i.error = Some(Shown::note("timeout"));
     let c = ci(&i);
     assert_eq!(
         (c.big.as_str(), c.level, c.error.as_deref()),
@@ -1042,17 +1042,17 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
 fn a_release_row_names_the_channel_that_was_not_read() {
     let mut a = crate::releases::App {
         project: "game".into(),
-        status_text: "ok".into(),
+        status_text: crate::display::Shown::chip("ok"),
         level: crate::releases::Level::Warn,
         ..Default::default()
     };
     assert_eq!(app_says(&a), "ok");
     let mut ch = crate::releases::Release {
         status: "unknown".into(),
-        label: "beta game-beta".into(),
+        label: crate::display::Shown::name("beta game-beta"),
         ..Default::default()
     };
-    ch.live.error = Some("no store key".into());
+    ch.live.error = Some(crate::display::Shown::note("no store key"));
     a.channels = vec![ch];
     assert_eq!(app_says(&a), "ok; beta game-beta not read: no store key");
 }
@@ -1061,7 +1061,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
-    k.fleet_cost.usd = "$573".into();
+    k.fleet_cost.usd = Shown::chip("$573");
     k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
@@ -1069,7 +1069,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert_eq!(c.unit, "estimated, 24h");
     // Negative control: a cost that could not be read must not paint green, and a partial
     // read never reads as all clear.
-    k.fleet_cost.why = Some("file missing".into());
+    k.fleet_cost.why = Some(Shown::note("file missing"));
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
     // One segment would only repeat the level, so the card has no bar.
@@ -1089,13 +1089,13 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
-        item: None,
+        queue_item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
         ask: None,
         project: ".dotfiles".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: text.into(),
         target: None,
         since,

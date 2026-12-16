@@ -334,8 +334,8 @@ pub fn context(app: &str, watches: &[Watch]) -> Vec<Part> {
     ];
     for w in firing {
         out.push(
-            Part::new("Firing", &w.name)
-                .link(Link::to(Kind::Alert, &w.name))
+            Part::new("Firing", &w.watch)
+                .link(Link::to(Kind::Alert, &w.watch))
                 .warn(true),
         );
     }
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn the_app_page_and_the_project_head_count_the_same_watches() {
         let w = |name: &str, project: &str, state: &str| Watch {
-            name: name.into(),
+            watch: name.into(),
             project: project.into(),
             state: state.into(),
             ..Default::default()

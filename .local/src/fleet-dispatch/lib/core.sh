@@ -2,6 +2,17 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# scratch_run <dir> <fn> -- run <fn> (it sees the caller's locals), then remove the scratch <dir> however it ended, with <fn>'s
+# status. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace one
+# would fire on every nested return (tests/lint.sh rule 8). The `||` turns set -e off inside <fn>; fleet-dispatch runs
+# without it (set -uo pipefail), so <fn> runs as it did under the trap.
+scratch_run() {
+  local _scratch_rc=0
+  "$2" || _scratch_rc=$?
+  rm -rf "$1"
+  return "$_scratch_rc"
+}
+
 # dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
 # conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
 # override row is malformed

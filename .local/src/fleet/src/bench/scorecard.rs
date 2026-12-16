@@ -14,6 +14,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
 
+mod sess;
+
 /// A number for arithmetic; one a row lacks reads 0.
 fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
@@ -520,37 +522,6 @@ struct Bottleneck<'a> {
 }
 
 impl Bottleneck<'_> {
-    /// `sess`: a session row with its three biggest sessions.
-    fn sess(&self, key: &str, what: &str, k: &str) -> Value {
-        let mut top: Vec<&Value> = self
-            .w
-            .iter()
-            .copied()
-            .filter(|r| gt(r.at(k), 0.0))
-            .collect();
-        sort_desc(&mut top, |r| f(r.at(k)));
-        top.truncate(3);
-        let detail: Vec<String> = (top.iter())
-            .map(|r| format!("{} {}h", r.at("target").text(), num1(f(r.at(k)) / 60.0)))
-            .collect();
-        let top = (top.iter())
-            .map(|r| {
-                Value::obj(vec![
-                    ("target", r.at("target").clone()),
-                    ("h", Value::Num(f(r.at(k)) / 60.0)),
-                ])
-            })
-            .collect();
-        Value::obj(vec![
-            ("key", s(key)),
-            ("what", s(what)),
-            ("h", Value::Num(tot(&self.w, &[k]) / 60.0)),
-            ("unit", s("session-hours")),
-            ("top", Value::Arr(top)),
-            ("detail", s(&detail.join(", "))),
-        ])
-    }
-
     fn row(key: &str, what: &str, h: Value, unit: &str, detail: &str) -> Value {
         Value::obj(vec![
             ("key", s(key)),
@@ -657,8 +628,13 @@ impl Bottleneck<'_> {
                 &detail,
             ));
         }
-        rows.push(self.sess("waiting", "Sessions waiting on you", "waiting_min"));
-        rows.push(self.sess("stalled", "Sessions stalled", "stalled_min"));
+        rows.push(self.sess(
+            "waiting",
+            "Sessions waiting on you",
+            "waiting_min",
+            WAITING.0,
+        ));
+        rows.push(self.sess("stalled", "Sessions stalled", "stalled_min", STALLED.0));
         rows.retain(|r| {
             let key = r.at("key").text();
             match self.scope {

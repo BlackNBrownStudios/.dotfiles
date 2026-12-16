@@ -814,9 +814,9 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             "ci",
             "CI",
             COUNTED,
-            i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
+            i.error_text()
+                .unwrap_or("Prometheus did not answer")
+                .to_string(),
         );
     }
     let down = i.runners_down();
@@ -897,7 +897,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
     (c.big, c.unit) = if fc.why.is_some() {
         ("-".into(), NO_DATA.into())
     } else {
-        (fc.usd.clone(), "estimated, 24h".into())
+        (fc.usd.full().to_string(), "estimated, 24h".into())
     };
     c = c
         .part("Month", &k.budget.spent, Level::Ok)
@@ -945,7 +945,7 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
         .card_errors
         .iter()
         .map(Shown::full)
-        .chain(fc.why.as_deref())
+        .chain(fc.why.as_ref().map(Shown::full))
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -981,12 +981,12 @@ fn app_says(a: &crate::releases::App) -> String {
         .channels
         .iter()
         .filter(|c| c.unread())
-        .map(|c| format!("{} not read: {}", c.label, c.why_unread()))
+        .map(|c| format!("{} not read: {}", c.label.full(), c.why_unread()))
         .collect();
     if unread.is_empty() {
-        a.status_text.clone()
+        a.status_text.full().to_string()
     } else {
-        format!("{}; {}", a.status_text, unread.join("; "))
+        format!("{}; {}", a.status_text.full(), unread.join("; "))
     }
 }
 

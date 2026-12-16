@@ -1014,7 +1014,7 @@ impl<'a> Graph<'a> {
                     ))
                 }
                 Some(Value::String(m))
-                    if m == "manual" && r.pinned.reason.as_deref().unwrap_or("").is_empty() =>
+                    if m == "manual" && r.pinned.reason.as_ref().is_none_or(crate::display::Shown::is_empty) =>
                 {
                     out.push(format!("{who}: deployed: manual with no reason"))
                 }
@@ -1192,7 +1192,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     }
     errors.extend(link_errors(&snap.links));
     if let Some(e) = &snap.stages_error {
-        errors.push(format!("lab stages: {e}"));
+        errors.push(format!("lab stages: {}", e.full()));
     }
     let registry = project_map::cached();
     if registry.is_none() {
@@ -1244,7 +1244,7 @@ pub fn deps_text(deps: &[String], channels: &[Release]) -> String {
         };
         of(true)
             .or_else(|| of(false))
-            .and_then(|r| r.pinned.value.clone())
+            .and_then(|r| r.pinned.version.clone())
             .filter(|v| !v.is_empty())
     };
     deps.iter()
@@ -1294,12 +1294,12 @@ pub fn reached(t: &Tag, line: &[Tag], channels: &[Release]) -> Vec<Reached> {
             .min_by_key(|d| d.at);
         let hit = match deployed {
             Some(d) => Some((Some(d.at), "deploy", d.url.clone())),
-            None if r.pinned.value.as_deref().is_some_and(|v| names(v, t))
+            None if r.pinned.version.as_deref().is_some_and(|v| names(v, t))
                 && r.pinned.at.is_some() =>
             {
                 Some((r.pinned.at, "pin", None))
             }
-            None if !r.unread() && r.live.value.as_deref().is_some_and(|v| names(v, t)) => {
+            None if !r.unread() && r.live.version.as_deref().is_some_and(|v| names(v, t)) => {
                 Some((None, "live", None))
             }
             None => None,

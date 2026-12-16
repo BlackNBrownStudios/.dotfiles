@@ -19,7 +19,7 @@ pub struct Score {
     /// with the same `human`.
     pub value: i64,
     /// What it holds, in words: "session, 3 phases, 2 queued", empty when nothing.
-    pub holds: String,
+    pub holds: Shown,
     /// A sheet row's priority (`urgent` or `high`, `SHEET_PRIORITIES`). Every sheet row ranks
     /// after every live wait with the same `human`, since a live wait stops work already running
     /// and a to-do does not; among sheet rows, `high` follows `urgent`. A live
@@ -50,18 +50,18 @@ impl Score {
             value: i64::try_from(holds)
                 .unwrap_or(i64::MAX)
                 .saturating_mul(age_min),
-            holds: words.join(", "),
+            holds: Shown::note(&words.join(", ")),
             priority: None,
         }
     }
 
     /// Name the waiting queue item an ask holds first in `holds`, so the item shows once, on its ask's row.
     pub fn holding(&mut self, slug: &str) {
-        self.holds = if self.holds.is_empty() {
+        self.holds = Shown::note(&if self.holds.is_empty() {
             slug.to_string()
         } else {
-            format!("{slug}, {}", self.holds)
-        };
+            format!("{slug}, {}", self.holds.full())
+        });
     }
 
     /// Where the row ranks among the human's: 0 a live wait (an ask, a session, a queue item),

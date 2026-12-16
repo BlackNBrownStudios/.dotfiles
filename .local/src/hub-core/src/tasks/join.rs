@@ -204,14 +204,14 @@ fn line_row(l: &Line) -> Row {
         project: Some(l.from.clone()).filter(|p| p != "outbox"),
         lane: l.lane.clone().unwrap_or_default(),
         state: "open".into(),
-        text: l.text.clone(),
-        raw: l.raw.clone(),
+        text: l.text.full().to_string(),
+        raw: l.raw_line.clone(),
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
         since: day,
-        hold: l.held.clone(),
+        hold: l.held.as_ref().map(|h| h.full().to_string()),
         answer: l.says.as_ref().map(|s| s.full().to_string()),
-        title: Shown::title(&l.text),
+        title: Shown::title(l.text.full()),
         ..Row::default()
     }
 }
@@ -385,8 +385,8 @@ mod tests {
         Line {
             from: "outbox".into(),
             lane: None,
-            raw: raw.into(),
-            text: raw.into(),
+            raw_line: raw.into(),
+            text: Shown::note(raw),
             source: "capture".into(),
             since: Some(midnight()),
             held: None,

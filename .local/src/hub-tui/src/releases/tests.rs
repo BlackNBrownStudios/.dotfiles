@@ -117,8 +117,8 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         t0: AT - 3 * 86_400,
         t1: AT - 2 * 86_400,
         ci: vec![hub_core::lanes::Lane {
-            label: "Checks".into(),
-            sub: "1 run".into(),
+            label: hub_core::display::Shown::name("Checks"),
+            sub: hub_core::display::Shown::sub("1 run"),
             segs: vec![],
         }],
         ..Default::default()
@@ -240,7 +240,7 @@ fn each_app_is_one_row_that_fits_eighty_columns_with_what_is_live() {
 #[test]
 fn a_wide_table_shows_the_last_deploy() {
     let mut s = sample();
-    s.apps[0].last_deploy_text = "11-06 15:00 ok".into();
+    s.apps[0].last_deploy_text = hub_core::display::Shown::note("11-06 15:00 ok");
     let wide = ReleasesView::default().table(&s, Palette::default(), 160, false);
     assert!(text(&wide[0]).contains("LAST DEPLOY"), "{}", text(&wide[0]));
     assert!(
@@ -460,8 +460,8 @@ fn changelog(tag: &str, text: &str) -> Changelog {
         tag: tag.into(),
         prev: Some("v1".into()),
         source: "merged PRs".into(),
-        range: format!("v1..{tag}"),
-        text: text.into(),
+        tag_range: format!("v1..{tag}"),
+        changelog_md: text.into(),
         tags: ["v3", "v2", "v1"].map(String::from).to_vec(),
     }
 }
@@ -491,7 +491,7 @@ fn the_pane_lists_the_releases_with_when_the_one_before_and_where_each_reached()
     assert!(pane(&a, false, None, 80)
         .iter()
         .any(|l| l.contains("Releases") && l.contains("no tags read")));
-    a.line = "build".into();
+    a.tag_line = "build".into();
     a.history = (0..10)
         .map(|i| Shipment {
             tag: format!("v0.5.0-binks{}", 10 - i),
@@ -541,10 +541,10 @@ fn the_pane_lists_the_apps_build_runs_newest_first_and_counts_the_one_running() 
     let b = |tag: &str, state: &str, live: bool| AppBuild {
         tag: tag.into(),
         workflow: "Release builds".into(),
-        state_text: state.into(),
+        state_text: hub_core::display::Shown::note(state),
         live,
-        started_text: "11-11 00:16".into(),
-        ended_text: if live { "-" } else { "11-11 02:33" }.into(),
+        started_text: hub_core::display::Shown::note("11-11 00:16"),
+        ended_text: hub_core::display::Shown::note(if live { "-" } else { "11-11 02:33" }),
         ..Default::default()
     };
     a.builds = vec![b("v0.5.0-binks8", "in progress 4m", true)];
@@ -642,7 +642,7 @@ fn the_pane_lists_the_history_and_its_runs_and_says_a_failed_read() {
     );
     s.apps[at].channels[0].deploys = Deploys {
         source: "o/r".into(),
-        error: Some("gh api failed".into()),
+        error: Some(hub_core::display::Shown::note("gh api failed")),
         ..Default::default()
     };
     let lines = pane(&s.apps[at], false, None, 200);

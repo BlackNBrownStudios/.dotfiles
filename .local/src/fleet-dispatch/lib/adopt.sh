@@ -340,7 +340,8 @@ pr_snap_live() {
 
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
-# fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
+# fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a GitHub PR first gets a headless
+# agent-land with no session (headless_land), then, once that ends without landing it, a lander that lands
 # or closes it (land_brief), since a headless tier-3 run is --pr-only and fix-ci moves its
 # item back here without merging: 26 sat in review on 2026-11-12, 11 of them green. In conflict with
 # its base (CONFLICTING), whatever its checks read: the lander too, told to merge the base in first,
@@ -403,8 +404,8 @@ own_parked_pr() {
   parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
   pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
-    # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
-    # which a headless harness cannot run (the reason its first run was --pr-only).
+    [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
+    # A tier-3 lander runs on claude: agent-land's Review line comes from /code-review high, which a headless harness cannot run.
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
     agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
@@ -425,6 +426,74 @@ own_parked_pr() {
   park=$(park_on_ask "$slug" "$said; $where" review) || { agent-queue set "$slug" "note=$said; $where" >/dev/null; park="left in review"; }
   logline "queue item $slug: $said, $where, $park"
   echo "asked about queue item $slug ($said, $where, $park)"
+}
+
+# headless_land <slug> <item json> <pr> <head> -- a green parked PR is landed by agent-land with no lander session: 21
+# lander sessions on 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a PR already green (ar-9032,
+# ar-9102). agent-land starts as the transient user service fleet-land-<slug> (dispatch_land), the item is stamped
+# `headless_land: <head> <host>`, and this returns 0 at once: a merge-queue landing waits p50 973 s, p99 5263 s, past
+# any reap's lock (#5698 ran it inline and closed). agent-land moves the item to done itself, or parks it on its
+# validate item. While that unit is active on this host, a later reap returns 0 here, so no lander starts on the PR
+# it lands, even once its head moves (agent-land merging its base up). The unit gone with the stamp on this head (it
+# ended without landing), or stamped on another host, which this host cannot read: 1, said in the log, and the
+# lander requeue runs as before, so one headless try per head and no time limit. Also 1, with no start, for a
+# Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is
+# settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
+# stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
+# under the dispatch hold or this machine's own load (machine_why: agent-land's overlay_gate runs bats here), and
+# one a pass, so a backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace,
+# never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
+# again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
+# a lander placed on that worker lands it now, as machine_here_why lets any session start there.
+headless_land() {
+  local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why fj plan=()
+  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
+  # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (pr_fj_unread): the lander's brief says so.
+  fj=$(pr_fj "$it" "$pr") && [ -z "$fj" ] || return 1
+  host=$(hostname -s 2>/dev/null) || host=$(hostname)
+  stamp=$(jq -r '.headless_land // ""' <<<"$it")
+  # The unit, not the stamp, says it runs: a stamp write that failed after the start leaves no stamp on a live unit.
+  ! systemctl --user is-active --quiet "$unit" 2>/dev/null || return 0
+  if [ "${stamp%% *}" = "$head" ]; then
+    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} (unit $unit on ${stamp#* }) ended without landing it, or runs on that host where this reap cannot see it ($(journalctl --user -u "$unit" -n 1 -o cat --no-pager 2>/dev/null | tail -n 1)); a lander session takes it"
+    return 1
+  fi
+  # This machine's load with a worker open: a lander placed there lands it now, as before (machine_here_why). The
+  # reap runs before pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
+  if ! why=$(stage_held dispatch) && why=$(machine_why) && [ -n "$why" ] &&
+    { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open; then
+    logline "queue item $slug: PR $pr green at ${head:0:12} goes to a lander on an open worker, not headless here: $why"
+    return 1
+  fi
+  [ -n "$why" ] || [ -z "${headless_started:-}" ] || why="this pass started its one headless land"
+  if [ -n "$why" ]; then
+    logline "queue item $slug: PR $pr green at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
+    return 0
+  fi
+  agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr green at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null || {
+    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} not started: its headless_land stamp did not write, so a lander session takes it"
+    return 1
+  }
+  eval "plan=($(plan_land_args "$it"))"
+  dispatch_land "$unit" "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" || {
+    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so a lander session takes it"
+    return 1
+  }
+  headless_started=1
+  logline "queue item $slug: PR $pr green at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
+  echo "landing queue item $slug headless (PR $pr green at ${head:0:12}, unit $unit)"
+}
+
+# dispatch_land <unit|-> <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two
+# actors (.config/shape-grow/coupling.conf). `-` runs it here and returns its exit (cmd_direct_land). A unit name
+# starts it as that transient user service and returns once it started (headless_land): its own unit, so it outlives
+# the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land works in its own clone, with
+# this PATH and none of the caller's session variables, so a pass run by hand from a session claims nothing for it.
+dispatch_land() {
+  local unit=$1 run=()
+  shift
+  [ "$unit" = - ] || run=(systemd-run --user --unit "$unit" --collect --quiet -p WorkingDirectory=/ "--setenv=PATH=$PATH" --)
+  "${run[@]}" agent-land "$@"
 }
 
 # adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).

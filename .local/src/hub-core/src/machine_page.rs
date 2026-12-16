@@ -780,7 +780,7 @@ mod tests {
         let i = infra();
         let m = find(&i, "workstation").unwrap();
         let h = HostHistory {
-            down_unread: Some("Loki answer 503".into()),
+            down_unread: Some(Shown::note("Loki answer 503")),
             ..HostHistory::default()
         };
         let p = build(
@@ -796,7 +796,10 @@ mod tests {
         );
         assert_eq!(p.errors, ["down: Loki answer 503", "now: prometheus down"]);
         let h = p.history.unwrap();
-        assert_eq!(h.down_unread.as_deref(), Some("Loki answer 503"));
+        assert_eq!(
+            h.down_unread.as_ref().map(Shown::full),
+            Some("Loki answer 503")
+        );
     }
 
     const G: f64 = GIB;
@@ -808,7 +811,7 @@ mod tests {
         let mut i = infra();
         let pod = |name: &str, kind: &str, node: &str, running: bool, reserved: bool, cpu: f64| {
             crate::jobpods::JobPod {
-                name: name.into(),
+                pod: name.into(),
                 kind: kind.into(),
                 node: node.into(),
                 running,

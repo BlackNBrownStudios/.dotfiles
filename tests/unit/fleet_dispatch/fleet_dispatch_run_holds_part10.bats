@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 160 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 162 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
@@ -216,4 +216,17 @@ load 'fleet_dispatch_run_holds'
   assert_failure 143
   [ -s "$f" ] || fail "the stopped kick wrote no room line: $output"
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}
+
+# ar-9931: the test above aborted 1 run in 30 with 134 ("longjmp causes uninitialized stack frame"). Its TERM landed in
+# round_watch's 1 s `read -t`, so main's kick trap ran inside the read; once the trap outlasted the tick, bash jumped back
+# into the read. Here the TERM lands 0.3 s into the watch and the trap outlasts the tick every time, which aborted the old
+# watch 6 runs in 6 (bash 5.2 and 5.3). A TERM that came early would only pass the old watch, never fail the new one.
+@test "round_watch: a TERM while it waits on the watch runs the trap to its exit, never a longjmp abort (ar-9931)" {
+  stub inotifywait 'sleep 0.3; kill -TERM $PPID; exit 1'
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"; DIR=$2; w=
+    trap '\''x=$(sleep 1.2); y=$(echo 1); echo trap-done; exit 143'\'' TERM
+    round_watch "$2/wake.fifo"; echo "returned $?"' _ "$REPO_ROOT" "$SANDBOX"
+  assert_failure 143
+  assert_output 'trap-done'
 }

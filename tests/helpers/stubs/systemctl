@@ -7,6 +7,7 @@
 # non-zero exit, never-installed) without a real systemd user bus anywhere near it.
 #
 # Fixture files, all optional:
+#   systemctl.active.<unit>              present: `is-active <unit>` reads active (exit 0), else inactive (exit 3)
 #   systemctl.show.<unit>.<Property>     the value for one property of one unit
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
 # that was never installed -- the branch fleet.sh renders as an idle runner.
@@ -32,6 +33,15 @@ done
 if [ "${args[0]:-}" = list-timers ]; then
   [ -f "$FIX/systemctl.list-timers" ] && exec cat "$FIX/systemctl.list-timers"
   exit 0
+fi
+
+# `is-active <unit>` answers as real systemd does: active and exit 0 only when systemctl.active.<unit> exists, else
+# inactive and exit 3 (a never-installed unit). An exit 0 here read every unit as running (headless_land, ar-9102).
+if [ "${args[0]:-}" = is-active ]; then
+  q=; for a in "${args[@]}"; do case $a in -q|--quiet) q=1 ;; esac; done
+  u=${args[-1]}
+  if [ -e "$FIX/systemctl.active.$u" ]; then [ -n "$q" ] || echo active; exit 0; fi
+  [ -n "$q" ] || echo inactive; exit 3
 fi
 
 # args = (show <unit>) for the only form fleet.sh uses.

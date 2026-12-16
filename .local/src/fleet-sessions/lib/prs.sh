@@ -127,15 +127,12 @@ prs_for_fill() {
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
 # #<pr> and whose head holds <head oid>, or nothing. A member's head is merged into the train, so a head pushed
 # since the train was built is not on it: that PR is its session's again. A train head this clone lacks holds nothing.
+# `store train-of` reads the store's files (src/sessions/prs.rs); prs_for fills them.
 train_of() {
-  local key n head members
+  local key
   key="$(prs_key "$1")" || return 0
   prs_fill "$1" "$key"
-  [ -f "$key.trains" ] || return 0
-  while IFS=$'\t' read -r n head members; do
-    [[ " $members " == *" $2 "* ]] && git -C "$1" merge-base --is-ancestor "$3" "$head" 2>/dev/null \
-      && { echo "$n"; return; }
-  done < "$key.trains"
+  sess_store train-of --key "$key" --dir "$1" "$2" "$3"
 }
 
 # train_landing <dir> <train number>: true when something lands open train #<n> of <dir>'s repo: its own CI is not
@@ -169,7 +166,7 @@ queued_in() {
   local key
   key="$(prs_key "$1")" || return 1
   prs_fill "$1" "$key"
-  [ -f "$key.queued" ] && grep -qxF "$2" "$key.queued"
+  sess_store queued-in --key "$key" "$2"
 }
 
 # merge_queued <dir> <pr> -> true when PR #<pr> of <dir>'s repo sat in GitHub's merge queue at the PR store's last sync.
@@ -186,18 +183,16 @@ pr_queue_depth() {
   local key
   key="$(prs_key "$1")" || return 0
   prs_fill "$1" "$key"
-  [ ! -f "$key.queued" ] || grep -c . "$key.queued"
+  sess_store queue-depth --key "$key"
 }
 
 # queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot: "holds the landing slot" (FLEET_SLOT_LABEL),
 # "about <k> of <n> in the landing queue" (its line in queued_in's order, approximate: gate-line.py seats by claim time), or "waiting its landing turn" when the store
 # says neither.
 queue_place() {
-  local key k=""
+  local key
   key="$(prs_key "$1")" && prs_fill "$1" "$key"
-  if [ -n "$key" ] && [ -f "$key.slot" ] && grep -qxF "$2" "$key.slot"; then echo "holds the landing slot"; return; fi
-  [ -z "$key" ] || [ ! -f "$key.queued" ] || k="$(grep -nxF "$2" "$key.queued" | cut -d: -f1)"
-  if [ -n "$k" ]; then echo "about $k of $(grep -c . "$key.queued") in the landing queue"; else echo "waiting its landing turn"; fi
+  sess_store queue-place --key "$key" "$2"
 }
 
 # board_read: `notes board --json`, its stderr dropped (a board it cannot read is an empty one).
@@ -518,7 +513,7 @@ landed_named() {
 }
 
 # re_quote <text> -> <text> with ERE metacharacters escaped.
-re_quote() { sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$1"; }
+re_quote() { sess_store re-quote -- "$1"; }
 
 # sibling_pr <dir> <session_prs JSON> -> "repo \t number \t ci \t head_oid" for the last OPEN PR
 # this session opened in a repo other than <dir>'s, or nothing. A session that works in one clone
@@ -625,7 +620,7 @@ prs_cell() {
 # check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
 # a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
 # close --self wait on "could not read" forever (home-config#2308, ar-8760). A forge that cannot be read
-# (forge_of fails: an unbuilt fleet-forge) keeps the red, so its Actions read says what it could not read.
+# (forge_of fails: an unbuilt fleet-sessions front) keeps the red, so its Actions read says what it could not read.
 open_pr_ci() {
   local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key f
   [ "${red:--}" = - ] || ! f="$(forge_of "$d")" || [ "$f" = origin ] || red=-

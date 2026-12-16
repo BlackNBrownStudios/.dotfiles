@@ -160,7 +160,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: "0 tripped", detail: "", sub: "", tone: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: { role: "note", text: "0 tripped" }, detail: { role: "note", text: "" }, sub: { role: "sub", text: "" }, tone: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -204,7 +204,7 @@ test("the strip leads Infra on the loading, failed-read and Prometheus-down path
     run(`st.tab = "infra"; st.arg = ""; renderInfra()`);
     return els["infra-main"].innerHTML;
   };
-  for (const [name, state] of [["loading", { data: null, err: null }], ["read failed", { data: null, err: "fetch failed" }], ["prometheus down", { data: { ok: false, error: "no answer" }, err: null }]]) {
+  for (const [name, state] of [["loading", { data: null, err: null }], ["read failed", { data: null, err: "fetch failed" }], ["prometheus down", { data: { ok: false, error: { role: "note", text: "no answer" } }, err: null }]]) {
     assert.ok(lead(state).startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), name);
   }
   assert.match(lead({ data: null, err: "fetch failed" }), /role="tablist">[\s\S]*fetch failed/, "the error under the strip");
@@ -212,7 +212,7 @@ test("the strip leads Infra on the loading, failed-read and Prometheus-down path
 });
 
 test("a failed Prometheus read still draws the strip, so Jobs stays reachable", () => {
-  ist.data = { ok: false, error: "no answer" };
+  ist.data = { ok: false, error: { role: "note", text: "no answer" } };
   run(`st.arg = ""; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   assert.match(main, /no answer/);
@@ -241,7 +241,7 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
   assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td><span class="cchip state bad">Incident<\/span><\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
   assert.match(main, /<td><span class="cchip state ok">Ok<\/span><\/td><td class="wrap">-<\/td>/, "an ok provider is a green pill and a dash");
-  ist.data = { ok: false, error: "no answer", providers: providers() };
+  ist.data = { ok: false, error: { role: "note", text: "no answer" }, providers: providers() };
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
   ist.data = null;
@@ -392,7 +392,7 @@ test("a machine page draws its slots, its 7 days and its recent jobs with their 
   ], ["slot", "now", "job", "cores", "mem"]);
   const d = machinePage({ cores: 24, head: { role: "sub", text: "workstation, local, up" }, slots_head: { role: "note", text: "1 of 2 runners busy, 2 pods" }, machine: {},
     history: { step: 120, readings: 1, hours, down: [] },
-    tables: { slots, down: tbl([{ id: "workstation@2023-11-14T23:13:20Z", from: 1700003600, to: 1700007200, cause: "unknown", why: "no sibling dropped" }], ["from", "to", "took", "cause", "why"]), recent, alerts: tbl([], ["what"]), ...liveTables() } });
+    tables: { slots, down: tbl([{ id: "workstation@2023-11-14T23:13:20Z", from: 1700003600, to: 1700007200, cause: "unknown", why: { role: "note", text: "no sibling dropped" } }], ["from", "to", "took", "cause", "why"]), recent, alerts: tbl([], ["what"]), ...liveTables() } });
   const h = drawPage("machines/workstation", d);
   assert.match(h, /Slots <span class="n">1 of 2 runners busy, 2 pods<\/span>/);
   // A kind's pods carry their requests; a fixed runner has no cores or memory of its own.
@@ -413,7 +413,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   const pods = tbl([{ namespace: "frigate", pod: "frigate-0", cpu: 0.7, mem: 2.5 * 2 ** 30 }], ["pod", "namespace", "cpu", "mem"]);
   const containers = tbl([{ name: "mailpit", image: "axllent/mailpit", cpu: 0.01, mem: 3e7, count: null }], ["name", "image", "cpu", "mem"]);
   const processes = tbl([{ name: "Unity", image: "", cpu: 3.5, mem: 8e9, count: 2 }], ["name", "cpu", "mem", "count"]);
-  const sessions = tbl([{ project: "dotfiles", item: "ar-4859", cpu: 1.5, mem: 2e9, tests: "bats 1.20" }], ["project", "item", "cpu", "mem", "tests"]);
+  const sessions = tbl([{ project: "dotfiles", item: "ar-4859", cpu: 1.5, mem: 2e9, tests: { role: "note", text: "bats 1.20" } }], ["project", "item", "cpu", "mem", "tests"]);
   const hours = [{ at: 1700000000, cpu: 0.5, pools: {}, seen: 1, temp: 97 }, { at: 1700003600, cpu: null, pools: {}, seen: 0, temp: null }];
   const d = machinePage({ machine: {}, history: { step: 120, readings: 1, hours, down: [] }, sensors_hot: true,
     live: { services: ["nfs-server", "tailscaled"], processes_total: 612, inventory: true, unread: {} },
@@ -421,7 +421,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   const h = drawPage("machines/workstation", d);
   assert.match(h, /No downtime record in the window\. One is written once a downtime ends\./);
   // The negative control: a records read that failed says not read and why, never the empty text.
-  const unread = drawPage("machines/workstation", { ...d, history: { ...d.history, down_unread: "Loki answer 503" } });
+  const unread = drawPage("machines/workstation", { ...d, history: { ...d.history, down_unread: { role: "note", text: "Loki answer 503" } } });
   assert.match(unread, /Downtime<\/h3><div class="empty">not read: Loki answer 503<\/div>/);
   assert.doesNotMatch(unread, /No downtime record/);
   assert.match(h, /<h3 class="sec warn">Sensors <span class="n">2<\/span>/, "a sensor at 85C or more makes the heading amber");
@@ -537,15 +537,15 @@ test("a pool has one colour in the 7-day chart, set by its history", () => {
 
 // hub_core::ci::Glance as /api/infra sends it under ci.glance.
 const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
-  units: { total: 64, taken: 4.38, free: 59.62, real: 9.6, brief: "taken 4.4/64 units (7%)", head: "CI POOL  64 units (1 unit = 1 CI core)",
-    line: "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)", columns: ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"],
+  units: { total: 64, taken: 4.38, free: 59.62, real: 9.6, brief: { role: "note", text: "taken 4.4/64 units (7%)" }, head: { role: "sub", text: "CI POOL 64 units (1 unit = 1 CI core)" },
+    line: { role: "note", text: "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)" }, columns: ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"],
     rows: [["arc-org-light", "2", "1.69", "3.4", "5%"], ["other", "-", "-", "1.0", "2%"], ["free", "", "", "59.6", "93%"]] }, pending: [{ kind: "arc-org-light", n: 3, cpu: 1.69, mem: 1.3e9 }], alert: "ok", up: 12, expected: 12,
   head: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed",
   pending_line: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" };
 
 // hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
 // judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
-const kpi = (name, value, sub, tone, href) => ({ name, value, detail: "", sub, ...(tone ? { tone } : {}), ...(href ? { href } : {}) });
+const kpi = (name, value, sub, tone, href) => ({ name, value: { role: "note", text: value }, detail: { role: "note", text: "" }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}), ...(href ? { href } : {}) });
 const tiles = [kpi("NODES", "13/14", "k3s rollup OK", "ok"), kpi("HEARTBEATS", "22/22", "machines rollup WARN", "warn"),
   kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "bad"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "neutral"),
   kpi("WATCHES", "13 tripped", "of 133, 0 stale; watches rollup WARN", "warn", "#alerts/watches"), kpi("SESSIONS", "3/9", "working, 0 need you", null)];
@@ -593,7 +593,7 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.match(s, /<div class="cline">5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed<\/div>/);
   // The CI POOL block under the head: Rust's head and line beside a bar of the share taken, then
   // TAKEN BY with its cells as sent, a free row last.
-  assert.match(s, /<b>CI POOL  64 units \(1 unit = 1 CI core\)<\/b>[\s\S]*?<span style="width:6\.8%;[^"]*"><\/span><\/span> taken 4\.4 of 64 \(7%\), free 59\.6, real use 9\.6 \(15%\)/);
+  assert.match(s, /<b>CI POOL 64 units \(1 unit = 1 CI core\)<\/b>[\s\S]*?<span style="width:6\.8%;[^"]*"><\/span><\/span> taken 4\.4 of 64 \(7%\), free 59\.6, real use 9\.6 \(15%\)/);
   assert.match(s, /<th data-role="lead" data-label="TAKEN BY">TAKEN BY<\/th><th class="n" data-label="PODS">PODS<\/th>[\s\S]*?<th class="n" data-role="glance" data-named data-label="SHARE">SHARE/);
   assert.match(s, /<tr><td>arc-org-light<\/td><td class="n">2<\/td><td class="n">1\.69<\/td><td class="n">3\.4<\/td><td class="n">5%<\/td><\/tr><tr><td>other<\/td>/);
   assert.match(s, /<td>free<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">59\.6<\/td><td class="n">93%<\/td>/);

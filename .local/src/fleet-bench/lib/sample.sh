@@ -31,6 +31,15 @@ sample_rows() {
        + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
 }
 
+# carry_runs <now> <rows> -> the rows, each stamped by `store run-carry` with the seconds its stall or wait
+# had sat by then (stalled_run_s, waiting_run_s), carried from its session's newest row in the window, so
+# window_stats reads a run that began before its window whole, not as about BENCH_WINDOW_H (ar-9480). A session
+# unseen for the whole window starts its runs again.
+carry_runs() {
+  local since=$(( $1 - BENCH_WINDOW_H * 3600 ))
+  bench_store run-carry --since "$since" --cap $(( BENCH_GAP_CAP_MIN * 60 )) --prev <(progress_cat "$since") --rows <(printf '%s\n' "$2")
+}
+
 # session_holds <state document> -> {session_id: resource}, one entry per STALLED session parked on an active hold:
 # its own running item (.item.slug; an `also` item is not the work it stalls on) carries hold:<resource> in its queue tags (agent-queue requeue
 # --hold's tag, or one a session sets on its running item while it waits out the hold: start strips the queued tag) and agent-hold check --no-caller --for the item's grant names
@@ -109,6 +118,7 @@ cmd_sample() {
     esac
     return 0
   fi
+  rows=$(carry_runs "$t" "$rows") || { report_outcome FAILED "the run carry step failed; no progress line written"; return 1; }
   progress_append "$rows"
   est=$(new_estimates "$t") || { report_outcome FAILED "estimate step failed"; return 1; }
   [ -n "$est" ] && printf '%s\n' "$est" >> "$ESTIMATES"
@@ -242,7 +252,8 @@ cmd_accuracy() {
 # window_stats <now> [since] -> one JSON object per session seen since <since> (default: the
 # window): phases ticked, minutes per bucket (each sample owns the gap to the next one,
 # capped; a STALLED sample the human held open, held: true, is HELD, one a failed source fed,
-# blind: true, BLIND, never stalled_min), the unbroken stall up to its newest sample (stalled_now_min),
+# blind: true, BLIND, never stalled_min), the unbroken stall and wait up to its newest sample (stalled_now_min,
+# waiting_now_min: whole, from the carry on its first sample when it began before <since>, carry_runs),
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local since=${2:-$(( $1 - BENCH_WINDOW_H * 3600 ))}

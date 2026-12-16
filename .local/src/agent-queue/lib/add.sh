@@ -647,6 +647,9 @@ cmd_add() {
   # A session's --running add with no priority files its new story at normal, real work in its turn; a
   # row it links gives its own below. The human's add by hand (no session) keeps high (ar-4374).
   [ -z "$running" ] || [ -n "$priority_given" ] || ! caller_in_session || priority=normal
+  # --why names one priority (priority-reasons.tsv): checked before anything is written, since notes refuses a row of
+  # another priority and the item was written anyway, row-less (ar-9974); an add that named no priority takes the reason's.
+  [ -z "$story_why" ] || priority="$(aq_store add-why --why "$story_why" --priority "$priority" --named "$priority_given")" || exit 1
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   [ -z "$keep" ] || die "--keep goes with --plan"
   add_check_args
