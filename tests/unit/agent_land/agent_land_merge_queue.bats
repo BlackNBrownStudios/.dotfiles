@@ -527,9 +527,12 @@ case "$1 $2" in 'pr checks') echo 'gate	pass	1m	https://x'; bash -c :; exit 0 ;;
 echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
 STUB
   echo 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:4242->140.82.112.6:443: read: connection reset by peer' >"$NOTES_FIXTURE/read.err"
-  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
-  assert_success
+  # The read count goes first, before any run prints the output: the bug's own message ends in ": No such file
+  # or directory", which tests/fail-before.sh reads as a missing file, so the check on base must fail on the count.
+  reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
+  run cat "$BATS_TEST_TMPDIR/out"
+  refute_output --partial 'exit '
   refute_output --partial getcwd
   # with no -R the repo comes from the PR's URL, since / has no checkout for gh to read it from
   run cat "$NOTES_FIXTURE/gh_repo"
