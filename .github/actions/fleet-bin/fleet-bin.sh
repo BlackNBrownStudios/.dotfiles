@@ -33,10 +33,10 @@ inputs() {
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-fronts() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-forge; }
+front_paths() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-forge; }
 
-# key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
-key() {
+# fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
+fronts_key() {
   local rev=$1 p id sum
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
   sum=$({
@@ -49,12 +49,12 @@ key() {
   echo "fleet-bin-$sum"
 }
 
-fetch() {
+fetch_fronts() {
   local dir=$1 k out f
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
-  k=$(cd "$dir" && key HEAD)
+  k=$(cd "$dir" && fronts_key HEAD)
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
   if ! grep -qx cache-hit=true "$out"; then
@@ -70,9 +70,9 @@ fetch() {
 
 case "${1-}" in
   inputs) inputs ;;
-  fronts) fronts ;;
-  key) key "${2:-HEAD}" ;;
-  fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch "$@" ;;
+  fronts) front_paths ;;
+  key) fronts_key "${2:-HEAD}" ;;
+  fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
     echo "usage: fleet-bin.sh inputs | fronts | key [rev] | fetch <checkout> <front>..." >&2
     exit 2
