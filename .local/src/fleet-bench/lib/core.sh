@@ -93,7 +93,7 @@ queue_view() {
 # day a chain count reads but lead_time_json's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
 # reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
 chain_share() {
-  local days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1)) BENCH_QUEUE_SINCE
+  local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
   BENCH_QUEUE_SINCE=$(date -d "@$(($1 - days * 86400))" +%F) || return 1
   "${@:2}"
 }
