@@ -18,7 +18,13 @@ gh_read() {
 # gh: gh with its stderr held back unless it fails. The steps capture 2>&1 so a failure's last line
 # names the error, and gh 2.105 writes an "event listen" hint to stderr on a SUCCESSFUL pr view and
 # api call, which read into the PR fields and the attributed file list (2026-11-19).
+# A checkout reaped under a running landing leaves no cwd, and every sh or bash started there prints a
+# "shell-init: ... getcwd" warning: the gh wrapper's helpers after gh's own error, so a step's lastline
+# named the warning and a network error was never read again, and the rm below (Claude's rm-guard is a
+# sh script) on a success too, into a caller's 2>&1 and on to jq (ar-9819). So the whole call runs from
+# /: every call here carries -R or needs no repo.
 gh() {
+  pwd -P >/dev/null 2>&1 || { (cd / 2>/dev/null && gh "$@"); return; }
   local err rc=0
   err=$(mktemp) || return
   command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
