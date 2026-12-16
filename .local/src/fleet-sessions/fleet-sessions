@@ -232,6 +232,11 @@ done
 # minutes, schedules-sync its feed every 10). Why: 2026-12-01 a curl flake @e4efc6dd read due at 09:06Z
 # after the next run went green at 08:54Z (ar-7198). A second red is due at once.
 : "${FLEET_NIGHTLY_SETTLE_MIN:=40}"
+# Distinct branches whose newest PR run of a PR-only workflow must all have failed to start before the repo's
+# NIGHTLY row names it (pr_stuck): main_state reads the default branch alone, so a PR-only workflow that starts
+# no job on any PR was seen by nobody (ar-9630: dotfiles gate guard, startup_failure on every PR 12-03 to 12-08).
+# mechanism: one branch's own broken workflow file is that PR's red; three branches rule it out
+: "${FLEET_PR_STUCK_RUNS:=3}"
 # The gates' per-test failures, one line each: epoch, worktree, branch (- when detached), test. The
 # local gate writes the first; pool-test-failures sync writes the runner pool's from its artifacts.
 TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
