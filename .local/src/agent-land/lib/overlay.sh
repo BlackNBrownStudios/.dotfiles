@@ -64,13 +64,15 @@ overlay_gate() {
 # overlay_main: ov_main, private main as the private checkout's origin has it, fetched live. When that fetch fails, it is
 # the checkout's cached origin/main (every fetch of it and dotfiles-autopull's pull move that ref), with a line naming the
 # failure and the commit read; no cached ref refuses. Why: the private forge answered 403 from 2026-12-12 to 12-14 and every
-# public dotfiles landing stopped here, though the cached main answers the same question (ar-9726).
+# public dotfiles landing stopped here, though the cached main answers the same question (ar-9726). The cache has no age
+# bound: private main cannot move while its forge is down, so the cache lags only by what landed after this checkout's
+# last fetch, and dotfiles-autopull fetches every 15 minutes.
 overlay_main() {
   local out date
   ov_main=$(overlay_fetch main) && return 0
   out=$ov_main
   ov_main=$(git -C "$OVERLAY_PRIVATE" rev-parse -q --verify 'refs/remotes/origin/main^{commit}') ||
-    die "overlay: fetching private main failed and $OVERLAY_PRIVATE has no cached origin/main, nothing touched: $(lastline "$out"); re-run"
+    { pair_held_requeue "fetching private main"; die "overlay: fetching private main failed and $OVERLAY_PRIVATE has no cached origin/main, nothing touched: $(lastline "$out"); re-run"; }
   date=$(git -C "$OVERLAY_PRIVATE" log -1 --format=%cI "$ov_main" 2>/dev/null) || date=unknown
   echo "overlay: fetching private main failed ($(lastline "$out")), so the gate reads the cached origin/main ${ov_main:0:8}, committed $date"
 }
