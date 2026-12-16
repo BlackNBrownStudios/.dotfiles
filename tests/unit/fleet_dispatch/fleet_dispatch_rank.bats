@@ -272,6 +272,42 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/hud","game/net","game/perf","game/ui","game/vfx"]'
 }
 
+@test "busy_areas: a parked partial whose rest the PR store reads closed unmerged holds no area; a rest still open, or a store that cannot be read, holds (ar-9835)" {
+  # parked <slug> <area> <pr> <open_pr> <landed_by> [state] -- review ones carry reap's land marker, as in the ar-9022 case
+  parked() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${6:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
+      "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
+    [ "${6:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
+      printf '1 0\n%s\n' 'chore(land): o/core#3 merged as a partial and two runs ended without the final landing; land the rest or close it' \
+        > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+  }
+  # ar-9068's shape: the private half landed, the public half (open_pr:) closed unmerged; refs in another case.
+  parked closed-rest model 'o/core#3' 'O/Game#12' 's1=o/core#3'
+  parked half-closed combat 'o/core#4 o/game#13 o/game#14' '' 's1=o/core#4'
+  parked asked-closed hud 'o/core#5 o/game#15' '' 's1=o/core#5' waiting
+  ss_answer prs.all.out '[{"repo": "o/game", "number": 12, "state": "CLOSED"}, {"repo": "o/game", "number": 13, "state": "CLOSED"},
+    {"repo": "o/game", "number": 15, "state": "CLOSED"}]'
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat"]'
+  assert_called 'schedules-sync prs all --state closed'
+  # The store cannot say: every one holds, as before.
+  ss_answer prs.all.rc 3
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/hud","game/model"]'
+}
+
+@test "busy_areas: with no parked partial waiting on a PR the PR store is not read (ar-9835)" {
+  started_item busy-one lab:game-1 run combat
+  ss_answer prs.all.out '[]'
+  run busy_areas
+  assert_success
+  assert_equal "$output" '["game/combat"]'
+  assert_not_called 'schedules-sync prs'
+}
+
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app

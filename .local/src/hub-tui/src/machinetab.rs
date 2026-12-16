@@ -328,7 +328,7 @@ fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
                             hot.into()
                         },
                         dash(d.readings()).into(),
-                        dash(&d.chip).into(),
+                        dash(&d.driver).into(),
                     ]
                 })
                 .collect(),
@@ -400,7 +400,7 @@ fn procs(rows: &[Proc], image: bool, p: Palette, w: usize) -> Vec<Line<'static>>
             .take(LIVE_ROWS)
             .map(|x| {
                 vec![
-                    dash(&x.name).into(),
+                    dash(&x.process).into(),
                     if image {
                         dash(&x.image).into()
                     } else {
@@ -432,10 +432,10 @@ fn sessions(rows: &[Session], p: Palette, w: usize) -> Vec<Line<'static>> {
             .map(|x| {
                 vec![
                     dash(&x.project).into(),
-                    dash(&x.item).into(),
+                    dash(&x.queue_item).into(),
                     cores(x.cpu).into(),
                     x.mem.map_or("-".into(), |m| bytes(m).into()),
-                    dash(&x.tests).into(),
+                    dash(x.tests.full()).into(),
                 ]
             })
             .collect(),
@@ -547,11 +547,11 @@ fn downtime(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static
                         clock(d.to as i64, now).into(),
                         dur_secs(d.to.saturating_sub(d.from) as f64).into(),
                         if d.in_state("unexplained") {
-                            cell(&d.cause, p.warn())
+                            cell(&d.down_cause, p.warn())
                         } else {
-                            d.cause.clone().into()
+                            d.down_cause.clone().into()
                         },
-                        d.why.clone().into(),
+                        d.why.full().to_string().into(),
                     ]
                 })
                 .collect(),
@@ -728,15 +728,15 @@ mod tests {
                     from: 3600,
                     to: 7200,
                     id: "workstation@1970-01-01T01:00:00Z".into(),
-                    cause: "power".into(),
-                    why: "13 hosts rebooted".into(),
+                    down_cause: "power".into(),
+                    why: hub_core::display::Shown::note("13 hosts rebooted"),
                 }],
                 ..HostHistory::default()
             }),
             live: Some(HostNow {
                 devices: vec![Device {
                     device: "cpu".into(),
-                    chip: "k10temp".into(),
+                    driver: "k10temp".into(),
                     hottest: Some(96.0),
                     temps: vec![("Tctl".into(), 96.0), ("Tccd1".into(), 91.0)],
                     fans: vec![],
@@ -749,14 +749,14 @@ mod tests {
                 }],
                 services: vec!["nfs-server".into(), "tailscaled".into()],
                 containers: vec![Proc {
-                    name: "mailpit".into(),
+                    process: "mailpit".into(),
                     image: "axllent/mailpit".into(),
                     cpu: Some(0.01),
                     mem: Some(30e6),
                     count: None,
                 }],
                 processes: vec![Proc {
-                    name: "Unity".into(),
+                    process: "Unity".into(),
                     cpu: Some(3.5),
                     mem: Some(8e9),
                     count: Some(2.0),
@@ -765,10 +765,10 @@ mod tests {
                 processes_total: Some(612.0),
                 sessions: vec![Session {
                     project: "dotfiles".into(),
-                    item: "ar-4859".into(),
+                    queue_item: "ar-4859".into(),
                     cpu: Some(1.5),
                     mem: Some(2e9),
-                    tests: "bats 1.20".into(),
+                    tests: hub_core::display::Shown::note("bats 1.20"),
                 }],
                 inventory: true,
                 unread: Default::default(),
@@ -847,7 +847,8 @@ mod tests {
             empty.contains("no record in the window (one is written once a downtime ends)"),
             "{empty}"
         );
-        page.history.as_mut().unwrap().down_unread = Some("Loki answer 503".into());
+        page.history.as_mut().unwrap().down_unread =
+            Some(hub_core::display::Shown::note("Loki answer 503"));
         let unread = text(&page_lines(&page));
         assert!(
             unread.contains("DOWNTIME  not read: Loki answer 503"),

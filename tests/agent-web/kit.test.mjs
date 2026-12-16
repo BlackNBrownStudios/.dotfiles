@@ -78,6 +78,44 @@ test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fie
 
 // components.css: the primitives every site draws (README.md, Components), and agent-web on them.
 const awDir = new URL("../../.local/src/agent-web/", import.meta.url);
+
+// A sheet's rules as [selector, body, in a phone block]; one level of @media, as the kit and app.css write them.
+function rules(css, phone) {
+  const out = [];
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const m of src.matchAll(/@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{}@]+)\{([^{}]*)\}/g)) {
+    if (m[3] !== undefined) { out.push([m[3].trim(), m[4], false]); continue; }
+    for (const r of m[2].matchAll(/([^{}]+)\{([^{}]*)\}/g)) out.push([r[1].trim(), r[2], m[1].trim() === `(max-width: ${phone}px)`]);
+  }
+  return out;
+}
+const FIELD = /(?:^|[\s>+~])(?:input|select|textarea)(?=$|[[.:])|\.(?:tsort|tdate)\b|\[data-tsearch\]/;
+// A site rule that would undercut the kit's phone sizes: a field's own font, or a page-head control's or phone field's own height.
+function undercuts(css, phone) {
+  return rules(css, phone).flatMap(([sel, body, onPhone]) => sel.split(",").map((s) => s.trim()).filter((s) => {
+    const last = s.split(/\s+(?![^(]*\))/).pop();
+    const field = FIELD.test(" " + last);
+    return (field && /(^|;)\s*font(-size)?\s*:/.test(body)) ||
+      ((/\.kb-pact\b/.test(s) || (field && onPhone)) && /(^|;)\s*min-height\s*:/.test(body));
+  }));
+}
+
+test("at phone width every field is 16px text in a 44px box and every page-head control 44px tall, from ui.css", () => {
+  const phone = readFileSync(new URL("static/ui.js", awDir), "utf8").match(/PHONE_WIDTH = "\(max-width: (\d+)px\)"/)[1];
+  const kit = rules(read("ui.css"), phone);
+  const at = (re) => kit.filter(([sel, , p]) => p && re.test(sel)).map(([, body]) => body).join(";");
+  const fields = at(/^:is\(input:not\([^)]*\), select, textarea\)$/);
+  assert.match(fields, /min-height: 44px/, "ui.css's phone block sizes every field to a 44px tap target (ui.md rule 14)");
+  assert.match(fields, /font-size: var\(--fs-lg\)/, "ui.css's phone block sets every field's text to 16px, or iOS zooms on focus");
+  assert.match(at(/^\.kb-pact /), /min-height: 44px/, "ui.css's phone block makes the page head's controls 44px tall");
+  assert.match(kit.filter(([, , p]) => !p).find(([sel]) => /^input:not/.test(sel))?.[1] ?? "", /font: inherit/, "a field takes the page's face, so a site sets none");
+  // NEGATIVE CONTROL: the rules the probe caught at 14px and 27px (ar-9925) are refused.
+  assert.deepEqual(undercuts(".tqbar select, .tqbar input[data-tsearch] { font: inherit; }\n.tadd input { font: var(--fs-md) var(--sans); }\n" +
+    "#daily .kb-pact .btn { min-height: 32px; }\n@media (max-width: 760px) {\n  .seg button, .tsort { min-height: 40px; }\n}\n", phone),
+  [".tqbar select", ".tqbar input[data-tsearch]", ".tadd input", "#daily .kb-pact .btn", ".tsort"]);
+  assert.deepEqual(undercuts(readFileSync(new URL("static/app.css", awDir), "utf8"), phone), [],
+    "app.css sets a field's font or a control's height; the kit's phone block owns them");
+});
 const PRIMITIVES = ["kb-card", "kb-tiles", "kb-tile", "kb-badge", "kb-scroll"];
 
 test("components.css defines each primitive and its tones from tokens.css alone, with a phone block", () => {

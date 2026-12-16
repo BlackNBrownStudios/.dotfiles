@@ -57,7 +57,7 @@ pub struct JobsView {
 pub type RowId = (Source, String, Option<i64>);
 
 pub fn row_id(j: &Job) -> RowId {
-    (j.source, j.name.clone(), j.started.or(j.finished))
+    (j.source, j.job.clone(), j.started.or(j.finished))
 }
 
 impl JobsView {
@@ -155,7 +155,7 @@ fn job_row(j: &Job, p: Palette, now: i64) -> Vec<Cell> {
     vec![
         state,
         j.source.name().into(),
-        j.name.clone().into(),
+        j.job.clone().into(),
         j.runs.to_string().into(),
         j.started.map_or("-".into(), |t| clock(t, now)).into(),
         took.into(),
@@ -168,7 +168,7 @@ fn job_row(j: &Job, p: Palette, now: i64) -> Vec<Cell> {
         if j.detail.is_empty() {
             "-".into()
         } else {
-            j.detail.clone().into()
+            j.detail.full().to_string().into()
         },
     ]
 }
@@ -240,7 +240,7 @@ mod tests {
             Some(false) => "failure".into(),
             None => String::new(),
         };
-        j.detail = "feat/x".into();
+        j.detail = hub_core::display::Shown::note("feat/x");
         j
     }
 
@@ -296,12 +296,12 @@ mod tests {
         v.table.view.state = "running".into();
         assert_eq!(v.shown(&j).len(), 1);
         v.table.view.state = "failed".into();
-        assert_eq!(v.shown(&j)[0].name, "editmode");
+        assert_eq!(v.shown(&j)[0].job, "editmode");
         v.table.view.state.clear();
         v.table.view.q = "source:agentctl".into();
         assert_eq!(v.shown(&j).len(), 1);
         v.table.view.q = "E2E".into();
-        assert_eq!(v.shown(&j)[0].name, "platform / e2e");
+        assert_eq!(v.shown(&j)[0].job, "platform / e2e");
         v.table.view.q = "nothing-like-it".into();
         assert!(lines(&v, &j)[0].contains("no job matches"));
         v.table.view.q.clear();
@@ -341,7 +341,7 @@ mod tests {
         j.jobs
             .insert(0, job(Source::Timer, "new-task", State::Running, None));
         v.reselect(&j, id);
-        assert_eq!(v.shown(&j)[v.table.sel].name, "dream");
+        assert_eq!(v.shown(&j)[v.table.sel].job, "dream");
     }
 
     #[test]

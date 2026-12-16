@@ -180,7 +180,7 @@ struct WatchRow<'a> {
 impl<'a> WatchRow<'a> {
     fn of(w: &'a Watch) -> Self {
         WatchRow {
-            name: &w.name,
+            name: &w.watch,
             state: &w.state,
             level: &w.level,
             severity: &w.severity,
@@ -188,7 +188,7 @@ impl<'a> WatchRow<'a> {
             system: &w.system,
             since: w.since,
             lastrun: w.lastrun,
-            place: &w.place,
+            place: w.place.full(),
         }
     }
 }
@@ -573,7 +573,7 @@ mod tests {
         use hub_core::actions::Action;
         use hub_core::fleet::runner::Watch;
         let watch = |name: &str, state: &str, project: &str| Watch {
-            name: name.into(),
+            watch: name.into(),
             state: state.into(),
             project: project.into(),
             ..Default::default()
@@ -739,15 +739,15 @@ mod tests {
         firing[0].pages = (0..257).map(alert).collect();
         let watches = (0..132)
             .map(|i| Watch {
-                name: format!("watch-{i}"),
+                watch: format!("watch-{i}"),
                 state: "OK".into(),
                 severity: "high".into(),
                 project: "dotfiles".into(),
                 system: "fleet".into(),
-                place: format!("razer-laptop:/srv/{i}"),
+                place: Shown::sub(&format!("razer-laptop:/srv/{i}")),
                 what: Shown::note(&words("what the watch checks", 320)),
-                action: words("what to do when it trips", 310),
-                evidence: words("last probe output", 100),
+                action: Shown::next(&words("what to do when it trips", 310)),
+                probe_output: words("last probe output", 100),
                 ..Default::default()
             })
             .collect();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::display::Shown;
 use crate::home;
 use crate::prom;
 use crate::queue::{Item, State};
@@ -69,7 +70,7 @@ fn reds() -> (
         ),
     ]);
     let watch = |name: &str, state: &str| crate::fleet::runner::Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         ..Default::default()
     };
@@ -382,9 +383,9 @@ fn disagree(
 /// fleet-bench reads).
 fn read_costs() -> crate::costs::Costs {
     let mut costs = crate::costs::Costs::default();
-    costs.fleet_cost.usd = "$1,203".into();
-    costs.fleet_cost.cash = "$403".into();
-    costs.fleet_cost.burn = "$800".into();
+    costs.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+    costs.fleet_cost.cash = crate::display::Shown::chip("$403");
+    costs.fleet_cost.burn = crate::display::Shown::chip("$800");
     costs
 }
 
@@ -840,7 +841,7 @@ fn a_red_main_is_critical_and_leads() {
 #[test]
 fn no_prometheus_says_so_and_keeps_what_it_can_read() {
     let inf = Infra {
-        error: Some("cannot read https://p".into()),
+        error: Some(Shown::note("cannot read https://p")),
         ..Infra::default()
     };
     let p = phone(&state(), None, Some(&inf));

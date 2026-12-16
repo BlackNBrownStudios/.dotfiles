@@ -445,7 +445,7 @@ fn starting(infra: &Infra) -> Vec<Slot> {
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
         .filter(|p| p.kind != crate::jobpods::FORGEJO_POD)
-        .filter(|p| !busy.contains(p.name.as_str()))
+        .filter(|p| !busy.contains(p.pod.as_str()))
         .map(|p| Slot {
             host: p.node.clone(),
             set: p.kind.clone(),

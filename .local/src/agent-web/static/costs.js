@@ -106,16 +106,16 @@ function directTile(dr) {
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
 // `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
 function costsTiles(d) {
-  return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
+  return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: { text: "nothing read" } }) + (d.totals || []).map((t) =>
     tile(`${TILE_WORD.spend} ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
       t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
     directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
 }
 
 function fleetTile(f) {
-  if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
+  if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(shownFull(f.why))}</span>`);
   const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile(TILE_WORD.fleet_24h, "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
+  return tile(TILE_WORD.fleet_24h, "about " + esc(shownFull(f.usd)), "var(--c2)", `whole fleet, API cash ${esc(shownFull(f.cash))}, subscription burn ${esc(shownFull(f.burn))}, ${age}`);
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
@@ -240,8 +240,8 @@ function spendTable(d) {
   const days = dv.has_live ? costsSwitch("day", dv.live ? [""] : ["", dv.day], dv.live ? "" : dv.day, "day", (x) => x || "last 24h") : "";
   const cuts = dv.cuts ? costsSwitch("group", dv.cuts, dv.group, "g") : "";
   const n = dv.table ? dv.table.total : dv.group_table ? tblCount(dv.group_table) : null;
-  const live = f && dv.live ? `<div class="muted">${esc(f.coverage)}</div>` + f.unpriced.map((u) => `<div class="warn">${esc(u)}</div>`).join("") : "";
-  const notes = f ? live + `<div class="muted">${esc(f.foot)}</div>` : "";
+  const live = f && dv.live ? `<div class="muted">${esc(shownFull(f.coverage))}</div>` + f.unpriced.map((u) => `<div class="warn">${esc(shownFull(u))}</div>`).join("") : "";
+  const notes = f ? live + `<div class="muted">${esc(shownFull(f.foot))}</div>` : "";
   return fold("csec", secHead("", "Spend table", n),
     (dv.head ? `<div class="panel"><div><span class="muted">Day</span> ${esc(dv.head)}</div></div>` : "") +
     `<div>${days}${cuts}</div>` + dayTable(dv) + `<div class="panel">${notes}</div>`,

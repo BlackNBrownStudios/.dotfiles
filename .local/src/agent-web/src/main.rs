@@ -1008,7 +1008,7 @@ async fn home_waiting(State(s): State<Shared>) -> ApiResult<Json<hub_core::home:
 async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
     if !infra.ok {
-        let why = infra.error.as_deref().unwrap_or("did not answer");
+        let why = infra.error.as_ref().map_or("did not answer", |e| e.full());
         return Err(bad(StatusCode::BAD_GATEWAY, format!("Prometheus: {why}")));
     }
     Ok(Json(serde_json::json!({

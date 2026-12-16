@@ -151,7 +151,11 @@ fn needs(home: &Home, now: i64) -> Vec<Row> {
         .filter_map(|n| n.since.map(|s| (s, n)))
         .min_by_key(|(s, _)| *s)
     {
-        let line = format!("oldest {}: {}", age(now - since), cap(&n.text, ASK_MAX));
+        let line = format!(
+            "oldest {}: {}",
+            age(now - since),
+            cap(n.text.full(), ASK_MAX)
+        );
         out.push(row(Level::Ok, "needs", line));
     }
     out

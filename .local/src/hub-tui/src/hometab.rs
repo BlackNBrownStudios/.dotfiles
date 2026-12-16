@@ -95,12 +95,12 @@ fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line
                     dur_since(n.since, now).into(),
                     dash(n.holds()).into(),
                     if machine {
-                        cell(n.text.clone(), p.dim())
+                        cell(n.text.full(), p.dim())
                     } else {
-                        n.text.clone().into()
+                        n.text.full().to_string().into()
                     },
                     // A red or nightly row is its own id: say it once.
-                    if n.id == n.text {
+                    if n.id == n.text.full() {
                         "".into()
                     } else {
                         n.id.clone().into()
@@ -477,13 +477,13 @@ mod tests {
     fn home() -> Home {
         Home {
             needs: vec![Need {
-                item: None,
+                queue_item: None,
                 kind: Kind::Ask,
                 need: NeedKind::Ask,
                 rank: 1,
                 ask: None,
                 project: "dodginballs".into(),
-                text: "Which lobby?".into(),
+                text: hub_core::display::Shown::note("Which lobby?"),
                 id: "a1".into(),
                 target: None,
                 since: Some(1_000 - 120),
@@ -529,11 +529,19 @@ mod tests {
         let mut h = home();
         let mut turn = h.needs[0].clone();
         (turn.need, turn.rank, turn.kind) = (NeedKind::Turn, 2, Kind::Session);
-        (turn.project, turn.id, turn.text) = ("hub".into(), "hub/x:1".into(), "Go on?".into());
+        (turn.project, turn.id, turn.text) = (
+            "hub".into(),
+            "hub/x:1".into(),
+            hub_core::display::Shown::note("Go on?"),
+        );
         turn.since = Some(1_000 - 3_900);
         let mut red = h.needs[0].clone();
         (red.need, red.rank, red.kind) = (NeedKind::Red, 3, Kind::Nightly);
-        (red.project, red.id, red.text) = ("repo".into(), "repo".into(), "red: Tests".into());
+        (red.project, red.id, red.text) = (
+            "repo".into(),
+            "repo".into(),
+            hub_core::display::Shown::note("red: Tests"),
+        );
         (red.since, red.score) = (None, None);
         h.needs.extend([turn, red]);
         h
@@ -807,7 +815,8 @@ mod tests {
             prop("a2", "1970-01-01T00:05:00Z"),
             prop("a3", "1970-01-01T00:00:00Z"),
         ];
-        h.proposals_head = hub_core::proposals::heading(&h.proposals);
+        h.proposals_head =
+            hub_core::display::Shown::sub(&hub_core::proposals::heading(&h.proposals));
         let out = text(&h);
         let row = out
             .lines()
@@ -847,7 +856,7 @@ mod tests {
         let mut h = home();
         let mut auto = h.needs[0].clone();
         auto.id = "b2".into();
-        auto.text = "Keep the alias?".into();
+        auto.text = hub_core::display::Shown::note("Keep the alias?");
         auto.score = Some(Score::new(false, false, 0, 0, 2));
         h.needs.push(auto);
         let out = text(&h);

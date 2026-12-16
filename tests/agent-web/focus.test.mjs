@@ -67,6 +67,12 @@ test("today's lanes are cards, open but Done, with counts, and the rollup and ot
   assert.match(h, /class="task doing"/, "a [/] line reads as doing");
 });
 
+test("the day's reports line reads its Shown summary, never an object", () => {
+  const h = draw({ ...day, reports: { label: "Reports", link: "#reports/today", text: { role: "note", text: "3 reports, 1 unread" } } });
+  assert.match(h, /<a class="dref" href="#reports\/today"><b>Reports<\/b> <span class="muted">3 reports, 1 unread<\/span><\/a>/);
+  assert.doesNotMatch(h, /\[object Object\]/);
+});
+
 test("a #p: tag opens its project, a wikilink opens its note, a missing one is marked", () => {
   const h = draw(day);
   assert.match(h, /<a href="#projects\/demo" class="ptag">#p:demo<\/a>/);

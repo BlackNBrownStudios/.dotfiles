@@ -966,7 +966,7 @@ const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); f
 test("an opened row's History fold starts shut, reads on opening, once, and drops what it read on shutting", async () => {
   load(answer([item("w1", { state: "review" })], "on a PR"), { sel: "w1" });
   asked = [];
-  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: "started on lab:ucp-agent-10, sol on codex" }, { at: "2026-11-12T07:16:54-08:00", text: "PR tries spent, escalated" }] };
+  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: { role: "note", text: "started on lab:ucp-agent-10, sol on codex" } }, { at: "2026-11-12T07:16:54-08:00", text: { role: "note", text: "PR tries spent, escalated" } }] };
   let land;
   reply = (url) => url.startsWith("/api/queue/history") ? new Promise((r) => { land = r; }) : data;
   assert.match(draw(), /<details class="cfold" data-k="hist:w1"><summary>History<\/summary><\/details>/);

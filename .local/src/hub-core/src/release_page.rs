@@ -816,7 +816,7 @@ mod tests {
             channels: vec![Release {
                 id: "steam-beta".into(),
                 channel: "beta".into(),
-                live_text: "v0.5.0-game7".into(),
+                live_text: crate::display::Shown::sub("v0.5.0-game7"),
                 ..Default::default()
             }],
             ..Default::default()

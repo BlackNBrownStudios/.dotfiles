@@ -578,7 +578,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(text(&q, &v, 100).contains("HISTORY  reading..."));
     let step = hub_core::item_history::Line {
         at: "2026-11-03T09:30:00Z".into(),
-        text: "merged o/r#7".into(),
+        text: hub_core::display::Shown::note("merged o/r#7"),
     };
     let read = History {
         attempts: 2,

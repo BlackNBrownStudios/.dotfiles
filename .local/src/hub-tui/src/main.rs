@@ -582,7 +582,8 @@ fn ci(args: Vec<String>) -> i32 {
             "hub ci: {}",
             infra
                 .error
-                .as_deref()
+                .as_ref()
+                .map(|e| e.full())
                 .unwrap_or("Prometheus did not answer")
         );
         return 1;

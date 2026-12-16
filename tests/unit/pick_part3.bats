@@ -158,7 +158,7 @@ load 'pick'
   PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   # agent-ask too: queue adds methods to call::Call, which ask uses (crate_bins, impl_edges).
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench,"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions,"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
   # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
@@ -185,11 +185,12 @@ load 'pick'
 .local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
 .local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
-.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench
+.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions
 .local/src/fleet/src/forge.rs|.local/bin/fleet-forge
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
-.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
-.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
 EOF2
 }
 

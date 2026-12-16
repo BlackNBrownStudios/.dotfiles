@@ -68,7 +68,7 @@ SS
   # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
-  source_untraced "$REPO_ROOT/.local/bin/fleet-sessions"
+  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
