@@ -283,7 +283,8 @@ loose_fixture() {
 loose_from_item_fixture() {
   loose_fixture
   sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  # done today, as agent-queue lists it: in every --state all listing, in no active one
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' "{\"slug\":\"item-a\",\"plan\":\"/x/done.md\",\"row\":\"ar-90\",\"state\":\"done\",\"file\":\"/q/done/$(date +%F)/item-a.md\"}" > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
 }
 
@@ -317,7 +318,7 @@ loose_from_item_fixture() {
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the chain event log cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90","state":"queued"}' > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1

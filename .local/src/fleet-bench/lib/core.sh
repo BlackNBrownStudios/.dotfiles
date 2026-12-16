@@ -55,6 +55,50 @@ bench_read() {
   return "$rc"
 }
 
+# queue_view <agent-queue list args...> -> `agent-queue list --json <args>`, the queue reads of BENCH_ITEMS_CMD,
+# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD and PLAN_QUEUE_CMD. Inside a chain count (BENCH_QUEUE_SINCE, a
+# day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
+# from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
+# state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
+# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's ORDER for those states (done
+# items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
+# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
+queue_view() {
+  local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
+  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json "$@"; return; }
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) state=${2:-}; shift 2 || break ;;
+      --since) since=${2:-}; shift 2 || break ;;
+      --brief) shift ;;
+      *) break ;;
+    esac
+  done
+  case "$state" in
+    active) states="waiting review running queued" ;;
+    all) states="waiting review running queued done" ;;
+    queued | running | waiting | review | done) states=$state ;;
+    *) states="" ;;
+  esac
+  if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
+    agent-queue list --json "${args[@]}"; return
+  fi
+  out=$(bench_read agent-queue list --json --state all --since "$share") || return
+  # a done item with no file says the listing changed shape: fail the read rather than count it in no window
+  jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
+    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
+      else $st | contains(" \($s) ") end)' <<<"$out"
+}
+
+# chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
+# day a chain count reads but lead_time_json's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
+# reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
+chain_share() {
+  local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
+  BENCH_QUEUE_SINCE=$(date -d "@$(($1 - days * 86400))" +%F) || return 1
+  "${@:2}"
+}
+
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
 # dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
 # in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller
