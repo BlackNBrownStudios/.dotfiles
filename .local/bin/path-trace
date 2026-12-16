@@ -26,7 +26,7 @@ bins=() cmds=()
 while (( $# )); do
   case $1 in
     --bin) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; bins+=("$2"); shift 2 ;;
-    --cmd) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; cmds+=("$2"); shift 2 ;;
+    --cmd) [[ -n ${2:-} && $2 != */* ]] || { echo "path-trace: --cmd takes a command name, not a path" >&2; exit 2; }; cmds+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
     -*) echo "path-trace: unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -53,7 +53,9 @@ done
 # keeps stdin, which bash points at /dev/null for a background child, and `trap - INT QUIT` undoes the
 # ignore bash sets on one (a signal ignored when the shim started stays ignored, as it would untraced).
 # When the child dies by a signal (rc 129 to 159), the shim dies by the same one, so a calling bash
-# stops on a Ctrl-C as it would untraced. A child that exits 130 by itself reads the same way.
+# stops on a Ctrl-C as it would untraced. A child that exits 130 by itself reads the same way. Only a
+# signal whose default action ends the process is re-raised, by name since the numbers vary by arch:
+# a stop signal would suspend the shim and hang its caller (a child that exits 148 is SIGTSTP's code).
 # A wrapper that shadows a command (~/.local/bin/gh) finds the real one by walking PATH past itself,
 # and finds the shim: when the shim's caller is the match it started (exec'd into the shim) or that
 # match's child, it runs the next match on PATH instead of the first.
@@ -84,7 +86,10 @@ for n in "${names[@]}"; do
     printf '%s\n' \
       '(( $# )) && a+=" $*"; a=${a//$'"'"'\n'"'"'/ }; a=${a//$'"'"'\t'"'"'/ }' \
       'printf "%s\t%s\t%s\t%s\t%s\n" "$s" "$EPOCHREALTIME" "$rc" "$((d+1))" "$a" >>"$PATH_TRACE_LOG"' \
-      '(( rc > 128 && rc < 160 )) && { trap - "$((rc-128))"; kill -"$((rc-128))" $$; }' \
+      'if (( rc > 128 && rc < 160 )); then' \
+      '  g=$(kill -l "$((rc-128))" 2>/dev/null) || g=' \
+      '  case $g in ""|CHLD|CONT|STOP|TSTP|TTIN|TTOU|URG|WINCH) ;; *) trap - "$g"; kill -"$g" $$ ;; esac' \
+      'fi' \
       'exit "$rc"'
   } >"$dir/shims/$n"
   chmod +x "$dir/shims/$n"
@@ -104,8 +109,8 @@ total=$(awk -v a="${t0/,/.}" -v b="${t1/,/.}" 'BEGIN { print int((b - a) * 1000 
 awk -F'\t' -v t0="${t0/,/.}" '
   function ms(t) { sub(",", ".", t); return int((t - t0) * 1000 + 0.5) }
   { s = ms($1); e = ms($2); printf "%08d\t%d\t%d\t%d\t%s\t%s\n", s, e, e - s, $3, $4, $5 }
-' "$log" | sort -n -k1,1 | awk -F'\t' -v total="$total" -v cmd="$*" '
-  BEGIN { printf "path-trace: %s\ntotal %d ms\n%7s %7s %7s %3s  %s\n", cmd, total, "start", "end", "ms", "rc", "call" }
+' "$log" | sort -n -k1,1 | PATH_TRACE_CMD="$*" awk -F'\t' -v total="$total" '
+  BEGIN { printf "path-trace: %s\ntotal %d ms\n%7s %7s %7s %3s  %s\n", ENVIRON["PATH_TRACE_CMD"], total, "start", "end", "ms", "rc", "call" }
   {
     pad = ""; for (i = 1; i < $5; i++) pad = pad "  "
     printf "%7d %7d %7d %3d  %s%s\n", $1 + 0, $2, $3, $4, pad, substr($6, 1, 160)
@@ -114,7 +119,7 @@ awk -F'\t' -v t0="${t0/,/.}" '
   }
   END {
     if (last == "") print "no traced call"
-    else printf "%d traced calls; last to end: %s at %d ms (took %d ms)\n", n, last, lastend, lastdur
+    else printf "%d traced call%s; last to end: %s at %d ms (took %d ms)\n", n, (n == 1 ? "" : "s"), last, lastend, lastdur
   }
 ' >&2
 

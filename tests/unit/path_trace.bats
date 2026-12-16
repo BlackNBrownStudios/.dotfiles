@@ -114,3 +114,28 @@ for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" 
   run cat "$BATS_TEST_TMPDIR/out"
   refute_output --partial after-hold
 }
+
+@test "a traced call that exits with a stop or ignore signal's code returns that code, never stops the shim" {
+  # rc 145 to 151 and 156 are CHLD, CONT, STOP, TSTP, TTIN, TTOU, URG and WINCH plus 128 on x86;
+  # re-raising STOP or TSTP suspended the shim and hung the run.
+  stub code 'exit "$1"'
+  stub top 'for c in 145 146 147 148 149 150 151 156; do code "$c"; printf "%s " "$?"; done'
+  run --separate-stderr timeout 20 "$PT" --bin "$B" -- top
+  assert_success
+  assert_output '145 146 147 148 149 150 151 156 '
+}
+
+@test "the header prints COMMAND's backslashes as typed, and one call reads singular" {
+  stub one 'true'
+  stub top 'one'
+  run --separate-stderr "$PT" --bin "$B" -- top 'a\tb'
+  assert_success
+  [[ $stderr == *'path-trace: top a\tb'* ]]
+  [[ $stderr == *'1 traced call; last to end: one at '* ]]
+}
+
+@test "--cmd refuses a path" {
+  run --separate-stderr "$PT" --cmd /usr/bin/true -- true
+  assert_equal "$status" 2
+  [[ $stderr == *'--cmd takes a command name'* ]]
+}
