@@ -199,7 +199,7 @@ impl From<&Note> for DocRow {
             path: n.path.clone(),
             title: n.title.clone(),
             modified: String::new(),
-            via: n.why.clone(),
+            via: n.via.clone(),
         }
     }
 }

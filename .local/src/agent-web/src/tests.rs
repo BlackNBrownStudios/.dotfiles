@@ -1205,7 +1205,7 @@ mod hosts {
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["section"].as_str().unwrap())
+            .map(|r| r["section"]["text"].as_str().unwrap())
             .collect();
         titles.dedup();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
@@ -1223,7 +1223,7 @@ mod hosts {
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["section"].as_str().unwrap())
+            .map(|r| r["section"]["text"].as_str().unwrap())
             .collect();
         assert!(
             !shown.is_empty() && shown.iter().all(|s| *s == "Ops"),

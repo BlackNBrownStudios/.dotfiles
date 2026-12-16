@@ -295,12 +295,12 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
         lease_at: Some((NOW - 120) as u64),
     };
     let card = || Card {
-        flags: vec!["stuck".into()],
-        why: "no pass for 3h".into(),
-        now: "pass 01234567 working, 5m:".into(),
+        flags: vec![Shown::note("stuck")],
+        why: Shown::note("no pass for 3h"),
+        now: Shown::note("pass 01234567 working, 5m:"),
         attach: "tmux attach -t sh".into(),
-        last: "last verdict WORKED for pass abcdefgh, 2h00m ago".into(),
-        totals: "last 24h: 4 passes".into(),
+        last: Shown::note("last verdict WORKED for pass abcdefgh, 2h00m ago"),
+        totals: Shown::note("last 24h: 4 passes"),
     };
     let p = Palette { no_color: true };
     let s = shepherd_page(&d, Some(&Ok(card())), p, NOW, 120)

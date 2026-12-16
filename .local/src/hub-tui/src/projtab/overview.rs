@@ -404,7 +404,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             Line::styled(
                 format!(
                     "  {:<11} {}  {}",
-                    n.why,
+                    n.via,
                     n.path,
                     n.title.as_ref().map_or("", Shown::full)
                 ),

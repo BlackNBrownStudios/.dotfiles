@@ -493,7 +493,7 @@ function pKnowledge(pg) {
   const lab = [...s.lab.core, ...s.lab.docs], r = s.repo, a = s.agent;
   html += pDocs("p-space-docs", "Lab docs", "lab", lab, "No docs in the lab folder.");
   html += r ? pDocs("p-space-repo", "Repo docs", "repo", r.docs, "No docs/ in the repo.") + pDocs("p-space-adrs", "ADRs", "adrs", r.adrs, "No ADRs.") +
-    secHead("p-space-changelog", "Changelog", r.repo) + (r.changelog_head.length ? `<div class="kb-card">${pLines(r.changelog_head)}</div>` : `<div class="kb-card muted">No CHANGELOG.</div>`)
+    secHead("p-space-changelog", "Changelog", r.repo) + (r.changelog_head.length ? `<div class="kb-card">${pLines(r.changelog_head.map(shownFull))}</div>` : `<div class="kb-card muted">No CHANGELOG.</div>`)
     : secHead("p-space-repo", "Repo") + `<div class="kb-card muted">No repo cloned here.</div>`;
   html += pDocs("p-space-plans", "Plans", "plans", a.plans, "No plans.") +
     secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="kb-card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +

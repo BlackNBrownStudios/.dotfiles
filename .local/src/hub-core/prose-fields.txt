@@ -91,6 +91,7 @@ key currency
 key cut_workflow
 key date
 key day
+key default_str # a setting default as the store holds it, as text (settings_page.rs)
 key delivery
 key deps
 key dept
@@ -159,6 +160,7 @@ key held_until
 key host
 key href
 key id
+key id_prefix # a project registry row-id prefix, `ar` of ar-123 (space.rs)
 key ids
 key image
 key inbox
@@ -309,6 +311,7 @@ key schedule
 key scope
 key score
 key script
+key section_id # the section id a site host files under (sites.rs)
 key seed
 key server
 key services
@@ -386,6 +389,7 @@ key upstream
 key url
 key urls
 key utm
+key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
 key values
 key verb
 key verdict
@@ -450,33 +454,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open settings_page.rs default_text 1
-open settings_page.rs description 1
-open settings_page.rs error 2
-open settings_page.rs label 1
-open settings_page.rs name 1
-open settings_page.rs next_end_text 1
-open settings_page.rs range 1
-open settings_page.rs reason 1
-open settings_page.rs rule 1
-open settings_page.rs source_text 1
-open settings_page.rs value 1
-open settings_page.rs value_text 1
-open settings_page.rs why 1
-open shepherd.rs flags 1
-open shepherd.rs last 1
-open shepherd.rs now 1
-open shepherd.rs totals 1
-open shepherd.rs why 1
-open sites.rs name 2
-open sites.rs section 2
-open sites.rs skipped 1
-open sites.rs unlisted 1
-open space.rs changelog_head 1
-open space.rs code 1
-open space.rs goal 2
-open space.rs root 1
-open space.rs why 1
 open spend_history.rs est 1
 open spend_history.rs group 1
 open spend_history.rs head 1

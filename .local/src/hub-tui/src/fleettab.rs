@@ -15,6 +15,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, len, wrap, Cell, Table};
 use crate::fmt::{clock, heading, older, pct, Palette};
 use agent_core::fmt::{dur_secs, tokens, usd_opt};
+use hub_core::display::Shown;
 use hub_core::layout::FOLD_ROWS;
 use hub_core::shepherd::Card;
 
@@ -258,19 +259,25 @@ fn pass_card(pass: Option<&Result<Card, String>>, p: Palette, w: usize) -> Vec<L
     };
     let mut out = vec![clip_line(heading("PASS", String::new(), p), w)];
     if !c.flags.is_empty() {
-        out.push(clip_line(Line::styled(c.flags.join(", "), p.warn()), w));
+        out.push(clip_line(
+            Line::styled(Shown::joined(&c.flags, ", "), p.warn()),
+            w,
+        ));
     }
     if !c.why.is_empty() {
-        out.push(clip_line(Line::raw(c.why.clone()), w));
+        out.push(clip_line(Line::raw(c.why.full().to_string()), w));
     }
     let now = if c.attach.is_empty() {
-        c.now.clone()
+        c.now.full().to_string()
     } else {
-        format!("{} {}", c.now, c.attach)
+        format!("{} {}", c.now.full(), c.attach)
     };
     out.push(clip_line(Line::raw(now), w));
-    out.push(clip_line(Line::raw(c.last.clone()), w));
-    out.push(clip_line(Line::styled(c.totals.clone(), p.dim()), w));
+    out.push(clip_line(Line::raw(c.last.full().to_string()), w));
+    out.push(clip_line(
+        Line::styled(c.totals.full().to_string(), p.dim()),
+        w,
+    ));
     out.push(Line::raw(""));
     out
 }

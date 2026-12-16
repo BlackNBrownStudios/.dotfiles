@@ -120,7 +120,7 @@ fn project(
 ) -> ProjectRow {
     ProjectRow {
         profile: "personal".into(),
-        name: name.into(),
+        project: name.into(),
         stage: "beta".into(),
         intake: intake.into(),
         inbox: inbox.into(),
@@ -147,7 +147,7 @@ fn projects() -> Vec<ProjectRow> {
 #[test]
 fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
     let rows: Vec<IntakeSwitches> = projects().into_iter().map(IntakeSwitches).collect();
-    let name = |r: &IntakeSwitches| r.0.name.clone();
+    let name = |r: &IntakeSwitches| r.0.project.clone();
     let v = View::new::<IntakeSwitches>("", "paused", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<IntakeSwitches>("", "inbox off", "", "");
@@ -165,7 +165,7 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
 #[test]
 fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
     let rows: Vec<DispatchSwitches> = projects().into_iter().map(DispatchSwitches).collect();
-    let name = |r: &DispatchSwitches| r.0.name.clone();
+    let name = |r: &DispatchSwitches| r.0.project.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
     let v = View::new::<DispatchSwitches>("", "backfill", "", "");
@@ -267,13 +267,13 @@ fn setting(key: &str, section: &str, value: serde_json::Value, source: &'static 
     SettingRow {
         item: crate::settings_page::Item {
             key: key.into(),
-            label: label.into(),
+            label: Shown::name(label),
             kind: if value.is_number() { "int" } else { "bool" }.into(),
-            value_text: crate::settings::text(&value),
+            value_str: crate::settings::text(&value),
             value,
             source: source.into(),
             overridden: source != "default",
-            description: desc.into(),
+            description: Shown::note(desc),
             detail: Shown::note(&format!("{key} is read by fleet-dispatch every pass")),
             by: if source == "default" {
                 "-"

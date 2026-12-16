@@ -15,7 +15,7 @@ const vitals = { error: null, rows: [] };
 
 // Settings (settings_page) and its live switches (settings_live): an error only the kept copy has.
 const settingsPage = (error) => ({
-  error, tally: { total: 0, overridden: 0, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  error, tally: { total: 0, overridden: 0, windows: 0, next_end: null, next_end_text: { role: "sub", text: "" }, stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({

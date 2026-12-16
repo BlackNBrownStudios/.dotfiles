@@ -7,6 +7,7 @@
 //! local file, so the page reads it each time it draws and always shows the copy agent-web kept last.
 
 use hub_core::cards::Card;
+use hub_core::display::Shown;
 use hub_core::home::Level;
 use hub_core::infra::Infra;
 use hub_core::sites::Directory;
@@ -115,13 +116,13 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
     // The rows come in the list's section order, so each run of one section is that section.
     for hosts in d.rows.chunk_by(|a, b| a.section == b.section) {
         out.push(Line::from(vec![
-            Span::raw(format!("  {}", hosts[0].section)),
+            Span::raw(format!("  {}", hosts[0].section.full())),
             Span::styled(format!("  {}", hosts.len()), p.dim()),
         ]));
         for h in hosts {
             out.push(clip_line(
                 Line::from(vec![
-                    Span::raw(format!("    {:<NAME_W$} ", h.name)),
+                    Span::raw(format!("    {:<NAME_W$} ", h.name.full())),
                     Span::styled(h.host.clone(), p.dim()),
                 ]),
                 w,
@@ -131,7 +132,10 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
     if !d.skipped.is_empty() {
         out.push(clip_line(
             Line::styled(
-                format!("Left out, no URL to open: {}", d.skipped.join(", ")),
+                format!(
+                    "Left out, no URL to open: {}",
+                    Shown::joined(&d.skipped, ", ")
+                ),
                 p.warn(),
             ),
             w,
@@ -141,7 +145,7 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
         let line = format!(
             "No host in the site list, {}: {}",
             hub_core::reading::NOT_READ,
-            d.unlisted.join(", ")
+            Shown::joined(&d.unlisted, ", ")
         );
         out.push(clip_line(Line::styled(line, p.warn()), w));
     }
@@ -290,8 +294,8 @@ mod tests {
         let t = dir_text(&Err("no site list on this machine".into()));
         assert_eq!(t, "DIRECTORY\nno site list on this machine");
         let skipped = Directory {
-            skipped: vec!["Status".into()],
-            unlisted: vec!["Ops".into()],
+            skipped: vec![Shown::name("Status")],
+            unlisted: vec![Shown::name("Ops")],
             ..Directory::default()
         };
         assert!(dir_text(&Ok(skipped)).contains(
