@@ -957,12 +957,19 @@ EOF
 # The agent and notes stores reach one host and user with two keys; a shared master opened with one key
 # answered the other store's fetch with "Permission denied (publickey)", so every dispatch fill held (2026-12-15).
 @test "two deploy keys to one host never share an ssh connection" {
-  path_for() { ( SSH_KEY="$1"; source_untraced "$REPO_ROOT/.local/lib/store-remote.sh"; mux_path ); }
-  agent=$(path_for "$HOME/.ssh/id_agent_sync")
-  notes=$(path_for "$HOME/.ssh/id_notes_sync")
-  [ -n "$agent" ] && [ -n "$notes" ]
+  : >"$SANDBOX/agent key"; : >"$SANDBOX/notes key"
+  # The ControlPath ssh_cmd hands to git for one remote, with this store's key.
+  mux_for() {
+    ( SSH_KEY="$1"; source_untraced "$REPO_ROOT/.local/lib/store-remote.sh"; eval "set -- $(ssh_cmd "$2")"
+      for a; do case $a in ControlPath=*) printf '%s' "${a#ControlPath=}" ;; esac; done )
+  }
+  agent=$(mux_for "$SANDBOX/agent key" origin)
+  notes=$(mux_for "$SANDBOX/notes key" origin)
+  [[ $agent == "$XDG_RUNTIME_DIR"/store-ssh-* ]] && [[ $notes == "$XDG_RUNTIME_DIR"/store-ssh-* ]]
   [ "$agent" != "$notes" ]
-  [ "$agent" = "$(path_for "$HOME/.ssh/id_agent_sync")" ]
+  [ "$agent" = "$(mux_for "$SANDBOX/agent key" origin)" ]
+  # backup takes no -i, so it never rides the master origin opened with the key.
+  [ "$(mux_for "$SANDBOX/agent key" backup)" != "$agent" ]
 }
 
 # A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the

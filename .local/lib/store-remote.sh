@@ -17,19 +17,19 @@ MUX_PERSIST_S=60 # mechanism: a connection cache lifetime, not a wait; a call af
 # under CONNECT_TIMEOUT_S), so a call through it fails as a fresh connect would, never hangs (net's promise).
 MUX_ALIVE="-o ServerAliveInterval=3 -o ServerAliveCountMax=3"
 
-# mux_path -> the ControlPath of the shared ssh connection, one per cgroup: a master lives in the cgroup of the
-# call that started it, and systemd kills it with that unit or scope, so only calls in the same cgroup share it
-# (INVOCATION_ID is not that: a tmux server a unit starts passes it on to every session it runs). Fails with no
-# XDG_RUNTIME_DIR (macOS, cron): /tmp is shared with other users, so each call then connects on its own.
-# The path carries the deploy key too: %C hashes only host, port and user, and the agent and notes stores reach
-# the same git@forge-primary:2222 with different keys, so a notes fetch through the agent store's master was
-# refused and every dispatch fill held from 2026-12-15.
+# mux_path <identity> -> the ControlPath of the shared ssh connection, one per cgroup and identity: a master lives
+# in the cgroup of the call that started it, and systemd kills it with that unit or scope, so only calls in the same
+# cgroup share it (INVOCATION_ID is not that: a tmux server a unit starts passes it on to every session it runs).
+# The identity is the key ssh_cmd passes with -i, empty for none: %C hashes only host, port and user, and the agent
+# and notes stores reach the same git@forge-primary:2222 with different keys, so a notes fetch through the agent
+# store's master was refused and every dispatch fill held from 2026-12-15. Both go in one cksum token, so the path
+# stays as long as before (a unix socket path holds 107 bytes, and ssh adds a 17-byte temp suffix while it binds).
+# Fails with no XDG_RUNTIME_DIR (macOS, cron): /tmp is shared with other users, so each call then connects on its own.
 mux_path() {
-  local cg='' key
+  local t
   [ -n "${XDG_RUNTIME_DIR-}" ] || return 1
-  [ ! -r /proc/self/cgroup ] || { cg=$(cksum </proc/self/cgroup) && cg=-${cg%% *}; }
-  key=$(printf '%s' "$SSH_KEY" | cksum) && key=${key%% *}
-  printf '%s/store-ssh-%%C-%s%s' "$XDG_RUNTIME_DIR" "$key" "$cg"
+  t=$({ printf '%s\n' "${1-}"; cat /proc/self/cgroup 2>/dev/null; } | cksum) || return 1
+  printf '%s/store-ssh-%%C-%s' "$XDG_RUNTIME_DIR" "${t%% *}"
 }
 
 # ssh for one remote: the store's deploy key, when this machine has one, only for origin; backup
@@ -40,9 +40,10 @@ mux_path() {
 # holds no queue lock (fd 8); a master gone stale is replaced by the next call, and two first calls at once
 # leave one master, the other connecting on its own ("disabling multiplexing" on stderr).
 ssh_cmd() {
-  local mux c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
-  ! mux=$(mux_path) || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
-  [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || c="$c -i $(printf %q "$SSH_KEY") -o IdentitiesOnly=yes"
+  local mux id='' c="ssh -T -o BatchMode=yes -o ConnectTimeout=$CONNECT_TIMEOUT_S -o StrictHostKeyChecking=accept-new"
+  [ "$1" != origin ] || [ ! -f "$SSH_KEY" ] || id=$SSH_KEY
+  ! mux=$(mux_path "$id") || c="$c -o ControlMaster=auto -o ControlPath=$(printf %q "$mux") -o ControlPersist=$MUX_PERSIST_S $MUX_ALIVE"
+  [ -z "$id" ] || c="$c -i $(printf %q "$SSH_KEY") -o IdentitiesOnly=yes"
   printf '%s' "$c"
 }
 
