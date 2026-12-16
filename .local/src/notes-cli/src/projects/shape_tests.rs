@@ -1250,3 +1250,45 @@ fn the_owner_count_goes_quiet_once_every_open_row_is_tagged() {
         .unwrap()
         .starts_with("owners: 0 human, 2 agent, 1 of them"));
 }
+
+#[test]
+fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
+    let rows = [
+        "- [ ] feat(ui): menus open #high #size/m <!-- id:gm-1 filed:2026-12-01 -->",
+        "- [x] fix(store): #urgent the cart empties <!-- id:gm-2 done:2026-12-02 -->",
+        "- [ ] research(market): who buys this",
+        "- [ ] bug(store): a title",
+        "- [ ] feat(Store): bad area",
+        "- [ ] feat(ui): ",
+        "- [ ] a plain untyped row #low",
+        "- [ ] ",
+    ];
+    for row in rows {
+        let parts = RowParts::of(row);
+        assert_eq!(parts.kind, row_kind(row), "{row}");
+        assert_eq!(
+            parts.area,
+            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            "{row}"
+        );
+        assert_eq!(parts.title, row_title(row), "{row}");
+    }
+    let typed = RowParts::of(rows[0]);
+    assert_eq!(
+        (
+            typed.kind.as_str(),
+            typed.area.as_str(),
+            typed.title.as_str()
+        ),
+        ("feat", "ui", "menus open")
+    );
+    let plain = RowParts::of(rows[6]);
+    assert_eq!(
+        (
+            plain.kind.as_str(),
+            plain.area.as_str(),
+            plain.title.as_str()
+        ),
+        (UNTYPED, "", "a plain untyped row")
+    );
+}
