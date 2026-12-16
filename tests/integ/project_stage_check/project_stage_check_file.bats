@@ -23,6 +23,8 @@ rollup() {
   local id="$1" s="$2" p="$3"; shift 3
   printf -- '- [ ] chore(stage): meet the %s stage standard #of/sh-1 #size/m #%s <!-- id:%s -->\n' "$s" "$p" "$id"
   printf '  from project-stage-check shooter --file: the stages.md rows this project fails for #%s, one a line; a met row leaves the list and the row closes when none is left\n' "$s"
+  printf '  goal: meet the %s stage standard\n' "$s"
+  printf '  check: every failing row of #%s is listed, held or closed by its own row\n' "$s"
   [ $# -eq 0 ] || printf '  %s\n' "$@"
 }
 
@@ -30,6 +32,10 @@ rollup() {
 ptask_calls() { awk '/^notes /{ p = /^notes ptask/ } p' "$NOTES_FIXTURE/calls.log"; }
 
 HEAD_BETA='from project-stage-check shooter --file: the stages.md rows this project fails for #beta, one a line; a met row leaves the list and the row closes when none is left'
+
+GB='goal: meet the beta stage standard'
+
+CB='check: every failing row of #beta is listed, held or closed by its own row'
 
 CL='#beta: A changelog, check: `[ -f CHANGELOG.md ]`'
 
@@ -77,7 +83,7 @@ rs_stub() {
   assert_line --regexp '^filed +beta +A license$'
   assert_line 'file: shooter #beta: 2 failing, 2 listed on sh-7 (2 new), 0 held by their own row, 0 closed or dropped, 0 met and closed'
   run ptask_calls
-  assert_output "notes ptask shooter --agent add chore(stage): meet the beta stage standard #of/sh-1 #size/m --detail $HEAD_BETA --detail $CL --detail $LI --origin project-stage-check"
+  assert_output "notes ptask shooter --agent add chore(stage): meet the beta stage standard #of/sh-1 #size/m --detail $HEAD_BETA --detail $GB --detail $CB --detail $CL --detail $LI --origin project-stage-check"
   # Untagged, the triager judges it; from the Enforced from date the gate blocks on its gaps, so the rollup is #high.
   : > "$NOTES_FIXTURE/calls.log"
   STAGE_GATE_TODAY=2026-11-19 run "$CHECK" shooter --file
@@ -126,7 +132,9 @@ rs_stub() {
   assert_line --regexp '^open +beta +A changelog$'
   assert_line 'file: shooter #beta: 1 failing, 1 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped, 1 met and closed'
   run ptask_calls
-  assert_output "notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
+  assert_output "notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+$GB
+$CB
 $CL"
   rm "$REPO/Assets/Games/Shooter/LICENSE"; board "$(rollup sh-7 beta low "$CL")"; : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" shooter --file
@@ -134,7 +142,9 @@ $CL"
   assert_line --regexp '^filed +beta +A license$'
   assert_output --partial '2 listed on sh-7 (1 new)'
   run ptask_calls
-  assert_output "notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
+  assert_output "notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+$GB
+$CB
 $CL
 $LI"
 }
@@ -344,7 +354,9 @@ $LI"
   assert_line --regexp '^folded +sh-8 +another stage rollup \(into sh-7\)$'
   run ptask_calls
   assert_output "notes ptask shooter --agent edit sh-7 --text chore(stage): meet the beta stage standard #of/sh-1
-notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
+notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+$GB
+$CB
 $CL
 notes ptask shooter --agent tag sh-7 --why blocks-work --remove low
 notes ptask shooter --agent drop sh-8 --dup sh-7"
@@ -480,7 +492,7 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(rollup sh-7 beta low "$CL"; printf -- '- [ ] chore(beta): A license <!-- id:sh-3 -->\n%s' "$(from '[ -f LICENSE ]')")"
   parses '- [ ] chore(beta): A license <!-- id:sh-3 -->' 'A license'
-  wrap_notes '*"--agent edit sh-7 --allow-unbriefed --brief"*' 1
+  wrap_notes '*"--agent edit sh-7 --brief"*' 1
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 1
   assert_line --regexp '^error +sh-7 +meet the beta stage standard \(ptask edit --brief failed\)$'
@@ -492,7 +504,7 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 1
   assert_line --regexp '^error +sh-7 +meet the beta stage standard \(ptask edit --text failed\)$'
-  assert_not_called 'edit sh-7 --allow-unbriefed --brief'
+  assert_not_called 'edit sh-7 --brief'
   # Exit 3 from add is its twin check: another run filed the rollup, so this one holds off.
   board ''; : > "$NOTES_FIXTURE/calls.log"
   wrap_notes '*"--agent add chore(stage)"*' 3
@@ -500,6 +512,32 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
   assert_success
   assert_line --regexp '^open +rollup +meet the beta stage standard, filed by another run$'
   refute_output --partial 'failed'
+}
+
+@test "file: the rollup files and rewrites through a notes that refuses an unbriefed brief (ar-10002)" {
+  license_row
+  epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
+  # notes refuses an add or an edit --brief that leaves the agent row with no goal: and check: line (ar-9989).
+  mkdir -p "$HOME/bin"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"--agent add chore(stage)"*|*"--agent edit sh-7 --brief"*) case "$*" in *goal:*check:*) ;; *) printf "notes %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "the new brief leaves sh-7 unbriefed" >&2; exit 1 ;; esac ;; esac\nexec %q "$@"\n' \
+    "$(command -v notes)" > "$HOME/bin/notes"
+  chmod +x "$HOME/bin/notes"
+  PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
+  assert_success
+  assert_line --regexp '^row +sh-7 +meet the beta stage standard, filed$'
+  run ptask_calls
+  assert_output "notes ptask shooter --agent add chore(stage): meet the beta stage standard #of/sh-1 #size/m --detail $HEAD_BETA --detail $GB --detail $CB --detail $CL --detail $LI --origin project-stage-check"
+  # A rollup filed before ar-10002, with no goal: or check: line, takes the nightly rewrite.
+  board "$(rollup sh-7 beta low "$CL" | grep -v '^  goal:\|^  check:')"; : > "$NOTES_FIXTURE/calls.log"
+  PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
+  assert_success
+  assert_output --partial '2 listed on sh-7 (1 new)'
+  run ptask_calls
+  assert_output "notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+$GB
+$CB
+$CL
+$LI"
 }
 
 @test "file: a rollup in progress is not closed, and a row with no id is held, never dropped" {
