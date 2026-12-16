@@ -954,6 +954,17 @@ EOF
   assert_line --regexp "^ControlPath=$XDG_RUNTIME_DIR/store-ssh-"
 }
 
+# The agent and notes stores reach one host and user with two keys; a shared master opened with one key
+# answered the other store's fetch with "Permission denied (publickey)", so every dispatch fill held (2026-12-15).
+@test "two deploy keys to one host never share an ssh connection" {
+  path_for() { ( SSH_KEY="$1"; source_untraced "$REPO_ROOT/.local/lib/store-remote.sh"; mux_path ); }
+  agent=$(path_for "$HOME/.ssh/id_agent_sync")
+  notes=$(path_for "$HOME/.ssh/id_notes_sync")
+  [ -n "$agent" ] && [ -n "$notes" ]
+  [ "$agent" != "$notes" ]
+  [ "$agent" = "$(path_for "$HOME/.ssh/id_agent_sync")" ]
+}
+
 # A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the
 # only place, so each call connects on its own (ar-9667).
 @test "with no runtime dir, a store call keeps its ssh connection to itself" {

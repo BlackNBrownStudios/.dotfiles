@@ -21,11 +21,15 @@ MUX_ALIVE="-o ServerAliveInterval=3 -o ServerAliveCountMax=3"
 # call that started it, and systemd kills it with that unit or scope, so only calls in the same cgroup share it
 # (INVOCATION_ID is not that: a tmux server a unit starts passes it on to every session it runs). Fails with no
 # XDG_RUNTIME_DIR (macOS, cron): /tmp is shared with other users, so each call then connects on its own.
+# The path carries the deploy key too: %C hashes only host, port and user, and the agent and notes stores reach
+# the same git@forge-primary:2222 with different keys, so a notes fetch through the agent store's master was
+# refused and every dispatch fill held from 2026-12-15.
 mux_path() {
-  local cg=''
+  local cg='' key
   [ -n "${XDG_RUNTIME_DIR-}" ] || return 1
   [ ! -r /proc/self/cgroup ] || { cg=$(cksum </proc/self/cgroup) && cg=-${cg%% *}; }
-  printf '%s/store-ssh-%%C%s' "$XDG_RUNTIME_DIR" "$cg"
+  key=$(printf '%s' "$SSH_KEY" | cksum) && key=${key%% *}
+  printf '%s/store-ssh-%%C-%s%s' "$XDG_RUNTIME_DIR" "$key" "$cg"
 }
 
 # ssh for one remote: the store's deploy key, when this machine has one, only for origin; backup
