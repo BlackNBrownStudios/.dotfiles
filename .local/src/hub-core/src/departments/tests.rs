@@ -365,7 +365,7 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
     std::fs::write(&book, "not a dir").unwrap();
     let m = marketing();
     assert!(
-        m.outbound_says.contains("outbound/quiet"),
+        m.outbound_says.full().contains("outbound/quiet"),
         "{}",
         m.outbound_says
     );
@@ -405,7 +405,7 @@ fn a_missing_privacy_url_turns_legal_red_once_its_stage_requires_it() {
     let items: Vec<(&str, &str)> = beta
         .checks
         .iter()
-        .map(|c| (c.item.as_ref(), c.state.as_ref()))
+        .map(|c| (c.item.text(), c.state.as_ref()))
         .collect();
     assert_eq!(
         items,
@@ -503,7 +503,11 @@ fn an_own_source_feeds_its_department_and_a_missing_one_is_a_gap() {
     assert_eq!(a.pipes.len(), 2, "its own row and its repo's row");
     let runner = a.pipes.iter().find(|x| x.kind == "runner").unwrap();
     assert_eq!(runner.verdict, "WORKED");
-    assert!(runner.last_says.starts_with("ran "), "{}", runner.last_says);
+    assert!(
+        runner.last_says.text().starts_with("ran "),
+        "{}",
+        runner.last_says
+    );
     let s = p.dept("support").unwrap();
     assert_eq!(s.cell, Cell::Amber, "a missing own source, nothing due");
     assert_eq!(s.pipes[0].found, MISSING);
@@ -520,7 +524,7 @@ fn the_coverage_table_sorts_worst_first_and_links_each_cell_to_its_tab() {
         &paths(&root),
         &|_| Ok(200),
     );
-    assert_eq!(cov.products[0].name, "listed", "red rows lead");
+    assert_eq!(cov.products[0].project, "listed", "red rows lead");
     let (rows, _) = View::new::<Product>("", "red", "", "").summary(&cov.products);
     assert_eq!(rows.len(), 1);
     assert_eq!(

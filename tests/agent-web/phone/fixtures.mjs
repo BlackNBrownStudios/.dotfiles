@@ -71,7 +71,7 @@ for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
   home[k] = home[k].slice(0, HOME_SHOWN);
 }
 const briefing = {
-  since: iso(ago(600)), since_label: "since last night", errors: [], ok_line: "4 more lanes green",
+  since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"),
   rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null })),
 };
 
@@ -140,10 +140,10 @@ const projects = {
 // Deliverables: hub_core::deliverables, one row per open feature epic.
 const deliverables = {
   table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"], ["all", "behind", "on track", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
-  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: `${60 - i * 7}% ${9 - i}/15`, step: pick(["rows", "landed", "plan"], i), brief_says: pick(["yes", "no"], i), plan_says: `${i} of 5`, prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
+  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
   verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
   says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
-  coverage_says: "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web",
+  coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web"),
   legend: "percent is the epic's rows by size (#size/s 1, m 3, l 8), then rows done/all",
 };
 
@@ -331,7 +331,7 @@ for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["p
 const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
 const actions = {
   table: table(7, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["shepherd", "dispatch", "sentinel"], verb: ["page", "nudge", "start"] }),
-  actions: rows(7, (i) => ({ at: ago(5 + i * 13), actor: pick(["shepherd", "dispatch", "sentinel"], i), verb: pick(["page", "nudge", "start"], i), priority: pick(["high", "normal"], i), source: pick(["fleet-lead", "cron"], i), text: TEXT[i] })),
+  actions: rows(7, (i) => ({ at: ago(5 + i * 13), actor: pick(["shepherd", "dispatch", "sentinel"], i), verb: pick(["page", "nudge", "start"], i), priority: pick(["high", "normal"], i), source: pick(["fleet-lead", "cron"], i), text: shown("note", TEXT[i]) })),
   counts: { actor: { shepherd: 3, dispatch: 2, sentinel: 2 }, verb: { page: 3, nudge: 2, start: 2 } }, errors: [],
 };
 
@@ -472,7 +472,7 @@ const alerts = {
   fixes: { open: [], settled: [], summary: "1 open" },
   fix_rows: [{ slug: SLUGS[0], red: TEXT[0], outcome: "fixing", level: "warn", queued: iso(ago(30)), pr: "", pr_url: "", project: PROJECTS[0], row: null, links: [] }],
   fixes_table: table(1, ["outcome", "row", "red", "project", "queued"], ["open", "settled", "all"], { outcome: ["fixing"], project: PROJECTS.slice(0, 1) }),
-  history: rows(3, (i) => ({ at: ago(30 + i * 60), actor: "sentinel", verb: "tripped", text: `Sentinel: ${TEXT[i]}`, source: "agent-notify" })),
+  history: rows(3, (i) => ({ at: ago(30 + i * 60), actor: "sentinel", verb: "tripped", text: shown("note", `Sentinel: ${TEXT[i]}`), source: "agent-notify" })),
   watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), place: TEXT[i] })),
   counts: { firing: 7, tripped: 4, errors: 2, no_owner: 2, fixes_open: 1, fixes_settled: 0, history: 3, history_older: 0, watches: 4, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 1, alertmanager: 1, alertmanager_alerts: 3 },
   strip: { firing: 7, fixes: 1, watches: 3 },
@@ -640,7 +640,7 @@ const settings = {
 // Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
 const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
 // The big project's Releases tab: each app's flag count (hub_core::app_flags::Counts), /api/settings/apps/counts.
-const flagCounts = { error: null, apps: rows(10, (i) => ({ app: `agent-runtime-${i}`, flags: i % 3 ? 13 : 0, text: i % 3 ? "13 flags" : "no flags" })) };
+const flagCounts = { error: null, apps: rows(10, (i) => ({ app: `agent-runtime-${i}`, flags: i % 3 ? 13 : 0, text: shown("note", i % 3 ? "13 flags" : "no flags") })) };
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
 const settingsLive = {
@@ -735,7 +735,7 @@ const histOf = (i) => (i % 2 ? ["passed", "failed", "passed", "failed", "failed"
 const FLAKE_COLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
 const flakeCase = (i) => {
   const broken = i === 0, flaky = i % 2 === 1, f = broken ? 50 : flaky ? 9 + i : 0, n = broken ? 50 : 400;
-  return { case: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests.${pick(["JoinsAfterTheHostLeavesOnASlowLink", "KeepsItsPlace", "DropsTheSecondPlayer"], i)}`, class: "Game.Core.Tests", verdict: broken ? "broken" : flaky ? "flaky" : "stable", level: broken ? "bad" : flaky ? "warn" : "ok", f, n, fails: `${f}/${n}`, upper: broken ? 1 : 0.04, bound: broken ? "100.0%" : "4.1%", flip_count: broken ? 0 : i, flips: broken ? "0" : i % 3 === 1 ? `${i}o` : `${i}`, cause: broken ? "" : pick(["clock", "order", "network"], i), patterns: broken ? [] : ["wait", "clock", "static"].slice(0, 1 + (i % 3)) };
+  return { case: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests.${pick(["JoinsAfterTheHostLeavesOnASlowLink", "KeepsItsPlace", "DropsTheSecondPlayer"], i)}`, class: "Game.Core.Tests", verdict: broken ? "broken" : flaky ? "flaky" : "stable", level: broken ? "bad" : flaky ? "warn" : "ok", f, n, fails: shown("chip", `${f}/${n}`), upper: broken ? 1 : 0.04, bound: shown("chip", broken ? "100.0%" : "4.1%"), flip_count: broken ? 0 : i, flips: shown("chip", broken ? "0" : i % 3 === 1 ? `${i}o` : `${i}`), cause: broken ? "" : pick(["clock", "order", "network"], i), patterns: broken ? [] : ["wait", "clock", "static"].slice(0, 1 + (i % 3)) };
 };
 const flake = {
   repo: "studio/game-core-playground", scored: ago(120), cases: 240, gate: { says: "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%", level: "bad" }, stale: null, error: null,
@@ -833,7 +833,7 @@ export const FIXTURES = {
   "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
-  "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": { rows: [], table: table(0, ["friction", "session", "project", "wall", "cost", "prs", "why"]) },
+  "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": { rows: [], table: table(0, ["friction", "session", "project", "wall", "cost", "prs", "why"]) },
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/tasks/work": logWork, "/api/log/bench": logBench, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
   "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,

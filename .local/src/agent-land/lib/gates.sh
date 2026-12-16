@@ -198,6 +198,7 @@ validate_gate() {
     vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
+    [ "$st" != failure ] || fail_holds "$vslug" "$vhead" || { st='' cov=0; }
   fi
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
@@ -349,6 +350,28 @@ covers() {
   [[ "$head" == "$1"* ]] && return 0
   git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
+}
+
+# fail_holds <vslug> <sha>: a fail <vslug> posted on <sha> holds on HEAD only across git's own merges of <base>: a
+# merge that resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new
+# validate item reviews.
+fail_holds() {
+  clean_merges "$2" && return 0
+  echo "validate: $1 failed ${2:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+  return 1
+}
+
+# clean_merges <sha>: every merge HEAD adds to <sha> outside <base> is git's own merge of its two parents (the
+# tree `git merge-tree --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit.
+# A history it cannot read, or an octopus merge, is not clean.
+clean_merges() {
+  local out m p1 p2 more t
+  out=$(git rev-list --merges --parents HEAD "^$1" "^$remote/$base" 2>/dev/null) || return 1
+  while read -r m p1 p2 more; do
+    [ -n "$m" ] || continue
+    [ -z "$more" ] && t=$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$(git rev-parse "$m^{tree}")" ] || return 1
+  done <<<"$out"
 }
 
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
@@ -521,9 +544,25 @@ watch_gate() {
   echo "$out"
 }
 
+# ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause
+# alphabet lacks as `_` and a `--` as `-_`; the `:unlisted` end keeps one repo's cause from prefixing another's.
+ledger_cause() {
+  local c=${1//[^A-Za-z0-9._\/@-]/_}
+  printf 'ledger:%s:unlisted\n' "${c//--/-_}"
+}
+
+# listed_repo <store key>: sync-prs read the merged PR's repo, so a fix(ledger) row agent-land filed for it
+# is done: retire it (notes keeps a row in hand). Never fails the landing.
+listed_repo() {
+  local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out
+  out=$(notes ptask "$board" --agent retire --origin agent-land --within "$(ledger_cause "$1")" --keep 2>&1 </dev/null) ||
+    echo "prs: the $board fix(ledger) row for $1 was not retired ($(lastline "$out"))" >&2
+}
+
 # unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
-# 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
-# second landing there files nothing new). Never fails the landing: the merge stands.
+# 3). Says so with the fix, and files it on the outbox with its cause (notes exits 3 while that cause's
+# row is open, so a second landing there files nothing new; listed_repo closes it once the store reads
+# the repo). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
   # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
@@ -536,10 +575,10 @@ unlisted_repo() {
   fi
   echo "prs: $1 is in no schedules-sync repos list, so the run ledger never reads it and fleet-bench's cleanup hold reads it as unread: add it to the exporter's FEED_REPOS or FORGEJO_REPOS (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else to a prsOnly tracker in project-map.json" >&2
   local row="fix(ledger): $1 is in no schedules-sync repos list, so nothing guards its main after a cleanup merge: add it to the exporter's repo list (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else a prsOnly tracker in project-map.json #high #size/s"
-  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" 2>&1 </dev/null) || rc=$?
+  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" --origin agent-land --cause "$(ledger_cause "$1")" 2>&1 </dev/null) || rc=$?
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
-    3) echo "prs: a like row is already open on $board" >&2 ;;
+    3) echo "prs: its row is already open on $board, or the item that owns it holds it" >&2 ;;
     *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
   esac
 }

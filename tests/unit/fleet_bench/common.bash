@@ -135,10 +135,17 @@ echo "$*" >> "$L"
 [ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
 if [ "$1" = ptask ] && [ "$3" != --agent ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
-  case "$3" in list) cat "$H" 2>/dev/null ;; add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4"); printf 'board.md\t9\t%s\t- [ ] %s\n' "$k" "$4" >> "$H" ;;
+  # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
+  case "$3" in list) cat "$H" 2>/dev/null ;;
+    add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
+       for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
+       [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
+       printf 'board.md\t9\t%s\t- [ ] %s%s\n' "$k" "$4" "$m" >> "$H" ;;
     reopen) [ ! -e "$B.reopen-fails" ] || exit 1 ;;
-    drop) [ "$5" = --why ] || exit 8; awk -F'\t' -v q="$4" 'index($3, tolower(q)) != 1' "$H" > "$H.new" && mv "$H.new" "$H" ;;
-    done) [ "$5" = --proof ] || exit 8; awk -F'\t' -v q="$4" 'index($3, tolower(q)) != 1' "$H" > "$H.new" && mv "$H.new" "$H" ;; esac
+    edit) [ "$5" = --cause ] && [ "$7" = --origin ] || exit 8
+       awk -F'\t' -v OFS='\t' -v q="$4" -v m=" cause:$6 origin:$8" 'index($4, "<!-- id:" q " ") && $4 !~ / cause:/ { sub(/<!-- id:[^ ]+/, "&" m, $4) } 1' "$H" > "$H.new" && mv "$H.new" "$H" ;;
+    drop|done) case "$3:$5" in drop:--why | done:--proof) ;; *) exit 8 ;; esac
+       awk -F'\t' -v q="$4" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, tolower(q)) == 1) == 0' "$H" > "$H.new" && mv "$H.new" "$H" ;; esac
   exit 0
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
@@ -149,20 +156,39 @@ case "$4" in
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
-  add) [ -z "$ADD_RC" ] || exit "$ADD_RC"
+  # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
+  add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
-       n=ar-9$(( $(wc -l < "$B") + 1 ))
-       printf 'board.md\t9\t%s\t- [ ] %s <!-- id:%s -->\n' "$k" "$5" "$n" >> "$B"
-       printf -- '- [ ] %s <!-- id:%s -->\n' "$5" "$n" ;;
-  # edit and drop name a row by its id (the marker in field 4) or by a title prefix
-  edit) [ "$6" = --text ] || exit 8
+       n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
+       # a --cause rides in the marker with its --origin, as notes writes it
+       for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
+       [ -z "$m" ] || m+=$o
+       printf 'board.md\t9\t%s\t- [ ] %s <!-- id:%s%s -->\n' "$k" "$5" "$n" "$m" >> "$B"
+       printf -- '- [ ] %s <!-- id:%s%s -->\n' "$5" "$n" "$m" ;;
+  # edit, drop and done name a row by its id (the marker in field 4) or by a title prefix; an edit
+  # --cause --origin stamps a row whose marker has no cause, as notes does
+  edit) if [ "$6" = --cause ]; then
+          [ "$8" = --origin ] || exit 8
+          awk -F'\t' -v OFS='\t' -v q="$5" -v m=" cause:$7 origin:$9" 'index($4, "<!-- id:" q " ") && $4 !~ / cause:/ { sub(/<!-- id:[^ ]+/, "&" m, $4) } 1' "$B" > "$B.new" && mv "$B.new" "$B"
+          exit 0
+        fi
+        # a symptoms-only edit (board_upsert's cause group) writes detail lines, which this board does not keep
+        [ "$6" != --detail ] || { printf "detailed '%s'\n" "$5"; exit 0; }
+        [ "$6" = --text ] || exit 8
         awk -F'\t' -v OFS='\t' -v q="$5" -v t="$7" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q)) {
-          m = match($4, /<!-- id:[^ ]+ -->/) ? " " substr($4, RSTART, RLENGTH) : ""; $3 = tolower(t); $4 = "- [ ] " t m } 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+          m = match($4, /<!-- id:[^>]*-->/) ? " " substr($4, RSTART, RLENGTH) : ""; $3 = tolower(t); $4 = "- [ ] " t m } 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   drop) [ "$6" = --why ] || [ "$6" = --dup ] || exit 8
         awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, tolower(q)) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+  # retire closes each open [ ] row of the origin whose cause is under --within and not kept, as notes does
+  retire) o= w= keep=" "; a=("${@:5}")
+          for ((i = 0; i < ${#a[@]}; i++)); do case ${a[i]} in --origin) o=${a[++i]} ;; --within) w=${a[++i]} ;; --keep) ;; --dry-run) exit 0 ;; *) keep+="${a[i]} " ;; esac; done
+          [ ! -e "$B.retire-fails" ] || exit 1
+          awk -F'\t' -v o="$o" -v w="$w" -v keep="$keep" '{ c = match($4, / cause:[^ ]+/) ? substr($4, RSTART + 7, RLENGTH - 7) : ""
+            gone = $4 ~ /^- \[ \]/ && index($4, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ") }
+            !gone' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   done) [ "$6" = --proof ] || exit 8
         [ ! -e "$B.done-fails" ] || exit 1
-        awk -F'\t' -v q="$5" 'index($3, q) != 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+        awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
 esac
 NS
   chmod +x "$SANDBOX/bin/notes"
@@ -207,7 +233,7 @@ kpi_fixture() {
 # and manifest dir
 triage_setup() {
   kpi_setup
-  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true
+  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since"
   export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
@@ -263,8 +289,11 @@ log_triage_setup() {
 }
 
 # closed_feed: the board feed's closed rows, as BENCH_BOARD_CMD prints them, from "profile project id closed text" lines
+# (a keyed row with the marker fleet-bench filed it with: caused)
 closed_feed() {
-  printf '%s\n' "$@" | jq -Rnc '{rows: [], done: [inputs | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$") | .lane = "agent"]}' > "$SANDBOX/board.json"
+  local l a
+  for l in "$@"; do a=${l#* * }; printf '%s\t%s\n' "$l" "$(caused "${a#* * }" "${a%% *}")"; done |
+    jq -Rnc '{rows: [], done: [inputs | split("\t") | (.[0] | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$")) + {marker: .[1], lane: "agent"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
@@ -481,8 +510,31 @@ item() {
     '{slug: $s, state: $st, priority: $p, from: $f, project: "game", queued: "2026-11-04T10:00:00Z"} + $x'
 }
 
-# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it
-board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOARD"; }
+# caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
+# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# pass's key, which has no trailing space: runner-rows.sh writes `fix(runner): <name> is`)
+caused() {
+  (
+    # shellcheck source=../../../.local/lib/board-keys.sh
+    . "$REPO_ROOT/.local/lib/board-keys.sh"
+    local t c
+    t=$(sed -E "s/$BOARD_TAGS_ERE//" <<<"${1,,}")
+    [[ $t =~ $BOARD_KEY_ERE ]] && c=$(key_cause "${BASH_REMATCH[1]% }") && c=" cause:$c origin:fleet-bench"
+    printf 'id:%s%s\n' "$2" "$c"
+  )
+}
+
+# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it, with
+# the marker fleet-bench files it with (caused; its id given as `<!-- id:X -->` in the text, else ar-5<line>)
+board_row() {
+  local t=${2%% <!-- *} id
+  id=ar-5$(cat "$BOARD" 2>/dev/null | wc -l); [[ $2 =~ \<!--\ id:([^ ]+) ]] && id=${BASH_REMATCH[1]}
+  printf 'board.md\t5\t%s\t- [%s] %s <!-- %s -->\n' "${t,,}" "$1" "$t" "$(caused "$t" "$id")" >> "$BOARD"
+}
+
+# hand_row <state> <text>: an open row written by hand, with no marker: no id and no cause, so no
+# writer's key reads it as its row
+hand_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOARD"; }
 
 # lock_route [tags]: the route of the stale-lock log error; cause_of: that route's cause hash
 lock_route() { route 'lock .* held by pid' agent fix-red 'clear the stale lock #2 in alpha' "${1:--}"; }

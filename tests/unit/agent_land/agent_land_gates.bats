@@ -587,6 +587,28 @@ EOF
   assert_equal "$(merges)" 0
 }
 
+@test "validate: a fail on an older head holds across git's own merge of main; a merge that resolved a conflict gets a new validate item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json failure 'validate-crit-aaaaaaaa: keep one slug rule'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-aaaaaaaa failed #42 on 01234567 (keep one slug rule): a fix is a new head'
+  # the merge resolved a conflict: its tree is not git's own, so the fail does not hold and the head is reviewed again
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'

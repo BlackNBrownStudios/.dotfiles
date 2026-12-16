@@ -428,8 +428,8 @@ function facts(rows) {
 function etaText(p) {
   const o = p && p.overdue;
   const eta = p && p.eta_epoch ? `ETA ${stamp(p.eta_epoch)}` : "";
-  if (o) return `<span class="qlate" title="estimate ${esc(p.eta || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
-  return eta ? `<span title="estimate ${esc(p.eta || "")}">${eta}</span>` : "";
+  if (o) return `<span class="qlate" title="estimate ${esc(shownFull(p.eta) || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
+  return eta ? `<span title="estimate ${esc(shownFull(p.eta))}">${eta}</span>` : "";
 }
 // A linked count served by hub_core::count_line::CountLine: its words are the link to the fact's one
 // full home (`href` is the hub_core::links address), hued by its level, and an unread source says so.

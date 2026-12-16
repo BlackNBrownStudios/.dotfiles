@@ -583,7 +583,7 @@ mod tests {
     #[test]
     fn a_cost_that_could_not_be_read_is_bad_and_keeps_the_bills() {
         let mut k = crate::costs::Costs::default();
-        k.budget.spent = "$1,013".into();
+        k.budget.spent = crate::display::Shown::chip("$1,013");
         k.fleet_cost.why = Some("fleet-cost: file missing".into());
         let s = &document(&[crate::cards::costs(&k)], &[], 0, None).sections[0];
         assert_eq!(s.level, Level::Bad);

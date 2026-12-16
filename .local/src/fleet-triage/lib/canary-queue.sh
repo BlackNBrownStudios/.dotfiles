@@ -25,7 +25,7 @@ canary_brief() {
     "Then end the session."' <<<"$1"; return; }
   jq -r --arg slug "$2" --arg ctx "${4:-}" "$defs"'
     | "Canary eval \(.id): a fixed task from \($k.src), run each week to score the fleet. It is not a change to ship: open no PR, push nothing, touch no board or sheet row, and read nothing later than \($k.later).",
-    "1. Run `fleet-bench canary start \(.id)` here: it puts this worktree at \($k.at).",
+    "1. Run `fleet-bench canary start \(.id)` here: it puts this worktree at \($k.at). If it fails, run `fleet-dispatch canary-close \($slug) --no-start \"<its output>\"` and end the session; ask no one.",
     "2. Do this task there, as you would on main: \(.task)",
     (if (.accept // []) | length > 0 then "   \($done)" else empty end),
     "3. Run `fleet-bench canary score \(.id)`: it \($k.lays), records the score and puts this worktree back at that commit, keeping your diff beside the score'"'"'s log. The first score it records is final; a run that ends without recording one did not score, so run it again.",

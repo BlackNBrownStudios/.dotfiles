@@ -77,7 +77,7 @@ judge_work() {
     notes row parse | cut -f3) ||
     { say "judge: notes row parse failed, so no row is shown the work near it"; return 0; }
   # bounded: a number or a list of rows; one line per queue item
-  jq -rn --argjson min "$DISPATCH_TWIN_MIN" --argjson top "$DISPATCH_TWIN_TOP" --argjson chars "$DISPATCH_TWIN_CHARS" --arg days "$DISPATCH_TWIN_DAYS" --slurpfile rows <(printf '%s\n' "$1") --arg titles "$titles" '
+  jq -rn --argjson min "$DISPATCH_TWIN_MIN" --argjson top "$DISPATCH_TWIN_TOP" --argjson chars "$DISPATCH_TWIN_CHARS" --arg days "$DISPATCH_TWIN_DAYS" --slurpfile rows <(printf '%s\n' "$1") --rawfile titles <(printf '%s' "$titles") '
     def words: ascii_downcase | [splits("\\s+") | gsub("^[^a-z0-9]+|[^a-z0-9]+$"; "") | select(length >= 3)] | unique;
     ($titles | split("\n")) as $t | ($rows | length) as $nr | ($rows | map(.project) | unique) as $ps
     | [[inputs | select(type == "object")] | to_entries[] | .value + {title: ($t[$nr + .key] // "")[:$chars]}
@@ -91,7 +91,8 @@ judge_work() {
        | select(length > 0)
        | "Row \($i + 1):\n" + (map("- \(.slug) (\(if .state == "done" then "landed" else .state end)\(if (.pr // "") != "" then ", " + .pr else "" end)): \(.title)") | join("\n"))]
     | select(length > 0)
-    | "\n\n## Queue items near each row (queued, running, waiting, in review, or landed in the last \($days) days)\n\n" + join("\n\n")' <<<"$items"
+    | "\n\n## Queue items near each row (queued, running, waiting, in review, or landed in the last \($days) days)\n\n" + join("\n\n")' <<<"$items" ||
+    { say "judge: could not match the rows to the queue, so no row is shown the work near it"; return 0; }
 }
 
 # judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets

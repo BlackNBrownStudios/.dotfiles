@@ -151,9 +151,9 @@ fn row(a: &Action, p: Palette, now: i64) -> Vec<Cell> {
 
 /// The action's text, and a Sentinel trip's triage after it: trigger -> triage -> fix on one line.
 fn action_text(a: &Action) -> String {
-    let text = a.text.replace(['\t', '\n'], " ");
+    let text = a.text.full().replace(['\t', '\n'], " ");
     match a.triage.as_ref().filter(|t| !t.word.is_empty()) {
-        Some(t) => format!("{text} -> triage: {}", t.word),
+        Some(t) => format!("{text} -> triage: {}", t.word.full()),
         None => text,
     }
 }
@@ -254,17 +254,7 @@ mod tests {
     }
 
     fn act(at: i64, verb: &str) -> Action {
-        Action {
-            at,
-            actor: "shepherd".into(),
-            verb: verb.into(),
-            text: "agent-3\tstalled".into(),
-            priority: None,
-            failed: false,
-            reference: None,
-            source: "shepherd".into(),
-            triage: None,
-        }
+        Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")
     }
 
     #[test]
@@ -280,7 +270,8 @@ mod tests {
             "agent-3 stalled",
             "an unjoined trip shows none"
         );
-        a.triage.as_mut().unwrap().word = "route agent, item ar-1 fixing".into();
+        a.triage.as_mut().unwrap().word =
+            hub_core::display::Shown::note("route agent, item ar-1 fixing");
         assert_eq!(
             action_text(&a),
             "agent-3 stalled -> triage: route agent, item ar-1 fixing"
@@ -433,7 +424,7 @@ mod tests {
             file: format!("2026-11-05T12{n:02}Z.md"),
             title: hub_core::display::Shown::name(&format!("what needs me {n}")),
             stamp: format!("2026-11-05 12:{n:02} UTC"),
-            body: "x".into(),
+            body_md: "x".into(),
         };
         let t = text(&rundowns(&[r(1), r(0)], 4, p, 120));
         assert!(t.find("12:01 UTC  what needs me 1") < t.find("12:00 UTC  what needs me 0"));

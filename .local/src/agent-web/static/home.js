@@ -323,7 +323,7 @@ function needRow(n) {
   const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
   const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
     `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
-    `<td class="wrap muted">${esc(n.holds) || "-"}</td><td class="wrap">${esc(n.text)}</td></tr>`;
+    `<td class="wrap muted">${n.holds ? clamp2(esc(n.holds), n.holds) : "-"}</td><td class="wrap">${clamp2(esc(n.text), n.text)}</td></tr>`;
   return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
 }
 
@@ -378,9 +378,10 @@ function nightSection() {
   const head = (level) => secHead("night", "Since last night", null, level);
   if (!n) return head(hst.nightErr ? "warn" : null) + `<div class="${hst.nightErr ? "cline warn" : "empty"}">${esc(hst.nightErr || "Reading...")}</div>`;
   const errs = [hst.nightErr, ...n.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  const ok = n.ok_line ? `<div class="cline muted">${esc(n.ok_line)}</div>` : "";
+  const okLine = shownFull(n.ok_line);
+  const ok = okLine ? `<div class="cline muted">${esc(okLine)}</div>` : "";
   const level = n.rows.some((r) => r.level === "bad") ? "bad" : errs || n.rows.length ? "warn" : null;
-  return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label)}</div>`;
+  return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
 }
 
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.

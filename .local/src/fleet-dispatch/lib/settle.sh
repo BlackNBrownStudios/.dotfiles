@@ -174,7 +174,7 @@ process_run_live() {
   pids=$(pgrep -u "$(id -u)" -f "$pat" 2>/dev/null); [ $? -le 1 ] || return 0
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
-    [ -r "$DISPATCH_PROC/$p/environ" ] || return 0
+    [ -r "$DISPATCH_PROC/$p/environ" ] || { [ -e "$DISPATCH_PROC/$p" ] || continue; return 0; }
     tr '\0' '\n' <"$DISPATCH_PROC/$p/environ" | grep -qxF "AGENT_QUEUE_ITEM=$1" && return 0
   done
   return 1
@@ -200,27 +200,32 @@ reap_confirm() {
 
 reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 
-# reap_stuck <slug> <item json> <hours> <reason> <row title> -- reap cannot settle the item
+# reap_stuck <slug> <item json> <hours> <reason> <title> [stay] -- reap cannot settle the item
 # this pass, and nothing will change that on its own: a partial landing nobody finishes, a PR its forge
 # cannot read, a row with no merge proof. The reason is logged when the title changes, never on every
 # pass (2026-11-16 to 11-18: 526 identical lines from 6 sessions and 2 items; the title, not the reason,
-# so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one
-# agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
-# human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
-# only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
-# refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
+# so a new session name in the reason is no change), and once it has stood <hours> (0: at once) one ask
+# (ask_stuck, keyed by the item's cause) puts the title to the human, then nothing more while it stands.
+# Dispatch files no board row about its own items (ar-9811): once asked, an item still open (running with
+# its session gone, review or queued) is parked on that ask at once (park_on_ask); the answer then requeues it with the decision,
+# and a merge read meanwhile still closes it. With stay the item keeps its state: a red item whose merged fix
+# reap_close_ok holds for its watch (watch_wait) stays in review, which that close needs. A post that fails is tried again on the
+# next pass. $DIR/stuck/<slug> holds "<first epoch> <asked 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
-  local f="$DIR/stuck/$1" first='' filed=0 was='' now where
+  local f="$DIR/stuck/$1" first='' filed=0 was='' now where park=''
   now=$(date +%s)
   { read -r first filed && IFS= read -r was; } 2>/dev/null < "$f"
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
-    where=$(file_row agent "$2" "$5 (queue item $1) #red #size/s")
-    case "$where" in "not filed"*) ;; *) filed=1; logline "queue item $1: $where: $5" ;; esac
-    echo "agent row for queue item $1 ($where)"
+    if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
+      filed=1; logline "queue item $1: $where: $5"
+      if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
+    fi
+    echo "queue item $1 ($where)"
   fi
-  mkdir -p "${f%/*}" && printf '%s %s\n%s\n' "$first" "$filed" "$5" > "$f"
+  # A parked item waits on its ask, and no pass reads it here again: its marker goes, so a later stall asks anew.
+  if [ -n "$park" ]; then reap_unstuck "$1"; else mkdir -p "${f%/*}" && printf '%s %s\n%s\n' "$first" "$filed" "$5" > "$f"; fi
 }
 
 reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
@@ -242,12 +247,12 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # (reap_stuck's first epoch) is a live close refused after the merge, so a red reading taken before the fix merged,
 # as one after a park on the open PR can be, never skips the recheck.
 reap_close_ok() {
-  local rc=0 w held _f
+  local rc=0 w held _f still
   if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && w=$(json_watch "$2") && [ -n "$w" ] \
     && watch_close_held "$w" "$held"; then
     rc=6
   else
-    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
@@ -258,55 +263,32 @@ reap_close_ok() {
     agent-queue move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
+  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
+  still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     agent-queue move "$1" review --if "$4" >/dev/null || return 1
-    note_add "$1" "$2" "session $3 ended; $5 and its watch still trips, so it stays in review until the watch reads OK"
+    note_add "$1" "$2" "session $3 ended; $5 and $still, so it stays in review until that clears"
   fi
-  reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, its watch still trips" \
-    "fix(red): $5 but the watch of red item $1 still trips after ${DISPATCH_ORPHAN_HOURS}h; fix what is still red or close the item failed"
+  reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, $still" \
+    "fix(red): $5 but red item $1 is still red after ${DISPATCH_ORPHAN_HOURS}h ($still); fix what is still red or close the item failed" stay
   return 1
 }
 
-# file_row <human|agent|escalate> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
-# the agent board) of the board the item came from, else of the board project_board names for its
-# project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", the form
-# follow_moved_gates reads from a drop reason). Each caller's stamp files a row once; from the
-# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
-# notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
-# from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
-# line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
-# Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
-# settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
-# board (intake_gated, every board by default) refuses a row with no evidenced reason (notes exit 6, ar-7558).
-# An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
-# valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
-# valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
-file_row() {
-  local prof sheet row b out re id='' rc=0 lane=() why=() what=sheet det=() l ef err=''
-  [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
-  for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
-  IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
-  row=$(item_board_row "$2")
-  if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
-  else b=$(project_board "$sheet"); sheet=${b:-$sheet}
+# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
+# the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
+# (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
+# no cause listed, as one close that cannot read it goes through.
+reap_red_causes() {
+  local f="$DIR/red-causes" t
+  t=$(jq -r '[.tags // "", .title // ((.task // "") | split("\n")[0]), .merged // "", .proves_at // ""] | join("\u001f")' <<<"$1") || return 0
+  IFS=$'\x1f' read -r -a t <<<"$t"
+  [ -n "$(red_cause_needs "${t[0]-}" "${t[1]-}" "${t[2]-}" "${t[3]-}")" ] || return 0
+  if [ ! -e "$f" ]; then
+    red_causes > "$f.tmp" || { : > "$f.tmp"; logline "reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed"; }
+    mv "$f.tmp" "$f"
   fi
-  ef=$(mktemp) || ef=/dev/null
-  out=$(np "$prof" ptask "$sheet" "${lane[@]}" add "$3" "${det[@]}" --origin fleet-dispatch "${why[@]}" 2>"$ef") || rc=$?
-  [ "$ef" = /dev/null ] || { IFS= read -r err < "$ef"; rm -f "$ef"; }
-  out=${out%%$'\n'*}   # the new row is the first line notes prints; a detail line under it may carry another id
-  re='<!-- id:([A-Za-z0-9_-]+)'
-  [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
-  if [ "$rc" = 6 ] && [ "$1" = escalate ]; then
-    say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
-    echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
-    return
-  fi
-  case "$rc" in
-    0) echo "on the $sheet $what${id:+ as $id}" ;;
-    3) echo "joined its twin on the $sheet $what" ;;
-    4) echo "in the outbox for the $sheet $what" ;;
-    *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
-  esac
+  echo "$f"
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -452,7 +434,7 @@ settle_held() { stage_held land >/dev/null; }
 # row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
 # for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
-  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
@@ -478,11 +460,11 @@ close_row() {
     if [ "$state" = MERGED ] && [ -n "$info" ] && { ! own_record "$1" "$it" || agent-queue set "$1" "merged=$info" >/dev/null; }; then oid=$info; fi
   fi
   # Proven on the forge's remote, as agent-land proves it: home-config's only remote is forgejo.
-  local frc=1
-  if [ -n "$dir" ]; then r=$(so_forge_remote "$dir"); frc=$?; [ "$frc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; fi
+  proof_remote "$dir"; frc=$?
   if [ -z "$oid" ]; then out='no merged commit'
   elif [ -z "$dir" ]; then out="no checkout of the repo $pr names"
   elif [ "$frc" = 2 ]; then out="$dir is Forgejo-canonical with no remote on a listed Forgejo host"
+  elif [ "$frc" -gt 2 ]; then out="which remote $dir lands on could not be read (so_forge_remote rc $frc)"
   elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
   else out=$(merge_proof "$dir" "${pr##*#}" "$r" "$oid" 2>&1); rc=$?
   fi
@@ -650,7 +632,7 @@ after_cleared_since() {
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
 # as it does at once for a run that handed off awaiting that PR's checks (awaits_checks),
-# else with its own note (PARTIAL_PARKED) and a row; "second" is read from
+# else with its own note (PARTIAL_PARKED) and, after DISPATCH_ORPHAN_HOURS unreleased, one ask (reap_stuck); "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
@@ -658,7 +640,7 @@ after_cleared_since() {
 # and it sat a week, ar-7078). A run that ends without the landing again parks for good. The first requeue moves
 # with cause partial, so its run is filed unrated; the unpark's requeue rates the parked run. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
-PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
+PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
@@ -712,8 +694,8 @@ settle_partial() {
   ! partial_own_open_pr "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
-  reap_stuck "$1" "$it" 0 "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
-    "chore(land): $(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+  reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
+    "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
@@ -877,9 +859,9 @@ settle_item() {
   elif [ -n "$pr" ]; then info=$(pr_snap_line "$pr" || item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}
   fi
   # A run that filed a question for its item and stopped (4 of 24 Codex runs that asked, 2026-11-10, failed
-  # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished
-  # (no report, no PR or an open one). A report or a merge is the work done, ask or not.
-  if [ -z "$report" ] && { [ -z "$pr" ] || [ "$state" = OPEN ]; }; then
+  # here before) waits on the human where ask_home puts it, never in queued/, while its work is unfinished: no
+  # report, no PR, or one open or unread (parked on reap_stuck's ask, ar-9811). A report or a merge is the work done.
+  if [ -z "$report" ] && { [ -z "$pr" ] || [ "${state:-OPEN}" = OPEN ]; }; then
     ask=$(item_ask "$1" "$it") || {
       reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: agent-ask could not be read" \
         "chore(review): reap has not read agent-ask for ${DISPATCH_ORPHAN_HOURS}h, so it cannot settle the item"
@@ -902,8 +884,8 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR.
-    if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
+    # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    if [ -n "${3:-}" ] && [[ $st == running || $st == waiting ]] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was; IFS=$'\t' read -r cause said was <<<"${4:-}"
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
@@ -942,7 +924,7 @@ settle_item() {
       "chore(review): reap has not read PR $pr for ${DISPATCH_ORPHAN_HOURS}h; correct the item's pr: or close the item"
     return 0 ;;
   esac
-  # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch still trips) logs once, not every pass.
+  # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch or cause is still red) logs once, not every pass.
   [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --why "item was $st"
   if [ -n "$pr" ]; then
     case "$state" in
@@ -952,7 +934,7 @@ settle_item() {
           "chore(review): PR $pr merged with no merge commit its forge reads; record it (agent-queue set merged=<sha>) or close the item"
         return 0
       }
-      [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || agent-queue set "$1" "merged=$oid" >/dev/null || return 0
+      [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || { agent-queue set "$1" "merged=$oid" >/dev/null && it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it"); } || return 0
       reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
       logline "reaped $2: session gone, queue item $1 done, PR $pr merged"
       close_row "$1" ;;
@@ -1123,7 +1105,7 @@ item_with_branch_pr() {
 # as before, for a branch with nothing to land (its head on the trunk), one the checkout cannot fetch, or
 # spent tries.
 takeover_branch() {
-  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv MERGE_PROOF_REMOTE=''
+  local slug=$1 sess=$2 it=$3 st=$4 br tries project dir ref name sha r sv frc MERGE_PROOF_REMOTE=''
   shift 4
   IFS=$'\x1f' read -r br tries project sv < <(jq -r '[.branch // "", .takeover_tries // "", .project // "", .salvage // ""] | join("\u001f")' <<<"$it")
   [[ "$br" == ?*@?* ]] || return 1
@@ -1133,7 +1115,7 @@ takeover_branch() {
   dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   # The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item pushes it.
-  r=$(so_forge_remote "$dir") && MERGE_PROOF_REMOTE=${r%% *}
+  proof_remote "$dir"; frc=$?; [ "$frc" -le 2 ] || return 1   # a forge it cannot read (unbuilt fleet-forge) hands nothing over, never judges on origin
   ref=$(merge_proof_ref "$dir") || return 1
   # Offline judges against the last fetch; a head this checkout never sees is no work to hand over.
   git -C "$dir" fetch -q "${ref%%/*}" "+refs/heads/${ref#*/}:refs/remotes/$ref" 2>/dev/null
@@ -1301,6 +1283,7 @@ cmd_reap() {
     say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down (held by: ${held:-no process found})"; pass_mark "reap wait"; return 0
   }
   pass_mark "reap wait"
+  rm -f "$DIR/red-causes"   # one red causes list a pass, read by the first red close that needs it (reap_red_causes)
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"
@@ -1379,8 +1362,8 @@ reap_sweep() {
   [ ! -d "$DIR/stuck" ] || find "$DIR/stuck" -type f -mmin +1440 -delete 2>/dev/null
   # A preempt marker past the rest window no longer spares its session (preempted_lately).
   [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST:-0}" -delete 2>/dev/null
-  # A re-post's record outlives any pass that could still find a row on its cancelled ask.
-  [ ! -d "$DIR/reposed" ] || find "$DIR/reposed" -type f -mtime +30 -delete 2>/dev/null
+  # A re-post's record outlives any pass that could still find a row on its cancelled ask, an archive try any review its item sits in (reap_archive).
+  find "$DIR/reposed" "$DIR/archived" -type f -mtime +30 -delete 2>/dev/null
   return 0
 }
 
