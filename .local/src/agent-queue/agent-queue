@@ -660,7 +660,8 @@ LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
 # probe can take a while. A PR that fixed one KPI of a many-KPI watch leaves the item in review. A
 # watch routed to alert or owned: is exempt (watch_route_owned), before any probe; one quarantined under an owner is probed, and watch_probe says the trip is quarantined and lets the close through, though cause_tries still reads that close as a try, not the owner's. The exemption and a skipped probe (no
 # loop here, a watch not known here) are said on stderr. A busy loop lock exits LOCK_BUSY, and a
-# watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code.
+# watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code. So does a
+# red item whose cause triage still lists, closed with no merge and no proves_at (red_close_check, lib/move.sh).
 AQ_EX_WATCH_OPEN=6
 # cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
 # AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).

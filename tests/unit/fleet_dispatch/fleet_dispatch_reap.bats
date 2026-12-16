@@ -80,6 +80,27 @@ real_epic_board() {
   assert_equal "$(agent-queue show d --json | jq -r .note)" "session game-d ended; report $SANDBOX/doc.md and its open PR waits on its validate item's verdict, whose agent-land closes it"
 }
 
+@test "reap: red items with a report whose cause triage still lists park in review on one list read a pass, and close ok once it clears (ar-9813)" {
+  project game beta "$SANDBOX/repos/game"
+  for s in 1 2; do
+    stub wt "echo game-r$s"
+    agent-queue add --project game --slug "r$s" --tags "red cause:c0ffee0$s" "fix(runner): gc is FAILED" >/dev/null
+    cmd_start --item "r$s" >/dev/null
+    agent-queue set "r$s" report="$SANDBOX/doc.md" >/dev/null
+  done
+  printf 'red cause:c0ffee01\tgc\nred cause:c0ffee02\tci\n' > "$NOTES_FIXTURE/causes"
+  stub fleet-triage 'echo "fleet-triage $*" >> "$NOTES_FIXTURE/triage.log"; cat "$NOTES_FIXTURE/causes"'
+  run cmd_reap
+  assert_success
+  for s in r1 r2; do assert_equal "$(agent-queue show "$s" --json | jq -r .state)" review; done
+  assert_equal "$(agent-queue show r1 --json | jq -r .note)" "session game-r1 ended; report $SANDBOX/doc.md and its cause is still red, so it stays in review until that clears"
+  # NEGATIVE CONTROL for the cost: two parked items, one read of the list
+  assert_equal "$(grep -c -- '--causes' "$NOTES_FIXTURE/triage.log")" 1
+  : > "$NOTES_FIXTURE/causes"
+  run cmd_reap
+  for s in r1 r2; do assert_equal "$(agent-queue show "$s" --json | jq -r '[.state, .status] | join("|")')" 'done|ok'; done
+}
+
 @test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
   mkdir -p "$FLEET_DISPATCH_DIR/preempted"
   touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"

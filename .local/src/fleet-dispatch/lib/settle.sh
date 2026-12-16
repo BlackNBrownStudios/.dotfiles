@@ -247,12 +247,12 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # (reap_stuck's first epoch) is a live close refused after the merge, so a red reading taken before the fix merged,
 # as one after a park on the open PR can be, never skips the recheck.
 reap_close_ok() {
-  local rc=0 w held _f
+  local rc=0 w held _f still
   if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && w=$(json_watch "$2") && [ -n "$w" ] \
     && watch_close_held "$w" "$held"; then
     rc=6
   else
-    SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
@@ -263,13 +263,32 @@ reap_close_ok() {
     agent-queue move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
+  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
+  still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     agent-queue move "$1" review --if "$4" >/dev/null || return 1
-    note_add "$1" "$2" "session $3 ended; $5 and its watch still trips, so it stays in review until the watch reads OK"
+    note_add "$1" "$2" "session $3 ended; $5 and $still, so it stays in review until that clears"
   fi
-  reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, its watch still trips" \
-    "fix(red): $5 but the watch of red item $1 still trips after ${DISPATCH_ORPHAN_HOURS}h; fix what is still red or close the item failed" stay
+  reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, $still" \
+    "fix(red): $5 but red item $1 is still red after ${DISPATCH_ORPHAN_HOURS}h ($still); fix what is still red or close the item failed" stay
   return 1
+}
+
+# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
+# the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
+# (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
+# no cause listed, as one close that cannot read it goes through.
+reap_red_causes() {
+  local f="$DIR/red-causes" t
+  t=$(jq -r '[.tags // "", .title // ((.task // "") | split("\n")[0]), .merged // "", .proves_at // ""] | join("\u001f")' <<<"$1") || return 0
+  IFS=$'\x1f' read -r -a t <<<"$t"
+  [ -n "$(red_cause_needs "${t[0]-}" "${t[1]-}" "${t[2]-}" "${t[3]-}")" ] || return 0
+  if [ ! -e "$f" ]; then
+    red_causes > "$f.tmp" || { : > "$f.tmp"; logline "reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed"; }
+    mv "$f.tmp" "$f"
+  fi
+  echo "$f"
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -905,7 +924,7 @@ settle_item() {
       "chore(review): reap has not read PR $pr for ${DISPATCH_ORPHAN_HOURS}h; correct the item's pr: or close the item"
     return 0 ;;
   esac
-  # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch still trips) logs once, not every pass.
+  # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch or cause is still red) logs once, not every pass.
   [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --why "item was $st"
   if [ -n "$pr" ]; then
     case "$state" in
@@ -915,7 +934,7 @@ settle_item() {
           "chore(review): PR $pr merged with no merge commit its forge reads; record it (agent-queue set merged=<sha>) or close the item"
         return 0
       }
-      [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || agent-queue set "$1" "merged=$oid" >/dev/null || return 0
+      [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || { agent-queue set "$1" "merged=$oid" >/dev/null && it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it"); } || return 0
       reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
       logline "reaped $2: session gone, queue item $1 done, PR $pr merged"
       close_row "$1" ;;
@@ -1264,6 +1283,7 @@ cmd_reap() {
     say "reap: another reap held $DIR/.reap past REAP_WAIT_S (${REAP_WAIT_S}s), so this one stood down (held by: ${held:-no process found})"; pass_mark "reap wait"; return 0
   }
   pass_mark "reap wait"
+  rm -f "$DIR/red-causes"   # one red causes list a pass, read by the first red close that needs it (reap_red_causes)
   reap_once || rc=$?
   exec {fd}>&-
   return "$rc"
