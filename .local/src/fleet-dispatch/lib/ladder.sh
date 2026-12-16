@@ -278,7 +278,7 @@ cmd_run_log() {
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
-# leaves the item as it is. An item of a run type fleet-bench judges is left out: its
+# takes `stopped` (failed_end), as a failed close now does. An item of a run type fleet-bench judges is left out: its
 # failure is the oracle's verdict. Each end is written to the item's own file (`agent-queue set --file`), so an
 # older run of a reused slug takes its own end, never the later run's (ar-8502). Prints one line per item it wrote,
 # the count, and how many the queue refused to write.
@@ -291,7 +291,8 @@ cmd_backfill_end() {
     mode=$(run_type_item_mode "$it") || return
     [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
-    [ -n "$why" ] && [ "$why" != "$(jq -r '.end_reason // ""' <<<"$it")" ] || continue
+    why=$(failed_end "$why")   # a failed run the harness record cannot read still ended: stopped, as every failed close now records
+    [ "$why" != "$(jq -r '.end_reason // ""' <<<"$it")" ] || continue
     file=$(jq -r '.file // ""' <<<"$it")
     agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || { refused=$((refused + 1)); continue; }
     echo "$slug end_reason=$why"; n=$((n + 1))
