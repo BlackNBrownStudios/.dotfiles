@@ -32,6 +32,10 @@ setup() {
 EOS
   chmod +x "$SANDBOX/node-stub"
   export FLEET_LEASE_NODE="$SANDBOX/node-stub" FLEET_LEASE_HOMES_FILE="$SANDBOX/lease-homes"
+  # agent-notify, as a stub: each call a line "<machine> <args>", so no test pages the human.
+  printf '#!/bin/sh\necho "$FLEET_HOST $*" >> "%s/notify.log"\n' "$SANDBOX" > "$SANDBOX/notify-stub"
+  chmod +x "$SANDBOX/notify-stub"
+  export FLEET_LEASE_NOTIFY="$SANDBOX/notify-stub"
   peer a; peer b
 }
 
@@ -123,6 +127,76 @@ EOF
   assert_success
   assert_output --partial "b took the fleet lease"
   assert_equal "$(holder "$ORIGIN")" b
+}
+
+# notified <machine> -> the agent-notify calls that machine made, one a line, without its name.
+notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
+
+@test "every machine but the holder pages urgent once the pinned lease is a minute past expiry, and clears it when it is renewed" {
+  on a fleet-dispatch 2>/dev/null
+  peer c; : > "$SANDBOX/c/.sync/no-lease"
+  # Lapsed under a minute: the holder may still be mid-renew, so nothing pages.
+  export FLEET_LEASE_NOW=$((T0 + 359))
+  run on b renew
+  assert_success
+  refute_output --partial paged
+  [ ! -e "$SANDBOX/notify.log" ] || fail "paged before the grace: $(cat "$SANDBOX/notify.log")"
+  export FLEET_LEASE_NOW=$((T0 + 360))
+  run on b renew
+  assert_line --partial "fleet-lease: paged urgent: a stopped renewing the pinned fleet lease"
+  run notified b
+  assert_output --regexp '^-p urgent -k safety -d fleet-lease-lapsed:fleet -t Fleet lease holder down: a a holds the pinned fleet lease and stopped renewing it'
+  # Each renew while it lasts calls again (agent-notify's key makes it one page); the log line is once.
+  run on b renew
+  refute_output --partial paged
+  assert_equal "$(notified b | wc -l)" 2
+  # A no-lease peer reads the lease too, and pages the same fact.
+  run on c renew
+  assert_line --partial "fleet-lease: paged urgent: a stopped"
+  # The holder itself never pages its own lease: its renew takes it back up.
+  run on a renew
+  assert_success
+  assert_equal "$(notified a)" ""
+  assert_equal "$(holder "$ORIGIN")" a
+  # The next renew elsewhere reads it live and clears the page, once.
+  run on b renew
+  assert_line "fleet-lease: cleared the holder-down page: a holds the fleet lease again"
+  assert_equal "$(notified b | tail -n 1)" "clear -d fleet-lease-lapsed:fleet"
+  run on b renew
+  refute_output --partial cleared
+  assert_equal "$(notified b | wc -l)" 3
+  run on c renew
+  assert_line --partial "fleet-lease: cleared the holder-down page"
+}
+
+@test "no holder-down page when no remote answers, when only backup answers, or for a lease that is not pinned" {
+  on a fleet-dispatch 2>/dev/null
+  export FLEET_LEASE_NOW=$((T0 + 3600))
+  # This machine cut off from both remotes cannot tell the holder is down, so it says nothing.
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$R/gone.git" "$R/gone2.git" > "$STORE_SYNC_CONF"
+  run on b renew
+  assert_success
+  [ ! -e "$SANDBOX/notify.log" ] || fail "paged with no remote: $(cat "$SANDBOX/notify.log")"
+  # Backup alone is written best effort, so an old expiry there is no proof the holder is down.
+  conf "$R/gone.git"
+  run on b renew
+  assert_success
+  assert_line --partial "the fleet lease is pinned to a"
+  [ ! -e "$SANDBOX/notify.log" ] || fail "paged off backup alone: $(cat "$SANDBOX/notify.log")"
+  # An unpinned lease that lapses is taken, not paged.
+  conf "$ORIGIN"
+  FLEET_LEASE_PINNED='' run on b renew
+  assert_success
+  assert_equal "$(holder "$ORIGIN")" b
+  [ ! -e "$SANDBOX/notify.log" ] || fail "paged an unpinned lease: $(cat "$SANDBOX/notify.log")"
+  # The negative control: the same lapse, pinned, pages.
+  export FLEET_LEASE_NOW=$((T0 + 7200))
+  run on a renew
+  assert_line --partial "fleet-lease: paged urgent: b stopped"
+  # With no agent-notify the renew still says so in the journal, and does not fail.
+  FLEET_LEASE_NOTIFY="$SANDBOX/no-notify" run on a renew
+  assert_success
+  assert_line --partial "b stopped renewing the pinned fleet lease, and no agent-notify at $SANDBOX/no-notify pages it"
 }
 
 @test "pin moves the holder on both remotes, and the old holder's next renew stops its singletons" {
