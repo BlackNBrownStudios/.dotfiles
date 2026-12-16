@@ -293,7 +293,7 @@ fn the_chips_and_the_tier_dropdown_count_what_they_filter() {
     ];
     let (shown, t) = View::new::<Suite>("tier:ui", "", "", "").summary(&rows);
     assert_eq!(shown.len(), 1);
-    let n = |name: &str| t.states.iter().find(|c| c.name == name).map(|c| c.n);
+    let n = |name: &str| t.states.iter().find(|c| c.state == name).map(|c| c.n);
     assert_eq!(
         (
             n("all"),
@@ -329,7 +329,7 @@ fn a_suites_tests_come_whole_worst_first_with_tiles_counting_every_one() {
         (cases[0].result.as_str(), cases[314].result.as_str()),
         ("failed", "passed")
     );
-    let n = |name: &str| t.states.iter().find(|c| c.name == name).map(|c| c.n);
+    let n = |name: &str| t.states.iter().find(|c| c.state == name).map(|c| c.n);
     assert_eq!((n("failed"), n("passed")), (Some(310), Some(5)));
     let passed = View::new::<Case>("", "passed", "", "");
     let (cases, _) = got.cases("unit", "big.bats", &passed).unwrap();

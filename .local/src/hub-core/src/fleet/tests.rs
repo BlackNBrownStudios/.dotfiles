@@ -361,7 +361,7 @@ fn the_verdict_tiles_count_every_verdict_past_the_page() {
     let t = cut.table.as_ref().unwrap();
     assert_eq!((t.total, t.shown), (60, 55));
     assert_eq!(t.pager.map(|p| (p.page, p.pages)), Some((6, 6)));
-    let n = |name: &str| t.states.iter().find(|c| c.name == name).unwrap();
+    let n = |name: &str| t.states.iter().find(|c| c.state == name).unwrap();
     assert_eq!(
         [
             ASK_FILTERS[0],

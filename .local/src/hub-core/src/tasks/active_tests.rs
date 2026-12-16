@@ -8,7 +8,7 @@ use crate::table::View;
 fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
     let today = "2026-12-10";
     let feed = Feed {
-        today: today.into(),
+        day: today.into(),
         rows: vec![Row {
             project: Some("dotfiles".into()),
             lane: "agent".into(),

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use axum::extract::Query;
 use axum::Json;
+use hub_core::display::Shown;
 use hub_core::stages::{self, Ladder, Paths, Project, Requirement};
 use hub_core::table::{links, Summary, View};
 use serde::{Deserialize, Serialize};
@@ -33,12 +34,12 @@ pub struct ReqQuery {
 #[derive(Serialize)]
 struct ShownProjects<'a> {
     rows: Vec<&'a Project>,
-    says: &'a str,
-    gate_says: &'a str,
+    says: &'a Shown,
+    gate_says: &'a Shown,
     gate_level: hub_core::vocab::Level,
-    filer_says: &'a str,
+    filer_says: &'a Shown,
     filer_level: hub_core::vocab::Level,
-    kinds_says: &'a str,
+    kinds_says: &'a Shown,
     kinds_level: hub_core::vocab::Level,
     failing: usize,
     doc: &'static str,
@@ -49,7 +50,7 @@ struct ShownProjects<'a> {
 #[derive(Serialize)]
 struct ShownReqs<'a> {
     rows: Vec<&'a Requirement>,
-    says: &'a str,
+    says: &'a Shown,
     table: Summary,
 }
 
@@ -102,8 +103,8 @@ async fn current() -> Arc<Ladder> {
     // `off` fails only when the blocking task panicked; each part's own failure is in its words.
     read.unwrap_or_else(|e| {
         Arc::new(Ladder {
-            projects_says: format!("{}: {e}", hub_core::reading::NOT_READ),
-            requirements_says: format!("{}: {e}", hub_core::reading::NOT_READ),
+            projects_says: Shown::note(&format!("{}: {e}", hub_core::reading::NOT_READ)),
+            requirements_says: Shown::note(&format!("{}: {e}", hub_core::reading::NOT_READ)),
             ..Default::default()
         })
     })
@@ -123,7 +124,7 @@ mod tests {
 
     fn ladder() -> Ladder {
         let p = |name: &str, state: &'static str| Project {
-            name: name.into(),
+            project: name.into(),
             profile: "bnb".into(),
             state: state.into(),
             ..Default::default()
@@ -135,7 +136,7 @@ mod tests {
                 check_kind: "test".into(),
                 ..Default::default()
             }],
-            gate_says: "report only".into(),
+            gate_says: Shown::note("report only"),
             failing: 1,
             ..Default::default()
         }
@@ -153,7 +154,7 @@ mod tests {
             (got["table"]["total"].as_u64(), got["failing"].as_u64()),
             (Some(2), Some(1))
         );
-        assert_eq!(got["gate_says"], "report only");
+        assert_eq!(got["gate_says"]["text"], "report only");
         assert_eq!(got["table"]["links"][0]["project"], "#projects/bnb%2Fcalm");
         // NEGATIVE CONTROL: the requirements' `human` chip keeps no `test` row.
         let r = requirements(&ladder(), &rq);

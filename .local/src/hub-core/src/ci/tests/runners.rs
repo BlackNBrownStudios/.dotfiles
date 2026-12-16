@@ -453,7 +453,7 @@ fn slots_and_queued_jobs_link_their_machine_and_pool() {
         .unwrap()
         .values
         .iter()
-        .map(|v| v.value.clone())
+        .map(|v| v.facet_value.clone())
         .collect();
     assert!(
         can.iter()

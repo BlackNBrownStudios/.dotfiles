@@ -1079,15 +1079,15 @@ pub(crate) mod tests {
         let (ms, _) = build(&f);
         let (rows, s) = View::new::<Machine>("", "", "", "").summary(&ms);
         assert_eq!(rows.len(), 4);
-        let chip = |n: &str| s.states.iter().find(|c| c.name == n).map(|c| c.n);
+        let chip = |n: &str| s.states.iter().find(|c| c.state == n).map(|c| c.n);
         assert_eq!(chip("busy"), Some(1));
         assert_eq!(chip("idle"), Some(1));
         assert_eq!(chip(NO_DATA), Some(2));
         assert_eq!(chip("cloud"), Some(1));
-        assert!(s.states.iter().all(|c| c.name != "governed"));
+        assert!(s.states.iter().all(|c| c.state != "governed"));
         let facet = |k: &str| -> Vec<String> {
             let f = s.facets.iter().find(|f| f.key == k).unwrap();
-            f.values.iter().map(|v| v.value.clone()).collect()
+            f.values.iter().map(|v| v.facet_value.clone()).collect()
         };
         assert_eq!(facet("state"), [NO_DATA, "up"]);
         assert!(s

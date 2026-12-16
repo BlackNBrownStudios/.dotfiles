@@ -701,7 +701,7 @@ mod tests {
         let f = fs.iter().find(|f| f.key == "source").unwrap();
         assert_eq!(f.on, ["ag"]);
         assert!(
-            f.values.iter().any(|x| x.value == "ag" && x.n == 1),
+            f.values.iter().any(|x| x.facet_value == "ag" && x.n == 1),
             "a prefix is its own option"
         );
     }

@@ -27,7 +27,8 @@ pub const DAYS: u32 = 7;
 pub struct Commit {
     pub sha: String,
     pub at: i64,
-    pub subject: String,
+    /// Read here only, into the commit's `line`, as the PR's `title` is.
+    subject: String,
     /// The PRs its subject names as its merge, `(#12)`.
     pub prs: Vec<u64>,
 }
@@ -70,7 +71,8 @@ pub struct Facts {
     pub prs: Vec<Pr>,
     pub runs: Vec<Run>,
     pub tags: Vec<Tag>,
-    pub notes: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub notes: Vec<crate::display::Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<crate::display::Shown>,
     #[serde(skip)]
@@ -78,9 +80,10 @@ pub struct Facts {
 }
 
 /// One drawn line: `11-07 14:02  commit  fix(x): y (#12)  CI red`, its colour and where it links.
+/// Its words keep their column spacing in `full`.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Line {
-    pub line: String,
+    pub line: crate::display::Shown,
     pub level: Level,
     /// The PR, run or deploy page; empty for a commit or tag.
     pub url: String,
@@ -94,7 +97,15 @@ pub struct Timeline {
     pub lines: Vec<Line>,
     /// How many older lines the cap left out: the `+N older` line.
     pub older: usize,
-    pub notes: Vec<String>,
+    pub notes: Vec<crate::display::Shown>,
+}
+
+/// A line before its time stamp: [`build`] stamps the newest and makes each a [`Line`].
+#[derive(Default)]
+struct Event {
+    line: String,
+    level: Level,
+    url: String,
 }
 
 /// Red outranks live, live outranks green; `other` (cancelled, skipped) says nothing.
@@ -130,7 +141,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
         .collect();
     // The worst run on each commit; one that says nothing (`other`) is never kept.
     let mut ci: Vec<Option<Run>> = vec![None; f.commits.len()];
-    let mut events: Vec<(i64, Line)> = vec![];
+    let mut events: Vec<(i64, Event)> = vec![];
     let (mut runs, mut red) = (0, 0);
     for r in &f.runs {
         // A row with no creation time is skipped, as `builds::parse` skips it.
@@ -153,7 +164,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
         } else if matches!(r.state.as_str(), "red" | "running" | "queued") {
             events.push((
                 r.started,
-                Line {
+                Event {
                     line: format!("CI      {} {} on {}", r.workflow, r.state, r.branch),
                     level: r.level,
                     url: r.url,
@@ -169,7 +180,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
         });
         events.push((
             c.at,
-            Line {
+            Event {
                 line: format!("commit  {}{tail}", c.subject),
                 level,
                 url: String::new(),
@@ -180,7 +191,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
         if let Some(at) = at.filter(|a| *a >= f.since) {
             events.push((
                 at,
-                Line {
+                Event {
                     line: format!("PR      #{} {what}: {}", p.number, p.title),
                     level: Level::Ok,
                     url: p.url.clone(),
@@ -200,7 +211,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
     for t in &f.tags {
         events.push((
             t.at,
-            Line {
+            Event {
                 line: format!("tag     {}", t.tag),
                 ..Default::default()
             },
@@ -212,7 +223,7 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
             deploys += 1;
             events.push((
                 d.at,
-                Line {
+                Event {
                     line: format!("deploy  {} {} {}", ch.id, d.version, d.state),
                     // Amber, as the Releases tab says a failed deploy.
                     level: if d.failed() { Level::Warn } else { Level::Ok },
@@ -227,9 +238,14 @@ pub fn build(f: &Facts, now: i64) -> Timeline {
     let lines = events
         .into_iter()
         .take(crate::layout::FOLD_ROWS)
-        .map(|(at, mut l)| {
-            l.line = format!("{}  {}", crate::pipeline::stamp(at, now), l.line);
-            l
+        .map(|(at, e)| Line {
+            line: crate::display::Shown::note_lines(&format!(
+                "{}  {}",
+                crate::pipeline::stamp(at, now),
+                e.line
+            )),
+            level: e.level,
+            url: e.url,
         })
         .collect();
     Timeline {
@@ -411,7 +427,9 @@ mod tests {
                 },
                 ..Default::default()
             }],
-            notes: vec!["PRs: the newest 100 of those updated in the window only".into()],
+            notes: crate::display::Shown::notes([
+                "PRs: the newest 100 of those updated in the window only",
+            ]),
             errors: vec![],
         }
     }
@@ -419,7 +437,7 @@ mod tests {
     #[test]
     fn the_timeline_joins_runs_to_their_commits_and_lists_only_what_is_not_green() {
         let t = build(&facts(), at(16, 0));
-        let lines: Vec<&str> = t.lines.iter().map(|l| l.line.as_str()).collect();
+        let lines: Vec<&str> = t.lines.iter().map(|l| l.line.full()).collect();
         assert_eq!(
             lines,
             [
@@ -434,7 +452,13 @@ mod tests {
             ],
             "a merged PR is its commit's line; green, cancelled and other apps' runs are not listed"
         );
-        let level = |s: &str| t.lines.iter().find(|l| l.line.contains(s)).unwrap().level;
+        let level = |s: &str| {
+            t.lines
+                .iter()
+                .find(|l| l.line.full().contains(s))
+                .unwrap()
+                .level
+        };
         assert_eq!(level("CI red"), Level::Bad);
         assert_eq!(
             level("fail"),
@@ -461,7 +485,7 @@ mod tests {
         let all = t
             .lines
             .iter()
-            .map(|l| l.line.as_str())
+            .map(|l| l.line.full())
             .collect::<Vec<_>>()
             .join("\n");
         assert!(all.contains("Tests red on agent-9/api"), "{all}");
@@ -485,7 +509,7 @@ mod tests {
         let t = build(&f, at(16, 0));
         assert_eq!(t.lines.len(), crate::layout::FOLD_ROWS);
         assert_eq!(t.older, 10);
-        assert!(t.lines[0].line.ends_with("c0"));
+        assert!(t.lines[0].line.full().ends_with("c0"));
         assert_eq!(t.says, "7d: 60 commits");
         assert_eq!(build(&Facts::default(), 0).says, "nothing in 7d");
     }

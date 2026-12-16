@@ -457,7 +457,7 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
     );
     assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
     let states = View::new::<QueueRow>("project:dotfiles", "", "", "").states(&rows);
-    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.name, c.n)).collect();
+    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.state, c.n)).collect();
     assert_eq!(
         chips,
         [

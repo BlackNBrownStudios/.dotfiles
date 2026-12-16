@@ -1373,7 +1373,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
         ..Row::default()
     };
     let feed = Feed {
-        today: today.into(),
+        day: today.into(),
         rows: vec![
             row("ar-1", "agent", "open"),
             row("ar-2", "agent", "open"),

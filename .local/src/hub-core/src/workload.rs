@@ -1185,7 +1185,7 @@ mod tests {
         // A chip no row is under is left out, through the borrowed rows the surfaces hand over too.
         let rows = s.rows();
         let chips = crate::table::View::default().states(&rows);
-        assert!(chips.iter().all(|c| c.name != "runaway"), "{chips:?}");
+        assert!(chips.iter().all(|c| c.state != "runaway"), "{chips:?}");
     }
 
     #[test]

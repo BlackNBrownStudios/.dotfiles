@@ -214,6 +214,7 @@ mod tests {
     fn defines<R: Row>(rows: &[R], col: &str) {
         let (_, s) = View::new::<R>("", "", "", "").summary(rows);
         let legend = s.legend.expect("the table carries its legend");
+        let legend = legend.full();
         for (word, _) in R::LEGEND {
             assert!(legend.contains(&format!("{word}: ")), "{legend}");
             // A word that is also a chip is read on that chip: the default view drops a finished row.
@@ -269,7 +270,7 @@ mod tests {
         defines(&rows, "state");
         assert!(rows[0].in_state("waiting"));
         let (_, s) = View::new::<Job>("", "", "", "").summary(&rows);
-        assert!(s.states.iter().all(|c| c.name != "queued"));
+        assert!(s.states.iter().all(|c| c.state != "queued"));
     }
 
     #[test]
@@ -279,6 +280,7 @@ mod tests {
         assert!(s
             .legend
             .unwrap()
+            .full()
             .starts_with("waiting: a CI job waiting for a runner"));
         // Negative control: the runners table defines no state word and sends no `legend` key.
         let (_, s) = View::new::<Slot>("", "", "", "").summary(&[Slot::default()]);
@@ -305,18 +307,16 @@ mod tests {
             ..Queued::default()
         }];
         let (_, s) = View::new::<Queued>("", "", "", "").summary(&rows);
-        let chip = |n: &str| s.states.iter().find(|c| c.name == n).unwrap();
+        let chip = |n: &str| s.states.iter().find(|c| c.state == n).unwrap();
         // `all` is plain; `stuck` holds the one row with no runner, so it is red and carries its
         // legend line; `free` holds none, so it is plain whatever its word.
-        assert_eq!(
-            (chip("all").tone, chip("all").means.as_deref()),
-            (None, None)
-        );
+        assert_eq!((chip("all").tone, chip("all").means.as_ref()), (None, None));
         assert_eq!((chip("stuck").n, chip("stuck").tone), (1, Some(Level::Bad)));
         assert!(chip("stuck")
             .means
-            .as_deref()
+            .as_ref()
             .unwrap()
+            .full()
             .starts_with("the chip for a job"));
         assert_eq!(chip("free").tone, None);
         // On the wire a plain chip sends neither key.

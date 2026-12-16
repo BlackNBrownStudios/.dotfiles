@@ -674,7 +674,7 @@ const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `
 const cands = (o = {}) => ({
   stage: "backlog",
   rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: [sh("note", "no worker covers trader"), sh("note", "judge: skip, too big")] })],
-  table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: "clear: a worker takes it",
+  table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: sh("note", "clear: a worker takes it"),
     states: [{ name: "all", n: 41 }, { name: "clear", n: 30 }, { name: "blocked", n: 11, tone: "warn" }],
     columns: QCOLS.map((k) => col(k)),
     facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],

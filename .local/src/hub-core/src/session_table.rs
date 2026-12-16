@@ -1059,7 +1059,7 @@ mod tests {
         let r = rows(&state(), &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
         let chips = v.states(&r);
-        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.state, c.n)).collect();
         assert_eq!(
             n,
             [
@@ -1071,7 +1071,12 @@ mod tests {
                 ("all", 6)
             ]
         );
-        let tone = |name| v.states(&r).iter().find(|c| c.name == name).map(|c| c.tone);
+        let tone = |name| {
+            v.states(&r)
+                .iter()
+                .find(|c| c.state == name)
+                .map(|c| c.tone)
+        };
         // The chip reads its rows' tone, with no override on the table.
         assert!(<SessionRow as Row>::TONES.is_empty());
         assert_eq!(
@@ -1092,7 +1097,7 @@ mod tests {
         s.push(json!({"target":"lab/d:5","bucket":"LANDED","session_id":"s5","item":null}));
         let r = rows(&s, &vocab(), &feed(), &[]);
         let v = View::new::<SessionRow>("", "", "", "");
-        let n = |name| v.states(&r).iter().find(|c| c.name == name).map(|c| c.n);
+        let n = |name| v.states(&r).iter().find(|c| c.state == name).map(|c| c.n);
         assert_eq!((n("running"), n("ended today")), (Some(2), Some(4)));
     }
 

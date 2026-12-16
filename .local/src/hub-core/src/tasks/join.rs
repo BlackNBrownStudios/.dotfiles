@@ -92,7 +92,7 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 }
 
 fn put_item(r: &mut Row, i: &Item) {
-    r.item = Some(i.slug.clone());
+    r.queue_item = Some(i.slug.clone());
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());
@@ -102,7 +102,7 @@ fn put_item(r: &mut Row, i: &Item) {
     r.cost = i.cost();
     r.unproven = i.unproven();
     if let Some((label, url)) = i.pr_link() {
-        r.pr_label = Some(label);
+        r.pr_ref = Some(label);
         r.pr_url = url;
     }
     if i.state == State::Done {
@@ -151,11 +151,13 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let Some(c) = cands.get(&lower(p, id)) else {
         return;
     };
-    r.why = (!c.why.is_empty()).then(|| c.why.full().to_string());
+    r.why = (!c.why.is_empty()).then(|| c.why.clone());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
-    r.blocked = c.blocked.iter().map(|b| b.full().to_string()).collect();
+    r.blocked = c.blocked.clone();
     r.order = Some(c.rank as u64);
-    r.start = Some(c.start_label()).filter(|s| !s.is_empty());
+    r.start = Some(c.start_label())
+        .filter(|s| !s.is_empty())
+        .map(|s| Shown::chip(&s));
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
@@ -180,7 +182,7 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         size: i.size.clone(),
         points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
-        text: i.item_text.clone(),
+        row_text: i.item_text.clone(),
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
@@ -204,13 +206,13 @@ fn line_row(l: &Line) -> Row {
         project: Some(l.from.clone()).filter(|p| p != "outbox"),
         lane: l.lane.clone().unwrap_or_default(),
         state: "open".into(),
-        text: l.text.full().to_string(),
-        raw: l.raw_line.clone(),
+        row_text: l.text.full().to_string(),
+        raw_line: l.raw_line.clone(),
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
         since: day,
-        hold: l.held.as_ref().map(|h| h.full().to_string()),
-        answer: l.says.as_ref().map(|s| s.full().to_string()),
+        hold: l.held.clone(),
+        answer: l.says.clone(),
         title: Shown::title(l.text.full()),
         ..Row::default()
     }
@@ -332,13 +334,13 @@ pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
     for r in rows {
-        let Some(q) = r.item.as_deref().and_then(|s| by.get(s)) else {
+        let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) else {
             continue;
         };
         r.order = q.start.map(|n| n as u64);
         r.r#in = q.timing.in_state;
         r.run = q.timing.run;
-        r.hold = q.val("hold").shown();
+        r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
         r.ci = q.val("ci").shown();
         r.stuck = q.stuck().then(|| q.state_word().to_string());
     }
@@ -364,8 +366,8 @@ mod tests {
             lane: "agent".into(),
             state: state.into(),
             id: Some(id.into()),
-            text: format!("fix(x): {id}"),
-            raw: format!("- [ ] {id}"),
+            row_text: format!("fix(x): {id}"),
+            raw_line: format!("- [ ] {id}"),
             ..Row::default()
         }
     }
@@ -438,7 +440,7 @@ mod tests {
         assert_eq!(rows.len(), 1, "the row and its item are one task");
         let r = &rows[0];
         assert_eq!((r.stage.as_str(), r.key().as_str()), ("running", "ar-1"));
-        assert_eq!(r.item.as_deref(), Some("s1"));
+        assert_eq!(r.queue_item.as_deref(), Some("s1"));
         assert_eq!(r.session.as_deref(), Some("lab:s1"));
         assert_eq!(r.pr.as_deref(), Some("12"));
         assert_eq!(r.account.as_deref(), Some("bnb"));
@@ -494,7 +496,7 @@ mod tests {
         let rows = run(&f, &[d], &[], &[]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].stage, "backlog");
-        assert_eq!(rows[0].item, None);
+        assert_eq!(rows[0].queue_item, None);
     }
 
     /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
@@ -525,7 +527,7 @@ mod tests {
             "running",
             "no row: its own task"
         );
-        assert_eq!(stage(&before, "ar-2").item, None);
+        assert_eq!(stage(&before, "ar-2").queue_item, None);
         assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
 
         let wired = Item {
@@ -548,7 +550,7 @@ mod tests {
         );
         let task = stage(&after, "ar-2");
         assert_eq!(
-            (task.item.as_deref(), task.stage.as_str()),
+            (task.queue_item.as_deref(), task.stage.as_str()),
             (Some("solo"), "running")
         );
         assert_eq!(stage(&after, "hm-1").lane, "agent");
@@ -617,7 +619,7 @@ mod tests {
         assert_eq!(r.status.as_deref(), Some("failed"));
         assert_eq!(r.plan.as_deref(), Some("a-plan P2"));
         assert_eq!(r.cost, Some(1.5));
-        assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
+        assert_eq!(r.pr_ref.as_deref(), Some(".dotfiles#12 +1"));
         assert_eq!(
             r.pr_url.as_deref(),
             Some("https://github.com/Kblack0610-lab/.dotfiles/pull/12")
@@ -642,7 +644,10 @@ mod tests {
         let timeless = item("timeless", State::Done, None);
         let live = item("live", State::Running, Some("ar-7"));
         let rows = finished(&[bad, retry, timeless, live]);
-        let ids: Vec<_> = rows.iter().filter_map(|r| r.item.as_deref()).collect();
+        let ids: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r.queue_item.as_deref())
+            .collect();
         assert_eq!(ids, ["bad", "retry", "timeless"], "no live item, no merge");
         assert!(rows.iter().all(|r| r.stage == "done"));
         assert_eq!(rows[2].done_at(), None);
@@ -658,7 +663,7 @@ mod tests {
         let rows = run(&f, &[a, b], &[], &[]);
         assert_eq!(rows.len(), 1, "one task, not one per run");
         assert_eq!(
-            stage(&rows, "ar-7").item.as_deref(),
+            stage(&rows, "ar-7").queue_item.as_deref(),
             Some("b"),
             "the last run"
         );
@@ -719,9 +724,9 @@ mod tests {
         };
         let rows = run(&f, &[], &[], &[c]);
         let r = stage(&rows, "ar-1");
-        assert_eq!(r.why.as_deref(), Some("due today"));
+        assert_eq!(r.why.as_ref().map(Shown::text), Some("due today"));
         assert_eq!(r.verdict.as_deref(), Some("pick"));
-        assert_eq!(r.blocked, ["no worker covers trader"]);
+        assert_eq!(r.blocked, [Shown::note("no worker covers trader")]);
         assert_eq!(stage(&rows, "ar-2").why, None);
     }
 

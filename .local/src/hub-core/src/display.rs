@@ -111,7 +111,7 @@ impl Shown {
         let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
-        Shown::fit(Role::Title, &t.head, &one_line(&whole))
+        Shown::fit(Role::Title, t.head(), &one_line(&whole))
     }
 
     /// A name its author wrote to be read whole (a report's title): cleaned as any text is (ids,
@@ -463,6 +463,11 @@ pub mod read {
     /// [`Shown::note_lines`] for an optional field, read as `note_opt` is.
     pub fn note_lines_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Note, Shown::note_lines)
+    }
+
+    /// [`Shown::note_kept`] for an optional field, read as `note_opt` is.
+    pub fn note_kept_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_kept)
     }
 
     /// [`name`] for an optional field, read as `note_opt` is.

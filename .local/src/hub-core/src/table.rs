@@ -384,12 +384,18 @@ fn on_chip<R: Row>(ts: &[Term], r: &R, state: &str) -> bool {
 /// (`Row::LEGEND`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Chip {
-    pub name: Cow<'static, str>,
+    /// The state word, the `state` a click on the chip sends back.
+    #[serde(rename = "name")]
+    pub state: Cow<'static, str>,
     pub n: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<crate::vocab::Level>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub means: Option<Cow<'static, str>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_kept_opt"
+    )]
+    pub means: Option<crate::display::Shown>,
 }
 
 /// The worst hue of the rows whose state `chip` names; None when no row names it.
@@ -563,7 +569,9 @@ fn settings_tables() -> Vec<PhoneTable> {
 /// whole query a tick on it gives (it joins the column's picks, or leaves them).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FacetValue {
-    pub value: String,
+    /// The value as the rows hold it, the word a tick on it adds to the query.
+    #[serde(rename = "value")]
+    pub facet_value: String,
     pub n: usize,
     pub pct: u32,
     pub on: bool,
@@ -576,7 +584,9 @@ pub struct FacetValue {
 pub struct Facet {
     pub key: Cow<'static, str>,
     pub on: Vec<String>,
-    pub clear: String,
+    /// The query with this column's terms taken out, what its clear button sends.
+    #[serde(rename = "clear")]
+    pub clear_q: String,
     pub values: Vec<FacetValue>,
 }
 
@@ -598,8 +608,12 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<BTreeMap<Cow<'static, str>, String>>,
     /// `Row::LEGEND` as one line ([`legend`]); absent when the table has none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_kept_opt"
+    )]
+    pub legend: Option<crate::display::Shown>,
     /// Which page of the view's rows were sent ([`page`]); absent when every row was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pager: Option<Pager>,
@@ -847,7 +861,7 @@ impl View {
                 let under: Vec<&&R> = kept.iter().filter(|r| on_chip(&ts, *r, chip)).collect();
                 let n = under.len();
                 Chip {
-                    name: Cow::Borrowed(*s),
+                    state: Cow::Borrowed(*s),
                     n,
                     tone: if n > 0 {
                         rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
@@ -857,11 +871,11 @@ impl View {
                     means: R::LEGEND
                         .iter()
                         .find(|(w, _)| w == s)
-                        .map(|(_, m)| Cow::Borrowed(*m)),
+                        .map(|(_, m)| crate::display::Shown::note_kept(m)),
                 }
             })
             .enumerate()
-            .filter(|(i, c)| !R::HIDE_EMPTY || *i == 0 || c.n > 0 || c.name == self.state)
+            .filter(|(i, c)| !R::HIDE_EMPTY || *i == 0 || c.n > 0 || c.state == self.state)
             .map(|(_, c)| c)
             .collect()
     }
@@ -932,7 +946,7 @@ impl View {
                         FacetValue {
                             q: picks.iter().fold(clear.clone(), |q, v| joined(&q, key, v)),
                             on: picked,
-                            value,
+                            facet_value: value,
                             pct: crate::projects::share(n as u32, pool.len() as u32).unwrap_or(0),
                             n,
                         }
@@ -941,7 +955,7 @@ impl View {
                 Facet {
                     key: Cow::Borrowed(key),
                     on,
-                    clear,
+                    clear_q: clear,
                     values,
                 }
             })
@@ -974,7 +988,7 @@ impl View {
     /// `f` over the chips `states` draws for these rows, so a hidden empty chip is never stepped on.
     pub fn cycle_shown<R: Row>(&mut self, rows: &[R]) {
         let chips = self.states(rows);
-        let shown: Vec<&str> = chips.iter().skip(1).map(|c| &*c.name).collect();
+        let shown: Vec<&str> = chips.iter().skip(1).map(|c| &*c.state).collect();
         self.state = next_of(&shown, &self.state);
     }
 
@@ -1021,7 +1035,7 @@ impl View {
             columns,
             facets: self.facets(rows),
             links: links(&shown),
-            legend: legend::<R>(),
+            legend: legend::<R>().map(|l| crate::display::Shown::note_kept(&l)),
             pager: None,
         };
         (shown, s)
@@ -1278,7 +1292,7 @@ mod tests {
         let v = View::new::<T>("project:dotfiles", "off", "", "");
         assert_eq!(names(&v), ["queue table"]);
         let chips = v.states(&rows());
-        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.name, c.n)).collect();
+        let n: Vec<(&str, usize)> = chips.iter().map(|c| (&*c.state, c.n)).collect();
         assert_eq!(n, [("all", 2), ("live", 1), ("off", 1)]);
     }
 
@@ -1354,11 +1368,11 @@ mod tests {
         let fs = v.facets(&rows());
         let kind = &fs[1];
         assert_eq!(kind.on, ["fix"]);
-        assert_eq!(kind.clear, "nightly");
+        assert_eq!(kind.clear_q, "nightly");
         let vals: Vec<(&str, usize, bool, &str)> = kind
             .values
             .iter()
-            .map(|f| (f.value.as_str(), f.n, f.on, f.q.as_str()))
+            .map(|f| (f.facet_value.as_str(), f.n, f.on, f.q.as_str()))
             .collect();
         assert_eq!(
             vals,
@@ -1378,7 +1392,7 @@ mod tests {
             let f = fs.iter().find(|f| f.key == "kind").unwrap();
             f.values
                 .iter()
-                .map(|x| (x.value.clone(), x.n, x.pct))
+                .map(|x| (x.facet_value.clone(), x.n, x.pct))
                 .collect()
         };
         let s = |v: &str, n, p| (v.to_string(), n, p);
@@ -1405,7 +1419,7 @@ mod tests {
             let f = fs.iter().find(|f| f.key == key).unwrap();
             f.values
                 .iter()
-                .map(|x| (x.value.clone(), x.n, x.on, x.q.clone()))
+                .map(|x| (x.facet_value.clone(), x.n, x.on, x.q.clone()))
                 .collect()
         };
         let one = q("kind:fix");
@@ -1434,7 +1448,11 @@ mod tests {
         let pre = q("project:dot project:play");
         let fs = pre.facets(&rows());
         assert_eq!(fs[0].on, ["dot", "play"]);
-        let dot = fs[0].values.iter().find(|x| x.value == "dot").unwrap();
+        let dot = fs[0]
+            .values
+            .iter()
+            .find(|x| x.facet_value == "dot")
+            .unwrap();
         assert_eq!((dot.n, dot.on, dot.q.as_str()), (2, true, "project:play"));
     }
 

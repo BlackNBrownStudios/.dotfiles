@@ -475,7 +475,7 @@ mod tests {
         );
         assert_eq!(kf("briefing"), ("observe", "Morning and evening briefing"));
         let chips = View::default().states(&r);
-        let n = |s: &str| chips.iter().find(|c| c.name == s).map(|c| c.n);
+        let n = |s: &str| chips.iter().find(|c| c.state == s).map(|c| c.n);
         assert_eq!(
             (n("lead"), n("observe"), n("deliver"), n("session")),
             (Some(1), Some(1), Some(0), None)
@@ -549,9 +549,9 @@ mod tests {
         );
         assert!(h.in_state("held") && !r[2].in_state("held"));
         let chips = View::default().states(&r);
-        let n = |s: &str| chips.iter().find(|c| c.name == s).map(|c| c.n);
+        let n = |s: &str| chips.iter().find(|c| c.state == s).map(|c| c.n);
         assert_eq!((n("held"), n("failed")), (Some(1), Some(1)));
-        let tone = |s: &str| chips.iter().find(|c| c.name == s).map(|c| c.tone);
+        let tone = |s: &str| chips.iter().find(|c| c.state == s).map(|c| c.tone);
         // A held runner is stopped, so its row and its tile are red where Queue's held item is
         // amber: the chip reads the row's tone, with no override on the table.
         assert!(<Who as Row>::TONES.is_empty());

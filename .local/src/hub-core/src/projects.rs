@@ -1059,14 +1059,14 @@ pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
     let mut order: Vec<usize> = (0..feed.rows.len()).collect();
     order.sort_by_key(|&i| {
         let r = &feed.rows[i];
-        (crate::tasks::section_order(r.section.as_deref()), r.rank)
+        (crate::tasks::section_order(r.section_id.as_deref()), r.rank)
     });
     let mut ahead: HashMap<(String, String), u32> = HashMap::new();
     for i in order {
         let r = &mut feed.rows[i];
         r.forecast = None;
         let leaf = matches!(
-            r.section.as_deref(),
+            r.section_id.as_deref(),
             Some("now" | "next" | "board" | "backlog")
         ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
         let Some(project) = r.project.clone().filter(|_| leaf) else {
@@ -1297,7 +1297,12 @@ pub fn counts(c: &Card) -> String {
         c.requested,
         c.inbox
     );
-    if let Some(w) = c.agent_tiers.as_ref().and_then(|t| t.words.as_deref()) {
+    if let Some(w) = c
+        .agent_tiers
+        .as_ref()
+        .and_then(|t| t.words.as_ref())
+        .map(Shown::full)
+    {
         s += &format!("; {w}");
     }
     s

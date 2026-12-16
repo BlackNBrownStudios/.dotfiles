@@ -66,7 +66,7 @@ const judge = { agree: 0, disagree: 0, deferred: 0, pending: 0, unscored: 0, pre
     { id: "c", project: "ucp", question: shown("note", "quarantine it?"), type: "ci_capacity_ops", rule: "ci_capacity_ops", said: "would answer", judge: shown("note", "a"), reason: shown("note", "rule says so"), evidence: shown("note", ""), you: shown("note", "b"), score: "wrong", at: 1793942500 },
   ],
   // hub_core::fleet::Judge::view's summary, counted over every verdict, not only the three sent.
-  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: "passed: it left the ask to you",
+  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: shown("note", "passed: it left the ask to you"),
     states: [{ name: "all", n: 120 }, { name: "answered", n: 40 }, { name: "would answer", n: 50 }, { name: "passed", n: 30 }, { name: "wrong", n: 7, tone: "bad" }],
     columns: ["when", "project", "type", "said", "question", "why", "you"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc", role: key === "question" ? "lead" : ["said", "why", "you"].includes(key) ? "glance" : "" })) },
   cells: [

@@ -112,12 +112,12 @@ fn a_page() -> Page {
         timeline: Some(hub_core::timeline::Timeline {
             says: Shown::note("7d: 1 commit (1 red on CI)"),
             lines: vec![hub_core::timeline::Line {
-                line: "14:02  commit  fix(web): keep the cart (#12)  CI red".into(),
+                line: Shown::note_lines("14:02  commit  fix(web): keep the cart (#12)  CI red"),
                 level: hub_core::releases::Level::Bad,
                 url: String::new(),
             }],
             older: 3,
-            notes: vec!["PRs: the origin is not GitHub".into()],
+            notes: vec![Shown::note("PRs: the origin is not GitHub")],
         }),
         errors: vec![Shown::note("project-stage-check --systems: exited 2")],
         ..Default::default()
@@ -165,7 +165,9 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
     let mut tiered = pr.cards[0].clone();
     tiered.agent_tiers = Some(hub_core::tasks::Tiers {
-        words: Some("Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5".into()),
+        words: Some(Shown::note(
+            "Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5",
+        )),
         ..Default::default()
     });
     let t = draw(&tiered, Some(&pg), &pv).join("\n");

@@ -1080,7 +1080,7 @@ fn as_header(mut v: Value) -> Value {
 /// `own` [`crate::text::clean`] and capped at `TITLE_MAX` chars, else the task's first sentence
 /// with each file path shortened to its name.
 fn worded(own: &str, task: &str) -> String {
-    let own = crate::text::clean(own).text;
+    let own = crate::text::clean(own).words().to_string();
     if own.is_empty() {
         headline(task).0
     } else {
