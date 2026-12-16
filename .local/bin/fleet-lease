@@ -301,6 +301,8 @@ verify() {
   fetch "$r" || return 0
   read -r tip h e < <(read_lease "$r")
   [ "$tip" != - ] && [ "$h" != - ] && [ "$h" != "$ME" ] || return 0
+  # A lapsed unpinned lease (tools) is free: this machine may have taken it on backup while origin was down.
+  lease_pinned || [ "$e" -gt "$(now)" ] || return 0
   save "$h" "$e" "$r"
   echo "fleet-lease: $r names $h as the holder of the $NAME lease, so $ME stops its singletons"
   return 1
@@ -489,7 +491,7 @@ cmd_status() {
     fi
     read -r tip h e < <(read_lease "$r")
     if [ "$tip" = - ]; then out+=("$r: no lease yet")
-    elif [ "$e" -le "$t" ] && pinned; then out+=("$r: pinned to $h, whose lease lapsed at $(hm "$e"): its singletons run nowhere")
+    elif [ "$e" -le "$t" ] && lease_pinned; then out+=("$r: pinned to $h, whose lease lapsed at $(hm "$e"): its singletons run nowhere")
     elif [ "$e" -le "$t" ]; then out+=("$r: free, $h's lease lapsed at $(hm "$e")")
     else out+=("$r: $h holds it until $(hm "$e")$([ "$h" != "$ME" ] || echo ' (this machine)')"); fi
     # bounded: a number, flag or timestamp
@@ -503,7 +505,7 @@ cmd_status() {
     if held; then echo "this machine ($ME) holds the $NAME lease"
     elif [ -f "$NOLEASE" ]; then echo "this machine ($ME) never holds the $NAME lease ($NOLEASE)"
     else echo "this machine ($ME) does not hold the $NAME lease"; fi
-    ! pinned || echo "the $NAME lease is pinned: it moves only by fleet-lease pin <host>"
+    ! lease_pinned || echo "the $NAME lease is pinned: it moves only by fleet-lease pin <host>"
     printf '%s\n' "${out[@]}"
   fi
 }
@@ -513,12 +515,19 @@ cmd_status() {
 # (it renews what now names it and starts them), each best effort: a holder that is down stops nothing, and its
 # record says the pin once it is back. An agent session is refused: an agent never moves the lease (2026-12-15).
 cmd_pin() {
-  local to="${1:-}" exp old h rc
+  local to="${1:-}" exp old h rc rec hosts
   [ $# = 1 ] && [[ "$to" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "usage: fleet-lease pin <host> [--lease L]"
   if h=$(settings_agent_session); then
     echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to" >&2
     exit 1
   fi
+  # A pinned lease never moves on its own, so a typo or a machine that never renews would leave every
+  # singleton down: refuse a host with no fleet-node record, or one that never holds the lease.
+  rec="$(store_dir lease-ready)/$to" || die "cannot find the lease-ready records: $rec"
+  [ -f "$rec" ] || die "$to has no lease-ready record (a typo, or fleet-node publish never ran there): fleet-node peers lists the machines"
+  [ "$(jq -r '.candidate' "$rec" 2>/dev/null)" != false ] || die "$to never holds the lease (its .sync/no-lease marker): fleet-node peers --names lists the ones that do"
+  [ "$(jq -r '.ready' "$rec" 2>/dev/null)" != false ] ||
+    echo "fleet-lease: $to is not lease-ready ($(jq -r '.needs[0] // "see fleet-node ready there"' "$rec")); pinning anyway" >&2
   load_conf
   url_of origin >/dev/null || die "the store has no origin remote, so no pin can be written"
   exp=$(( $(now) + TTL_S )) PIN_BY=$ME
@@ -529,12 +538,14 @@ cmd_pin() {
     echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
   fi
   save "$to" "$exp" origin
+  # A pin here starts this machine's tenure, as a take would; its renew below finds the lease held and takes nothing.
+  [ "$to" != "$ME" ] || tenure "$to" 1 "$old"
   echo "fleet-lease: pinned the $NAME lease to $to (was ${old:--})"
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
-  for h in "$old" "$to"; do
+  hosts=("$old"); [ "$to" = "$old" ] || hosts+=("$to")
+  for h in "${hosts[@]}"; do
     [ -n "$h" ] && [ "$h" != - ] || continue
-    [ "$h" != "$old" ] || [ "$old" != "$to" ] || continue
     # This machine runs this script itself, the one that wrote the pin, never another fleet-lease on PATH.
     if [ "$h" = "$ME" ]; then "$(realpath "${BASH_SOURCE[0]}")" renew; else FLEET_HOST=$ME fleet_host_run "$h" fleet-lease renew; fi
     if [ $? = 0 ]; then echo "fleet-lease: renewed on $h"

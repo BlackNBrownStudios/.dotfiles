@@ -47,6 +47,8 @@ on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" SENTIN
 # human <name> <args...>: `on`, as a hand run with no agent session's variable (SETTINGS_AGENT_ENV); agent
 # <VAR=value> <name> <args...>: as an agent session that sets VAR. The suite itself may run inside one.
 human() { (unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM; on "$@"); }
+# ready <store> <host> [<candidate>] [<ready>]: the fleet-node record pin reads in <store>'s lease-ready/.
+ready() { mkdir -p "$SANDBOX/$1/lease-ready"; jq -nc --arg h "$2" --argjson c "${3:-true}" --argjson r "${4:-true}" '{host: $h, candidate: $c, ready: $r, needs: (if $r then [] else ["sign in account main"] end)}' > "$SANDBOX/$1/lease-ready/$2"; }
 agent() { (unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM; export "${1?}"; shift; on "$@"); }
 
 # holder <bare repo> -> the holder its lease branch names.
@@ -133,6 +135,7 @@ EOF
   run on a renew
   refute_output --partial "stops its singletons"
   # fleet_host_run's roster has neither sandbox machine, so the pin's own renews fail and say so.
+  ready b b
   run human b pin b
   assert_success
   assert_line "fleet-lease: pinned the fleet lease to b (was a)"
@@ -162,6 +165,33 @@ EOF
   run -2 human b pin
   assert_output --partial "usage: fleet-lease pin <host>"
   run -2 human b pin 'b;rm'
+}
+
+@test "pin refuses a host with no lease-ready record or one that never holds the lease, and warns on one not ready" {
+  on a fleet-dispatch 2>/dev/null
+  run -2 human b pin bb
+  assert_output --partial "bb has no lease-ready record"
+  ready b b false
+  run -2 human b pin b
+  assert_output --partial "b never holds the lease"
+  assert_equal "$(holder "$ORIGIN")" a
+  # The negative control: a record that may hold it but is not ready pins, with the first need said.
+  ready b b true false
+  run human b pin b
+  assert_success
+  assert_output --partial "b is not lease-ready (sign in account main); pinning anyway"
+  assert_equal "$(holder "$ORIGIN")" b
+}
+
+@test "a pin to the machine it runs on starts its tenure, and a re-pin to the holder keeps it" {
+  on a fleet-dispatch 2>/dev/null
+  ready b b
+  export FLEET_LEASE_NOW=$((T0 + 100))
+  human b pin b >/dev/null 2>&1
+  assert_equal "$(cat "$SANDBOX/b/.sync/since-fleet")" "$((T0 + 100))"
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  human b pin b >/dev/null 2>&1
+  assert_equal "$(cat "$SANDBOX/b/.sync/since-fleet")" "$((T0 + 100))"
 }
 
 @test "the holder passes the gate with no remote at all until its lease nears expiry" {
@@ -228,6 +258,7 @@ EOF
   run -1 on b fleet-dispatch
   # a goes quiet and the human pins the lease to b: b renews it, and a's next renew stops its units.
   export FLEET_LEASE_NOW=$((T0 + 600))
+  ready b b
   human b pin b >/dev/null 2>&1
   on b renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" b
@@ -671,6 +702,7 @@ homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE";
   assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" "$T0"
   # The negative control: the human pins it to b, so b's tenure starts at its first renew after the pin.
   export FLEET_LEASE_NOW=$((T0 + 800))
+  ready a b
   human a pin b >/dev/null 2>&1
   on b renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" b
