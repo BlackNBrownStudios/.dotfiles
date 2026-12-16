@@ -13,6 +13,7 @@ setup() {
   # exits without reading stdin, so it always meets a closed pipe, however the two are scheduled.
   SO_FORGEJO_TOKEN=$(head -c 1048576 /dev/zero | tr '\0' t)
   SO_FORGEJO_GATE_WAIT=0
+  SO_FORGEJO_HOSTS=git.example.test # fleet-forge checks the host list on every call
 }
 
 # fake_curl <rc> <body> [read]: a curl that prints <body> and exits <rc>; it reads the -K - config

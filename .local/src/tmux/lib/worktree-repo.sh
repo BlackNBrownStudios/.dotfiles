@@ -18,14 +18,17 @@ wt_repo_name() { panel_session_name "$1"; }
 # Forgejo-canonical (so_forge_remote, the rule agent-land and fleet-sessions' forge_of use), else
 # origin. home-config's origin is the GitHub mirror, which lags the forge, and razer-laptop's clone
 # has no origin at all: `fetch origin` failed every dispatch start there and cut each session off
-# a local master 414 commits behind forgejo/master (ar-3218, 2026-11-24).
+# a local master 414 commits behind forgejo/master (ar-3218, 2026-11-24). Any other code (an unbuilt
+# fleet-forge, 127) fails, with fleet-forge's message, and every caller fails with it: read as origin, it
+# cut and reaped off that same mirror.
 wt_trunk_remote() {
   local r rc=0
-  r=$(so_forge_remote "$1" 2>/dev/null) || rc=$?
+  r=$(so_forge_remote "$1") || rc=$?
   case "$rc" in
   0) ;;
+  1) r=origin ;;
   2) panel_warn "$1 is Forgejo-canonical but no remote is on SO_FORGEJO_HOSTS; using origin"; r=origin ;;
-  *) r=origin ;;
+  *) panel_warn "$1: which remote it lands on could not be read (so_forge_remote rc $rc)"; return "$rc" ;;
   esac
   printf '%s\n' "${r%% *}"
 }
@@ -44,7 +47,9 @@ wt_default_branch() {
     printf '%s\n' "$ref"
     return 0
   fi
-  ref=$(MERGE_PROOF_REMOTE=$(wt_trunk_remote "$1") merge_proof_branch "$1") || ref=$(merge_proof_local_branch "$1") || return 1
+  local remote
+  remote=$(wt_trunk_remote "$1") || return 1
+  ref=$(MERGE_PROOF_REMOTE=$remote merge_proof_branch "$1") || ref=$(merge_proof_local_branch "$1") || return 1
   printf '%s\n' "$ref"
 }
 
@@ -52,7 +57,7 @@ wt_default_branch() {
 # so this still works offline, or in a fixture repo with no remote.
 wt_base_ref() {
   local remote
-  remote=$(wt_trunk_remote "$1")
+  remote=$(wt_trunk_remote "$1") || return 1
   if git -C "$1" rev-parse --verify --quiet "$remote/$2" >/dev/null 2>&1; then
     printf '%s/%s\n' "$remote" "$2"
   elif git -C "$1" rev-parse --verify --quiet "$2" >/dev/null 2>&1; then
@@ -99,7 +104,7 @@ wt_branch_of() { git -C "$1" branch --show-current 2>/dev/null; }
 # ar-1121).
 wt_branch_name() {
   local stem b i=1 remote
-  remote=$(wt_trunk_remote "$1")
+  remote=$(wt_trunk_remote "$1") || return
   stem="agent-$2-$(date -u +%y%m%d-%H%M%S)"
   b="$stem"
   while git -C "$1" show-ref --quiet "refs/heads/$b" "refs/remotes/origin/$b" "refs/remotes/$remote/$b"; do
