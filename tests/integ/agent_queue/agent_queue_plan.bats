@@ -156,7 +156,8 @@ load 'common'
   plan_fixture
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/my-plan.md" --project level >/dev/null
   for s in my-plan-p2 my-plan-p4 my-plan-p6; do AGENT_QUEUE_START=0 "$AQ" cancel "$s" >/dev/null; done
-  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 6
+  # phase 2 waits on no earlier phase, so the refusal reached is the filed-row one
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
   assert_failure
   assert_output --partial "named by --phase are already queued or filed: rows "
   refute_output --partial "unbound variable"
