@@ -435,8 +435,9 @@ add_row_type() {
 add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
   # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
-  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
-  # so that add is filed as its row gated #after/<id> (add_board_hold). A --running record is already
+  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) or on an outbox line
+  # (--after outbox/<slug>, ar-9763) has no form on an item, so that add is filed as its row gated #after/<id>
+  # or #outbox/<slug> (add_board_hold). A --running record is already
   # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
   # (ar-3260). Dispatch's pull of a board row (promote) judged that row's gates clear the moment before, so
   # none is read twice.

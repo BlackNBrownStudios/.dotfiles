@@ -1097,6 +1097,39 @@ nrun() {
   assert_output --partial "held l5 -> level:lv-17 (#after/lv-16)"
 }
 
+# ar-9763: a landing held on a red whose fix was only an outbox line ("gate it #after on that row once triage
+# files it") had no gate an item can carry, so it started, its session stopped and it parked in review, where
+# pr-blocked tripped on its PR (.dotfiles#5866, ar-9657 pass 2).
+@test "a landing added --after outbox/<slug> waits as its row gated #outbox/<slug>, never as an item, until triage files the fix and the row waits on that row (ar-9763)" {
+  story_notes
+  "$AQ" add --project level --running --slug mine "the item" >/dev/null
+  "$AQ" set mine pr=Org/game#12 >/dev/null
+  unset AGENT_CALLER_FAKE
+  # No line from mine waits: no filing would ever gate the landing, so the add is refused.
+  printf '{"inbox":{"lines":[]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after outbox/mine --slug l1 "land PR 12"
+  assert_failure 1
+  assert_output --partial "--after outbox/mine: no line from mine waits in the outbox or an inbox"
+  # Its red's fix waits in the outbox for triage: the landing is filed as its row, gated on that line.
+  printf '{"inbox":{"lines":[{"source":"outbox","profile":"","text":"x","raw":"- [ ] #agent #p:level #from/mine fix(x): the red #why/blocks-work"}]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after outbox/mine --slug l1 "land PR 12"
+  assert_failure 5
+  assert_output --regexp "held l1 -> level:(lv-[0-9]+) \(#outbox/mine\)"
+  row=$(grep -o 'level:lv-[0-9]*' <<<"$output" | cut -d: -f2)
+  for st in queued running review; do [ -z "$(item "$st" l1)" ] || fail "l1 is an item in $st"; done
+  # Triage files the fix as lv-50: the landing's row now waits on lv-50 in place of the outbox line.
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"level","lane":"agent","id":"%s","state":"open","profile":"","tags_cased":["outbox/mine"]}]}' "$row" > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" outbox-filed mine level:lv-50 blocker=yes
+  assert_success
+  assert_output "level:$row after/lv-50"
+  assert_called "ptask level --agent tag --add after/lv-50 --remove outbox/mine $row"
+  # Then the row reads as any #after/ wait: pending while lv-50 is open.
+  printf '{"rows":[{"project":"level","lane":"agent","id":"lv-50","state":"open","tags_cased":[]}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json after/lv-50
+  assert_failure 3; assert_output --partial '"state":"pending"'
+}
+
 @test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
