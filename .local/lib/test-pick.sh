@@ -1345,38 +1345,14 @@ _test_pick_trace_sums() {
       END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
 }
 
-# test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
-# changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
-# each such function must be in the map, and so must each function that changed since the map (its
-# sum differs) and names one the change reaches, which joins them; a changed top-level line that
-# names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
-# change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
-# why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
-# every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
-# _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never
-# traced, or marked by the map, which the read above judges against the whole change) and
-# _TEST_PICK_TRACE_NAMED (one ERE for the changed .sh files' names: a test that names one reads or
-# sources it) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
-test_pick_trace() {
-  local changed=$1 map=$2 l names s0="" covered="" dir out
-  _TEST_PICK_TRACE_WHY="" _TEST_PICK_TRACE_REST=$changed _TEST_PICK_TRACE_HIT="" _TEST_PICK_TRACE_STALE="" _TEST_PICK_TRACE_NAMED="" _TEST_PICK_TRACE_COVERED=""
-  while read -r l; do
-    [ -n "$l" ] || continue
-    case $l in
-      *.sh) ;;
-      *) if ! [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || ! _test_pick_bash_entry "$l"; then continue; fi ;;
-    esac
-    names=$(_test_pick_touched "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
-    covered+=$l$'\n'
-    [ -z "$names" ] || s0+=$(awk -v f="$l" '{print f "\t" $0}' <<<"$names")$'\n'
-  done < <(grep -E "$_TEST_PICK_TRACE_RE" <<<"$changed" || true)
-  [ -n "$covered" ] || { _TEST_PICK_TRACE_WHY="no traced file changed"; return 0; }
-  [ -s "$map" ] || { _TEST_PICK_TRACE_WHY="the map $map is empty or missing"; return 0; }
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/test-pick-trace.XXXXXX")
-  if ! _test_pick_trace_sums "$dir" >"$dir/sums" || ! _test_pick_trace_tests >"$dir/tests"; then
-    rm -rf "$dir"; _TEST_PICK_TRACE_WHY="the scope could not be read at HEAD"; return 0
-  fi
-  out=$(cd "$dir" && PICK_S0=$s0 awk -F'\t' "$_TEST_PICK_TOK_AWK"'
+# _test_pick_trace_read <map> <dir>: the map against HEAD, run in <dir> (its sums and tests files) with
+# PICK_S0 the changed functions, `<file>\t<func>` a line. Prints `S <test>` for each test the map cannot
+# speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
+# run called a function the change reaches (test_pick_trace).
+_test_pick_trace_read() {
+  local map=$1
+  [[ $map == /* ]] || map=$PWD/$map
+  (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
     FILENAME == ARGV[1] {
       if ($1 == "F") mapsum[$2 FS $3] = $4
       else if ($1 == "T") mapt[$2] = $3
@@ -1420,6 +1396,40 @@ test_pick_trace() {
       }
       for (k in inS) { m = split(calls[k], tl, "\n"); for (j = 2; j <= m; j++) print "H\t" tl[j] }
     }' "$map" sums tests)
+}
+
+# test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
+# changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
+# each such function must be in the map, and so must each function that changed since the map (its
+# sum differs) and names one the change reaches, which joins them; a changed top-level line that
+# names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
+# change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
+# why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
+# every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
+# _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never
+# traced, or marked by the map, which the read above judges against the whole change) and
+# _TEST_PICK_TRACE_NAMED (one ERE for the changed .sh files' names: a test that names one reads or
+# sources it) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
+test_pick_trace() {
+  local changed=$1 map=$2 l names s0="" covered="" dir out
+  _TEST_PICK_TRACE_WHY="" _TEST_PICK_TRACE_REST=$changed _TEST_PICK_TRACE_HIT="" _TEST_PICK_TRACE_STALE="" _TEST_PICK_TRACE_NAMED="" _TEST_PICK_TRACE_COVERED=""
+  while read -r l; do
+    [ -n "$l" ] || continue
+    case $l in
+      *.sh) ;;
+      *) if ! [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || ! _test_pick_bash_entry "$l"; then continue; fi ;;
+    esac
+    names=$(_test_pick_touched "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
+    covered+=$l$'\n'
+    [ -z "$names" ] || s0+=$(awk -v f="$l" '{print f "\t" $0}' <<<"$names")$'\n'
+  done < <(grep -E "$_TEST_PICK_TRACE_RE" <<<"$changed" || true)
+  [ -n "$covered" ] || { _TEST_PICK_TRACE_WHY="no traced file changed"; return 0; }
+  [ -s "$map" ] || { _TEST_PICK_TRACE_WHY="the map $map is empty or missing"; return 0; }
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/test-pick-trace.XXXXXX")
+  if ! _test_pick_trace_sums "$dir" >"$dir/sums" || ! _test_pick_trace_tests >"$dir/tests"; then
+    rm -rf "$dir"; _TEST_PICK_TRACE_WHY="the scope could not be read at HEAD"; return 0
+  fi
+  out=$(PICK_S0=$s0 _test_pick_trace_read "$map" "$dir")
   rm -rf "$dir"
   _TEST_PICK_TRACE_WHY=$(sed -n 's/^W\t//p' <<<"$out")
   [ -z "$_TEST_PICK_TRACE_WHY" ] || return 0

@@ -132,23 +132,17 @@ store_prs() {
 
 # gather <day> -> the day's record on stdout; a source that cannot be read keeps the
 # previous record's value for it and is named in .unreadable (the Needs you question figure reads "?"
-# instead: a count kept from an earlier gather would read as today's).
-gather() {
+# instead: a count kept from an earlier gather would read as today's). It runs in a subshell so its
+# scratch goes by an EXIT trap: a traced test run (tests/run-bats.sh FN_TRACE) owns the RETURN trap
+# (tests/lint.sh rule 8).
+gather() (
   local day="$1" prev s e live=false tmp n
   prev="$(record_of "$day")"; [ -s "$prev" ] || prev=/dev/null
   s=$(date -d "$day 00:00" +%s); e=$(date -d "$day +1 day 00:00" +%s)
   [ "$day" = "$(today)" ] && live=true
   tmp="$(mktemp -d)"
-  # The scratch goes however gather_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
-  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
-  local rc=0
-  gather_into || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
-}
-
-# gather_into -- gather's work past its scratch, in gather's locals.
-gather_into() {
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
 
   store_prs "$tmp/merged" "$s" "$e" --state merged --since "$(date -u -d "@$s" +%FT%TZ)"
   if [ "$live" = true ]; then
@@ -263,7 +257,7 @@ gather_into() {
        gates: (if $gates[0] == "FAILED" then ($p.gates // null) else $gates[0] end),
        timeline: (if ($timeline[0] | length) > 0 then $timeline[0] else ($p.timeline // []) end)}' |
     "$SNAPSHOTS" enrich --start "$s" --end "$e" --prev "$prev" ${DAYLOG_CI_FILE:+--ci-file "$DAYLOG_CI_FILE"}; gather_stages "${PIPESTATUS[@]}"
-}
+)
 
 # gather_stages <jq status> <enrich status>: pipefail folds gather's two stages into one status, so name the
 # one that failed (ar-7948).
