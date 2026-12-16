@@ -822,7 +822,9 @@ enum PtaskCmd {
         /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
         /// in the row's marker with the writer's name, out of reach of a title edit: an open row
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
-        /// Only a named writer (a runner, a vouched --origin) may key a row by cause
+        /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
+        /// writer's vouched --origin must, but for an origin whose rows another record owns (a
+        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
         /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing

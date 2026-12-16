@@ -396,3 +396,34 @@ fn session_none() -> Writer {
         .caused(None)
         .unwrap()
 }
+
+#[test]
+fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
+    let runner = |name: &str| Writer::of(None, None, s(name), Some(name), &[], false);
+    let err = runner("fleet-bench")
+        .cause_door(Some("fleet-bench"))
+        .err()
+        .expect("a machine origin with no cause is refused");
+    assert!(err.to_string().contains("carries --cause"), "{err}");
+    // NEGATIVE CONTROL: the same writer keyed by its cause passes.
+    assert!(runner("fleet-bench")
+        .caused(Some("runner:gc"))
+        .unwrap()
+        .cause_door(Some("fleet-bench"))
+        .is_ok());
+    // An origin whose rows another record owns passes while its admission row is active.
+    for owned in [
+        "agent-ask",
+        "project-stage-check",
+        "credit-backfill",
+        "comms",
+    ] {
+        assert!(runner(owned).cause_door(Some(owned)).is_ok(), "{owned}");
+    }
+    // A person's --origin, a session's unvouched one and no --origin at all are no machine origin.
+    let person = Writer::of(None, None, None, Some("fleet-bench"), &[], false);
+    assert!(person.cause_door(Some("fleet-bench")).is_ok());
+    let session = Writer::of(None, s("abc123"), None, Some("fleet-bench"), &[], false);
+    assert!(session.cause_door(Some("fleet-bench")).is_ok());
+    assert!(runner("fleet-bench").cause_door(None).is_ok());
+}

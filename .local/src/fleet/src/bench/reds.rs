@@ -175,8 +175,8 @@ fn after(x: &Value, fin: f64) -> bool {
 }
 
 /// A merged fix's outcome: fixed while nothing it was queued for is red; else its route's word
-/// when its title is routed; owned when its watch was quarantined after the merge; came back when
-/// its watch tripped after the merge; else still red.
+/// when its title is routed; owned when its watch's live quarantine took its covers after the
+/// merge; came back when its watch tripped after the merge; else still red.
 fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Facts) -> R<Value> {
     if !red {
         return Ok(s("fixed"));
@@ -649,7 +649,7 @@ pub fn routed(lines: &[String]) -> Value {
 }
 
 /// `{<watch>: <taken epoch>}` from quarantined_watches' `<epoch> TAB <watch>` lines: each watch
-/// a live quarantine holds, with when it was taken.
+/// a live quarantine holds, with when its covers were taken.
 pub fn quarantined(lines: &[String]) -> Value {
     pairs(lines, |at| {
         (!at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
