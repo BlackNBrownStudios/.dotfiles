@@ -354,8 +354,9 @@ _test_pick_sourcers() {
 # read that way: a column-0 definition inside an open one (a body closed by an indented brace), or
 # a definition, a heredoc or a quote left open at the end (finish()), two heredocs opened on one
 # line. lex() carries the open quotes across lines, so H[file, line] marks a line that starts in a
-# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts; a
-# `<<` inside `((` is a shift, not a heredoc.
+# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts, and
+# QL[file, line] one that starts inside any of them or a `$( )`, which goes on a statement; a `<<`
+# inside `((` is a shift, not a heredoc.
 # A definition starts at column 0; one indented outside a function (inside an `if`) is top-level code.
 _TEST_PICK_SPAN_AWK='
   function hdr(s,   m) {
@@ -368,10 +369,10 @@ _TEST_PICK_SPAN_AWK='
     return m
   }
   # lex(f, s): the quote stack qs[f] after the line, one character a level: the quote, "a" for an
-  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line; a `<<word` in code
-  # opens a heredoc.
+  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line (CC[f, line] its
+  # column); a `<<word` in code opens a heredoc.
   function lex(f, s,   q, i, n, c, t, w) {
-    q = qs[f]; n = length(s)
+    q = qs[f]; n = length(s); cc = 0
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1); t = substr(q, length(q))
       if (t == "\047") { if (c == "\047") q = substr(q, 1, length(q) - 1); continue }
@@ -383,7 +384,7 @@ _TEST_PICK_SPAN_AWK='
       else if (c == "\047") q = q (substr(s, i - 1, 1) == "$" ? "a" : c)
       else if (t == "(" && c == "(") q = q c
       else if (t == "(" && c == ")") q = substr(q, 1, length(q) - 1)
-      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) break
+      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) { cc = i; break }
       else if (c == "<" && substr(s, i - 1, 1) != "<" && s !~ /\(\(/ &&
         match(substr(s, i), /^<<-?[[:space:]]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
         if (hw[f] != "") bad[f] = 1
@@ -397,13 +398,13 @@ _TEST_PICK_SPAN_AWK='
     if (hw[f] != "") {
       H[f, n] = 1; w = s; if (hs[f]) sub(/^\t+/, "", w)
       if (w == hw[f]) hw[f] = ""
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
-    q = qs[f]; lex(f, s)
+    q = qs[f]; lex(f, s); if (cc) CC[f, n] = cc
     if (q != "") {
       if (substr(q, length(q)) != "(") H[f, n] = 1
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
     h = hdr(s)
@@ -1299,9 +1300,17 @@ _test_pick_trace_tests() {
 }
 
 # _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
-# files at HEAD, and `<file>\t(top)\t<sum>\t<id>` for the top-level code less its comment and blank
-# lines; <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id
-# each, comma-joined. A file span() cannot read is the line `-\t<file>`.
+# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement;
+# <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id each,
+# comma-joined. A file span() cannot read is the line `-\t<file>`.
+# A top-level statement is a line less its comment (comment and blank lines are none), with the
+# lines that go on it (after one ending in `\`, `|`, `&&` or `||`, or inside a quote, heredoc or
+# `$( )` it opened). Its text is the first lines of the statements that open the blocks around it
+# (each one less indented above it, up to one at its own indent; keep() names the lines at an
+# opener's indent that stay in its block), then its own, so a changed `if` or `case` line changes
+# the sum of every statement inside it. A sum ends in `!` when its own lines name exit, return,
+# exec, break, continue or set, which change whether or how what follows runs
+# (_test_pick_trace_read). Why: plan ci-queue-run-pick P7.
 _test_pick_trace_sums() {
   local dir=$1 f k=0 files=() srcs=()
   while read -r f; do
@@ -1312,21 +1321,41 @@ _test_pick_trace_sums() {
   done < <(_test_pick_trace_files)
   [ "$k" -gt 0 ] || return 0
   (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK"'
+    # keep(o, s): a line s at the indent of the block opener o stays inside it: `then`, `do`, `else`
+    # and `elif` after their `if` or loop, a pattern of a `case` before its `esac`.
+    function keep(o, s) {
+      if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
+      return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
+    }
     FNR == 1 { k++ }
     { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
     END {
       finish(); split(ENVIRON["PICK_FILES"], name, "\n")
       for (f = 1; f <= k; f++) {
         if (bad[f]) { print "-\t" name[f] > "index"; continue }
-        printf "" >> ("t" f)
+        sp = 0; u = 0; cont = 0; split("", stop)
         for (i = 1; i <= n[f]; i++) {
-          if ((f, i) in sid) out = sid[f, i]
-          else if (line[f, i] !~ /^[[:space:]]*(#|$)/ || (f, i) in H) out = "t" f
-          else continue
+          s = line[f, i]
+          if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
+          if ((f, i) in sid) { out = sid[f, i]; cont = 0 }
+          else if ((f, i) in QL) out = "t" f "." u
+          else if (s ~ /^[[:space:]]*(#|$)/) continue
+          else if (cont) out = "t" f "." u
+          else {
+            ind = match(s, /[^[:space:]]/) - 1
+            while (sp && (sind[sp] > ind || sind[sp] == ind && !keep(stxt[sp], s))) sp--
+            out = "t" f "." (++u)
+            if (out != last) { if (last != "") close(last); last = out }
+            for (j = 1; j <= sp; j++) print stxt[j] >> out
+            sind[++sp] = ind; stxt[sp] = s
+          }
           if (out != last) { if (last != "") close(last); last = out }
-          print line[f, i] >> out
+          print s >> out
+          if ((f, i) in sid) continue
+          cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
+          if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
         }
-        print "t" f "\t" name[f] "\t(top)" > "index"
+        for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
       }
       if (last != "") close(last)
       for (id = 1; id <= ids; id++) if (!bad[ffile[id]]) {
@@ -1340,8 +1369,8 @@ _test_pick_trace_sums() {
   (cd "$dir" && awk -F'\t' '$1 != "-" {print $1}' index | sort -u | xargs -r sha1sum --) |
     awk -F'\t' 'NR == FNR { split($0, s, "  "); sum[s[2]] = s[1]; next }
       $1 == "-" { print; next }
-      { k = $2 FS $3
-        if (k in sums) { sums[k] = sums[k] "," sum[$1]; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sum[$1]; ids[k] = $1 } }
+      { k = $2 FS $3; sm = sum[$1] $4
+        if (k in sums) { sums[k] = sums[k] "," sm; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sm; ids[k] = $1 } }
       END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
 }
 
@@ -1358,10 +1387,27 @@ _test_pick_trace_names() {
 # PICK_S0 the changed functions, `<file>\t<func>` a line. Prints `S <test>` for each test the map cannot
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
 # run called a function the change reaches (test_pick_trace).
+# A file's top-level code is read by its statements whose sum the map lacks (topnew()), so a new
+# default or source line does not send a change to the read when no changed statement names a
+# function the change reaches; a statement that can stop the script (a sum ending in `!`), changed
+# or gone, reads all of them, as it changes what runs after it. Limit: a statement only moved, or
+# gone (its text is not in the map), is not read.
 _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
   (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
+    # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks, each
+    # sum counted (two equal statements are two); all of them when one that can stop the script
+    # changed, or <map sums> is a whole-top sum of a map from before P7, which matches none.
+    function topnew(ms, hs, hi,   cnt, a, b, m, j, r, stp) {
+      m = split(ms, a, ","); for (j = 1; j <= m; j++) cnt[a[j]]++
+      m = split(hs, a, ","); split(hi, b, ",")
+      for (j = 1; j <= m; j++)
+        if (cnt[a[j]] > 0) cnt[a[j]]--
+        else { r = r "," b[j]; if (a[j] ~ /!$/) stp = 1 }
+      for (j in cnt) if (cnt[j] > 0 && j ~ /!$/) stp = 1
+      return stp ? hi : substr(r, 2)
+    }
     FILENAME == ARGV[1] {
       if ($1 == "F") mapsum[$2 FS $3] = $4
       else if ($1 == "T") mapt[$2] = $3
@@ -1370,7 +1416,7 @@ _test_pick_trace_read() {
     }
     FILENAME == ARGV[2] {
       if ($1 == "-") { print "W\tspan() cannot read " $2 " at HEAD"; bad = 1; exit }
-      k = $1 FS $2; if (!(k in mapsum) || mapsum[k] != $3) { D[k]; ids[k] = $4 }
+      k = $1 FS $2; if (!(k in mapsum) || mapsum[k] != $3) { D[k]; ids[k] = $2 == "(top)" ? topnew((k in mapsum) ? mapsum[k] : "", $3, $4) : $4 }
       next
     }
     { if (!($1 in mapt) || mapt[$1] == "-" || mapt[$1] != $2) print "S\t" $1 }
@@ -1398,7 +1444,7 @@ _test_pick_trace_read() {
           if (hit == "") for (t in P) if (index(names[k], " b:" t " ")) { hit = t; break }
           if (hit == "") continue
           split(k, kf, FS)
-          if (kf[2] == "(top)") { print "W\tthe top-level code of " kf[1] " changed since the map and names " hit; exit }
+          if (kf[2] == "(top)") { print "W\ta top-level statement of " kf[1] " changed since the map and names " hit; exit }
           if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " hit; exit }
           inS[k]; sname[kf[2]]; prefixes(kf[2], P); more = 1
         }
@@ -1410,9 +1456,9 @@ _test_pick_trace_read() {
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
 # changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
 # each such function must be in the map, and so must each function that changed since the map (its
-# sum differs) and names one the change reaches, which joins them; a changed top-level line that
-# names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
-# change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
+# sum differs) and names one the change reaches, which joins them; a top-level statement that
+# changed since the map and names one (_test_pick_trace_read), a scope file span() cannot read at
+# HEAD, or a function the map lacks leaves the whole change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
 # why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
 # every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
 # _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never

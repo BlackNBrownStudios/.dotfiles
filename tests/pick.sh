@@ -32,7 +32,7 @@
 # or a function whose body names one that changed since the map, the tests whose code or helpers name
 # a changed file (they read it as text, which no trace shows), and the static pick of the rest of the
 # change; a test changed since the map or not traced is read as before, and a change the map
-# cannot speak for (top-level code, a function the map lacks) falls back to the read with a line
+# cannot speak for (top-level code, a function the map lacks, a top-level statement changed since the map that names a function the change reaches) falls back to the read with a line
 # saying why (test_pick_trace in .local/lib/test-pick.sh). Why: a one-line change to start.sh's
 # land_brief picked 81 fleet_dispatch files, since `fleet-dispatch run` reaches it statically (plan
 # ci-queue-run-pick P5).

@@ -12,7 +12,7 @@
 #                                 `-` when no trace has it (it did not run) or the hook cannot see
 #                                 into its run (env -i, a copy of a scope file; see below)
 #   F\t<file>\t<function>\t<sums>  each function of the trace scope (_TEST_PICK_TRACE_RE), and `(top)`
-#                                 for each file's top-level code (_test_pick_trace_sums)
+#                                 for each file's top-level code, one sum a statement (_test_pick_trace_sums)
 #   C\t<test>\t<file>\t<function>  the test's run called it, its path resolved inside the repo
 # Why: plan ci-queue-run-pick P5; the picker side is test_pick_trace in .local/lib/test-pick.sh.
 set -euo pipefail
