@@ -90,17 +90,24 @@ function rules(css, phone) {
   return out;
 }
 const FIELD = /(?:^|[\s>+~])(?:input|select|textarea)(?=$|[[.:])|\.(?:tsort|tdate)\b|\[data-tsearch\]/;
-// A site rule that would undercut the kit's phone sizes: a field's own font, or a page-head control's or phone field's own height.
+const BUTTON = /(?:^|[\s>+~(])(?:button|\.btn)(?=$|[[.:#)])/;
+// The px heights a rule body sets (min-height only, or height too), so one under the 44px tap target shows.
+const heights = (body, min) => [...body.matchAll(min ? /(?:^|;)\s*min-height\s*:\s*([\d.]+)px/g : /(?:^|;)\s*(?:min-)?height\s*:\s*([\d.]+)px/g)].map((m) => Number(m[1]));
+// A site rule that would undercut the kit's phone sizes: a field's own font, a page-head control's or phone field's own
+// height, a phone tap floor (min-height) under 44px, or a button rule under 44px or unset (all:), which can outrank
+// .kb-main's. A phone `height` on a non-button (a 6px meter) is a shape, not a tap, so it passes.
 function undercuts(css, phone) {
   return rules(css, phone).flatMap(([sel, body, onPhone]) => sel.split(",").map((s) => s.trim()).filter((s) => {
     const last = s.split(/\s+(?![^(]*\))/).pop();
-    const field = FIELD.test(" " + last);
+    const field = FIELD.test(" " + last), button = BUTTON.test(" " + last) && !last.includes("::");
     return (field && /(^|;)\s*font(-size)?\s*:/.test(body)) ||
-      ((/\.kb-pact\b/.test(s) || (field && onPhone)) && /(^|;)\s*min-height\s*:/.test(body));
+      ((/\.kb-pact\b/.test(s) || (field && onPhone)) && /(^|;)\s*min-height\s*:/.test(body)) ||
+      ((button || onPhone) && heights(body, !button).some((h) => h < 44)) ||
+      (button && /(^|;)\s*all\s*:/.test(body));
   }));
 }
 
-test("at phone width every field is 16px text in a 44px box and every page-head control 44px tall, from ui.css", () => {
+test("at phone width every field is 16px text in a 44px box and every button in the page 44px tall, from ui.css", () => {
   const phone = readFileSync(new URL("static/ui.js", awDir), "utf8").match(/PHONE_WIDTH = "\(max-width: (\d+)px\)"/)[1];
   const kit = rules(read("ui.css"), phone);
   const at = (re) => kit.filter(([sel, , p]) => p && re.test(sel)).map(([, body]) => body).join(";");
@@ -108,13 +115,15 @@ test("at phone width every field is 16px text in a 44px box and every page-head 
   assert.match(fields, /min-height: 44px/, "ui.css's phone block sizes every field to a 44px tap target (ui.md rule 14)");
   assert.match(fields, /font-size: var\(--fs-lg\)/, "ui.css's phone block sets every field's text to 16px, or iOS zooms on focus");
   assert.match(at(/^\.kb-pact /), /min-height: 44px/, "ui.css's phone block makes the page head's controls 44px tall");
+  assert.match(at(/^\.kb-main :is\(button, \.btn\)$/), /min-height: 44px/, "ui.css's phone block makes every button in the page body 44px tall: row buttons, chips, tiles (ar-9959)");
   assert.match(kit.filter(([, , p]) => !p).find(([sel]) => /^input:not/.test(sel))?.[1] ?? "", /font: inherit/, "a field takes the page's face, so a site sets none");
-  // NEGATIVE CONTROL: the rules the probe caught at 14px and 27px (ar-9925) are refused.
+  // NEGATIVE CONTROL: the rules the probe caught at 14px and 27px (ar-9925) and the 40px phone rows (ar-9959) are refused.
   assert.deepEqual(undercuts(".tqbar select, .tqbar input[data-tsearch] { font: inherit; }\n.tadd input { font: var(--fs-md) var(--sans); }\n" +
-    "#daily .kb-pact .btn { min-height: 32px; }\n@media (max-width: 760px) {\n  .seg button, .tsort { min-height: 40px; }\n}\n", phone),
-  [".tqbar select", ".tqbar input[data-tsearch]", ".tadd input", "#daily .kb-pact .btn", ".tsort"]);
+    "#daily .kb-pact .btn { min-height: 32px; }\n.legend button.lg { all: unset; }\n.tbl .btn.sm { height: 26px; }\n" +
+    "@media (max-width: 760px) {\n  .seg button, .tsort { min-height: 40px; }\n  .stiles .kb-tile { min-height: 40px; }\n}\n", phone),
+  [".tqbar select", ".tqbar input[data-tsearch]", ".tadd input", "#daily .kb-pact .btn", ".legend button.lg", ".tbl .btn.sm", ".seg button", ".tsort", ".stiles .kb-tile"]);
   assert.deepEqual(undercuts(readFileSync(new URL("static/app.css", awDir), "utf8"), phone), [],
-    "app.css sets a field's font or a control's height; the kit's phone block owns them");
+    "app.css sets a field's font, a control's height or a tap under 44px; the kit's phone block owns them");
 });
 const PRIMITIVES = ["kb-card", "kb-tiles", "kb-tile", "kb-badge", "kb-scroll"];
 

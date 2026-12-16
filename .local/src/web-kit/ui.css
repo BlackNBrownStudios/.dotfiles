@@ -80,6 +80,10 @@ dialog.kb-dlg[open] { display: flex; flex-direction: column; }
      again at its own weight. :is() lifts the field rule to one class, so a site's field box (.tqbar select) does not undercut it. */
   :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select, textarea) { min-height: 44px; font-size: var(--fs-lg); }
   .kb-pact :is(.btn, button, select) { min-height: 44px; font-size: var(--fs-md); }
+  /* Every button in the page body is a 44px tap too: row buttons, filter chips, tile buttons. Two classes, so a
+     site's one-class button box (a 30px .older, an unset .tfclear) does not undercut it; the shell bar is outside .kb-main. */
+  .kb-main :is(button, .btn) { min-height: 44px; }
+  .kb-main a.btn { display: inline-flex; align-items: center; }
   .kb-dlg-b input:not([type=checkbox]), .kb-dlg-b select, .kb-dlg-b textarea { min-height: 44px; font-size: var(--fs-lg); }
   .kb-dlg-b .kb-dlg-checks label { min-height: 44px; font-size: var(--fs-lg); }
   .kb-dlg-foot { flex-wrap: wrap; padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
