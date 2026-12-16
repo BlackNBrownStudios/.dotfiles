@@ -809,7 +809,7 @@ STUB
   assert_output 2
 }
 
-@test "negative control: a refused merge builds the incoming head but puts nothing in the checkout (ar-8495)" {
+@test "negative control: a merge a local file will refuse builds no incoming head and puts nothing in the checkout (ar-8495, ar-9873)" {
   q_upstream
   merge pub v2
   printf 'local edit\n' >"$PUB/f"
@@ -817,8 +817,8 @@ STUB
   assert_success
   assert_line --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f$'
   refute_output --partial 'rebuilt'
-  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
+  # attach_rust builds HEAD after the refusal, so a build of the incoming head would build both heads.
+  assert_not_called 'cargo build'
   [ ! -e "$PUB/.local/src/fleet" ] || fail 'a crate the merge never brought was put in the checkout'
 }
 

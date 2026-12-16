@@ -570,6 +570,18 @@ unbare() {
   fi
 }
 
+# in_the_way <checkout> <rev> -> succeeds when a dirty or untracked file of the checkout is one the
+# move to <rev> changes, so `merge --ff-only` will refuse (unless restore_no_work clears it). pull then
+# skips the build of <rev>: attach_rust builds HEAD after a refusal, and building both heads in the
+# one build tree would rebuild every crate the move touches twice a pass, from the shared budget.
+in_the_way() {
+  local moved
+  moved=$(git -C "$1" diff --name-only HEAD "$2" 2>/dev/null | sort -u)
+  [ -n "$moved" ] || return 1
+  { git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
+    sort -u | comm -12 - <(printf '%s\n' "$moved") | grep -q .
+}
+
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
@@ -613,7 +625,7 @@ pull() {
     return
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
-  [ -z "$stage" ] || build_at "$up"
+  [ -z "$stage" ] || in_the_way "$repo" "$up" || build_at "$up"
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built "$up"
