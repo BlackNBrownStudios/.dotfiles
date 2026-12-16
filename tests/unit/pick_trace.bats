@@ -16,7 +16,7 @@ fix_init() {
   local t
   FIX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/repo" TRACE="$BATS_TEST_TMPDIR/trace"
   mkdir -p "$FIX/tests/unit/fleet_dispatch" "$FIX/tests/helpers/fn-trace" "$FIX/.local/lib" "$FIX/.local/src/fleet-dispatch/lib" "$TRACE"
-  cp "$SUBJECT" "$BATS_TEST_DIRNAME/../fn-trace.sh" "$FIX/tests/"
+  cp "$SUBJECT" "$BATS_TEST_DIRNAME/../fn-trace.sh" "$BATS_TEST_DIRNAME/../pick-trace.sh" "$FIX/tests/"
   cp "$BATS_TEST_DIRNAME/../helpers/fn-trace/hook.bash" "$FIX/tests/helpers/fn-trace/"
   cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$FIX/.local/lib/"
   : >"$FIX/tests/broad.txt"

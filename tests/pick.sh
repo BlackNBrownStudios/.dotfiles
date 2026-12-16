@@ -35,7 +35,7 @@
 # cannot speak for (top-level code, a function the map lacks, a map more than 3 days older than the base
 # or whose commit is not in the checkout) falls back to the read with a line saying why; a test that runs
 # a file changed since the map which names what the change reaches is read as before too (test_pick_trace
-# in .local/lib/test-pick.sh). Why: a one-line change to start.sh's
+# in tests/pick-trace.sh). Why: a one-line change to start.sh's
 # land_brief picked 81 fleet_dispatch files, since `fleet-dispatch run` reaches it statically (plan
 # ci-queue-run-pick P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
@@ -326,7 +326,7 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
 
 # shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
@@ -377,6 +377,8 @@ fi
 
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
+# shellcheck source=pick-trace.sh
+[ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
 # function the change touched (_test_pick_touched).
 TEST_PICK_BASE=$base

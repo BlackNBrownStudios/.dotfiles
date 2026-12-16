@@ -8,19 +8,21 @@
 # under tests/ with `/` as `%` and `.trace` added, one `<path>\t<function>` line a repo function that file's run called.
 # The map is for HEAD of the checkout this script sits in, which must be the commit the run tested:
 #   # fn-trace <sha>
-#   T\t<test>\t<blobs>            each .bats file of the fast tiers (test-pick.sh _test_pick_trace_tests);
+#   T\t<test>\t<blobs>            each .bats file of the fast tiers (pick-trace.sh _test_pick_trace_tests);
 #                                 `-` when no trace has it (it did not run) or the hook cannot see
 #                                 into its run (env -i, a copy of a scope file; see below)
 #   F\t<file>\t<function>\t<sums>  each function of the trace scope (_TEST_PICK_TRACE_RE), and `(top)`
 #                                 for each file's top-level code (_test_pick_trace_sums)
 #   C\t<test>\t<file>\t<function>  the test's run called it, its path resolved inside the repo
-# Why: plan ci-queue-run-pick P5; the picker side is test_pick_trace in .local/lib/test-pick.sh.
+# Why: plan ci-queue-run-pick P5; the picker side is test_pick_trace in tests/pick-trace.sh.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd -P)
 # shellcheck source=../.local/lib/test-pick.sh
 . "$ROOT/.local/lib/test-pick.sh"
+# shellcheck source=pick-trace.sh
+. "$HERE/pick-trace.sh"
 
 [ $# -ge 1 ] || { echo "usage: fn-trace.sh <trace dir>..." >&2; exit 2; }
 for d in "$@"; do [ -d "$d" ] || { echo "fn-trace: no trace dir $d" >&2; exit 2; }; done

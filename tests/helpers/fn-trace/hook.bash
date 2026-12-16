@@ -4,7 +4,7 @@
 # test file reaches, `<path>\t<function>` a line, into $PICK_TRACE_DIR/<the file under tests/, / as %>.trace
 # (not .bats: a scan of tests/ for test files would take the trace directory for a test directory).
 # tests/fn-trace.sh builds the function-to-test map pick.sh reads from those files
-# (.local/lib/test-pick.sh, test_pick_trace).
+# (tests/pick-trace.sh, test_pick_trace).
 #
 # A function is recorded when it returns, or when the process or a subshell exits with it on the stack:
 # `trap` is wrapped so an EXIT action a script sets runs after the recorder, with the exit status it would
