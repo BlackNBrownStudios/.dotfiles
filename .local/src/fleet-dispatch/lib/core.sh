@@ -672,28 +672,37 @@ item_pinned() {
 # One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
 # while another item holds that area (area_holders), and of several such items of one free area only the first in
 # agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852).
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852). Each item it leaves out is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
 # fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
-runnable() {
+runnable() { runnable_read kept "$@"; }
+# runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
+# (by: its live session) or area (by: the item that holds its area, and area: that project/area). held_mark names each.
+runnable_held() { runnable_read held; }
+# runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
+runnable_read() {
   local q
   local holders
-  q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
+  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
   holders=$(area_holders) || return 1
   # bounded: one line per active item that holds an area
-  jq -sc --arg live " $(live_session_ids | paste -sd' ') " \
+  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
     --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$AREA_JQ"'
     def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
     def akey: "\(.project)/\(.area)" | ascii_downcase;
-    map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
-    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
-        if ($i | area_bound) then ($i | akey) as $a
-          | if (.taken[$a] // $i.slug) != $i.slug then . else .taken[$a] = $i.slug | .out += [$i] end
+    def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
+    map(select(runnable))
+    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: [], hold: []};
+        ($i | live_run) as $s
+        | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
+        elif ($i | area_bound) then ($i | akey) as $a
+          | if (.taken[$a] // $i.slug) != $i.slug then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
+            else .taken[$a] = $i.slug | .out += [$i] end
         else .out += [$i] end)
-    | .out[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+    | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -722,8 +731,8 @@ main() {
       shift; local room_line='' room_picks=0; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }; pass_mark share
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark share
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
