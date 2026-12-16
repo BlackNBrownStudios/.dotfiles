@@ -143,7 +143,11 @@ fn json_stats_carry_version_done_and_the_dated_status() {
     assert_eq!(v["open"], 4);
     assert_eq!(v["status"], "boss fight in review");
     assert_eq!(v["status_date"], "2026-10-01");
-    assert_eq!(status_date_of(&dir), "2026-10-01", "--status-date reads the same date");
+    assert_eq!(
+        status_date_of(&dir),
+        "2026-10-01",
+        "--status-date reads the same date"
+    );
     assert_eq!(v["dir"], dir.display().to_string());
     assert_eq!(v["summary"], dir.join("summary.md").display().to_string());
     let _ = fs::remove_dir_all(&dir);
