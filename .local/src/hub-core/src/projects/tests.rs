@@ -138,8 +138,9 @@ fn a_search_reads_the_whole_goal_past_its_cut() {
 }
 
 #[test]
-fn an_unlinked_line_keeps_a_project_named_like_a_commit_type() {
-    assert_eq!(unlinked("docs", "fix(hub): Do d").text(), "docs: Do d");
+fn an_unlinked_line_keeps_a_commit_type_project_and_cleans_its_title_once() {
+    let line = |p, t| unlinked(p, Shown::title(t).full()).text().to_string();
+    assert_eq!(line("docs", "fix(book): /book Do d"), "docs: /book Do d");
 }
 
 #[test]

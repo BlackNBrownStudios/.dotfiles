@@ -152,18 +152,24 @@ impl From<&Problem> for Trouble {
         } else {
             String::new()
         };
+        // p.why was cleaned when it was read: re-cleaning it could take a leading slash word.
         let why = if p.why.is_empty() {
-            "no cause recorded"
+            Shown::note("no cause recorded")
         } else {
-            p.why.full()
+            p.why.clone()
         };
         Trouble {
             at: time.to_string(),
             subject: Shown::name(&p.target),
             kind: p.kind.clone(),
             n: p.n,
-            why: Shown::note(why),
-            text: Shown::note(&format!("{time}  {}  {}{times}  {why}", p.target, p.kind)),
+            text: Shown::note(&format!(
+                "{time}  {}  {}{times}  {}",
+                p.target,
+                p.kind,
+                why.full()
+            )),
+            why,
             // A land failure before its item was known names the PR, which no Queue row can open.
             queue_item: (matches!(p.kind.as_str(), "failed" | "reaped" | "land failed")
                 && !p.target.contains('#'))

@@ -153,10 +153,12 @@ impl Shown {
         Shown::fit(role, &whole, &whole)
     }
 
-    /// [`Shown::note`] led by `lead` as written (a project name, which the cleaning would take
-    /// for a `docs:` head and drop): only the words after it are cleaned.
-    pub fn note_led(lead: &str, raw: &str) -> Shown {
-        let words = one_line(&text::clean(raw).shown());
+    /// A note led by `lead` as written (a project name, which the cleaning would take for a
+    /// `docs:` head and drop), then `words` a constructor already cleaned (a title's
+    /// [`Shown::full`]): neither is cleaned here, since a second clean takes the slash word a
+    /// first one can leave in front (`/book passes the gate` -> `passes the gate`).
+    pub fn note_led(lead: &str, words: &str) -> Shown {
+        let words = one_line(words);
         let whole = [lead.trim(), words.as_str()]
             .into_iter()
             .filter(|p| !p.is_empty())
@@ -880,9 +882,15 @@ mod tests {
     }
 
     #[test]
-    fn a_led_note_keeps_its_lead_and_cleans_the_rest() {
-        let n = Shown::note_led("ci", "fix(hub): Do d (ar-1)");
+    fn a_led_note_keeps_its_lead_and_cleans_nothing_twice() {
+        let n = Shown::note_led("ci", Shown::title("fix(hub): Do d (ar-1)").full());
         assert_eq!(n.text(), "ci: Do d");
+        let cleaned = Shown::title("fix(book): /book passes the gate");
+        assert_eq!(cleaned.full(), "/book passes the gate");
+        assert_eq!(
+            Shown::note_led("book", cleaned.full()).text(),
+            "book: /book passes the gate"
+        );
         assert_eq!(Shown::note_led("docs", "").text(), "docs");
         assert_eq!(Shown::note_led("", "Do d"), Shown::note("Do d"));
     }
