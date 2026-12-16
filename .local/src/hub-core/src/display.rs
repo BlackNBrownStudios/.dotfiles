@@ -477,6 +477,13 @@ pub struct Fact {
     pub value: Shown,
 }
 
+/// `Age: p90 2.8d, oldest 3.8d, limit 12h00m`, for a surface that draws a fact as one line.
+impl std::fmt::Display for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label.full(), self.value.full())
+    }
+}
+
 /// What a section holds. There is no variant for a list of sentences: a record is a row of
 /// cells, a status is facts, a plan is steps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

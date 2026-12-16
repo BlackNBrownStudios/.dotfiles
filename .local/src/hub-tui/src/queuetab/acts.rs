@@ -324,7 +324,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", HOLD_HOURS),
                     ("reason", RAIL_REASON),
                 ],
@@ -333,7 +333,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", hub_core::settings_live::UNTIL_RELEASED),
                     ("reason", RAIL_REASON),
                 ],
@@ -343,30 +343,32 @@ pub fn link(l: &Link) -> Result<Menu, String> {
         .into_iter()
         .flatten()
         .collect(),
-        Toggle::Release => row("hold-release", &[("target", &l.hold)])
+        Toggle::Release => row("hold-release", &[("target", &l.resource)])
             .into_iter()
             .collect(),
         Toggle::Locked => {
             return Err(format!(
                 "{}: a session's claim holds it, and its holder releases it",
-                l.label
+                l.label.full()
             ))
         }
         Toggle::HumanInLoop => {
             return Err(format!(
                 "{}: human in loop, which the human sets off in Settings (human.in_loop)",
-                l.label
+                l.label.full()
             ))
         }
         Toggle::None => {
             return Err(format!(
                 "{}: no switch, {}",
-                l.label,
-                l.stop.as_deref().unwrap_or("its holds could not be read")
+                l.label.full(),
+                l.stop
+                    .as_ref()
+                    .map_or("its holds could not be read", |s| s.full())
             ))
         }
     };
-    Ok(Menu::new(format!("stage {}", l.label), entries))
+    Ok(Menu::new(format!("stage {}", l.label.full()), entries))
 }
 
 #[cfg(test)]
@@ -553,7 +555,7 @@ mod tests {
     fn a_running_stage_holds_a_held_one_releases_and_a_locked_one_says_why() {
         let mut l = Link {
             key: "dispatch".into(),
-            label: "dispatch".into(),
+            label: hub_core::display::Shown::name("dispatch"),
             from: "queued".into(),
             to: "running".into(),
             path: "queued -> running".into(),
@@ -561,7 +563,7 @@ mod tests {
             passes: None,
             count: None,
             state: hub_core::flow::LinkState::On,
-            hold: "dispatch".into(),
+            resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
             held: None,

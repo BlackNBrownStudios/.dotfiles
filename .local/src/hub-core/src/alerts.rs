@@ -892,7 +892,7 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 what: Shown::note(&format!("hold {}", h.resource)),
                 source: HOLD.into(),
                 since: h.since,
-                about: Shown::note(&h.reason),
+                about: h.reason.clone(),
                 location: format!(
                     "{} ({})",
                     agent_core::paths::tilde(&crate::holds::dir().join(&h.resource)),

@@ -21,7 +21,7 @@ fn mark(state: char) -> &'static str {
 fn item(i: &Item, p: Palette, w: usize) -> Vec<Line<'static>> {
     let pad = "  ".repeat(i.depth + 1);
     let lead = format!("{pad}{} ", mark(i.state));
-    let words: Vec<&str> = i.text.split_whitespace().collect();
+    let words: Vec<&str> = i.text.full().split_whitespace().collect();
     let body = wrap(&words, " ", w.saturating_sub(lead.len()).max(10));
     let style = if i.state == '/' {
         p.good()
@@ -65,7 +65,7 @@ fn brief(b: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
             ));
         }
         let mut comment = false;
-        for l in s.markdown.lines() {
+        for l in s.body_md.lines() {
             let l = l.trim();
             if comment || l.starts_with("<!--") {
                 comment = !l.contains("-->");
@@ -112,10 +112,10 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
     };
     for l in &f.lanes {
         out.push(Line::raw(""));
-        if l.name.eq_ignore_ascii_case("done") {
+        if l.lane.eq_ignore_ascii_case("done") {
             out.push(clip_line(
                 Line::from(vec![
-                    Span::styled(l.name.to_uppercase(), p.head()),
+                    Span::styled(l.lane.to_uppercase(), p.head()),
                     Span::styled(format!("  {} done today", l.done), p.dim()),
                 ]),
                 w,
@@ -123,7 +123,7 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
             continue;
         }
         out.push(Line::from(vec![
-            Span::styled(l.name.to_uppercase(), p.head()),
+            Span::styled(l.lane.to_uppercase(), p.head()),
             Span::styled(format!("  {}", l.open), p.dim()),
         ]));
         if l.items.is_empty() {
@@ -148,7 +148,7 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
         ));
     }
     let mut rest: Vec<String> = vec![];
-    if !f.rollup.is_empty() {
+    if !f.rollup_md.is_empty() {
         rest.push("Rollup".into());
     }
     rest.extend(v.sections.iter().map(|s| {
@@ -182,7 +182,7 @@ mod tests {
 
     fn view(md: &str) -> View {
         build(Note {
-            markdown: md.into(),
+            body_md: md.into(),
             exists: true,
             date: Some("2026-11-05".into()),
             ..Default::default()
@@ -231,7 +231,7 @@ mod tests {
         let mut v = view("## Focus\n### Low\n- [ ] one\n## Notes\nhi\n");
         let mut b = build(Note {
             rel: "journal/refs/2026-11-05/briefing".into(),
-            markdown: "# Briefing\nAs of 07:00, two things.\n<!-- gen -->\n<!-- a\nnote -->\n\n## Needs you\n- answer the ask one two three four\n".into(),
+            body_md: "# Briefing\nAs of 07:00, two things.\n<!-- gen -->\n<!-- a\nnote -->\n\n## Needs you\n- answer the ask one two three four\n".into(),
             exists: true,
             ..Default::default()
         });

@@ -224,7 +224,7 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         _ => Style::new(),
     };
     // The headline wraps between its clauses, never inside one, so a narrow pane keeps all of it.
-    let parts: Vec<&str> = c.head.split(" | ").collect();
+    let parts: Vec<&str> = c.head.full().split(" | ").collect();
     let title = format!("{mark} CONSUMERS  ");
     let mut out: Vec<Line<'static>> = wrap(&parts, " | ", w.saturating_sub(title.len()))
         .into_iter()
@@ -248,7 +248,13 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
     }
     let errors = c.errors.iter().map(ToString::to_string);
     let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
-    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
+    out.extend(
+        c.stale
+            .iter()
+            .map(|s| s.full().to_string())
+            .chain(errors)
+            .map(warn),
+    );
     let rows = c
         .rows
         .iter()
@@ -306,7 +312,7 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         .iter()
         .map(|(t, d)| format!("{t}: {d}. "))
         .collect();
-    for text in [c.routes.as_str(), terms.as_str()] {
+    for text in [c.routes.full(), terms.as_str()] {
         let words: Vec<&str> = text.split_whitespace().collect();
         for l in wrap(&words, " ", w) {
             out.push(clip_line(Line::styled(l, p.dim()), w));

@@ -30,7 +30,7 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
     let r = build(Some(&queue()), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.as_str(), h.key.as_str()),
+        (h.text.full(), h.key.as_str()),
         (
             "Bottleneck: on a PR, 60 items, 600h of work in 24h (96%): land failed, checks: gate (31).",
             "review"
@@ -44,10 +44,17 @@ fn the_step_that_held_the_most_work_heads_the_rail_over_an_older_item() {
     let r = build(Some(&queue()), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(h.key, "running");
-    assert!(h.text.ends_with(", 20m of work in 24h."), "{}", h.text);
+    assert!(
+        h.text.full().ends_with(", 20m of work in 24h."),
+        "{}",
+        h.text
+    );
     // NEGATIVE CONTROL: a snapshot with no work minutes names no step by work.
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
-    assert!(r.head.as_ref().is_none_or(|h| !h.text.contains("of work")));
+    assert!(r
+        .head
+        .as_ref()
+        .is_none_or(|h| !h.text.full().contains("of work")));
 }
 
 #[test]
@@ -128,9 +135,13 @@ fn running_strip_carries_waiting_work_and_a_store_strip_has_none() {
     let r = build(Some(&queue()), Some(p), &stages());
     let strip = |k: &str| r.nodes.iter().find(|n| n.key == k).unwrap().strip.clone();
     assert!(
-        strip("running").contains(&"3h of work, 50%".to_string()),
+        strip("running")
+            .iter()
+            .any(|l| l.full() == "3h of work, 50%"),
         "{:?}",
         strip("running")
     );
-    assert!(!strip("backlog").iter().any(|l| l.contains("of work")));
+    assert!(!strip("backlog")
+        .iter()
+        .any(|l| l.full().contains("of work")));
 }

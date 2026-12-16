@@ -16,9 +16,10 @@ pub struct LaneRow {
     pub slug: String,
     pub title: crate::display::Shown,
     pub project: String,
-    /// The step it is in now, and that step's label.
-    pub step: String,
-    pub label: String,
+    /// The step it is in now (its key), and that step's label.
+    #[serde(rename = "step")]
+    pub stage: String,
+    pub label: crate::display::Shown,
     /// Minutes in that step so far, the whole stay.
     pub here_min: i64,
     /// Minutes in each in-flight step over the last 24h, in flow order; 0 for one it was not in.
@@ -28,7 +29,7 @@ pub struct LaneRow {
 /// The table: its column labels (the in-flight steps) and its rows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Lanes {
-    pub cols: Vec<String>,
+    pub cols: Vec<crate::display::Shown>,
     pub rows: Vec<LaneRow>,
     /// When the record was read (the snapshot's `as_of`, epoch seconds): every row's step and
     /// minutes are as of then, not now.
@@ -52,7 +53,7 @@ impl Row for LaneRow {
         match col {
             "title" => Val::word(self.title.full()),
             "project" => Val::Text(self.project.clone()),
-            "step" => Val::Text(self.label.clone()),
+            "step" => Val::Text(self.label.full().to_string()),
             "here" => Val::Num(self.here_min as f64),
             _ => IN_FLIGHT
                 .iter()
@@ -82,8 +83,8 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
                 slug: i.slug.clone(),
                 title: i.title.clone(),
                 project: i.project.clone(),
-                step: l.step.clone(),
-                label: super::step_label(&l.step),
+                stage: l.step.clone(),
+                label: crate::display::Shown::chip(&super::step_label(&l.step)),
                 here_min: l.here_min,
                 min: IN_FLIGHT
                     .iter()
@@ -104,7 +105,10 @@ pub fn lanes(queue: Option<&Queue>, p: Option<&Pipeline>) -> Option<Lanes> {
         .filter(|i| !before(i.queued.as_deref(), p.as_of))
         .count();
     Some(Lanes {
-        cols: IN_FLIGHT.iter().map(|s| super::step_label(s)).collect(),
+        cols: IN_FLIGHT
+            .iter()
+            .map(|s| crate::display::Shown::chip(&super::step_label(s)))
+            .collect(),
         as_of: p.as_of,
         unrecorded: missing.count() - newer,
         newer,

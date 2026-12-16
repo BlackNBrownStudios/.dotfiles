@@ -120,12 +120,12 @@ const LANES_API = "/api/flow/lanes";
 const LANE_STEPS = ["queued", "running", "review", "waiting"];
 const laneLabels = (d) => ({
   title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
-  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [d?.cols?.[i] || k, "n"]])),
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [shownFull(d?.cols?.[i]) || k, "n"]])),
 });
 const laneCells = {
   title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}" title="${esc(shownFull(x.title))}">${esc(x.title?.text || x.slug)}</a></td>`,
   project: (x) => `<td>${esc(x.project)}</td>`,
-  step: (x) => `<td>${esc(x.label)}</td>`,
+  step: (x) => `<td>${esc(shownFull(x.label))}</td>`,
   here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,
   ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
 };
@@ -321,7 +321,7 @@ const Q_COLS = {
   active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
 };
 // The stage cell's words: the rail node's label (flow.json's), a stage with no node by its id.
-const qStageWord = (s) => qfl.data?.line?.nodes.find((n) => n.key === s)?.label || s;
+const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
 // The columns the picked state draws; running's waiting part draws its own.
 const qColSet = () => Q_COLS[qst.only === "waiting" ? "waiting" : qst.state] || Q_COLS.ready;
 const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
