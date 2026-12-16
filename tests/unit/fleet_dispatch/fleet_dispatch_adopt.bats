@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), and reap settles
-# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876).
+# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), reap settles
+# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876), and promoting its row once the PR merged closes it (ar-9574).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in
 # fleet_dispatch/common.bash.
 
@@ -321,15 +321,18 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
-  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never filed its row.
-  # Held DISPATCH_ORPHAN_HOURS, it files one agent row, logged once, then nothing more.
+  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never asked.
+  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once, then nothing more (ar-9811: no row). sheet_asks lists no
+  # ask item_ask can read, so the park on it is not tested here (fleet_dispatch_reap_ended_part3.bats does).
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash'
+  local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "queue item fix-crash (ask $id)"
+  grep -q 'reap has not read the close comment of PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
-  refute_output --partial 'agent row'
+  refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read the close comment of PR o/game#12' "$NOTES_FIXTURE/calls.log")" 1
+  assert_not_called 'ptask game --agent add'
   # read again, it settles and its wait ends
   gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   run cmd_reap
@@ -381,4 +384,38 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   run cmd_reap
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608 see x'
   ! grep -q 'see <!--\|#3608 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "the comment reached the row raw: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+}
+
+# ar-9574: ar-9348, adopt-prs's row for BlackNBrownStudios/.dotfiles#5644, was promoted 10:10Z on a PR merged 06:40Z,
+# so a session started only to record the merge.
+@test "promote: a stranded-PR row whose PR is already merged closes as merged and starts no session; an open one promotes" {
+  pr_item MERGED
+  stranded_rows() {
+    printf 'gm-%s\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-%s -->\n' 7 7 8 8 9 9 > "$NOTES_FIXTURE/rows.game.agent"
+    printf "gm-6\t- [ ] fix(dispatch): the row 'land or close stranded PR o/game#12' reads wrong <!-- id:gm-6 -->\n" >> "$NOTES_FIXTURE/rows.game.agent"
+  }
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_failure
+  assert_output --partial 'closed game: gm-7 (PR o/game#12 already merged, nothing to promote)'
+  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- "--proof pr:o/game#12 commit:${OID:0:12}" "$NOTES_FIXTURE/calls.log" || fail "row closed without the merge as proof"
+  ! grep -q 'ptask.* start' "$NOTES_FIXTURE/calls.log" || fail "the row was started"
+  [ -z "$(qitem queued gm-7)" ] && [ -z "$(qitem running gm-7)" ] || fail "an item was filed for a merged PR"
+  # NEGATIVE CONTROLS, each promoting as before: a row that only quotes the phrase, a merge commit not on main, a
+  # PR that cannot be read, a PR still open.
+  run cmd_promote --project game --agent --row gm-6
+  assert_output --partial 'queued game: gm-6'
+  printf 'MERGED 0123456789abcdef0123456789abcdef01234567\n' > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-8
+  assert_output --partial 'queued game: gm-8'
+  : > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-9
+  assert_output --partial 'queued game: gm-9'
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_success
+  assert_output --partial 'queued game: gm-7'
+  for k in 6 7 8 9; do [ -n "$(qitem queued gm-$k)" ] || fail "gm-$k was not promoted"; done
 }

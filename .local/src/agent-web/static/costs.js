@@ -131,8 +131,10 @@ function billRows(b) {
   const cell = (x, k) => {
     const w = x.status === "ok" ? "" : "warn";
     if (k === "bill") return `<td class="${w}">${esc(x.name)}</td>`;
-    if (k === "spent") return `<td class="n ${w}">${esc(x.spent)}</td>`;
-    if (k === "cap" || k === "month") return `<td class="n">${esc(x[k])}</td>`;
+    if (k === "spent") return `<td class="n ${w}">${esc(x.spent.text)}</td>`;
+    if (k === "cap") return `<td class="n">${esc(x.cap.text)}</td>`;
+    if (k === "month") return `<td class="n">${esc(x.month)}</td>`;
+    if (k === "group") return `<td class="muted">${esc(x.group.text)}</td>`;
     if (k === "note") return `<td class="muted wrap">${esc(shownFull(x.note))}</td>`;
     return `<td class="muted">${esc(x[k])}</td>`;
   };
@@ -142,20 +144,20 @@ function billRows(b) {
 
 function budgetSection(d) {
   const b = d.budget || { why: "nothing read" };
-  if (b.why) return secHead("budget", "Budget", null, "warn") + `<div class="panel"><span class="warn">${esc(b.why)}</span></div>`;
+  if (b.why) return secHead("budget", "Budget", null, "warn") + `<div class="panel"><span class="warn">${esc(errText(b.why))}</span></div>`;
   const stale = b.stale ? `<div class="cline warn">stale, as of ${when(b.as_of)}</div>` : "";
-  const sum = `<div><b>So far</b> ${esc(b.spent)}, <b>by month end</b> ${esc(b.projected)}, <b>month</b> ${esc(b.month)}, <b>caps</b> ${esc(b.caps)}` +
+  const sum = `<div><b>So far</b> ${esc(b.spent.text)}, <b>by month end</b> ${esc(b.projected.text)}, <b>month</b> ${esc(b.month)}, <b>caps</b> ${esc(b.caps.text)}` +
     `${b.stale ? "" : `, <b>as of</b> ${when(b.as_of)}`}</div>`;
   const level = b.stale || b.needs.length || b.partial.length ? "warn" : null;
-  const partial = b.partial.length ? `<div class="warn">partial, not counted: ${esc(b.partial.join(", "))}</div>` : "";
+  const partial = b.partial.length ? `<div class="warn">partial, not counted: ${esc(b.partial.map(shownFull).join(", "))}</div>` : "";
   const needs = b.needs.length ? `<h3 class="warn">Needs a look ${b.needs.length}</h3>` + b.needs.map((n) => `<div class="warn">${esc(shownFull(n))}</div>`).join("") : "";
-  const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd)}`).join(", ");
+  const shares = (xs) => xs.map((x) => `${esc(x.name)} ${esc(x.usd.text)}`).join(", ");
   // Our cash in each group (agents, CI, infra), so far and by month end.
-  const groups = `<div><b>By group</b> ${b.groups.map((g) => `${esc(g.name)} ${esc(g.spent)} so far, ${esc(g.month)} by month end`).join("; ")}</div>`;
+  const groups = `<div><b>By group</b> ${b.groups.map((g) => `${esc(g.name.text)} ${esc(g.spent.text)} so far, ${esc(g.month)} by month end`).join("; ")}</div>`;
   return secHead("budget", "Budget", null, level) + stale +
     `<div class="panel">${sum}${groups}${partial}${needs}</div>` +
     tblBlock("b", "costs-bill", b.table, "search, or group:ci kind:metered", () => billRows(b)) +
-    `<div class="panel"><div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div></div>`;
+    `<div class="panel"><div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.map(shownFull).join(", "))}</div><div class="muted">${esc(shownFull(b.foot))}</div></div>`;
 }
 
 // The Spend section (hub_core::spend_history, the TUI's coststab/blocks.rs `history`, coststab.rs `spend_chart` and

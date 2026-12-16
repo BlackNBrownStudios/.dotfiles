@@ -1106,6 +1106,9 @@ _test_pick_verb_hit() {
 }
 
 
+# The one-level read of a script is the same for every test that names it, so its readable verdict and its uncommented body are kept per script, for one change list and repo (one pick walks every file of a tier against one: ar-9359).
+declare -gA _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
+_TEST_PICK_HOP_FOR=
 # _test_pick_hop_hit <code>: whether a repo script the test code runs by path names the change.
 # A repo script the test runs by path is read one level down, for the whole repo paths its code
 # names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
@@ -1119,10 +1122,20 @@ _test_pick_verb_hit() {
 _test_pick_hop_hit() {
   [ -n "$_TEST_PICK_HOP$_TEST_PICK_HOP_LIB" ] || return 1
   local ref body
+  if [ "$_TEST_PICK_HOP_FOR" != "${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" ]; then
+    _TEST_PICK_HOP_FOR="${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
+  fi
   while read -r ref; do
     case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
-    _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
-    body="$(uncomment <"$_TEST_PICK_REPO/$ref")"
+    if [ -z "${_TEST_PICK_HOP_BODY[$ref]+x}" ]; then
+      if _test_pick_hop_readable "$_TEST_PICK_REPO/$ref"; then
+        _TEST_PICK_HOP_BODY[$ref]="$(uncomment <"$_TEST_PICK_REPO/$ref")"
+      else
+        _TEST_PICK_HOP_BODY[$ref]= _TEST_PICK_HOP_SKIP[$ref]=1
+      fi
+    fi
+    [ -z "${_TEST_PICK_HOP_SKIP[$ref]+x}" ] || continue
+    body=${_TEST_PICK_HOP_BODY[$ref]}
     # Not a pipe: grep -q stops at the first match, and under the callers' pipefail the writer's
     # SIGPIPE on a large script would turn that match into a failure.
     [ -n "$_TEST_PICK_HOP" ] && grep -qE "$_TEST_PICK_HOP" <<<"$body" && return 0

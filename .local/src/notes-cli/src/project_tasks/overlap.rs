@@ -7,6 +7,26 @@ use super::*;
 /// The agent-queue a filer asks which live items hold its candidate rows (`agent-queue overlaps`).
 pub(crate) const QUEUE_BIN: &str = "agent-queue";
 
+/// The agent-queue a close asks whether a live item holds a parent ([`super::close_spent_parents`]):
+/// [`QUEUE_BIN`], and in a test the stand-in its thread set ([`QUEUE`]), none by default.
+#[cfg(not(test))]
+pub(super) fn queue_bin() -> String {
+    QUEUE_BIN.to_string()
+}
+
+#[cfg(test)]
+pub(super) fn queue_bin() -> String {
+    QUEUE.with(|q| q.borrow().clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This test thread's agent-queue: a path that does not exist (a queue that holds nothing)
+    /// until the test sets a stand-in.
+    pub(crate) static QUEUE: std::cell::RefCell<String> =
+        std::cell::RefCell::new("/nonexistent/agent-queue".to_string());
+}
+
 /// The least [`share`] of title words that reads as the same work. Calibrated on the 951 agent rows
 /// filed 2026-12-01 and 12-02: the rewrite ar-7418 shares 30% with the phase row ar-7411 it
 /// duplicated, and no unrelated row came within 10% of it. Under [`MIN_SIMILAR`]'s floor of 20, a
@@ -80,6 +100,19 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
     hits
 }
 
+/// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
+/// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
+pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
+    let out = std::process::Command::new(bin).args(args).output()?;
+    match out.status.code().filter(|c| ok.contains(c)) {
+        Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
+        None => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", err.trim().lines().last().unwrap_or("no output"))
+        }
+    }
+}
+
 /// `<bin> overlaps [--self <item>] <id>...`: each `<id><TAB><slug>` a live item other than the
 /// writer's own (and its plan's) holds.
 pub(super) fn holders(
@@ -87,17 +120,13 @@ pub(super) fn holders(
     own: Option<&str>,
     ids: &[String],
 ) -> Result<Vec<(String, String)>> {
-    let mut cmd = std::process::Command::new(bin);
-    cmd.arg("overlaps");
+    let mut args = vec!["overlaps".to_string()];
     if let Some(o) = own {
-        cmd.args(["--self", o]);
+        args.extend(["--self".to_string(), o.to_string()]);
     }
-    let out = cmd.args(ids).output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("{}", err.trim().lines().last().unwrap_or("no output"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    args.extend(ids.iter().cloned());
+    let (_, said) = ask_queue(bin, &args, &[0])?;
+    Ok(said
         .lines()
         .filter_map(|l| {
             let mut f = l.split('\t');

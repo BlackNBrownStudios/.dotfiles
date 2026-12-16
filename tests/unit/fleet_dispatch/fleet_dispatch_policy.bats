@@ -56,7 +56,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'route the reds,retire the hook'
 }
 
-@test "tier3 gate: no area holds a row (two share timers), up to the pass limit: observer rows first, then #high, newest first" {
+@test "tier3 gate: one row an area, as a day row (two share timers, the second waits), up to the pass limit: observer rows first, then #high, newest first" {
   pr_lane_ready
   row agent-runtime agent 'add a panel' '- [ ] add a panel for y #high'
   row agent-runtime agent 'shorter briefs' '- [ ] shorter briefs for tier3 items #kpi/board_open #high'
@@ -68,7 +68,7 @@ load 'main'
   pr_lane_verdict 'retire the timer' timers; pr_lane_verdict 'retire the hook' timers; pr_lane_verdict 'add w'
 
   fill --dry-run --json
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook,retire the timer'
+  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
   [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
   fill
@@ -642,6 +642,33 @@ J
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
   unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
+}
+
+# 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows
+# on a pending ask and called an area-held row "listed and runnable".
+@test "requested-stalled: an unlisted project's row on a pending ask is not named, one with no gate names why its project is unlisted, and an area-held row names its holder (ar-9843)" {
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/sketch"
+  project game beta "$SANDBOX/repos/game"
+  project sketch draft "$SANDBOX/repos/sketch"
+  local old; old=$(date -u -d '-4 days' +%F)
+  row sketch agent sk-1 "- [ ] fix(sketch): old ask on an open ask #requested since:$old $T #ask/a1 <!-- id:sk-1 -->"
+  row sketch agent sk-2 "- [ ] fix(sketch): old ask, no gate #requested since:$old $T <!-- id:sk-2 -->"
+  row game agent gm-1 "- [ ] fix(game): old ask, area held #requested since:$old $T <!-- id:gm-1 -->"
+  gate_ask a1 pending
+  verdict game agent gm-1 dispatch S 1 jump
+  started_item other-1 lab:other-1 run jump
+  run cmd_requested_stalled
+  assert_failure 1
+  refute_output --partial '  sk-1 ('
+  assert_output --regexp '  sk-2 \(sketch, [0-9]+h\): dispatch does not list project sketch: it is a draft \(stage draft\)[^;]*; never judged'
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): waits on area game/jump, which other-1 \(running\) holds; last verdict dispatch'
+  # NEGATIVE CONTROL: the ask answered, sk-1 is named like sk-2; the area free, gm-1 is listed and runnable.
+  gate_ask a1 answered judge
+  rm "$AGENT_QUEUE_DIR"/running/*-other-1.md
+  run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  sk-1 \(sketch, [0-9]+h\): dispatch does not list project sketch: '
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): listed and runnable, no pass started it'
 }
 
 @test "idle pool rank: fill reads the pool from prometheus and picks a row on an idle pool ahead of another project's on a tie, naming and logging it; a busy pool or no knob gives no boost" {

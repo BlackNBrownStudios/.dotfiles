@@ -194,18 +194,43 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {
+# 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo; the step names the PR
+# in its title only (pr: takes only a PR whose body names the item), so reap read no owner and would start a second lander (ar-9523).
+@test "reap: a live land step naming a parked PR in its title owns it; the parked item stays in review, said once" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  touch "$NOTES_FIXTURE/refuse.game"
+  started_item land-fix-crash "" "" "" item:fix-crash queued
+  agent-queue set land-fix-crash 'title=land o/game#12 (fix-crash) once the forge answers' >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .note] | join("|")')" 'review||PR o/game#12 is worked by queue item land-fix-crash'
+  # NEGATIVE CONTROL: a step that lands another PR is no owner of this one, so the lander starts
+  agent-queue set land-fix-crash 'title=land o/game#13 once the forge answers' >/dev/null
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+
+@test "reap: a spent PR whose ask agent-ask refuses keeps its old stamp, so the next pass asks (ar-9811)" {
+  local h1=1111111111111111111111111111111111111111 real id
+  pr_item OPEN
+  run cmd_reap
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.refuse"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, not filed: the game board did not take the row (notes exit 1))'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" ""
-  rm "$NOTES_FIXTURE/refuse.game"
+  assert_output --partial 'fleet-dispatch: ask_stuck: agent-ask post took no ask about queue item fix-crash (exit 1: asks dir not writable)'
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "review|"
+  rm "$NOTES_FIXTURE/ask.refuse"
   fix_ended "$h1" FAIL; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
-  fix_ended "$h1" FAIL; run cmd_reap
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  run cmd_reap
   refute_output --partial 'fix-crash'
+  assert_not_called 'ptask game --agent add'
 }

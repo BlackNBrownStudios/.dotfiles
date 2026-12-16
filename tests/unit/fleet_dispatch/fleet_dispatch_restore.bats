@@ -262,7 +262,7 @@ paced_restore() {
   assert_success
   assert_output --partial 'hub:dotfiles:working: reopened in bypassPermissions for queue item hub-work, prompted to carry on'
   # A running item's conversation gets the restore prompt as its first message, naming the item.
-  assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item fleet-dispatch\\ restore\\ reopened\\ this\\ session"
+  assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work AGENT_QUEUE_SID=conv-item ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item fleet-dispatch\\ restore\\ reopened\\ this\\ session"
   assert_called 'Carry\ on\ with\ queue\ item\ hub-work\ from'
   f=$(qitem running hub-work)
   assert_equal "$(qfield "$f" origin)" resume

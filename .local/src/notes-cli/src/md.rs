@@ -381,6 +381,20 @@ pub fn marker_of(line: &str) -> Option<String> {
     (!inner.is_empty()).then(|| inner.to_string())
 }
 
+/// Whether `s` is one PR across repos, `<owner>/<repo>#<N>`: no blank word, no space, no
+/// second `/`, and a number. The grammar `agent-queue owner-check --pr` holds too.
+pub fn is_pr_ref(s: &str) -> bool {
+    s.split_once('#').is_some_and(|(repo, n)| {
+        repo.split_once('/').is_some_and(|(o, r)| {
+            [o, r]
+                .iter()
+                .all(|w| !w.is_empty() && !w.contains(char::is_whitespace))
+                && !r.contains('/')
+        }) && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 /// The PRs a row's marker names, in order and without repeats: each `pr:<ref>` token with the
 /// punctuation a prose proof puts after it taken off (`pr:1226;` -> `1226`,
 /// `pr:unity-core#12),` -> `unity-core#12`).

@@ -55,6 +55,12 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
   assert_equal "$(canary_lane_name codex '' '')" codex
   assert_equal "$(canary_lane_name codex gpt-5 '')" codex-gpt-5
   assert_equal "$(canary_lane_name codex gpt-5 medium)" codex-gpt-5-me
+  # A context condition adds its first three letters, after any effort.
+  assert_equal "$(canary_lane_name claude '' '' minimal)" claude-min
+  assert_equal "$(canary_lane_name claude opus high domain)" opus-hi-dom
+  assert_equal "$(canary_lane_label claude '' '' minimal)" 'claude#minimal'
+  assert_equal "$(canary_lane_label codex sol high)" 'codex/sol@high'
+  assert_equal "$(canary_lane_label '' '' '')" ''
   assert_equal "$(canary_title greet 2026w49)" 'check(canary): greet 2026w49'
   assert_equal "$(canary_title greet 2026w49 codex/sol@high)" 'check(canary): greet 2026w49 codex/sol@high'
 }
@@ -72,6 +78,16 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
   assert_failure; assert_output -- '--effort needs --model'
   run canary_lane_why claude opus ''
   assert_failure; assert_output --partial 'a claude lane needs --effort'
+  # A context is a claude launch's alone, and only the three conditions are one.
+  for ok in 'claude|||domain' 'claude|opus|high|minimal'; do
+    IFS='|' read -r h m e c <<<"$ok"
+    run canary_lane_why "$h" "$m" "$e" "$c"
+    assert_success; assert_output ''
+  done
+  run canary_lane_why codex sol '' minimal
+  assert_failure; assert_output -- '--context needs --harness claude (the other launchers have no flag for it)'
+  run canary_lane_why claude '' '' bare
+  assert_failure; assert_output -- '--context takes full, domain or minimal'
 }
 
 @test "canary_known: an item held by its exact title or slug, never by a part of one" {
@@ -128,7 +144,7 @@ STUB
   assert_output "fleet-bench: canary: could not queue canary-greet-$week-codex-sol"
   CQ_SET_FAIL=1 run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
   assert_failure 1
-  assert_output "fleet-bench: canary: could not set the model and canary id of canary-greet-$week-codex-sol, so it is cancelled and not queued again in its week"
+  assert_output "fleet-bench: canary: could not set the model, context and canary id of canary-greet-$week-codex-sol, so it is cancelled and not queued again in its week"
   assert_equal "$(cat "$CQ/cancel.log")" "$(printf '%s\n' cancel "canary-greet-$week-codex-sol" --why 'canary: its model and canary id could not be set')"
   # Negative control: with set working, the same lane queues.
   rm "$CQ"/*.json

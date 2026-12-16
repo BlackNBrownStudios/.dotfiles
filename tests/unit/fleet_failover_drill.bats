@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# fleet-failover-drill: the holder steps out, the taker must take the lease and show it works, then the
-# taker steps out and the holder takes it back. "node1" is this machine and "razer" the taker; the ssh stub
-# runs the taker's commands here with HOME at $RAZER_HOME, and the fleet-lease stub flips the holder when
-# the holder's own no-lease marker is set, the way a lapsed lease and the other peer's timer would.
+# fleet-failover-drill: the holder pins the lease to the taker, the taker must hold it and show it works,
+# then the drill pins it back. "node1" is this machine and "razer" the taker; the ssh stub runs the taker's
+# commands here with HOME at $RAZER_HOME, and the fleet-lease stub's pin sets the holder (none with a
+# `never` file, a pin that never lands) and logs each pin to pins.log.
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -11,24 +11,21 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init
   DRILL="$REPO_ROOT/.local/bin/fleet-failover-drill"
+  unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM
   export SANDBOX FLEET_HOST=node1 AGENT_STORE_DIR="$HOME/.agent" RAZER_HOME="$SANDBOX/razer-home"
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" HOLDER_FILE="$SANDBOX/holder"
   export DRILL_POLL_S=0 DRILL_LEASE_WAIT_S=3 DRILL_PASS_WAIT_S=3
   printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        razer:\n          ansible_host: 192.0.2.9\n' >"$FLEET_INVENTORY"
-  mkdir -p "$HOME/.agent/.sync" "$RAZER_HOME/.agent/.sync" "$RAZER_HOME/.local/state/agentctl/dispatch"
+  mkdir -p "$RAZER_HOME/.local/state/agentctl/dispatch"
   echo node1 >"$HOLDER_FILE"
   touch -d '+1 hour' "$RAZER_HOME/.local/state/agentctl/dispatch/hosts.json"
   printf 'node1\nrazer\n' >"$SANDBOX/ready-names"
 
-  # The lease: each call moves the holder when its marker is set, so the wait loops see the handoff.
+  # The lease: a pin names the holder, so the wait loops see the move.
   cat >"$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != pin ] || { echo "$2" >>"$SANDBOX/pins.log"; [ -e "$SANDBOX/never" ] || echo "$2" >"$HOLDER_FILE"; }
 h=$(cat "$HOLDER_FILE")
-if [ ! -e "$SANDBOX/never" ]; then
-  [ "$h" != node1 ] || [ ! -e "$AGENT_STORE_DIR/.sync/no-lease" ] || h=razer
-  [ "$h" != razer ] || [ ! -e "${RAZER_STORE:-$RAZER_HOME/.agent}/.sync/no-lease" ] || h=node1
-fi
-echo "$h" >"$HOLDER_FILE"
 case "$1" in
   status) printf '{"me":"x","remotes":[{"remote":"origin","reached":true,"live":true,"holder":"%s"}]}\n' "$h" ;;
   held) [ "$h" = razer ] ;;
@@ -40,7 +37,7 @@ EOF
   cat >"$SANDBOX/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 n=$#; prefix=${@:n-1:1}; cmd=${@:n:1}
-exec env -u AGENT_STORE_DIR ${RAZER_STORE:+"AGENT_STORE_DIR=$RAZER_STORE"} HOME="$RAZER_HOME" sh -c "$prefix $cmd"
+exec env -u AGENT_STORE_DIR HOME="$RAZER_HOME" sh -c "$prefix $cmd"
 EOF
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/pgrep"
   printf '#!/bin/sh\necho 192.0.2.9\n' >"$SANDBOX/bin/kubectl"
@@ -61,17 +58,23 @@ EOF
   assert_line --partial 'DONE:'
   run cat "$SANDBOX/notify.log"
   assert_output --partial 'Test page from razer'
-  # No marker is left on either machine, and node1 holds the lease.
-  [ ! -e "$HOME/.agent/.sync/no-lease" ]
-  [ ! -e "$RAZER_HOME/.agent/.sync/no-lease" ]
+  # Two pins, there and back, and node1 holds the lease.
+  assert_equal "$(cat "$SANDBOX/pins.log")" $'razer\nnode1'
   assert_equal "$(cat "$HOLDER_FILE")" node1
 }
 
-@test "--dry-run checks the preconditions and writes no marker" {
+@test "an agent session is refused before any pin" {
+  CLAUDECODE=1 run "$DRILL"
+  assert_failure 1
+  assert_output --partial 'an agent session (CLAUDECODE=1) never moves the lease'
+  [ ! -e "$SANDBOX/pins.log" ]
+}
+
+@test "--dry-run checks the preconditions and pins nothing" {
   run "$DRILL" --dry-run
   assert_success
   assert_line --partial 'PASS: preconditions'
-  [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  [ ! -e "$SANDBOX/pins.log" ]
   [ ! -e "$SANDBOX/notify.log" ]
 }
 
@@ -87,7 +90,7 @@ EOF
   run "$DRILL" --taker razer
   assert_failure 1
   assert_output --partial 'razer is not lease-ready'
-  [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  [ ! -e "$SANDBOX/pins.log" ]
 }
 
 @test "it refuses a taker outside the fleet roster" {
@@ -104,20 +107,20 @@ EOF
   assert_output --partial 'an agent-land is running'
 }
 
-@test "a taker that never takes the lease fails the drill and the holder's marker is removed" {
+@test "a taker that never takes the lease fails the drill, and the drill pins the lease back" {
   touch "$SANDBOX/never"
   run "$DRILL"
   assert_failure 1
   assert_output --partial 'FAIL: razer did not take the lease within 3s'
-  [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  assert_equal "$(cat "$SANDBOX/pins.log")" $'razer\nnode1'
 }
 
-@test "a taker with no dispatch pass since the step-out fails the drill" {
+@test "a taker with no dispatch pass since the pin fails the drill" {
   touch -d '-1 hour' "$RAZER_HOME/.local/state/agentctl/dispatch/hosts.json"
   run "$DRILL"
   assert_failure 1
   assert_output --partial 'FAIL: no dispatch pass ran on razer'
-  [ ! -e "$HOME/.agent/.sync/no-lease" ]
+  assert_equal "$(cat "$HOLDER_FILE")" node1
 }
 
 @test "Endpoints that name another machine fail the drill" {
@@ -138,12 +141,4 @@ EOF
   printf '#!/bin/sh\necho "10.0.0.1 192.0.2.9"\n' >"$SANDBOX/bin/kubectl"
   run "$DRILL"
   assert_success
-}
-
-@test "a taker whose store is elsewhere gets its marker there" {
-  export RAZER_STORE="$SANDBOX/razer-store"
-  mkdir -p "$RAZER_STORE/.sync"
-  run "$DRILL"
-  assert_success
-  [ ! -e "$RAZER_STORE/.sync/no-lease" ]
 }

@@ -6,6 +6,23 @@
 # shellcheck source=board-keys.sh
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
+# red_causes -> the red causes triage would queue now, `<tags> TAB <key>` a line (`fleet-triage triage --causes`), for
+# agent-queue's red_close_check; RED_CAUSES_FILE, when set, is read instead (fleet-dispatch reap reads the list once a
+# pass, reap_red_causes). rc non-zero when no fleet-triage is here, or the read fails or outlasts RED_CAUSES_TIMEOUT_S.
+: "${RED_CAUSES_TIMEOUT_S:=60}"   # mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
+red_causes() {
+  if [ -n "${RED_CAUSES_FILE:-}" ]; then cat "$RED_CAUSES_FILE"; return; fi
+  command -v fleet-triage >/dev/null 2>&1 || return 1
+  timeout "$RED_CAUSES_TIMEOUT_S" fleet-triage triage --causes 2>/dev/null
+}
+
+# red_cause_needs <tags> <title> <merged> <proves_at> -> each cause: tag of a red item with no watch, merge or
+# proves_at, one a line: the causes red_close_check reads the list for. Nothing for any other item.
+red_cause_needs() {
+  [[ " $1 " == *" red "* ]] && [ -z "$(item_watch "$1" "$2")$3$4" ] || return 0
+  tr ' ' '\n' <<<"$1" | sed -n 's/^cause://p'
+}
+
 # item_watch <tags> <title> -> the watch name when the item is a `red` item for a Sentinel watch
 # (title `check(watch): <name> ...`, or a `row:` watch's `<row>: <name> flipped red <day>`; key_watch),
 # empty otherwise.
@@ -19,12 +36,18 @@ json_watch() {
   item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
 }
 
-# watch_close_held <watch> -> 0 while agent-land and agent-queue move done would refuse to close its red item ok: its
+# watch_close_held <watch> [<epoch>] -> 0 while agent-land and agent-queue move done would refuse to close its red item ok: its
 # last reading (watch-companion-loop's <name>.state under SENTINEL_STATE) is TRIP or ERROR, and neither exemption the
 # close applies holds (watch_route_owned, watch_quarantine). The state file is read first, so a watch that reads OK
-# costs no call: fleet-sessions' close verdict runs it every pass. The close itself still probes live.
+# costs no call: fleet-sessions' close verdict runs it every pass. The close itself still probes live. With <epoch>, it
+# holds only on a reading taken at or after it (the loop's <name>.lastrun), so a reading older than the fix decides nothing.
 watch_close_held() {
-  case "$(cat "${SENTINEL_STATE:-$HOME/.local/state/watch-companion}/$1.state" 2>/dev/null)" in TRIP | ERROR) ;; *) return 1 ;; esac
+  local st=${SENTINEL_STATE:-$HOME/.local/state/watch-companion} at
+  case "$(cat "$st/$1.state" 2>/dev/null)" in TRIP | ERROR) ;; *) return 1 ;; esac
+  if [ -n "${2:-}" ]; then
+    at=$(cat "$st/$1.lastrun" 2>/dev/null)
+    [[ "$at" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] && [ "$at" -ge "$2" ] || return 1
+  fi
   ! watch_route_owned "$1" >/dev/null && ! watch_quarantine "$1" >/dev/null
 }
 

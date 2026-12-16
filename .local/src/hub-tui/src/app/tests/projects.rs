@@ -300,8 +300,8 @@ fn f_on_home_queues_the_next_bad_area_once_through_agent_queue() {
             },
             fix: Some(hub_core::briefing::Fix {
                 project: "agent-runtime",
-                task: "Fix the nightly".into(),
-                queued: None,
+                item_text: "Fix the nightly".into(),
+                queue_item: None,
             }),
         }],
         ..Default::default()
@@ -486,6 +486,35 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Reports, None));
     a.handle(key(KeyCode::Right));
     assert_eq!(a.on.settings, "switches");
+}
+
+#[test]
+fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scrolls_to_top() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    a.runner = Arc::new(Fake::default());
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    a.handle(Msg::Tab(Tab::Settings, None));
+    a.handle(key(KeyCode::Char('/')));
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "fleet",
+        "Right is the query's while one is typed"
+    );
+    a.handle(key(KeyCode::Char('x')));
+    a.scroll = 7;
+    a.handle(key(KeyCode::Enter));
+    assert_eq!(a.on.tables.fleet.view.q, "x");
+    assert_eq!(a.scroll, 0, "a new view starts at the top");
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "bars",
+        "with no query typed, Right steps the inner tab"
+    );
+    assert!(
+        a.on.tables.bars.view.q.is_empty(),
+        "each table keeps its own view"
+    );
 }
 
 #[test]

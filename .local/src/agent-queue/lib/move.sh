@@ -19,13 +19,14 @@ cmd_claim() {
   case "$(fm_get "$f" agent)" in ''|claude)
     [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
   esac
-  cur="$(fm_get "$f" sessions)"
-  case " $cur " in
-    *" $sid "*) echo "$slug: $sid already claimed" ;;
-    *) fm_set "$f" sessions "${cur:+$cur }$sid"
-      item_event item-claimed "$f" --why "$sid"
-      echo "$slug: claimed by $sid" ;;
-  esac
+  if names_sid "$f" "$sid"; then
+    echo "$slug: $sid already claimed"
+  else
+    cur="$(fm_get "$f" sessions)"
+    fm_set "$f" sessions "${cur:+$cur }$sid"
+    item_event item-claimed "$f" --why "$sid"
+    echo "$slug: claimed by $sid"
+  fi
   # A session that claims a queued item for itself works it, so it runs, recorded as add --running
   # records a hand start: a queued item is dispatch's to start, and it started a second session on one
   # (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid claim is a starter's record.
@@ -79,6 +80,33 @@ watch_close_check() {
   exit "$AQ_EX_WATCH_OPEN"
 }
 
+# red_close_check <slug>: a red item with a cause: and no watch (a runner, unit, alert, log or hold red; watch_close_check
+# probes a watch's) closes ok while triage still lists that cause (`fleet-triage triage --causes`) only once it holds its
+# proof: merged:, which triage reads as the cause's owner past the close (cause_tries), or proves_at:, its fixer's time the
+# probe can first read the fix. Else triage reads the close as a try that did not hold, reopens the row and escalates
+# (ar-9703, plan pasted-content-id-4d39-abstract-llama P7). A landed_by_other close names no merge of its own, so triage
+# reads it as a try too and it needs proves_at the same way. Run before the queue lock, as the list (red_causes,
+# lib/watch-item.sh) takes seconds; a list that cannot be read is said on stderr and lets the close through, as a
+# watch not known here does. The refusal exits AQ_EX_WATCH_OPEN, so reap and the shepherd park the item in review and
+# close it on the first pass after its cause clears.
+red_close_check() {
+  local f t cs c out
+  f="$(find_item "$1")"; [ -n "$f" ] || return 0
+  t="$(fm_get "$f" title)"; [ -n "$t" ] || t="$(fm_body "$f" | awk 'NR==1')"
+  cs="$(red_cause_needs "$(fm_get "$f" tags)" "$t" "$(fm_get "$f" merged)" "$(fm_get "$f" proves_at)")"
+  [ -n "$cs" ] || return 0
+  out="$(red_causes)" || { echo "agent-queue: $1's cause ${cs//$'\n'/ } not checked (fleet-triage triage --causes could not be read)" >&2; return 0; }
+  c="$(awk -F'\t' 'NR == FNR { want["cause:" $0] = 1; next } { n = split($1, w, " "); for (i = 1; i <= n; i++) if (w[i] in want) { print substr(w[i], 7); exit } }' \
+    <(printf '%s\n' "$cs") <(printf '%s\n' "$out"))"
+  [ -n "$c" ] || return 0
+  echo "agent-queue: $1 is a red item whose cause $c triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set $1 proves_at=<UTC, e.g. 2026-11-22T12:00:00Z>) and close it again, or leave it in review (agent-queue move $1 review) until the red clears" >&2
+  # gate: aq-red-close
+  exit "$AQ_EX_WATCH_OPEN"
+}
+
+# red_item_close_check <slug>: both checks of a red item's done ok, the watch's then the cause's; each exits AQ_EX_WATCH_OPEN.
+red_item_close_check() { watch_close_check "$1"; red_close_check "$1"; }
+
 # pr_close_check <item file> <slug> -> returns when done ok may close the item's PR record, else refuses.
 # Done ok with a PR means merged: an ok close with the PR still open strands it, since nothing
 # reads that item again and its after: items start on work that never landed (#1145, #1146).
@@ -102,12 +130,149 @@ pr_close_check() {
   exit "$AQ_EX_VALIDATE_OPEN"
 }
 
-# close_end <status> <end> <item file> -> the end_reason a close records: <end> as given, but `stopped` for a failed close
-# of a merge train's own item (auto:train, closed by its runner, which has no session to classify) with none and no reason already on it, so the
-# close says why (ar-8501: 18 such closes counted uncaused by fleet-bench).
-close_end() {
-  if [ "$1:$2:$(fm_get "$3" from):$(fm_get "$3" end_reason)" = failed::auto:train: ]; then echo stopped; else echo "$2"; fi
+# landed_pr <slug> <why> -- a session that found its work already merged closes ok as landed_by_other and names that
+# PR in --why ("landed by <owner>/<repo>#N" or its pull URL), which must read MERGED, as drop --done-by checks (ar-8838:
+# ar-7443, ar-8418 and ucp-3913 closed ok with "already done by #N" in a note and were counted as no-pr misses). The
+# other PR is not this item's landing, so it stays out of pr: (only a proven ref goes there, check_pr_claim) and the
+# close reads unrated (UNRATED_ENDS). The ref read is the one right after "landed by", so a why that names another PR
+# first checks the right one. Asks the forge, so it runs before the lock, after the --if compare.
+landed_pr() {
+  local ref st
+  [[ "$2" =~ ^landed\ by\ ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|https?://[^/\ ]+/[^/\ ]+/[^/\ ]+/pull/[0-9]+) ]] && ref="${BASH_REMATCH[1]}" || die "$1: --end landed_by_other --why names the PR that landed the work: --why \"landed by <owner>/<repo>#N\""
+  ref="$(drop_pr "$ref")" || exit 1
+  st="$(pr_state "$ref" || true)"
+  [ "$st" = MERGED ] || die "$1: --why names $ref, which is ${st:-not readable} here, not MERGED: close it landed_by_other once that PR merged"
 }
+
+# close_flags <slug> <to:status:end> <why> <ask> <as> -- --why, --as and --ask record a cancel (cancel_check); --why
+# alone, one line, also says why a close failed (fail_stamp), why a close ok opened no PR (close_why_check), and names
+# the merged PR of a close ok as landed_by_other, which landed_pr asks the forge about outside the lock.
+close_flags() {
+  case "$2" in
+    done:cancelled:*) cancel_check "$3" "$5" ;;
+    done:failed:* | done:ok:*) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac
+      [ "$2" != done:ok:landed_by_other ] || [ -z "$3" ] || [ -z "${AQ_LOCKED-}" ] || die "$1: a landed_by_other --why asks the forge, so run that move outside the queue lock"; return 0; } ;&
+    *) [ -z "$3$4$5" ] || die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also says why a done --status failed failed, why a done --status ok opened no PR, and names the PR of a done --status ok --end landed_by_other)" ;;
+  esac
+}
+
+# ok_close_check <file> <slug> <end> <why> -- a close ok passes pr_close_check and phase_close_check, one as landed_by_other has its
+# proof: pr: (settle_landed records the phases' PR first) or a --why landed_pr read as merged, and one that stamps no-pr its why (close_why_check).
+ok_close_check() {
+  pr_close_check "$1" "$2"
+  phase_close_check "$1" "$2"
+  [ "$3" != landed_by_other ] || [ -n "$(fm_get "$1" pr)$4" ] ||
+    die "$2 closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
+  close_why_check "$1" "$2" "$3" "$4"
+}
+
+# close_stamp <file> <status> <why> <as> <end> -- what a close records past its status: a cancel's why (cancel_stamp);
+# a failed close's reason (fail_stamp); for a close ok, its kind (phase_kind), and its --why: a landed_by_other one on
+# its note, ahead of any note it had, any other as close_why: (close_why_check).
+close_stamp() {
+  local old
+  [ "$2" != cancelled ] || cancel_stamp "$1" "$3" "$4"
+  [ "$2" != failed ] || fail_stamp "$1" "$5" "$3"
+  header_del "$1" close_why
+  [ "$2" = ok ] || return 0
+  phase_kind "$1"
+  [ -n "$3" ] || return 0
+  [ "$5" = landed_by_other ] || { fm_set "$1" close_why "$3"; return 0; }
+  old="$(fm_get "$1" note)"; fm_set "$1" note "$3${old:+; was: $old}"
+}
+
+# phase_kind <file> -- an untyped plan item closed ok with no PR takes kind check when its plan ticks every phase
+# it ran as needing none: the line declares "(no PR: ...)", ", no PR", "no PR:" or "board only" (the phase brief,
+# plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no PR open") keeps kind pr. A phase is
+# typed only by the `type(area):` its line leads with, so a human's board or data phase read as kind pr and its
+# clean close as a no-pr miss: 50 of 202 no-pr closes in the 7 days to 2026-12-11 (ar-8838). A typed phase keeps
+# its kind, so a declared fix closed with no PR still counts.
+phase_kind() { ! phase_is_check "$1" || fm_set "$1" type check; }
+
+# phase_is_check <file> -- 0 when phase_kind types the item check (its rule above).
+phase_is_check() {
+  local f=$1 plan phases
+  [ -z "$(fm_get "$f" type)$(fm_get "$f" pr)" ] || return 1
+  plan="$(fm_get "$f" plan)"; phases="$(fm_get "$f" phases)"
+  [ -n "$plan" ] && [ -n "$phases" ] || return 1
+  plan_phase_list "$plan" 2>/dev/null | jq -e --arg ph "$phases" '. as $l | [$ph | split(" ")[] | select(. != "") as $n
+    | [$l[] | select((.n | tostring) == $n)] | length == 1 and .[0].state == "done"
+      and (.[0].name | test("\\(no PR\\b|[-,;] no PR\\b|\\bno PR[:)]|\\bboard only\\b"; "i"))] | length > 0 and all' >/dev/null 2>&1
+}
+
+# phase_close_check <item file> <slug> -> returns when done ok may close the item as its plan reads, else refuses
+# with AQ_EX_PHASE_OPEN. A phase item (plan: and phases:, else a task carrying add_plan's brief, "Phase N of the plan
+# <path>:", plan_phase_task) closed ok with no pr: and no report: says its phase is done, so that phase's box must be
+# ticked: a legit no-PR phase ticks it "(no PR: <why>)". Closed with the box open, the phase has no item left to run
+# it (ar-8827, P5 of ucp-readmit-extended: its second run found the same reds and closed ok, ar-9064). An item add
+# --plan filed is judged by its phase_keys: after phases_resolve finds them again, never by a phases: number kept
+# from before its line moved or was reworded; a line not found, or a plan that is gone, is not judged.
+phase_close_check() {
+  local f="$1" slug="$2" plan ph='' keys='' m open
+  [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" report)" ] || return 0
+  plan="$(fm_get "$f" plan)"
+  if [ -n "$plan" ]; then
+    AQ_RESOLVE_QUIET=1 phases_resolve "$f" keep-after
+    ph="$(fm_get "$f" phases)" keys="$(fm_get "$f" phase_keys)"
+  fi
+  if [ -z "$ph" ] && plan_phase_task "$(fm_body "$f")"; then
+    plan="${BASH_REMATCH[3]}" m="${BASH_REMATCH[0]%% of the plan *}" ph="${m#*Phase}" ph="${ph#s}" ph="${ph// and / }"
+  fi
+  [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
+  # bounded: a number, flag or timestamp
+  open="$(plan_phase_list "$plan" | jq -r --arg ph "${ph//,/ }" --argjson k "${keys:-null}" "$PHASE_KEY_JQ"'
+    ($ph | split(" ") | map(select(. != ""))) as $w
+    | [.[] | select(.state == "open")
+       | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
+       | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
+  [ -n "$open" ] || return 0
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-queue move $slug waiting, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  # gate: aq-phase-close
+  exit "$AQ_EX_PHASE_OPEN"
+}
+
+# close_why_check <item file> <slug> <end> <why> -- a session or script (cancel_who) that closes an item ok with no PR owes a
+# one-line reason. When the close would stamp no-pr (OUTCOME_JQ on the header as the close leaves it), it is refused
+# without --why, which the close records as close_why: and in the item-moved event, so an audit reads why it opened
+# no PR from the item alone (ar-9097: four such closes kept their reason in a body, a plan or a transcript). The human
+# at a terminal owes none, as with a cancel.
+close_why_check() {
+  local e="" slug="$2"
+  [ -z "$4" ] || return 0
+  [ -n "$(cancel_who)" ] || return 0
+  ! phase_is_check "$1" || return 0   # close_stamp types it check, which never reads no-pr
+  [ "$3" != landed_by_other ] || e=$3
+  [ "$(items_json --rows "$OUTCOME_JQ"' map(. + {status: "ok", end_reason: "'"$e"'"} | outcome('"$(kind_exits)"'; '"$(unrated_json)"') // "")[0]' "$1" | jq -r '.')" = no-pr ] || return 0
+  die "$slug is a $(fm_get "$1" type || true) item with no pr:, so done ok stamps it no-pr: say why it opened no PR, one line: agent-queue move $slug done --status ok --why \"<what made a PR unneeded, and what proves it>\"; a PR's work closes through agent-land <N>"
+}
+
+# close_default <status> <end> <item file> -> `stopped` for a failed close with no <end> and no reason already on the
+# item, whoever closes it (a session, a merge train's runner, ask-resume), else nothing: every failed close says how its run
+# ended (ar-8501: 18 train closes, ar-9764: hc-2137 and 10 more counted uncaused by fleet-bench). A canary's failure is its
+# oracle's verdict, so it records none. Only the item takes it: lane_outcome still reads the caller's --end, so the
+# model-lane why stays the close's own. fail_stamp has noted a close that gave no --why either, and fleet-dispatch
+# backfill-end may refine a `stopped` from the harness's record.
+close_default() {
+  [ "$1:$2:$(fm_get "$3" end_reason)" = failed:: ] && [ "$(fm_get "$3" from)" != canary ] && echo stopped || true
+}
+
+# fail_stamp <file> <end> <why> -> the reason a failed close records, in note: (the field reap's note_add writes, which
+# agent-queue show prints): --why when the caller has one, else nothing when an --end, an end_reason: or a note the caller
+# set before the close already says why, else that the close gave none and who closed it, so no failed item ends with no
+# reason (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: ` as note_add keeps it.
+AQ_NO_REASON="closed failed with no reason given"
+fail_stamp() {
+  local was who note
+  was="$(fm_get "$1" note)"; [[ "$was" != *"; was: "* ]] || was="${was#*; was: }"
+  if [ -n "$3" ]; then note="$3"
+  elif [ -n "$2$was$(fm_get "$1" end_reason)" ]; then return 0
+  else who="$(cancel_who)"; note="$AQ_NO_REASON${who:+ ($who)}"; fi
+  fm_set "$1" note "$note${was:+; was: $was}"
+}
+
+# lane_note <item file> -> the note model-lane files with a run's outcome: the item's, but not the placeholder fail_stamp
+# writes for a close that gave no reason, which says nothing about the run.
+lane_note() { local n; n="$(fm_get "$1" note)"; case "$n" in "$AQ_NO_REASON"*) ;; *) printf '%s' "$n" ;; esac; }
 
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
@@ -115,7 +280,7 @@ close_end() {
 # moment ago never undoes a move made since (a requeue, the session's own close).
 cmd_move() {
   local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
-  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags
+  local status="" end="" dflt="" cause="" expect="" why="" ask="" as="" f from dest run tags
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -133,14 +298,14 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
-  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  close_flags "$slug" "$to:$status:$end" "$why" "$ask" "$as"
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
     lock_read; f="$(find_item "$slug")"; unlock_read
     [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
-    watch_close_check "$slug"
+    [ "$end" != landed_by_other ] || [ -z "$why" ] || landed_pr "$slug" "$why"
+    red_item_close_check "$slug"
   fi
   [ -n "${AQ_LOCKED-}" ] || lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
@@ -159,7 +324,7 @@ cmd_move() {
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
-  [ "$to:$status" != done:ok ] || pr_close_check "$f" "$slug"
+  [ "$to:$status" != done:ok ] || ok_close_check "$f" "$slug" "$end" "$why"
   run="$(fm_get "$f" lane_run)"
   case "$to" in
     # Back in the queue, the item runs nowhere: the next start launches a fresh session and
@@ -192,12 +357,12 @@ cmd_move() {
       esac ;;
     waiting) fm_set "$f" waiting "$(now_utc)" ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
-    done) end="$(close_end "$status" "$end" "$f")"; fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
+    # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
+    done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
+      close_stamp "$f" "$status" "$why" "$as" "$end"; dflt="$(close_default "$status" "$end" "$f")"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
-  [ -z "$end" ] || fm_set "$f" end_reason "$end"
+  [ -z "$end$dflt" ] || fm_set "$f" end_reason "${end:-$dflt}"
   [ "$to" != done ] || stamp_outcome "$f"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
   item_event item-moved "$dest" --to "$to" --why "$from -> $to${status:+ ($status)}${why:+: $why}"
@@ -209,7 +374,7 @@ cmd_move() {
   local mark='' cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; cur="$(find_item "$slug" any)" && dest="$cur"; fi
   echo "$slug: $from -> $to"
-  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(fm_get "$dest" note)" "$(fm_get "$dest" from)"
+  lane_outcome "$run" "$from" "$to" "$status" "$end" "$cause" "$(lane_note "$dest")" "$(fm_get "$dest" from)"
   # The row's section follows the item: Now while it runs or waits on someone, Next up once back in
   # the queue. waiting and review keep the mark: the item started.
   case "$to" in running) mark=run ;; queued) mark=start ;; esac
@@ -510,7 +675,7 @@ cmd_reopen() {
   else
     [ "$status" = failed ] || [ -n "$returned" ] || die "$slug closed $status, not failed: that is new work under the slug (agent-queue add${status:+ --repeat})${status:+, or --unland <owner>/<repo>#<N> when it closed on a PR that was not its work}"
   fi
-  header_del "$f" status finished outcome
+  header_del "$f" status finished outcome close_why
   [ -z "$returned" ] || { header_del "$f" end_reason cancelled_by cancel_why cancel_as cancel_cause; status=returned; }
   [ "$to" = running ] || fm_set "$f" waiting "$(now_utc)"
   fm_set "$f" note "reopened from done ($status${unland:+, unlanded $unland}${note:+: $note})${why:+: $why}"

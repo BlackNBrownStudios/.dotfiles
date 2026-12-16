@@ -77,20 +77,42 @@ log_lines() {
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
 # intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
-# signature are the binary's (triage-log-rows).
-triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
+# signature are the binary's (triage-log-rows). A signature whose line names its runner's recorded
+# failure why (the runner's activity.log) is that runner's fault: its row carries the runner row's
+# key as a 4th column, and triage_route gives it the runner's cause, so the two are one board row.
+triage_log_rows() {
+  local sd=
+  proof_lib && sd=$(proof_state_dir)
+  log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR" ${sd:+--state-dir "$sd"}
+}
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
 bench_red_items() {
-  prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null | jq -r '.data.result[]?.metric.item // empty'
+  local out
+  out=$(prom_q "cc:red_now and (cc:red_now offset ${TRIAGE_WATCH_AFTER}s)" "$1" 2>/dev/null) || return 1
+  jq -r '.data.result[]?.metric.item // empty' <<<"$out"
 }
 
 # triage_red_rows -> a row for each cc:red_now item with no state on this machine: reds another host
 # watches, such as the voice pucks. A watch or runner with local state already has its own row
-# (the binary's triage-red-rows reads both).
+# (the binary's triage-red-rows reads both). Each title carries the day TRIAGE_RED_SINCE_FILE says the
+# item went red (red_since), so a dropped red holds only that red (ar-9641). Only `triage_red_rows keep`,
+# a triage pass that files, rewrites that file, and not when TRIAGE_RED_CMD failed: a read that failed
+# lists no reds, and keeping it would mark each one gone. A dry run and reds_live only read the file.
+# In a triage pass (TRIAGE_RED_READ set) it answers from the one read triage_snap kept, which
+# triage_retire also reads: a check(red) row closes only on a read that says its item is not red.
 triage_red_rows() {
-  $TRIAGE_RED_CMD "$(now)" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR"
+  local t items keep=(); t=$(now)
+  [ "${1:-}" = keep ] && keep=(--keep)
+  if [ -n "${TRIAGE_RED_READ:-}" ]; then
+    items=$TRIAGE_RED_ITEMS
+    [ "$TRIAGE_RED_READ" = 1 ] || keep=()
+  else
+    items=$($TRIAGE_RED_CMD "$t") || keep=()
+  fi
+  printf '%s\n' "$items" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR" \
+    --since-file "$TRIAGE_RED_SINCE_FILE" --now "$t" --gap "$TRIAGE_RED_GAP" "${keep[@]}"
 }
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
@@ -107,24 +129,33 @@ hold_ledger() {
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
 }
 
-# hold_moved <merges, one a line> -> the merges, one a line, each GitHub repo the run ledger does not list renamed to the slug
-# GitHub answers for it (repo_moved, origin-repo.sh). A merge is recorded under its repo's slug at the time, and a moved repo's
-# old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, and
-# its merges from before then read "not in the run ledger" and were held against nothing. A repo
-# that did not move, a failed read, an unreadable list, or a move to a slug the ledger does not list keeps its
-# slug, which hold_reds then names.
-hold_moved() {
+# moved_map <slugs, one a line> -> {lowercase old slug: the slug GitHub answers}, the one old -> new map of
+# fleet-bench: each owner/repo the run ledger does not list that moved (repo_moved, origin-repo.sh) to
+# one it lists. A record keeps its repo's slug at the time, and a moved repo's old slug is in no list:
+# Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then BlackNBrownStudios/.dotfiles.
+# A repo that did not move, a failed read, an unreadable list, a Forgejo host/owner/repo, or a move to
+# a slug the ledger does not list is left out, so its slug stands.
+moved_map() {
   local listed repo to moved='{}'
-  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
-  [ -n "$listed" ] || { printf '%s\n' "$1"; return 0; }
+  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null </dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
+  [ -n "$listed" ] || { echo '{}'; return 0; }
   while IFS= read -r repo; do
-    to=$(repo_moved "$repo" "$listed") || continue
+    to=$(repo_moved "$repo" "$listed" </dev/null) || continue
     jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
     moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
   # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
-  done < <(jq -rn --argjson l "$listed" '[inputs.repo] | unique[] | select(ascii_downcase | IN($l[]) | not)' <<<"$1")
+  done < <(jq -Rrn --argjson l "$listed" '[inputs | ascii_downcase | select(test("^[^/]+/[^/]+$"))] | unique[] | select(IN($l[]) | not)')
+  printf '%s\n' "$moved"
+}
+
+# hold_moved <merges, one a line> -> the merges, one a line, each repo renamed by moved_map: a merge of a
+# moved repo from before its move read "not in the run ledger" and was held against nothing. A slug
+# moved_map leaves out stays, which hold_reds then names.
+hold_moved() {
+  local moved
+  moved=$(jq -r '.repo' <<<"$1" | moved_map)
   # bounded: one old -> new slug pair per moved repo
-  jq -c --argjson m "$moved" '.repo = ($m[.repo] // .repo)' <<<"$1"
+  jq -c --argjson m "$moved" '.repo = ($m[.repo | ascii_downcase] // .repo)' <<<"$1"
 }
 
 # hold_runs <owner/repo> -> the runs main's pushes started, from main_runs (exit 3: the run ledger
@@ -350,18 +381,31 @@ routed_titles() {
 
 # quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
 # <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
-# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts;
-# reds-json keeps only an all-digit one.
+# quarantine names. The taken epoch is when its covers were last taken (<watch>.quarantine.taken, which
+# watch-companion-loop writes with them), else its AT field, the first start a renewal keeps for the cap: a
+# fix that merged before the owner retook the covers on the red after it is the owner's, one that merged
+# after still counts (ar-9156). reds-json keeps only an all-digit one.
 quarantined_watches() {
-  local f n at
+  local f n at t
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
+    t=; [ -r "$f.taken" ] && read -r t _ < "$f.taken"
+    [[ "$t" =~ ^[0-9]+$ ]] && at=$t
     printf '%s\t%s\n' "$at" "$n"
   done
   return 0
+}
+
+# reds_rowed < board_key_rows -> "id TAB key" for each open or started row fleet-bench filed with a cause.
+reds_rowed() {
+  local raw cause origin key id='<!-- id:([a-z]+-[0-9]+)'
+  while IFS=$'\t' read -r _ _ _ raw cause origin; do
+    [[ $raw =~ ^-\ \[[\ /]\] ]] && [ "$origin" = fleet-bench ] && key=$(cause_key "$cause") && [[ $raw =~ $id ]] || continue
+    printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$key"
+  done
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
@@ -389,10 +433,10 @@ reds_json() {
   quarantined=$(quarantined_watches "$t")
   holds=$(hold_reds "$t" "$items") || partial=3
   live=$(reds_live "$holds" | sort -u)
-  # each open or started row's id and key-led text (board_key_rows cuts its leading #tags), for owners; a row
-  # owns a miss only while its red is live, so with nothing live the board is not read
+  # each open or started fleet-bench row's id and key, read off its cause (cause_key) whatever its title says,
+  # for owners; a row owns a miss only while its red is live, so with nothing live the board is not read
   [ -z "$live" ] || board=$(bench_read board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
-  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[[ \/]\]/ && match($4, /<!-- id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 8, RLENGTH - 8), $3 }' <<<"$board")
+  rowed=$(reds_rowed <<<"$board")
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files

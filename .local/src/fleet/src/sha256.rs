@@ -58,7 +58,16 @@ fn block(h: &mut [u32; 8], b: &[u8; 64]) {
 
 /// The digest of `data` as `sha256sum` prints it: 64 lowercase hex digits.
 pub fn hex(data: &[u8]) -> String {
-    let mut h = H0;
+    digest_hex(data, H0, block)
+}
+
+/// The Merkle-Damgard frame SHA-1 and SHA-256 share: `data` padded to 64-byte blocks with its bit
+/// length last (big-endian), each block folded into the state `h` by `block`, the state as hex words.
+pub(crate) fn digest_hex<const N: usize>(
+    data: &[u8],
+    mut h: [u32; N],
+    block: fn(&mut [u32; N], &[u8; 64]),
+) -> String {
     let mut msg = data.to_vec();
     let bits = (data.len() as u64).wrapping_mul(8);
     msg.push(0x80);

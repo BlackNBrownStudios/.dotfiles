@@ -351,6 +351,49 @@ esac'
   assert_line '| opus | claude | 3 | 0 | 0 | 3 | 0 | 0 | 1 (0.44-1, n 3) | 0 | 0 | - | - | $0 | - | - | 1.5 (n 2) | 1 (0.21-1, n 1) | 14 | 4.67 |'
 }
 
+@test "models: a PR recorded under both slugs of a moved repo counts once in ci_red_per_pr, under the slug it moved to" {
+  sources_fixture
+  # BlackNBrownStudios/.dotfiles#4974 was claimed by s2 under its new slug and by s3 under the old one, and
+  # the review wrote a row under each (ar-9451); repo_moved's kept answer says the old slug moved
+  {
+    echo '{"slug":"a","model":"opus","status":"ok","pr":"BlackNBrownStudios/.dotfiles#4974","sessions":"s2","outcome":"landed"}'
+    echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}'
+  } > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  ci_row '{repo: "Kblack0610/.dotfiles", number: 4974, session_id: "1856efd4", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: with no move known the two slugs are two PRs
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,2,4]'
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",2,1,4]'
+  # the rows keep the slug each was written with; only the join reads them as one PR
+  assert_equal "$(jq -r .repo "$FLEET_BENCH_DIR/pr-ci.jsonl" | sort | paste -sd' ')" 'BlackNBrownStudios/.dotfiles Kblack0610/.dotfiles'
+}
+
+@test "models: an item citing a moved repo's old slug joins the one row left under the new slug, by its outcome's slug" {
+  sources_fixture
+  # the review kept one row for BlackNBrownStudios/.dotfiles#4974, under its new slug; the item and its session's
+  # outcome cite the old one, and pr-ci no longer does (ar-9451)
+  echo '{"slug":"b","model":"opus","status":"ok","pr":"https://github.com/Kblack0610/.dotfiles/pull/4974","sessions":"s3","outcome":"landed"}' > "$ITEMS"
+  mkdir -p "$FLEET_BENCH_DIR" "$XDG_CACHE_HOME/repo-moved"
+  echo BlackNBrownStudios/.dotfiles > "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles"
+  ss_answer repos.out '[{"forge":"github","repo":"BlackNBrownStudios/.dotfiles","base":"main","host":null,"clone":null}]'
+  ci_row '{repo: "BlackNBrownStudios/.dotfiles", number: 4974, session_id: "a88806e8", ci_red: 4, gate_runs: 8, gate_red: 4}'
+  # negative control: no record names the old slug but the item, so no move is looked up and the item joins nothing
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs]' <<<"$output")" '["opus",1,0]'
+  out_row game '{session_id: "s3", account: "claude", updated_epoch: ($t - 60), tokens_total: 100, prs: [{repo: "Kblack0610/.dotfiles", number: 4974, state: "MERGED"}]}'
+  run "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",1,1,4]'
+}
+
 @test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -639,6 +682,24 @@ esac'
   assert_failure 2
 }
 
+@test "models --by role: an item finished before the window still names its role to a run in it, though models cuts such an item when no role is asked (ar-9434)" {
+  # NEGATIVE CONTROL: cut like the default view, the old item would be gone and its run would read the role it logged, ci.
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  echo '{"session_id":"s1","cost_usd":4,"system":"deploy"}' > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  echo "{\"slug\":\"old\",\"model\":\"sonnet\",\"status\":\"failed\",\"sessions\":\"s1\",\"outcome\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 20 * 86400))" +%FT%TZ)\"}" > "$ITEMS"
+  echo "{\"id\":\"r1\",\"ts\":\"$(date -u -d "@$T0" +%FT%T+00:00)\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"item\":\"old\",\"role\":\"ci\",\"outcome\":\"redo\"}" > "$BENCH_LANE_LOG"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .done, .rated, .redo]]' <<<"$output")" '[["deploy",0,1,1]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
+}
+
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -696,7 +757,7 @@ esac'
 @test "models: landed rate, redo rate and cost per PR by the model an item started on" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   {

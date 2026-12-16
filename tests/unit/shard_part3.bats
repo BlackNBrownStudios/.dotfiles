@@ -1,14 +1,9 @@
 #!/usr/bin/env bats
-# A part of shard.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 178 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# A part of shard.bats (see its header): the split and --matrix cases, apart from its every-file sweep (ar-8486).
+# shard-seconds: 13 (main run 49034096808's per-test JUnit times for these tests, 12.4 s; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 load 'shard'
-
-
-@test "every real file of each tier is in exactly one shard, for the shard counts 2, 5, 8... up to the CI's most" {
-  every_file_in_one_shard 2
-}
 
 
 @test "--matrix gives each tier a shard per SHARD_SECONDS of its pick, 1 at least, its max at most, every shard of the split once" {
@@ -824,4 +819,17 @@ print(int(env["SHARD_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["
 PY
   assert_success
   assert_output "True True"
+}
+
+# The deadline counts from the clock step; the event file's mtime read the shard step's own start (ar-9045).
+@test "the fast job starts its clock right after the queue check, before the checkout and image steps" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["steps"]
+names = [s.get("name") or s.get("uses") for s in steps]
+clock = names.index("Start the job's clock")
+print(clock, "SHARD_START_S=" in steps[clock]["run"], "if" in steps[clock], "SHARD_START_S" in steps[names.index("Fast tier shard")]["run"])
+PY
+  assert_success
+  assert_output "1 True False True"
 }

@@ -285,7 +285,8 @@ fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
 }
 /// The footer while a table's query is being typed.
-const QUERY_HINT: &str = "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
+pub(crate) const QUERY_HINT: &str =
+    "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
 
 /// The files the Sessions and Log tabs are read from.
 #[derive(Clone)]
@@ -537,6 +538,8 @@ pub enum Msg {
     Acted(Result<String, String>),
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
+    /// The held queue memo's kept list lapses now, so a write it has not seen shows (`queue_files`).
+    QueueDue,
     Queue(Box<Queue>),
     /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
@@ -561,6 +564,8 @@ pub enum Msg {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
+    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    armed: bool,
 }
 
 impl Read {
@@ -859,16 +864,20 @@ mod handle;
 mod keys;
 
 mod draw;
+mod queuedue;
 mod shepherd;
 mod trader;
 
-/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`), and the
+/// view on the Settings tables it shows.
+#[derive(Debug)]
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    /// Settings: Fleet, Bars, Switches or Watches.
     pub settings: &'static str,
+    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    pub tables: crate::settingstab::Tables,
 }
 
 impl Default for InnerOn {
@@ -876,6 +885,7 @@ impl Default for InnerOn {
         InnerOn {
             reports: "today",
             settings: "fleet",
+            tables: crate::settingstab::Tables::default(),
         }
     }
 }

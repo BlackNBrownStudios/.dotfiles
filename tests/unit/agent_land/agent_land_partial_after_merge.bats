@@ -40,6 +40,9 @@ load 'common'
   assert_success
   run grep '^schedules-sync' "$LOG"
   assert_output 'schedules-sync sync-prs o/r'
+  # the store reads the repo, so a fix(ledger) row agent-land filed for it retires (P6)
+  run grep -c '^notes ptask agent-runtime --agent retire --origin agent-land --within ledger:o/r:unlisted --keep$' "$LOG"
+  assert_output 1
   printf '1\n' >"$NOTES_FIXTURE/ss.rc"; echo 'o/r: HTTP 502' >"$NOTES_FIXTURE/ss.err"
   run "$LAND" 42 --item ship
   assert_success
@@ -52,12 +55,14 @@ load 'common'
   assert_line --partial 'prs: o/r is in no schedules-sync repos list'
   assert_line 'prs: filed on the agent-runtime outbox'
   assert_line 'landed #42'
-  run grep -c '^notes ptask agent-runtime --agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list' "$LOG"
+  run grep -c '^notes ptask agent-runtime --agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list.* --origin agent-land --cause ledger:o/r:unlisted$' "$LOG"
   assert_output 1
+  run grep -c 'agent retire' "$LOG"
+  assert_output 0
   printf '3\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'prs: a like row is already open on agent-runtime'
+  assert_line 'prs: its row is already open on agent-runtime, or the item that owns it holds it'
   printf '1\n' >"$NOTES_FIXTURE/ptask.agent.add.rc"; echo 'board locked' >"$NOTES_FIXTURE/ptask.agent.added"
   run "$LAND" 42 --item ship
   assert_success
@@ -141,6 +146,14 @@ load 'common'
   assert_output --partial 'prs: filed on the agent-runtime outbox'
   run grep -c 'ptask agent-runtime --agent add' "$SANDBOX/notes.calls"
   assert_output 1
+}
+
+@test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
+  run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
+  run bash -c 'source "$1"; source "$2"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  assert_success
+  assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
 }
 
 # aq_add_stub: the sandbox agent-queue logs each add's argv to aq.add, one call a line, and answers as the real one
@@ -692,6 +705,47 @@ EOF
   run "$LAND" 42 --item ship
   assert_success
   run grep 'ls-remote --heads' "$LOG"
+  assert_failure
+}
+
+@test "a dotfiles landing that cannot read its pair under the forgejo hold requeues its item behind it and exits 6, else refuses (ar-9614)" {
+  # NEGATIVE CONTROL: before ar-9614 a failed pair read under the forgejo hold died "re-run", so a dispatched session kept
+  # its green PR open for hours and tripped fleet-bottleneck (#5759, #5760, #5770 on 2026-12-13).
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
+  echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
+  echo git@github.com:me/.dotfiles-private.git >"$NOTES_FIXTURE/origin.url"
+  mkdir -p "$BATS_TEST_TMPDIR/pub" "$BATS_TEST_TMPDIR/priv"
+  export DOTFILES="$BATS_TEST_TMPDIR/pub" DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # no hold in force: the refusal says re-run, as before
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: listing the branches of '"$BATS_TEST_TMPDIR"'/pub named for ship failed, nothing touched'
+  "$REPO_ROOT/.local/bin/agent-hold" set forgejo --kind resource --by ar-9017 "the private forge answers 403"
+  # a hand session is told the requeue command, and the item stays as it was
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'failed while forgejo since'
+  assert_output --partial 'put ship behind it (agent-queue requeue ship --hold forgejo)'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  # the split search of both owners takes the same way while the hold is in force
+  rm "$NOTES_FIXTURE/remote.fail"
+  touch "$NOTES_FIXTURE/search.fail"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'the search for open PRs naming ship failed while forgejo since'
+  rm "$NOTES_FIXTURE/search.fail"
+  touch "$NOTES_FIXTURE/remote.fail"
+  # the item's own session requeues it behind the hold, the PR in open_pr:, and exits 6
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold forgejo with me/.dotfiles-private#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:forgejo'
+  assert_line 'open_pr: me/.dotfiles-private#42'
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
   assert_failure
 }
 

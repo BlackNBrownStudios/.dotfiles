@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod bar;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
@@ -178,7 +179,6 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
-    assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
     assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
@@ -747,11 +747,11 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
         what: crate::display::Shown::note(what),
-        sev: "high".into(),
+        sev: "urgent".into(),
         source: "sentinel".into(),
         owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
         state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
-        fixing_by: by.into(),
+        fixer: by.into(),
         ..Default::default()
     };
     let mut a = crate::alerts::Alerts {

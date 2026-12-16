@@ -80,6 +80,27 @@ real_epic_board() {
   assert_equal "$(agent-queue show d --json | jq -r .note)" "session game-d ended; report $SANDBOX/doc.md and its open PR waits on its validate item's verdict, whose agent-land closes it"
 }
 
+@test "reap: red items with a report whose cause triage still lists park in review on one list read a pass, and close ok once it clears (ar-9813)" {
+  project game beta "$SANDBOX/repos/game"
+  for s in 1 2; do
+    stub wt "echo game-r$s"
+    agent-queue add --project game --slug "r$s" --tags "red cause:c0ffee0$s" "fix(runner): gc is FAILED" >/dev/null
+    cmd_start --item "r$s" >/dev/null
+    agent-queue set "r$s" report="$SANDBOX/doc.md" >/dev/null
+  done
+  printf 'red cause:c0ffee01\tgc\nred cause:c0ffee02\tci\n' > "$NOTES_FIXTURE/causes"
+  stub fleet-triage 'echo "fleet-triage $*" >> "$NOTES_FIXTURE/triage.log"; cat "$NOTES_FIXTURE/causes"'
+  run cmd_reap
+  assert_success
+  for s in r1 r2; do assert_equal "$(agent-queue show "$s" --json | jq -r .state)" review; done
+  assert_equal "$(agent-queue show r1 --json | jq -r .note)" "session game-r1 ended; report $SANDBOX/doc.md and its cause is still red, so it stays in review until that clears"
+  # NEGATIVE CONTROL for the cost: two parked items, one read of the list
+  assert_equal "$(grep -c -- '--causes' "$NOTES_FIXTURE/triage.log")" 1
+  : > "$NOTES_FIXTURE/causes"
+  run cmd_reap
+  for s in r1 r2; do assert_equal "$(agent-queue show "$s" --json | jq -r '[.state, .status] | join("|")')" 'done|ok'; done
+}
+
 @test "reap: a preempt marker past the rest window is pruned, a fresh one is kept (ar-3470)" {
   mkdir -p "$FLEET_DISPATCH_DIR/preempted"
   touch -d '-90 min' "$FLEET_DISPATCH_DIR/preempted/old"
@@ -153,6 +174,28 @@ real_epic_board() {
   assert_output --partial 'unpark keeps no run units for urgent now-one: '
   assert_called 'claude-acct unpark game-agent-l2'
   [ -n "$(qitem queued now-one)" ] || fail "the urgent item started past the load hold"
+}
+
+# P6 (ar-9812): a fix(plan) row carries its plan's cause, so the pass that finds the plan no orphan closes it; a row
+# whose plan the pass did not judge (no unheld ledger line names it) stays, as does one whose plan is still an orphan.
+@test "reap: a fix(plan) row retires once its plan is no orphan; one for a plan the pass did not judge stays (P6)" {
+  unset AGENT_CALLER_FAKE
+  stub agent-ask 'echo other-session'
+  stub agent-queue 'case "$1" in add) echo "agent-queue: --plan x.md: could not read its Phases checklist: no ## Phases" >&2; exit 1 ;; esac; exit 0'
+  jq -n '{trackers: {game: {lab: "game"}}, paths: {}}' > "$DISPATCH_PROJECT_MAP"
+  approved_plan orphan gone-session
+  printf '%s\t%s\n' fix-orphan '- [ ] fix(plan): orphan: refused <!-- id:gm-1 cause:plan:orphan origin:fleet-dispatch -->' \
+    fix-other '- [ ] fix(plan): other: refused <!-- id:gm-2 cause:plan:other origin:fleet-dispatch -->' > "$NOTES_FIXTURE/rows.game.agent"
+  run reconcile_plans
+  assert_success
+  # still an orphan: its row stays, and the row of a plan no ledger line names is never judged
+  run grep -c '^fix-[a-z]*.- \[ \]' "$NOTES_FIXTURE/rows.game.agent"
+  assert_output 2
+  sed -i 's/^- \[ \]/- [x]/' "$SANDBOX/orphan.md"
+  run reconcile_plans
+  assert_success
+  grep -q '^fix-orphan.- \[x\]' "$NOTES_FIXTURE/rows.game.agent" || fail "the fix(plan) row of a finished plan stayed open"
+  grep -q '^fix-other.- \[ \]' "$NOTES_FIXTURE/rows.game.agent" || fail "a row whose plan the pass did not judge was closed"
 }
 
 @test "reap queues an approved plan whose session is gone as its phase items, chained by after:, and files it once" {
@@ -552,13 +595,16 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # the brief is several lines, so the add is matched across them
   tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
-  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify|auto:epics|high|game'
+  assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
   assert_output --partial 'Verify epic gm-5 on game: "ranked matches".'
   # a count of started or unowned rows is row-state's, not a hand match of item: slugs (ar-8725)
   assert_output --partial 'fleet-dispatch row-state --dry-run --json'
   assert_output --partial 'notes --profile bnb ptask game done gm-5 --proof "<evidence>"'
   assert_output --partial 'post one agent-ask'
+  # a file kept as proof goes in the evidence store, which the pass makes (ar-9787)
+  assert_output --partial "saved as ${AGENT_STORE_DIR:-$HOME/.agent}/evidence/gm-5-<what>-<date>-<time>.<ext>, its path named in the proof."
+  assert [ -d "${AGENT_STORE_DIR:-$HOME/.agent}/evidence" ]
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
   assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
   assert_output --partial 'Every gap row carries both the goal: and the check: line'
@@ -574,6 +620,17 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # a returned item keeps the slug spent
   agent-queue return verify-gm-5-4 --why 'not now' >/dev/null
   reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+}
+
+@test "reap queues no verify item when the evidence store does not resolve, never one with an empty brief (ar-9787)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
+  jq 'del(.stores.evidence)' "$REPO_ROOT/.config/agent-stores/stores.json" >"$SANDBOX/stores.json"
+  AGENT_STORES_REGISTRY="$SANDBOX/stores.json" run reconcile_epics
+  assert_failure
+  assert_output --partial 'the evidence store did not resolve'
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
 }
 

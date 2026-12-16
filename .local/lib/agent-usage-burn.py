@@ -15,7 +15,10 @@ Sources and what each one is trusted for:
                sessions that report it) and the account, read from the transcript path's account dir.
   cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
                sessions keep their bill, the rest are priced at rates fitted to the billed ones.
-               Prometheus down means no dollar figure and a cost_error, never the billed-only sum.
+               A window starting inside Prometheus's history (about a week) reads Prometheus; an
+               older one reads VictoriaMetrics (prom.sh vm_q, two years), since a session that ran
+               on a worker host has no transcript here and its bill is its only cost. The store
+               down means no dollar figure and a cost_error, never the billed-only sum.
   outcomes     $OUTCOMES_ROOT/*/*.jsonl. Merged PRs, one per repo#number merged in the window,
                and which session merged them (the zero-merge share is over transcript context).
   dream log    $DREAM_LOG. Dream runs per night (dry runs left out).
@@ -54,6 +57,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agent_store import store_dir  # noqa: E402
+from agent_usage_requests import Parts, Requests  # noqa: E402
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -100,160 +104,6 @@ IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
 IDLE_SHORT = 300     # the default cache TTL
 ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
 CONTINUED = "This session is being continued"  # a compaction summary's opening words
-
-# Where each part of a recorded request's system-role text starts. Text before the first
-# marker is system_other.
-SYS_PARTS = [("preflight", r"SessionStart hook additional context"), ("environment", r"^# Environment\n"),
-             ("deferred_list", r"^The following deferred tools are now available"),
-             ("agent_listing", r"^Available agent types for the Agent tool"),
-             ("mcp_instructions", r"^# MCP Server Instructions"),
-             ("skill_listing", r"^The following skills are available for use with the Skill tool")]
-
-
-def shape_parts(shape):
-    """(parts, tools) of a request shape: the system prompt and each tool's schema, in chars."""
-    parts, tools = Counter(), Counter()
-    parts["system_prompt"] = sum(len(b.get("text", "")) for b in shape.get("system") or [])
-    for t in shape.get("tools") or []:
-        n = t.get("name", "?")
-        tools[n] = len(json.dumps(t))
-        parts["tools_mcp" if n.startswith("mcp__") else "tools_builtin"] += tools[n]
-    return parts, tools
-
-
-def blob_parts(m):
-    """Chars per part of one recorded message: the system-role listings, the CLAUDE.md /
-    MEMORY.md files in a user message's first block, the prompt, and the rest."""
-    parts = Counter()
-    content = m.get("content") or []
-    for j, b in enumerate([content] if isinstance(content, str) else content):
-        if isinstance(b, str):
-            b = {"type": "text", "text": b}
-        elif not isinstance(b, dict):
-            b = {}
-        txt = b.get("text", "")
-        if m.get("role") == "system":
-            pos = sorted((x.start(), n) for n, pat in SYS_PARTS for x in [re.search(pat, txt, re.M)] if x)
-            parts["system_other"] += pos[0][0] if pos else len(txt)
-            for k, (at, n) in enumerate(pos):
-                parts[n] += (pos[k + 1][0] if k + 1 < len(pos) else len(txt)) - at
-        elif j == 0 and "Contents of /" in txt:
-            for seg in re.split(r"(?=Contents of /)", txt):
-                f = re.match(r"Contents of (\S+)", seg)
-                if not f:
-                    parts["instructions_other"] += len(seg)
-                elif f.group(1).endswith("MEMORY.md"):
-                    parts["memory_md"] += len(seg)
-                elif os.path.basename(os.path.dirname(f.group(1))).startswith(".claude"):
-                    parts["global_claude_md"] += len(seg)
-                else:
-                    parts["repo_claude_md"] += len(seg)
-        elif m.get("role") == "user" and b.get("type") == "text":
-            parts["prompt"] += len(txt)
-        else:
-            parts["conversation"] += len(json.dumps(b))
-    return parts
-
-
-class Parts:
-    """Parts of a set of recorded requests: chars per part, and each tool's schema over the
-    requests that carry it (a mean over all requests would shrink a tool few sessions load)."""
-
-    def __init__(self):
-        self.n, self.ctx = 0, 0
-        self.parts, self.tool_chars, self.tool_n = defaultdict(list), Counter(), Counter()
-
-    def add(self, ctx, parts, tools):
-        self.n += 1
-        self.ctx += ctx
-        for k, v in parts.items():
-            if v:
-                self.parts[k].append(v)
-        self.tool_chars.update(tools)
-        self.tool_n.update(tools.keys())
-
-    def chars(self):
-        return sum(sum(v) for v in self.parts.values())
-
-    def cpt(self):
-        """Chars a token over these requests, or None with none recorded."""
-        return self.chars() / self.ctx if self.ctx else None
-
-    def summary(self, cpt=None):
-        """cpt: chars a token, to turn each part into a share of these requests' context."""
-        total, n = self.chars(), self.n
-        keys = sorted(self.parts, key=lambda k: (-sum(self.parts[k]), k))
-        out = {"requests": n, "parts": {}}
-        if not cpt:  # these requests' own ratio, true only when they are nearly all fixed text
-            out["chars_per_token"] = round(self.cpt(), 2) if self.ctx else None
-        for k in keys:
-            v = self.parts[k]
-            out["parts"][k] = {"median_chars": int(statistics.median(v + [0] * (n - len(v)))),
-                               "mean_chars": sum(v) // n, "share": round(sum(v) / total, 3)}
-            if cpt:
-                out["parts"][k]["context_share"] = round(sum(v) / cpt / self.ctx, 4) if self.ctx else None
-        out["tools_mean_chars"] = {k: c // self.tool_n[k] for k, c in self.tool_chars.most_common(12)}
-        out["tool_requests"] = {k: self.tool_n[k] for k, _ in self.tool_chars.most_common(12)}
-        return out
-
-
-class Requests:
-    """One transcript's recorded requests, each resolved to its parts. A request keeps only its
-    own tail: its parts are its base's plus the tail's, so a long session is one pass, and only
-    a request that drops messages (keep under its base's length) walks the chain back. Shapes
-    and blobs are keyed by content hash, so their parts are worked out once for every file."""
-    shapes, blobs = {}, {}
-
-    def __init__(self):
-        self.reqs = {}
-
-    def blob(self, h):
-        return self.blobs.get(h) or Counter()
-
-    def hashes(self, ref):
-        chain = []
-        while ref:
-            chain.append(self.reqs[ref])
-            ref = chain[-1]["base"]
-        h = []
-        for r in reversed(chain):
-            h = h[:r["keep"]] + r["tail"]
-        return h
-
-    def line(self, d):
-        t = d.get("type")
-        if t == "api-request-shape":
-            h = d.get("shapeHash")
-            if h and h not in self.shapes:
-                self.shapes[h] = shape_parts(d.get("shape") or {})
-        elif t == "api-request-blob":
-            h = d.get("hash")
-            if h and h not in self.blobs:
-                self.blobs[h] = blob_parts(d.get("message") or {})
-        elif t == "api-request" and d.get("id"):
-            base, keep, tail = d.get("base"), d.get("keep") or 0, d.get("tail") or []
-            if base and base not in self.reqs:
-                return  # its base is in another file (a resume): its parts are unknown
-            b = self.reqs.get(base) or {"n": 0, "parts": Counter()}
-            if keep < b["n"]:
-                parts = Counter()
-                for h in self.hashes(base)[:keep]:
-                    parts.update(self.blob(h))
-            else:
-                parts = b["parts"].copy()
-            for h in tail:
-                parts.update(self.blob(h))
-            self.reqs[d["id"]] = {"base": base, "keep": keep, "tail": tail, "n": min(keep, b["n"]) + len(tail),
-                                  "parts": parts, "shape": d.get("shapeHash")}
-
-    def parts(self, ref):
-        """(parts, tools) of request `ref`, or None when it was not recorded."""
-        r = self.reqs.get(ref)
-        if r is None or r["shape"] not in self.shapes:  # no hash is never a key, so it is unrecorded
-            return None
-        sp, tools = self.shapes[r["shape"]]
-        return sp + r["parts"], tools
-
 
 def ts(s):
     try:
@@ -788,18 +638,39 @@ class PromError(Exception):
     pass
 
 
-def prom(query, at):
-    """One instant query through prom.sh, the one owner of the URL and its env."""
+_PROM_FROM = []   # Prometheus's oldest sample, read once a run
+
+
+def _query(store, query, at):
+    """One instant query through prom.sh, the one owner of both endpoints and their env."""
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
+    # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$0"; prom_q "$1" "$2"', lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$0"; ' + store + ' "$1" "$2"', lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
             raise ValueError
         return json.loads(r.stdout)["data"]["result"]
     except (ValueError, KeyError) as e:
-        raise PromError(f"Prometheus did not answer: {query[:60]}") from e
+        name = "Prometheus" if store == "prom_q" else "VictoriaMetrics"
+        raise PromError(f"{name} did not answer: {query[:60]}") from e
+
+
+def prom(query, at, since=None):
+    """One instant query at `at`. A window query names its start in `since`: one starting inside Prometheus's
+    history (about a week) reads Prometheus, which every fleet host reaches; an older one reads VictoriaMetrics
+    (two years), which only a host with CC_KUBE_CONTEXT reaches. Either store down is a PromError, never the other."""
+    if since is not None:
+        if not _PROM_FROM:
+            r = _query("prom_q", "min(prometheus_tsdb_lowest_timestamp_seconds)", dt.datetime.now().timestamp())
+            try:
+                _PROM_FROM.append(float(r[0]["value"][1]))
+            except (IndexError, KeyError, TypeError, ValueError) as e:
+                raise PromError("Prometheus did not answer: its history start") from e
+        if since < _PROM_FROM[0]:
+            return _query("vm_q", query, at)
+    return _query("prom_q", query, at)
 
 
 def clean_model(m):
@@ -866,8 +737,8 @@ def fit_rates(samples):
 
 def carried_rates(tokens_dir):
     """{model: rate row plus `from`, the day it was fitted} from the newest token snapshot that fitted each model.
-    A per-token price belongs to the model, not the day, so a window Prometheus no longer covers (it keeps
-    7 days) is priced at the last fitted rate instead of not at all."""
+    A per-token price belongs to the model, not the day, so a window with too few billed sessions to fit
+    is priced at the last fitted rate instead of not at all."""
     out = {}
     for f in sorted(glob.glob(os.path.join(tokens_dir, "????-??-??.json")), reverse=True)[:CARRY_SNAPSHOTS]:
         try:
@@ -887,9 +758,9 @@ def price_samples(at):
     w = f"{FIT_HOURS}h"
     q = "sum by (session_id, model{})(max_over_time({}[" + w + "]))"
     cost = {(r["metric"].get("session_id"), clean_model(r["metric"].get("model"))): float(r["value"][1])
-            for r in prom(q.format("", PROM_COST), at)}
+            for r in prom(q.format("", PROM_COST), at, at - FIT_HOURS * 3600)}
     toks = defaultdict(lambda: [0.0] * len(TOKEN_TYPES))
-    for r in prom(q.format(", type", PROM_TOKENS), at):
+    for r in prom(q.format(", type", PROM_TOKENS), at, at - FIT_HOURS * 3600):
         kind = PROM_TOKEN_TYPES.get(r["metric"].get("type"))
         if kind:
             key = (r["metric"].get("session_id"), clean_model(r["metric"].get("model")))
@@ -905,9 +776,9 @@ def measured_in_window(start, end):
     """{(session, model): (usd spent inside the window, runner label)}. A counter's window maximum less its
     last value before the window: `increase` loses the first sample of a short session."""
     secs = int(end - start)
-    now = prom(f"sum by (session_id, model, agentctl_runner)(max_over_time({PROM_COST}[{secs}s]))", end)
+    now = prom(f"sum by (session_id, model, agentctl_runner)(max_over_time({PROM_COST}[{secs}s]))", end, start)
     before = {(r["metric"].get("session_id"), clean_model(r["metric"].get("model"))): float(r["value"][1])
-              for r in prom(f"sum by (session_id, model)(max_over_time({PROM_COST}[{PROM_LOOKBACK}] offset {secs}s))", end)}
+              for r in prom(f"sum by (session_id, model)(max_over_time({PROM_COST}[{PROM_LOOKBACK}] offset {secs}s))", end, start)}
     out = {}
     for r in now:   # one session can carry several runner labels; what came before comes off once
         key = (r["metric"].get("session_id"), clean_model(r["metric"].get("model")))
@@ -1028,7 +899,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     sess = defaultdict(lambda: {"measured": 0.0, "estimated": 0.0, "priced": 0.0, "whole": True, "runner": None,
                                 "models": defaultdict(float), "tokens": 0})
     # a name the direct bills also fit is direct traffic, whatever the gateway calls its own routes
-    gateway_models = {r["metric"].get("model") for r in prom("sum by (model)(litellm_spend_metric_total)", end)} - fitted
+    gateway_models = {r["metric"].get("model") for r in prom("sum by (model)(litellm_spend_metric_total)", end, end)} - fitted
     for (sid, model), (usd, runner) in measured.items():
         if usd > 0 and model not in gateway_models:
             sess[sid]["measured"] += usd
@@ -1094,7 +965,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     share = max(0.0, sum(billed.values()) / sum(priced.values()) - 1) if priced else 0.0
     top = max([billed[o] / priced[o] - 1 for o in billed if billed[o] >= HELPER_MIN_BILLED] + [0.0])
 
-    gateway = sum(float(r["value"][1]) for r in prom(f"sum(increase(litellm_spend_metric_total[{int(end - start)}s]))", end))
+    gateway = sum(float(r["value"][1]) for r in prom(f"sum(increase(litellm_spend_metric_total[{int(end - start)}s]))", end, start))
     other, other_rows, other_unpriced = other_harnesses(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
     other = {k: {"usd": round(v["usd"], 2), "sessions": v["sessions"], "priced": v["priced"], "source": ",".join(sorted(v["sources"])) or None}
              for k, v in other.items()}

@@ -326,7 +326,7 @@ liveness_runner() {
   printf '%s: FAILED\n' "$1" >> "$TRIAGE_WATCH_STATE/fleet-liveness.out"
 }
 
-@test "hold: fleet-liveness going red after cleanup merges is one row naming them, in place of the watch's" {
+@test "hold: fleet-liveness going red after cleanup merges is one row naming them, the watch's trip a symptom under it" {
   hold_setup
   liveness_runner tool o/r x
   liveness_runner tool2 O/R y
@@ -337,7 +337,9 @@ liveness_runner() {
   cleanup old -100000 8 ddd44444 w
   watch fleet-liveness TRIP -3600 urgent
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+  assert_line "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merges near (PR 5 at aaa11111), near2 (PR 6 at bbb22222): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+  assert_line --regexp '^  symptom: check\(watch\): fleet-liveness tripped since '
+  assert_equal "${#lines[@]}" 2
 }
 
 @test "hold: a fleet-liveness with a row: key is folded into the hold row too" {
@@ -348,8 +350,9 @@ liveness_runner() {
   parses 'fix(liveness): x' fix liveness x
   echo 'row: fix(liveness)' >> "$TRIAGE_WATCHES/fleet-liveness.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_output --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"
-  refute_output --partial 'flipped red'
+  assert_line --partial "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge near (PR 5 at aaa11111)"
+  assert_line --regexp '^  symptom: fix\(liveness\): .*flipped red'
+  assert_equal "${#lines[@]}" 2
 }
 
 @test "hold: fleet-liveness names no cleanup merge that cannot reach the tripped runner (ar-1332)" {
@@ -371,7 +374,9 @@ liveness_runner() {
   # the same path in the runner's own repo is a suspect
   liveness_runner tool o/r .local/bin/agentctl-trader-research-sync
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_output "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge ar-275 (PR 1625 at bc7b9807): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+  assert_line "fix(hold): liveness-$((T0 - 3600)) went red after cleanup merge ar-275 (PR 1625 at bc7b9807): fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness #high"
+  assert_line --regexp '^  symptom: check\(watch\): fleet-liveness tripped since '
+  assert_equal "${#lines[@]}" 2
   cleanup unread -6600 1700 fff66666 .local/bin/agentctl-trader-research-sync
   touch "$GHD/down"
   run "$SUBJECT_TRIAGE" triage --dry-run
@@ -493,9 +498,10 @@ liveness_runner() {
   assert_output 0
   # a twin a pass filed before the fix landed is closed, not kept
   board_row ' ' "$key after cleanup merge a (PR 5 at b943549e): x"
+  id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -cF -- "--agent done $key" "$NLOG"
+  run grep -cF -- "--agent done $id " "$NLOG"
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 0

@@ -296,7 +296,7 @@ impl App {
             Tab::Releases => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Settings => format!("<-/-> part  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
+            Tab::Settings => self.on.tables.footer(self.on.settings, tabs),
             Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
             Tab::Stack if self.stv.open => {
                 "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
@@ -695,6 +695,7 @@ impl App {
                 crate::settingstab::lines(
                     self.polls.settings.data.as_ref(),
                     self.on.settings,
+                    &self.on.tables,
                     self.p,
                     w,
                 ),

@@ -40,6 +40,8 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage // "-", .lost] | join("|")' <<<"$it")" 'queued|-|razer-laptop sid-a'
+  # Its tree is left to wt gc there: an archive would wait on the dead host's ssh (reap_archive, ar-9532).
+  if grep -q "fix-crash's tree" "$FLEET_DISPATCH_JOURNAL"; then fail "reap tried to archive a tree on a lost host"; fi
   # The run went with the machine: counted by its cause, never scored (ar-4725).
   assert_called 'model-lane outcome r-lost unrated --cause lost'
   run item_brief "$it"

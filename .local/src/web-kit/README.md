@@ -6,7 +6,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 
 | File | What it is |
 |---|---|
-| `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, type scale, dark mode, the two `@font-face` rules, and the body base |
+| `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, the 4px spacing scale and sidebar width, type scale, dark mode, the two `@font-face` rules, and the body base |
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |

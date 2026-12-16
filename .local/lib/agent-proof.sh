@@ -212,14 +212,20 @@ proof_report() {
   # one unit run (agentctl-inbox-triage --watch), with no PENDING seed between, and a runner that
   # reports bad twice in one pass pages on that pass, as before the count. A BLOCKED pass did no work,
   # so it says nothing about the fault and leaves the count as it is. Written before last-outcome, so
-  # a reader never sees a new bad verdict without its count.
+  # a reader never sees a new bad verdict without its count. PROOF_BAD_STREAK=<n> sets the count
+  # instead: agentctl-steps passes its longest bad step's, since a fault lives in a step.
   case "$verdict" in
     FAILED|STALLED)
       local streak
-      proof_streak_carry "$name"
-      streak="$(cat "$dir/bad_streak" 2>/dev/null)" || streak=0
-      [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
-      printf '%s' "$((streak + 1))" > "$dir/bad_streak" 2>/dev/null || true ;;
+      if [[ "${PROOF_BAD_STREAK:-}" =~ ^[1-9][0-9]*$ ]]; then
+        streak="$PROOF_BAD_STREAK"
+      else
+        proof_streak_carry "$name"
+        streak="$(cat "$dir/bad_streak" 2>/dev/null)" || streak=0
+        [[ "$streak" =~ ^[0-9]+$ ]] || streak=0
+        streak=$((streak + 1))
+      fi
+      printf '%s' "$streak" > "$dir/bad_streak" 2>/dev/null || true ;;
     BLOCKED) ;;
     *) rm -f "$dir/bad_streak" ;;
   esac

@@ -139,7 +139,7 @@ struct Held<'a> {
     lanes: Vec<HeldLane<'a>>,
     rows: Vec<&'a Entry>,
     /// Why quarantine.json did not parse: the table's red line.
-    error: Option<&'a str>,
+    error: Option<&'a hub_core::display::Shown>,
     table: Summary,
 }
 
@@ -166,7 +166,7 @@ struct Flake<'a> {
     /// Why the score cannot be trusted by its age.
     stale: Option<String>,
     /// Why the file did not parse: the table's red line.
-    error: Option<&'a str>,
+    error: Option<&'a hub_core::display::Shown>,
     rows: Vec<&'a flake_read::Entry>,
     table: Summary,
 }
@@ -196,7 +196,7 @@ fn flake<'a>(r: &'a Reading, repo: Option<&str>, now: i64, q: &Query) -> Flake<'
             level: w.level(),
         }),
         stale: file.and_then(|f| f.stale(now)),
-        error: r.error.as_deref(),
+        error: r.error.as_ref(),
         rows,
         table,
     }
@@ -219,7 +219,7 @@ fn held<'a>(b: &'a Builds, entries: &'a [Entry], q: &Query) -> Held<'a> {
             })
             .collect(),
         rows,
-        error: b.quarantine_error.as_deref(),
+        error: b.quarantine_error.as_ref(),
         table,
     }
 }
@@ -466,7 +466,7 @@ type ShownKey = (
 struct FromBuilds {
     runs: Vec<PickRun>,
     quarantine: Vec<quarantine::Lane>,
-    quarantine_error: Option<String>,
+    quarantine_error: Option<hub_core::display::Shown>,
 }
 
 impl FromBuilds {
@@ -557,7 +557,7 @@ pub async fn get(q: Query, items: (Vec<Item>, Option<String>)) -> String {
     let flake = off(|| flake_read::read(&flake_json()))
         .await
         .unwrap_or_else(|e| Reading {
-            error: Some(e),
+            error: Some(hub_core::display::Shown::note(&e)),
             ..Default::default()
         });
     let registry = project_map::cached();

@@ -624,10 +624,11 @@ prs_cell() {
 # A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
 # check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
 # a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
-# close --self wait on "could not read" forever (home-config#2308, ar-8760).
+# close --self wait on "could not read" forever (home-config#2308, ar-8760). A forge that cannot be read
+# (forge_of fails: an unbuilt fleet-forge) keeps the red, so its Actions read says what it could not read.
 open_pr_ci() {
-  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
-  [ "${red:--}" = - ] || [ "$(forge_of "$d")" = origin ] || red=-
+  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key f
+  [ "${red:--}" = - ] || ! f="$(forge_of "$d")" || [ "$f" = origin ] || red=-
   [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
   [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
   ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"
@@ -647,16 +648,18 @@ refused_wait() {
 }
 
 # open_pr_owner <owner/repo#n, lowercased> <state regex> <fields, space list> <own slugs, comma list|-> <sid> <me>
-# <queue lines: q_row> -> the slug of the first item whose state matches, that is not one of the own slugs, not this
-# session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless it is queued, and whose <fields>
-# (pr, open_pr) list the PR, else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
+# <queue lines: q_row> [<land: 1 also takes a land step of the PR>] -> the slug of the first item whose state matches, that
+# is not one of the own slugs, not this session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless
+# it is queued, and whose <fields> (pr, open_pr) list the PR, or with <land> 1 whose title makes it a land step of the PR
+# (.local/lib/land-step.jq lands_pr, ar-9523), else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
 open_pr_owner() {
-  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" 'first(inputs
+  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" --arg land "${8:-0}" "${LAND_STEP_JQ:?land-step.jq not loaded}"'first(inputs
     | select(.state // "" | tostring | test($keep))
     | select(.slug as $s | $own | contains("," + $s + ",") | not)
     | select((.state == "queued") or ((((.session // "") == $me and $me != "")
         or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
-    | select([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$7" 2>/dev/null
+    | select(([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref))
+        or ($land == "1" and lands_pr($ref))) | .slug) // empty' <<<"$7" 2>/dev/null
 }
 
 # base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not

@@ -597,9 +597,9 @@ fn the_flake_table_lists_the_flagged_cases_worst_first_under_the_gate_line() {
         "the stable case is not flagged"
     );
     assert_eq!(rows[1]["verdict"], "flaky");
-    assert_eq!(rows[1]["fails"], "9/100");
-    assert_eq!(rows[1]["bound"], "14.0%");
-    assert_eq!(rows[1]["flips"], "3o");
+    assert_eq!(rows[1]["fails"]["text"], "9/100");
+    assert_eq!(rows[1]["bound"]["text"], "14.0%");
+    assert_eq!(rows[1]["flips"]["text"], "3o");
     assert_eq!(rows[1]["cause"], "clock");
     assert_eq!(v["repo"], "Org/App");
     assert_eq!(v["cases"], 4);
@@ -674,7 +674,10 @@ fn a_malformed_file_shows_the_parse_error_and_a_missing_one_draws_nothing() {
     std::fs::write(&p, "{\"repos\": [").unwrap();
     let v = flake_body(&flake_read::read(&p), Query::default());
     assert!(
-        v["error"].as_str().unwrap().starts_with("flake.json: "),
+        v["error"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("flake.json: "),
         "{v}"
     );
     assert!(v["rows"].as_array().unwrap().is_empty());
