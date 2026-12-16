@@ -1313,13 +1313,15 @@ jobs:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
+      # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           mkdir -p base/.local/src/fleet/target/release
-          for b in agent-queue claude-acct agent-ask fleet-bench fleet-forge; do
+          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+            grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
           done
@@ -1332,6 +1334,7 @@ jobs:
             base/.local/src/fleet/target/release/claude-acct
             base/.local/src/fleet/target/release/agent-ask
             base/.local/src/fleet/target/release/fleet-bench
+            base/.local/src/fleet/target/release/fleet-sessions
             base/.local/src/fleet/target/release/fleet-forge
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).
