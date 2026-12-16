@@ -758,6 +758,7 @@ fleet-dispatch	pass_gate	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_record	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	room_record	.local/src/fleet-dispatch/lib/pass.sh
+fleet-dispatch	room_flush	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle_board	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	triage_pass	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_mark	.local/src/fleet-dispatch/lib/pass.sh
