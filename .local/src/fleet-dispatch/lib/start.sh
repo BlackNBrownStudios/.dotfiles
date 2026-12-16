@@ -451,7 +451,8 @@ start_wt_failed() {
 }
 
 # start_wt_new -- start_fresh's wt new, run in a subshell (its cd and pipefail stay there); prints the session wt
-# printed. It runs under its measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's unset
+# printed, which start_fresh takes past a failed or killed run only when that session is live. It runs under its
+# measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's unset
 # (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
 # DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
 # outlives it; ar-9900). Reads start_fresh's host, cwd, cmd, base and server.
@@ -497,7 +498,7 @@ start_fresh() {
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
   local wrc=0
   session=$(start_wt_new) || wrc=$?
-  [ -n "$session" ] || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`

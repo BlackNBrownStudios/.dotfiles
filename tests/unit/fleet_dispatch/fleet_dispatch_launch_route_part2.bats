@@ -209,10 +209,11 @@ bats_require_minimum_version 1.5.0
   project game beta "$SANDBOX/repos/game"
   queued_item mine high "$(date -u +%FT%TZ)"
   mkfifo "$NOTES_FIXTURE/in.wt"
-  # A local wt new that spawns a child holding stdout (as ar-9889's git rev-list / git fetch did) and hangs
-  # before it prints a session.
+  # A local wt new that prints a line that names no session, then spawns a child holding stdout (as ar-9889's
+  # git rev-list / git fetch did) and hangs: killed, its line is no start.
   stub wt 'echo $$ > "$NOTES_FIXTURE/wt.pid"
 ! flock -n "$FLEET_DISPATCH_DIR/.lock" true && echo held > "$NOTES_FIXTURE/lock.held"
+echo bogus-session
 sleep 60 &
 echo $! > "$NOTES_FIXTURE/wt-child.pid"
 echo in > "$NOTES_FIXTURE/in.wt"
