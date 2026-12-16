@@ -83,19 +83,11 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
 /// three problems at the inbox.
 fn stuck() -> Pipeline {
     let mut p = pipe(2.25);
-    let q = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "queued")
-        .unwrap();
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
     (q.oldest_min, q.in_24h, q.out_24h) = (Some(5472.0), Some(110), Some(220));
     (q.age_p90_min, q.bound, q.ratio, q.score) =
         (Some(4080.0), Some(720.0), Some(5.67), Some(5.67));
-    let d = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "dispatch")
-        .unwrap();
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     // Dispatch has no age, only a hold measured against its starved bound.
     (d.age_p90_min, d.bound, d.ratio) = (None, None, None);
     d.verdict = Some("stopped".into());
@@ -114,11 +106,7 @@ fn stuck() -> Pipeline {
             n: 4,
         },
     ];
-    let i = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "inbox")
-        .unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     i.problems_n = Some(3);
     for (n, why, kind) in [(1, "", "failed"), (4, "no project", "refused")] {
         i.problems.push(Problem {
@@ -427,11 +415,7 @@ fn a_loop_sits_on_the_state_it_leaves_only() {
 fn the_inbox_says_its_arrivals_by_source_and_its_growth_while_past_bound() {
     let mut p = pipe(0.5);
     counted(&mut p);
-    let i = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "inbox")
-        .unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.in_24h, i.out_24h, i.score) = (Some(800), Some(48), Some(1.2));
     let r = build(Some(&queue()), Some(p), &stages());
     let inbox = node_at(&r, "inbox");
@@ -495,7 +479,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
 fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail() {
     let mut p = pipe(0.5);
     let mut i = p.stages[0].clone();
-    i.chain_step = "intake".into();
+    i.stage = "intake".into();
     (i.age_p90_min, i.bound, i.ratio, i.problems_n) = (None, None, None, None);
     (i.measure, i.measure_bound, i.score) = (Some(156.0), Some(360.0), Some(0.43));
     i.verdict = Some("stopped".into());
@@ -728,11 +712,7 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
         node,
     };
     let mut p = pipe(0.5);
-    let i = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "inbox")
-        .unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(3024.0), Some(2880.0), Some(1.05));
     let calm = build(Some(&queue()), Some(p.clone()), &stages());
     assert_eq!(
@@ -767,11 +747,7 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
 #[test]
 fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
     let mut p = pipe(0.5);
-    let i = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "inbox")
-        .unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
     i.why = vec![
         Reason {
@@ -790,11 +766,7 @@ fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
     );
     // A link past its bound says its reason too: with no hold, dispatch's first.
     let mut p = pipe(0.5);
-    let a = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "dispatch")
-        .unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(70.0), Some(50.0), Some(1.4));
     a.why = vec![Reason {
         reason: Shown::note("a start failed"),
@@ -807,11 +779,7 @@ fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
     );
     // Dispatch's reason is its hold, as the snapshot's.
     let mut p = pipe(0.5);
-    let d = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "dispatch")
-        .unwrap();
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     (d.score, d.held) = (Some(1.2), Some(Shown::note("slots, 41 live over 40")));
     let r = build(Some(&queue()), Some(p), &stages());
     assert_eq!(
@@ -820,11 +788,7 @@ fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
     );
     // NEGATIVE CONTROL: a runnable item is no reason, and a step with none ends at its age.
     let mut p = pipe(0.5);
-    let i = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "inbox")
-        .unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
     i.why = vec![Reason {
         reason: Shown::note("runnable"),
@@ -860,7 +824,7 @@ fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
     let unread = build(Some(&queue()), None, &stages());
     assert_eq!(node_at(&unread, "backlog").count, None);
     let mut p = pipe(0.5);
-    p.steps.retain(|s| s.chain_step != "backlog");
+    p.steps.retain(|s| s.stage != "backlog");
     let no_step = build(Some(&queue()), Some(p), &stages());
     assert_eq!(node_at(&no_step, "backlog").count, None);
 }
@@ -868,14 +832,10 @@ fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
 #[test]
 fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let mut p = pipe(0.5);
-    let a = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "promote")
-        .unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "promote").unwrap();
     (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
     a.moves_24h = Some(12);
-    let review = p.steps.iter_mut().find(|s| s.chain_step == "review");
+    let review = p.steps.iter_mut().find(|s| s.stage == "review");
     if let Some(rv) = review {
         rv.why = vec![
             Reason {
@@ -889,7 +849,7 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
         ];
     } else {
         let mut rv = p.steps[0].clone();
-        rv.chain_step = "review".into();
+        rv.stage = "review".into();
         rv.why = vec![
             Reason {
                 reason: Shown::note("land failed, checks: gate"),
@@ -923,11 +883,7 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
 #[test]
 fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
     let mut p = pipe(0.5);
-    let a = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "promote")
-        .unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     let r = build(Some(&queue()), Some(p), &stages());
     let facts = lines(&link_at(&r, "promote").facts);
@@ -945,11 +901,7 @@ fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
 #[test]
 fn up_next_says_its_holds_in_words_and_leaves_the_ready_ones_to_its_subline() {
     let mut p = pipe(0.5);
-    let q = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "queued")
-        .unwrap();
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
     q.why = ["runnable", "after", "ask", "held"]
         .iter()
         .zip([3, 20, 12, 0])
@@ -995,7 +947,7 @@ fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
     let mut p = pipe(0.5);
     p.steps
         .iter_mut()
-        .find(|s| s.chain_step == "inbox")
+        .find(|s| s.stage == "inbox")
         .unwrap()
         .problems_n = Some(2);
     let r = build(Some(&queue()), Some(p), &stages());
@@ -1005,11 +957,7 @@ fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
 #[test]
 fn a_parts_problems_are_its_parents() {
     let mut p = pipe(0.5);
-    let w = p
-        .steps
-        .iter_mut()
-        .find(|s| s.chain_step == "waiting")
-        .unwrap();
+    let w = p.steps.iter_mut().find(|s| s.stage == "waiting").unwrap();
     w.problems_n = Some(2);
     w.problems.push(Problem {
         ts: "2026-11-09T01:16:00-08:00".into(),
@@ -1345,14 +1293,10 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
 /// the facts it draws on `key`'s link.
 fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<String> {
     let mut p = pipe(0.5);
-    let d = p
-        .stages
-        .iter_mut()
-        .find(|s| s.chain_step == "dispatch")
-        .unwrap();
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     d.gates = gates;
     let mut i = p.stages[0].clone();
-    i.chain_step = "intake".into();
+    i.stage = "intake".into();
     p.stages.push(i);
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }

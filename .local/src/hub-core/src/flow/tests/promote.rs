@@ -8,7 +8,7 @@ fn promote_facts(promote: Option<crate::pipeline::PromoteDay>) -> Vec<String> {
     let mut p = pipe(0.5);
     p.stages
         .iter_mut()
-        .find(|s| s.chain_step == "promote")
+        .find(|s| s.stage == "promote")
         .unwrap()
         .promote_24h = promote;
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), "promote").facts)

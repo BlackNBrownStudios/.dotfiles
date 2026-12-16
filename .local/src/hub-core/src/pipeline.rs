@@ -110,7 +110,7 @@ pub struct PromoteDay {
 pub struct Step {
     /// The state's or stage's registry id: a stage row names it `stage`.
     #[serde(rename = "step", alias = "stage")]
-    pub chain_step: String,
+    pub stage: String,
     pub wip: Option<u64>,
     /// The median age of what it holds now, in minutes (the strip's wait).
     pub age_p50_min: Option<f64>,
@@ -267,7 +267,7 @@ impl Pipeline {
         self.steps
             .iter()
             .chain(&self.stages)
-            .find(|s| s.chain_step == name)
+            .find(|s| s.stage == name)
     }
 
     /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
