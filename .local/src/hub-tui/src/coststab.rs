@@ -788,6 +788,29 @@ fn tot_cells(t: &spend_history::Tot, style: Style) -> Vec<Cell> {
     ]
 }
 
+/// Under a day's table when the fleet figure is good: today's coverage and each unpriced model
+/// (live day only), then the foot that says what the figure counts.
+fn fleet_foot(f: &FleetCost, live: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    if live {
+        out.push(clip_line(
+            Line::styled(f.coverage.full().to_owned(), p.dim()),
+            w,
+        ));
+        for u in &f.unpriced {
+            let words: Vec<&str> = u.full().split(' ').collect();
+            for l in wrap(&words, " ", w.saturating_sub(2)) {
+                out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
+            }
+        }
+    }
+    let foot: Vec<&str> = f.foot.full().split(' ').collect();
+    for l in wrap(&foot, " ", w) {
+        out.push(clip_line(Line::styled(l, p.dim()), w));
+    }
+    out
+}
+
 /// The spend table of the day shown (the live last 24h until a chart day is picked): the day's
 /// total row on top, then its groups, or its sessions under the opened group's row. `at`
 /// highlights a row. The coverage words and the foot are the fleet figure's (`f`).
@@ -896,22 +919,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
         ));
     }
     if f.why.is_none() {
-        if d.live {
-            out.push(clip_line(
-                Line::styled(f.coverage.full().to_owned(), p.dim()),
-                w,
-            ));
-            for u in &f.unpriced {
-                let words: Vec<&str> = u.full().split(' ').collect();
-                for l in wrap(&words, " ", w.saturating_sub(2)) {
-                    out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
-                }
-            }
-        }
-        let foot: Vec<&str> = f.foot.full().split(' ').collect();
-        for l in wrap(&foot, " ", w) {
-            out.push(clip_line(Line::styled(l, p.dim()), w));
-        }
+        out.extend(fleet_foot(f, d.live, p, w));
     }
     if let Some(s) = &d.series {
         let max = s
