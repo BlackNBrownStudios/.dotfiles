@@ -55,6 +55,52 @@ for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" 
   [[ $stderr == *'2 traced calls'* ]]
 }
 
+@test "a wrapper that reaches the shim through timeout, \$( ) or a pipe still runs the real command once" {
+  # ~/.local/bin/gh probes the rate limit with out=$(timeout 5 "$real" ...): the shim's caller is then
+  # timeout, not the wrapper, and a check on the parent pid recursed to the depth cap.
+  stub gh 'self=$(readlink -f "$0"); IFS=: read -ra ds <<<"$PATH"
+for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" ] && { out=$(timeout 5 "$d/gh" "$@" | cat); echo "got: $out"; exit; }; done; exit 9'
+  printf '#!/usr/bin/env bash\necho "real gh $*"\n' >"$R/gh"; chmod +x "$R/gh"
+  stub top 'gh api rate_limit'
+  run --separate-stderr timeout 20 "$PT" --bin "$B" -- top
+  assert_success
+  assert_output 'got: real gh api rate_limit'
+  [[ $stderr == *'2 traced calls'* ]]
+  [[ $stderr != *'nested'* ]]
+}
+
+@test "two wrappers in a row each reach the next copy, and the last copy runs once" {
+  # Each copy has the gh wrapper's shape: run the first gh on PATH that is not itself (the shim).
+  w='self=$(readlink -f "$0"); IFS=: read -ra ds <<<"$PATH"
+for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" ] && { "$d/gh" "$@"; exit; }; done; exit 9'
+  W2="$BATS_TEST_TMPDIR/w2"; mkdir -p "$W2"
+  stub gh "echo w1; $w"
+  printf '#!/usr/bin/env bash\necho w2; %s\n' "$w" >"$W2/gh"; chmod +x "$W2/gh"
+  printf '#!/usr/bin/env bash\necho "real gh $*"\n' >"$R/gh"; chmod +x "$R/gh"
+  PATH="$B:$W2:$R:${PATH#"$B:$R:"}"
+  stub top 'gh x'
+  run --separate-stderr timeout 20 "$PT" --bin "$B" -- top
+  assert_success
+  assert_output $'w1\nw2\nreal gh x'
+  [[ $stderr == *'3 traced calls'* ]]
+}
+
+@test "names that differ only by - and _ keep separate wrapper state; a --bin dir off PATH warns" {
+  # Both wrap a real copy; a_b called inside the a-b wrapper's tree is a fresh call and runs its wrapper.
+  stub a_b 'echo a_b-wrapper'
+  printf '#!/usr/bin/env bash\necho a_b-real\n' >"$R/a_b"; chmod +x "$R/a_b"
+  stub a-b 'a_b; IFS=: read -ra ds <<<"$PATH"; self=$(readlink -f "$0")
+for d in "${ds[@]}"; do [ -x "$d/a-b" ] && [ "$(readlink -f "$d/a-b")" != "$self" ] && { "$d/a-b"; exit; }; done; exit 9'
+  printf '#!/usr/bin/env bash\necho real-a-b\n' >"$R/a-b"; chmod +x "$R/a-b"
+  stub top 'a-b'
+  run --separate-stderr timeout 20 "$PT" --bin "$B" -- top
+  assert_success
+  assert_output $'a_b-wrapper\nreal-a-b'
+  run --separate-stderr "$PT" --bin "$BATS_TEST_TMPDIR/off" -- true
+  assert_success
+  [[ $stderr == *"$BATS_TEST_TMPDIR/off is not on PATH"* ]]
+}
+
 @test "a command that calls itself stops at the depth cap" {
   stub loop 'loop'
   run --separate-stderr timeout 20 "$PT" --bin "$B" -- loop
@@ -132,6 +178,15 @@ for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" 
   assert_success
   [[ $stderr == *'path-trace: top a\tb'* ]]
   [[ $stderr == *'1 traced call; last to end: one at '* ]]
+}
+
+@test "--cmd bash traces bash calls without the shims looping on their own interpreter" {
+  stub top 'bash -c "echo via-bash"'
+  run --separate-stderr timeout 20 "$PT" --bin "$B" --cmd bash -- top
+  assert_success
+  assert_output via-bash
+  # top's own `env bash` shebang is a traced call too, with the -c call one level under it.
+  [[ $stderr =~ [0-9]+\ +0\ \ \ \ bash\ -c\ echo\ via-bash ]]
 }
 
 @test "--cmd refuses a path" {
