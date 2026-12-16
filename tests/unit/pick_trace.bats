@@ -67,6 +67,14 @@ EOF
   assert_equal "${#lines[@]}" 5
 }
 
+@test "the hook records a function a test calls straight from bash -c, where the stack has no main frame" {
+  fix_init
+  BATS_TEST_FILENAME="$FIX/tests/unit/direct.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" bash -c '. "$0"; land_brief' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  run cat "$TRACE/unit%direct.bats.trace"
+  assert_line ".local/src/fleet-dispatch/lib/start.sh"$'\t'"land_brief"
+}
+
 @test "the hook records a function a process exits inside under the script's own EXIT trap, which still runs and reads the status" {
   fix_init
   mkdir -p "$FIX/.local/src/agent-queue"

@@ -19,9 +19,10 @@
 declare -gA _PICK_TRACE_SEEN=() _PICK_TRACE_REAL=()
 # _pick_trace <first frame> [<end frame>]: write the repo frames from the first index of the stack
 # to the end one (default: all), the script's top level (main) and `source` left out, for the test
-# file this process runs.
+# file this process runs. A `bash -c` process has no main frame, so its bottom frame is a function.
 _pick_trace() {
-  local _pt_t=${BATS_TEST_FILENAME-} _pt_i _pt_n=$((${#FUNCNAME[@]} - 1)) _pt_s _pt_f _pt_out=
+  local _pt_t=${BATS_TEST_FILENAME-} _pt_i _pt_n=${#FUNCNAME[@]} _pt_s _pt_f _pt_out=
+  [ "${FUNCNAME[_pt_n - 1]}" != main ] || _pt_n=$((_pt_n - 1))
   [ "${2:-$_pt_n}" -ge "$_pt_n" ] || _pt_n=$2
   case $_pt_t in "$PICK_TRACE_ROOT"/tests/*) _pt_t=${_pt_t#"$PICK_TRACE_ROOT"/tests/} ;; *) return 0 ;; esac
   for ((_pt_i = $1; _pt_i < _pt_n; _pt_i++)); do
