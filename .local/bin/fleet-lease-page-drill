@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# fleet-lease-page-drill - prove the holder-down page live: a holder that stops renewing a pinned lease is
+# paged urgent from this machine within DRILL_BUDGET_S (7 min), and its next renew clears the page.
+#
+#   fleet-lease-page-drill [--lease NAME] [--dry-run]
+#
+# It never touches the fleet or tools lease, so any peer runs it, an agent session included. It drills a
+# scratch pinned lease (default `drill`: the branch lease/drill on both store remotes, through
+# FLEET_LEASE_NAMES and FLEET_LEASE_PINNED) held by a scratch holder, drill-holder, whose renews run here
+# from a scratch store dir, so its lock and records stay out of the real store. This machine's renews of the
+# scratch lease run against the real store, as its fleet-lease.timer would run them.
+#   1. A heads-up page says the urgent drill page follows, so it never reaches the phone as a surprise.
+#   2. drill-holder takes the scratch lease once, then stops renewing.
+#   3. This machine renews the scratch lease on the timer's cadence until fleet-lease pages urgent. PASS when
+#      the page is in agent-notify's ledger within DRILL_BUDGET_S of drill-holder's renew.
+#   4. drill-holder renews once more, and this machine's next renew must clear the page.
+# The scratch branch stays on the store, lapsed: nothing reads a lease that FLEET_LEASE_NAMES does not
+# name, and the next drill reuses it. --dry-run runs the preconditions only, with no page and no write.
+# Design: the plan pasted-content-id-6936-still-missing-golden-lecun, P2; runbook docs/operations/fleet-failover.md.
+set -uo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# shellcheck source=../lib/agent-store.sh
+. "$here/../lib/agent-store.sh"
+SYNC_DIR="$(store_root)/.sync"
+# shellcheck source=../lib/store-remote.sh
+. "$here/../lib/store-remote.sh"   # store_peer_file
+# shellcheck source=../lib/say.sh
+. "$here/../lib/say.sh"
+ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
+# The sibling fleet-lease, so a run from a worktree drills the worktree's code (tests point it at a stub).
+LEASE_BIN="${FLEET_LEASE_BIN:-$here/fleet-lease}"
+# fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged.
+NOTIFY="${FLEET_LEASE_NOTIFY:-$(command -v agent-notify 2>/dev/null || echo "$HOME/.local/bin/agent-notify")}"
+HOLDER=drill-holder
+# The target: fleet-lease's TTL 300 s, its 60 s grace, and one renew (its LAPSE_PAGE_S comment).
+: "${DRILL_BUDGET_S:=420}"
+# No timer renews the scratch lease and no event says it lapsed, so one loop renews it at fleet-lease.timer's
+# cadence, bounded by the budget.
+: "${DRILL_RENEW_S:=60}"
+: "${DRILL_MAX_RENEWS:=$(( DRILL_BUDGET_S / (DRILL_RENEW_S > 0 ? DRILL_RENEW_S : 1) ))}"
+
+lease=drill dry=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --lease) lease=${2:-}; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    -h | --help) sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
+    *) echo "usage: fleet-lease-page-drill [--lease NAME] [--dry-run]" >&2; exit 2 ;;
+  esac
+done
+
+fail() { say "FAIL: $*"; exit 1; }
+pass() { say "PASS: $*"; }
+
+# fleet-lease reads a lease name as [a-z-] (lease_of); fleet and tools are the real leases.
+[[ "$lease" =~ ^[a-z-]+$ ]] || fail "a lease name is lower-case letters and dashes: $lease"
+case "$lease" in fleet | tools) fail "the drill never touches the $lease lease: name a scratch one" ;; esac
+[ "$ME" != "$HOLDER" ] || fail "this machine is named $HOLDER, the scratch holder's name"
+[ -x "$LEASE_BIN" ] || fail "no fleet-lease at $LEASE_BIN"
+[ -x "$NOTIFY" ] || fail "no agent-notify at $NOTIFY: the page has nowhere to go"
+# renew pages only on a peer clone of the store; any other machine runs none of it.
+[ -f "$(store_peer_file)" ] || fail "$(store_root) is not a peer clone of the store (store-sync join), so its renew never pages"
+
+key="fleet-lease-lapsed:$lease" title="Fleet lease holder down: $HOLDER"
+pass "preconditions: $ME renews the scratch pinned lease $lease against drill-holder"
+[ "$dry" -eq 0 ] || { say "DONE: dry run, nothing paged or written"; exit 0; }
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-lease-page-drill.XXXXXX") || fail "no scratch dir"
+mkdir -p "$scratch/.sync" && echo joined >"$scratch/.sync/peer"
+cleared=1
+# Any exit after the page runs the real clear path once more, so a failed drill leaves no card on the phone.
+cleanup() {
+  if [ "$cleared" -eq 0 ]; then on_holder renew >/dev/null 2>&1; on_me renew >/dev/null 2>&1; fi
+  "$NOTIFY" clear -d "fleet-lease-drill:$lease" >/dev/null 2>&1
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+# Each run names only the scratch lease; the tools textfile list names none, so unpublish (which removes a
+# non-fleet lease's textfiles off its holder) never removes a real one here.
+lease_env=(FLEET_LEASE_NAMES="$lease" FLEET_LEASE_PINNED="$lease" FLEET_LEASE_TOOLS_TEXTFILES=fleet-lease-page-drill.none)
+on_holder() { env "${lease_env[@]}" AGENT_STORE_DIR="$scratch" FLEET_HOST="$HOLDER" "$LEASE_BIN" "$@"; }
+on_me() { env "${lease_env[@]}" "$LEASE_BIN" "$@"; }
+
+"$NOTIFY" -p high -d "fleet-lease-drill:$lease" -t "Drill: an urgent lease page follows" \
+  "fleet-lease-page-drill on $ME: an urgent page '$title' follows within $((DRILL_BUDGET_S / 60)) min and clears itself. It drills the scratch lease $lease; the fleet lease is not touched. No action." >/dev/null 2>&1
+start=$(date +%s)
+
+# 2. The holder takes the lease, and origin must name it live before anything waits on its lapse.
+on_holder renew >/dev/null 2>&1
+read -r h e < <(on_holder status --json --lease "$lease" 2>/dev/null | jq -r '[.remotes[] | select(.reached)] | first // {} | "\(.holder // "-") \(.expires // 0)"')
+[ "${h:-}" = "$HOLDER" ] && [ "${e:-0}" -gt "$start" ] || fail "$HOLDER did not take the $lease lease (the store reads holder ${h:-none}): FLEET_LEASE_NAMES=$lease fleet-lease status --lease $lease"
+renewed=$(date +%s)
+pass "$HOLDER holds the $lease lease until $(date -d "@$e" +%H:%M:%S) and stops renewing it"
+
+# 3. This machine renews on the timer's cadence until it pages.
+paged=0
+for ((k = 1; k <= DRILL_MAX_RENEWS; k++)); do
+  wait_s=$(( renewed + k * DRILL_RENEW_S - $(date +%s) ))
+  [ "$wait_s" -le 0 ] || sleep "$wait_s"
+  out=$(on_me renew 2>&1)
+  if grep -q "paged urgent: $HOLDER" <<<"$out"; then paged=$(date +%s); cleared=0; break; fi
+done
+[ "$paged" -gt 0 ] || fail "no page after $DRILL_MAX_RENEWS renews ($((DRILL_MAX_RENEWS * DRILL_RENEW_S)) s); the last renew said: ${out:-nothing}"
+took=$((paged - renewed))
+[ "$took" -le "$DRILL_BUDGET_S" ] || fail "paged $took s after $HOLDER's renew, past the ${DRILL_BUDGET_S} s budget"
+line=$("$NOTIFY" list --since "@$((start - 1))" 2>/dev/null | awk -F'\t' -v t="$title" '$2 == "urgent" && $3 == t' | tail -n 1)
+[ -n "$line" ] || fail "fleet-lease said it paged, but agent-notify's ledger has no urgent '$title' since the drill began"
+pass "$ME paged urgent $took s after $HOLDER's last renew (budget ${DRILL_BUDGET_S} s): $(cut -f1-3 <<<"$line")"
+
+# 4. The holder comes back; the next renew here clears the page.
+on_holder renew >/dev/null 2>&1
+out=$(on_me renew 2>&1)
+grep -q "cleared the holder-down page: $HOLDER" <<<"$out" || fail "$HOLDER renewed, but the next renew did not clear the page: ${out:-nothing}"
+cleared=1
+pass "$HOLDER renewed and $ME's next renew cleared the page ($key)"
+say "DONE: the holder-down page fired and cleared on the scratch lease $lease"
