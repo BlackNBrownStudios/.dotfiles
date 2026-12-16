@@ -261,6 +261,25 @@ fi
 rm -rf "$rn_plant"
 ran+=("retired-names")
 
+# RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
+# functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
+# script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
+# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`.
+# The planted line is the negative control.
+rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
+if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
+  echo "house-rules: FAILED - the RETURN-trap match missed its planted trap (tests/lint.sh rule 8 is broken)" >&2
+  rc=1
+elif rt_hits=$(git grep -nE "$rt_re" -- . ':!tests/vendor' ':!*.md' ':!tests/helpers/fn-trace'); then
+  echo "house-rules: FAILED - a script sets a RETURN trap (a traced test run owns that trap):" >&2
+  printf '%s\n' "$rt_hits" | sed 's/^/  /' >&2
+  echo "  Clean up in the caller: local rc=0; body || rc=\$?; rm -rf \"\$tmp\"; return \"\$rc\". See tests/lint.sh." >&2
+  rc=1
+else
+  echo "house-rules: no RETURN trap outside the trace hook"
+fi
+ran+=("return-traps")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then

@@ -489,8 +489,16 @@ plan_lib() {
 
 plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
-  # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
-  trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
+  # The scratch goes however plans_build_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  local rc=0
+  plans_build_into || rc=$?
+  rm -f "$tmp" "$tmp".*
+  return "$rc"
+}
+
+# plans_build_into -- plans_build's work past its scratch, in plans_build's locals.
+plans_build_into() {
   plan_lib || return 2
   # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
   find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null

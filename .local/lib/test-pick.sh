@@ -1265,3 +1265,167 @@ test_picked() {
 _test_pick_undest() {
   sed -E '/(^|[;&|({])[[:space:]]*(cp|mv|ln|install)[[:space:]][^;&|]*$/ s/[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']+)[[:space:]]*$//'
 }
+
+# The function trace (plan ci-queue-run-pick P5). A full run records which repo functions each test
+# file's run called (tests/run-bats.sh FN_TRACE, tests/helpers/fn-trace/hook.bash), tests/fn-trace.sh
+# turns that into a map, and pick.sh, given it (PICK_FN_MAP), picks for a change to these files only
+# the tests whose run called a function the change reaches; the read above stays for every other
+# file, and for these whenever the map cannot speak for the change (test_pick_trace). Why: every test
+# of a fast fleet tool runs its entry, so the read above took a one-line change to start.sh's
+# land_brief to 81 fleet_dispatch files, through the one verb `fleet-dispatch run` (P4).
+_TEST_PICK_TRACE_RE='^\.local/src/(fleet-dispatch|agent-queue)/'
+
+# _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries.
+_test_pick_trace_files() {
+  local f
+  git -C "$_TEST_PICK_REPO" ls-tree -r --name-only HEAD 2>/dev/null | { grep -E "$_TEST_PICK_TRACE_RE" || true; } |
+    while read -r f; do
+      case $f in
+        *.sh) echo "$f" ;;
+        *) if [[ $f =~ $_TEST_PICK_ENTRY_RE ]] && _test_pick_bash_entry "$f"; then echo "$f"; fi ;;
+      esac
+    done
+}
+
+# _test_pick_trace_tests: `<test>\t<blobs>` for each .bats file of the fast tiers at HEAD, <test> as
+# pick.sh names it (under tests/): its blob, then those of the .bash files beside it, which it can
+# load. A test whose line differs from the map's has changed since the trace was taken.
+_test_pick_trace_tests() {
+  git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null | awk -F'\t' '
+    { split($1, m, " "); d = $2; sub(/\/[^\/]*$/, "", d)
+      if ($2 ~ /\.bash$/) lib[d] = lib[d] " " m[3]
+      else if ($2 ~ /\.bats$/) { blob[$2] = m[3]; dir[$2] = d } }
+    END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
+}
+
+# _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
+# files at HEAD, and `<file>\t(top)\t<sum>\t<id>` for the top-level code less its comment and blank
+# lines; <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id
+# each, comma-joined. A file span() cannot read is the line `-\t<file>`.
+_test_pick_trace_sums() {
+  local dir=$1 f k=0 files=() srcs=()
+  while read -r f; do
+    [ -n "$f" ] || continue
+    k=$((k + 1))
+    git -C "$_TEST_PICK_REPO" show "HEAD:$f" >"$dir/src.$k" 2>/dev/null || return 1
+    files+=("$f") srcs+=("src.$k")
+  done < <(_test_pick_trace_files)
+  [ "$k" -gt 0 ] || return 0
+  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK"'
+    FNR == 1 { k++ }
+    { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
+    END {
+      finish(); split(ENVIRON["PICK_FILES"], name, "\n")
+      for (f = 1; f <= k; f++) {
+        if (bad[f]) { print "-\t" name[f] > "index"; continue }
+        printf "" >> ("t" f)
+        for (i = 1; i <= n[f]; i++) {
+          if ((f, i) in sid) out = sid[f, i]
+          else if (line[f, i] !~ /^[[:space:]]*(#|$)/ || (f, i) in H) out = "t" f
+          else continue
+          if (out != last) { if (last != "") close(last); last = out }
+          print line[f, i] >> out
+        }
+        print "t" f "\t" name[f] "\t(top)" > "index"
+      }
+      if (last != "") close(last)
+      for (id = 1; id <= ids; id++) if (!bad[ffile[id]]) {
+        m = split(fname[id], fn, " ")
+        for (j = 1; j <= m; j++) print id "\t" name[ffile[id]] "\t" fn[j] > "index"
+      }
+      close("index")
+    }' "${srcs[@]}") || return 1
+  [ -s "$dir/index" ] || return 0
+  # The sums by id, then one line a (file, function), its ids in file order.
+  (cd "$dir" && awk -F'\t' '$1 != "-" {print $1}' index | sort -u | xargs -r sha1sum --) |
+    awk -F'\t' 'NR == FNR { split($0, s, "  "); sum[s[2]] = s[1]; next }
+      $1 == "-" { print; next }
+      { k = $2 FS $3
+        if (k in sums) { sums[k] = sums[k] "," sum[$1]; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sum[$1]; ids[k] = $1 } }
+      END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
+}
+
+# test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
+# changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
+# each such function must be in the map, and so must each function that changed since the map (its
+# sum differs) and names one the change reaches, which joins them; a changed top-level line that
+# names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
+# change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
+# why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
+# every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
+# _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never
+# traced, or marked by the map, which the read above judges against the whole change) and
+# _TEST_PICK_TRACE_NAMED (one ERE for the changed .sh files' names: a test that names one reads or
+# sources it) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
+test_pick_trace() {
+  local changed=$1 map=$2 l names s0="" covered="" dir out
+  _TEST_PICK_TRACE_WHY="" _TEST_PICK_TRACE_REST=$changed _TEST_PICK_TRACE_HIT="" _TEST_PICK_TRACE_STALE="" _TEST_PICK_TRACE_NAMED="" _TEST_PICK_TRACE_COVERED=""
+  while read -r l; do
+    [ -n "$l" ] || continue
+    case $l in
+      *.sh) ;;
+      *) if ! [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || ! _test_pick_bash_entry "$l"; then continue; fi ;;
+    esac
+    names=$(_test_pick_touched "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
+    covered+=$l$'\n'
+    [ -z "$names" ] || s0+=$(awk -v f="$l" '{print f "\t" $0}' <<<"$names")$'\n'
+  done < <(grep -E "$_TEST_PICK_TRACE_RE" <<<"$changed" || true)
+  [ -n "$covered" ] || { _TEST_PICK_TRACE_WHY="no traced file changed"; return 0; }
+  [ -s "$map" ] || { _TEST_PICK_TRACE_WHY="the map $map is empty or missing"; return 0; }
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/test-pick-trace.XXXXXX")
+  if ! _test_pick_trace_sums "$dir" >"$dir/sums" || ! _test_pick_trace_tests >"$dir/tests"; then
+    rm -rf "$dir"; _TEST_PICK_TRACE_WHY="the scope could not be read at HEAD"; return 0
+  fi
+  out=$(cd "$dir" && PICK_S0=$s0 awk -F'\t' "$_TEST_PICK_TOK_AWK"'
+    FILENAME == ARGV[1] {
+      if ($1 == "F") mapsum[$2 FS $3] = $4
+      else if ($1 == "T") mapt[$2] = $3
+      else if ($1 == "C") calls[$3 FS $4] = calls[$3 FS $4] "\n" $2
+      next
+    }
+    FILENAME == ARGV[2] {
+      if ($1 == "-") { print "W\tspan() cannot read " $2 " at HEAD"; bad = 1; exit }
+      k = $1 FS $2; if (!(k in mapsum) || mapsum[k] != $3) { D[k]; ids[k] = $4 }
+      next
+    }
+    { if (!($1 in mapt) || mapt[$1] == "-" || mapt[$1] != $2) print "S\t" $1 }
+    END {
+      if (bad) exit
+      n = split(ENVIRON["PICK_S0"], a, "\n")
+      for (i = 1; i <= n; i++) if (a[i] != "") {
+        split(a[i], kf, "\t"); k = kf[1] FS kf[2]
+        if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is not in the map"; exit }
+        inS[k]; sname[kf[2]]; prefixes(kf[2], P)
+      }
+      # What each function that changed since the map names: a word that can call (scan()), or a
+      # name it builds (`"cmd_$v"`), as " w " and " b:w ".
+      for (k in D) {
+        split("", c); split("", b); m = split(ids[k], il, ",")
+        for (j = 1; j <= m; j++) while ((getline ln < il[j]) > 0) scan(ln, c, b)
+        for (j = 1; j <= m; j++) close(il[j])
+        s = " "; for (t in c) s = s t " "; for (t in b) s = s "b:" t " "; names[k] = s
+      }
+      for (more = 1; more; ) {
+        more = 0
+        for (k in D) if (!(k in inS)) {
+          hit = ""
+          for (t in sname) if (index(names[k], " " t " ")) { hit = t; break }
+          if (hit == "") for (t in P) if (index(names[k], " b:" t " ")) { hit = t; break }
+          if (hit == "") continue
+          split(k, kf, FS)
+          if (kf[2] == "(top)") { print "W\tthe top-level code of " kf[1] " changed since the map and names " hit; exit }
+          if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " hit; exit }
+          inS[k]; sname[kf[2]]; prefixes(kf[2], P); more = 1
+        }
+      }
+      for (k in inS) { m = split(calls[k], tl, "\n"); for (j = 2; j <= m; j++) print "H\t" tl[j] }
+    }' "$map" sums tests)
+  rm -rf "$dir"
+  _TEST_PICK_TRACE_WHY=$(sed -n 's/^W\t//p' <<<"$out")
+  [ -z "$_TEST_PICK_TRACE_WHY" ] || return 0
+  _TEST_PICK_TRACE_HIT=$(sed -n 's/^H\t//p' <<<"$out" | sort -u)
+  _TEST_PICK_TRACE_STALE=$(sed -n 's/^S\t//p' <<<"$out" | sort -u)
+  _TEST_PICK_TRACE_COVERED=$covered
+  _TEST_PICK_TRACE_REST=$(grep -vxFf <(printf '%s' "$covered") <<<"$changed" || true)
+  _TEST_PICK_TRACE_NAMED=$(grep '\.sh$' <<<"$covered" | sed 's#.*/##' | sort -u | _test_pick_word_re .) || true
+}

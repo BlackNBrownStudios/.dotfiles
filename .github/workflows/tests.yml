@@ -400,6 +400,27 @@ jobs:
           path: .shard-weights.tsv
           key: shard-weights-${{ github.run_id }}
           restore-keys: shard-weights-
+      # The function trace map the newest full main run built (the gate job), for the pick of a fleet-dispatch
+      # or agent-queue change (tests/pick.sh PICK_FN_MAP). Unlike the table, a missing map only widens that
+      # pick to the static read, so a failed lookup or download warns and the job goes on.
+      - name: Find the run that saved main's function trace map
+        id: find-trace
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(tests/weights-run.sh fn-trace)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - name: Download main's function trace map
+        id: trace
+        if: ${{ steps.find-trace.outputs.run != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: fn-trace
+          path: ${{ runner.temp }}/fn-trace
+          run-id: ${{ steps.find-trace.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Shard weights
         id: table
         env:
@@ -452,6 +473,7 @@ jobs:
           [ "$GITHUB_EVENT_NAME" != merge_group ] ||
             echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY"
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
@@ -816,6 +838,9 @@ jobs:
           SHARD_STOP: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
           SHARD_GUARD: 600        # the job's timeout-minutes, in seconds
           SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
+          # A full run records which functions each test's run called (tests/run-bats.sh), and the gate builds the
+          # function trace map a PR's pick reads from them (tests/fn-trace.sh, tests/pick.sh PICK_FN_MAP).
+          FN_TRACE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
         # A shard the split gave files reads them, or fails: an empty read is not "nothing picked".
         run: |
           files=$(<"$RUNNER_TEMP/files")
@@ -848,6 +873,14 @@ jobs:
         with:
           name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
           path: tests/artifacts/junit/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the function trace
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}
+          path: tests/artifacts/fn-trace/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -1034,6 +1067,37 @@ jobs:
           name: shard-weights
           path: .shard-weights.tsv
           include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+      # The function trace map (tests/fn-trace.sh) from every shard's trace, only from a full run whose fast
+      # tier passed: a failed test's trace stops where it failed, so it would understate what the test reaches.
+      # A PR's weights job reads the newest main one (tests/weights-run.sh fn-trace), and its pick of a
+      # fleet-dispatch or agent-queue change then runs only the tests whose run called a changed function.
+      - uses: actions/download-artifact@v4
+        id: traces
+        if: ${{ env.FULL == 'true' && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          pattern: fn-trace-*
+          path: fn-trace
+          merge-multiple: true
+      - name: Build the function trace map
+        id: trace-map
+        if: ${{ steps.traces.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          tests/fn-trace.sh fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
+          echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.trace-map.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          name: fn-trace
+          path: ${{ runner.temp }}/fn-trace.tsv
           overwrite: true
           retention-days: 30
           if-no-files-found: error

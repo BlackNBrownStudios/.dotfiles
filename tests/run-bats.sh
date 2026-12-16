@@ -56,7 +56,7 @@ fi
 # Why: the runs were invisible, so nine stacked suites showed only as a load number
 # (ar-3291). A nested run (a test of this script) inherits RUN_BATS_OUTER and records nothing, and
 # neither does CI.
-own= sid= rec=
+own= sid= rec= trace_dir=
 ledger="${LOCAL_TESTS_LEDGER:-${XDG_STATE_HOME:-$HOME/.local/state}/local-tests/runs.tsv}"
 live="${LOCAL_TESTS_LIVE:-${XDG_RUNTIME_DIR:-/tmp}/local-tests}"
 record_live() {   # this run's live line, replaced whole so a reader never sees half of it
@@ -106,6 +106,9 @@ reap() {
     kill_session -s "$sid"
   fi
   rm -rf -- "$own"
+  if [ -n "$trace_dir" ]; then
+    for f in "$trace_dir"/*; do [ ! -s "$f" ] || sort -u -o "$f" "$f"; done
+  fi
   [ -n "$rec" ] && record_end "$rc"
 }
 # A Ctrl-C reaches the terminal's process group, this script, and not bats in its own session:
@@ -120,6 +123,21 @@ trap reap EXIT
 trap 'exit 129' HUP
 trap interrupt INT
 trap 'exit 143' TERM
+
+# FN_TRACE=1 (tests.yml's fast shards on a full run) records the repo functions each test file
+# reaches: every bash process the run starts sources tests/helpers/fn-trace/hook.bash, which writes
+# them under tests/artifacts/fn-trace/, and tests/fn-trace.sh builds the picker's map from those.
+# The hook's own frames stay out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS, one path). Each
+# process appends what it called, so the run that set the trace up sorts each file to its unique lines
+# as it ends (reap): a two-test file wrote 95 KB, mostly repeats. A run inside a traced test keeps
+# the outer run's trace.
+if [ -n "${FN_TRACE:-}" ] && [ -z "${PICK_TRACE_DIR:-}" ]; then
+  trace_root=$(cd "$(dirname "$self")/.." && pwd -P)
+  trace_dir=$trace_root/tests/artifacts/fn-trace
+  export PICK_TRACE_ROOT=$trace_root PICK_TRACE_DIR=$trace_dir
+  export BASH_ENV=$trace_root/tests/helpers/fn-trace/hook.bash BATS_DEBUG_EXCLUDE_PATHS=$trace_root/tests/helpers/fn-trace
+  mkdir -p "$trace_dir" || exit 1
+fi
 
 # bats resets BATS_RUN_TMPDIR from the environment and makes its run dir under TMPDIR, so TMPDIR
 # is the owned dir: the run dir, parallel's buffer files and a test's bare mktemp all land in it.
