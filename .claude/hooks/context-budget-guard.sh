@@ -5,10 +5,12 @@
 # are in .config/context-budget/budget.conf, read here and by project-stage-check; every other
 # mention links there. Lessons files have no size branch (`lessons fat` and dream cover them).
 #
-# A memory file, lessons file or SKILL.md also gets a restated-instruction check (only when
-# the edit wrote a line of 90+ chars): a line sharing wording with another home
-# (skill-drift --dups --file) is named with both homes and the winner. SKILL_DRIFT_BIN
-# names the scorer (default: skill-drift on PATH, else this repo's).
+# Every file kind the dups corpus holds (skill-drift dup_corpus: those above, memory, lessons,
+# SKILL.md, a docs/ or .claude/rules doc, an anchor, an agentctl doc, role or prompt) also gets a
+# restated-instruction check (only when the edit wrote a line of 90+ chars): a line sharing
+# wording with another home (skill-drift --dups --file) is named with both homes and the winner.
+# A docs pair tripped chain-dup_pairs with no warning when only skills and memory were checked
+# (ar-6519). SKILL_DRIFT_BIN names the scorer (default: skill-drift on PATH, else this repo's).
 #
 # WARNS, does not block: exit 2 feeds stderr back to the writer.
 # A CONTEXT_BUDGET_* variable overrides the file's number for one run.
@@ -20,7 +22,9 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 payload=$(cat)
 # Cheap exit for the common case: every Edit/Write in every session runs this.
 [[ $payload == *MEMORY.md* || $payload == *CLAUDE.md* || $payload == *AGENTS.md* ||
-  $payload == */.agent/lessons/* || $payload == */memory/* || $payload == *SKILL.md* ]] || exit 0
+  $payload == */.agent/lessons/* || $payload == */memory/* || $payload == *SKILL.md* ||
+  $payload == *dotfiles*/docs/* || $payload == */.local/src/docs/* || $payload == */.claude/rules/* ||
+  $payload == */.agent/anchors/* || $payload == */agentctl/* ]] || exit 0
 
 path=$(jq -r '.tool_input.file_path // empty' <<<"$payload" 2>/dev/null)
 [[ -n $path && -f $path ]] || exit 0
@@ -45,7 +49,9 @@ elif [[ $path == */memory/MEMORY.md ]]; then
   kind="memory index MEMORY.md"
   max_bytes="$CONTEXT_BUDGET_MEMORY"
 else
-  [[ $path == */memory/*.md || ${path##*/} == SKILL.md || ( ${path%/*} == */.agent/lessons && $path == *.md ) ]] || exit 0
+  [[ $path == */memory/*.md || ${path##*/} == SKILL.md || ( ${path%/*} == */.agent/lessons && $path == *.md ) ||
+    $path == *dotfiles*/docs/*.md || $path == */.local/src/docs/*.md || $path == *dotfiles*/.claude/rules/*.md ||
+    $path == */.agent/anchors/*.md || $path == */agentctl/*.md || $path == */agentctl/roles/*.role ]] || exit 0
   kind=""
 fi
 

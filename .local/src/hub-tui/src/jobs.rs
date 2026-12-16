@@ -92,12 +92,7 @@ impl JobsView {
         ));
         let mut out = vec![Line::from(spans)];
         out.extend(DataTable::legend::<Job>(p, 0));
-        if !jobs.errors.is_empty() {
-            out.push(Line::styled(
-                format!("unread: {}", jobs.errors.join("; ")),
-                p.warn(),
-            ));
-        }
+        out.extend(crate::fmt::unread(&jobs.errors, p));
         out
     }
 
@@ -261,7 +256,7 @@ mod tests {
                 dream,
                 job(Source::Unity, "editmode", State::Done, Some(false)),
             ],
-            errors: vec!["k8s: prometheus down".into()],
+            errors: vec![hub_core::display::Shown::note("k8s: prometheus down")],
             ci: None,
         }
     }
@@ -278,7 +273,7 @@ mod tests {
         let j = fixture();
         let out = lines(&JobsView::default(), &j);
         assert!(out[0].starts_with("STATE"));
-        let sq = |s: &String| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let sq = |s: &String| agent_core::lines::one_line(s);
         let rows: Vec<String> = out.iter().map(sq).collect();
         // Running counts from its start to the collection time, not the collector's secs.
         assert!(

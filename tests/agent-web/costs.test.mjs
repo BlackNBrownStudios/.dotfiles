@@ -58,7 +58,7 @@ const acct = (name, o) => {
   const NOTES = { unreadable: ["usage unreadable", "bad"], stale: ["stale, claude-acct's textfile is not fresh (timer claude-acct-usage)", "bad"], idle: ["no usage read yet", "neutral"] };
   const [note, note_level] = NOTES[a.state] || ["", "ok"];
   const back = (at) => (a.unpaced ? { word: null, at: null } : at == null ? { word: "after reset", at: null } : { word: null, at });
-  return { used_text: a.used == null ? "-" : `${Math.floor(a.used)}%`, note, note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a };
+  return { used_text: a.used == null ? "-" : `${Math.floor(a.used)}%`, note: sh(note), note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a };
 };
 const burn = (o = {}) => ({
   no_data: "no data from claude-acct", at: 1794000000, level: "bad", head: "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11", drip_line: "15 started in 1h, 349 in 24h",
@@ -74,7 +74,7 @@ const pace = (o = {}) => ({
   error: null,
   allowance: {
     key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
-    note: "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.",
+    note: sh("Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own."),
   },
   ...o,
 });
@@ -174,14 +174,14 @@ test("Burn points at Consumers for the keys inside a pool, and lists the pool on
 });
 
 // hub_core::gateway::Consumers as serialized: one runner on the core key, one on the low pool.
-const consumer = (o) => ({ consumer: "version-summary", kind: "runner", priority: "must", runs_on: "raw fast via gateway-fast", budget: "lazer-core (key comms-triage)", spent: "$0.02/$25.00 30d", fallback: "gemini-flash", status: "ok", who: null, mismatch: false, level: "ok", ...o });
+const consumer = (o) => ({ consumer: "version-summary", kind: "runner", priority: "must", runs_on: "raw fast via gateway-fast", budget: sh("lazer-core (key comms-triage)"), spent: sh("$0.02/$25.00 30d"), fallback: sh("gemini-flash"), status: "ok", who: null, mismatch: false, level: "ok", ...o });
 const CONSUMER_COLS = ["consumer", "priority", "runs_on", "budget", "spent", "fallback", "status"];
 const consumers = (o = {}) => ({
-  head: "2 consumers: must 1, low 1 | lazer-core $0.50/$200", level: "ok", stale: null, errors: [], columns: CONSUMER_COLS,
+  head: sh("2 consumers: must 1, low 1 | lazer-core $0.50/$200"), level: "ok", stale: null, errors: [], columns: CONSUMER_COLS,
   headers: ["CONSUMER", "PRI", "RUNS ON", "BUDGET", "SPENT", "FALLBACK", "STATUS"],
-  rows: [consumer(), consumer({ consumer: "claude-reserve", kind: "key", priority: "low", budget: "lazer-pool", status: "team at cap" })],
+  rows: [consumer(), consumer({ consumer: "claude-reserve", kind: "key", priority: "low", budget: sh("lazer-pool"), status: "team at cap" })],
   pools: ["team must lazer-core $0.50/$200 per 1mo", "team low lazer-pool $228/$50.00 AT CAP per 1mo"],
-  routes: "aliases: fast -> gpt-oss-120b; fallbacks: gpt-oss-120b -> gemini-flash",
+  routes: sh("aliases: fast -> gpt-oss-120b; fallbacks: gpt-oss-120b -> gemini-flash"),
   legend: [["PRI", "the priority its conf declares (must, low) or its key declares (must, low, off)"]],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [], columns: CONSUMER_COLS.map((k) => col(k)), facets: [] }, ...o,
 });
@@ -197,7 +197,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.match(quiet, /<tr><td>version-summary<\/td><td>must<\/td><td>raw fast via gateway-fast<\/td><td>lazer-core \(key comms-triage\)<\/td><td>\$0\.02\/\$25\.00 30d<\/td><td>gemini-flash<\/td><td>ok<\/td><\/tr>/);
   assert.match(quiet, /<div>team low lazer-pool \$228\/\$50\.00 AT CAP per 1mo<\/div><div>aliases: fast -&gt; gpt-oss-120b; fallbacks: gpt-oss-120b -&gt; gemini-flash<\/div>/);
   assert.match(quiet, /pri: the priority its conf declares/);
-  const red = consumers({ level: "bad", head: "1 MISMATCH | 2 consumers: must 2", rows: [consumer({ consumer: "nightly-thing", budget: "lazer-pool (key claude-reserve)", status: "MISMATCH: lazer-pool is low priority", mismatch: true, level: "bad" })] });
+  const red = consumers({ level: "bad", head: sh("1 MISMATCH | 2 consumers: must 2"), rows: [consumer({ consumer: "nightly-thing", budget: sh("lazer-pool (key claude-reserve)"), status: "MISMATCH: lazer-pool is low priority", mismatch: true, level: "bad" })] });
   red.table = { ...red.table, total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "mismatch", n: 1, tone: "warn", means: "a runner on a budget of another priority" }] };
   const h = show(board({ consumers: red }));
   assert.match(h, /data-k="consumers" id="sec-consumers" open><summary><h2 class="sec bad">Consumers <span class="n">1<\/span><\/h2><\/summary>/);
@@ -206,7 +206,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.match(h, /<td class="bad">nightly-thing<\/td>.*?<td class="bad">MISMATCH: lazer-pool is low priority<\/td>/);
   // negative control: the reader's fold wins over the open default, and a stale read says why
   cost.open.consumers = false;
-  const stale = show(board({ consumers: consumers({ level: "warn", stale: "stale: the gateway snapshot is 3h old (claude-acct gateway, timer claude-acct-usage)" }) }));
+  const stale = show(board({ consumers: consumers({ level: "warn", stale: sh("stale: the gateway snapshot is 3h old (claude-acct gateway, timer claude-acct-usage)") }) }));
   assert.match(stale, /data-k="consumers" id="sec-consumers"><summary>/);
   assert.match(stale, /<div class="warn">stale: the gateway snapshot is 3h old/);
   delete cost.open.consumers;
@@ -762,7 +762,7 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
       p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%")],
-    older: 3, missing: 2, stale: false, note: "est. is the share priced from tokens", chart, months: [bar("2026-11", 130, 80, 50)],
+    older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
     table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
   const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: "2026-11-09: 2 sessions, $95 of the day's $100", outside: "", groups: [], in_group: "" }),
@@ -912,21 +912,23 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 });
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
-  const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
-    needs: ["github unread: gh: no answer"],
+  const chip = (text) => ({ role: "chip", text });
+  const head = (text) => ({ role: "title", text });
+  const budget = { why: null, month: "Nov, day 11 of 30", spent: chip("$838"), projected: chip("~$1,304"), caps: chip("$1,445"), partial: [], as_of: 1700000000, stale: false,
+    needs: [{ role: "next", text: "github unread: gh: no answer" }],
     groups: [
-      { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
-        { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
+      { id: "agents", name: head("Agents"), spent: chip("$200"), month: "~$200", bills: [
+        { name: "max4", kind: "subscription", cap: chip("$200"), spent: chip("$200"), month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
       ] },
-      { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
-        { name: "github", kind: "github", cap: "-", spent: "-", month: "-", note: sh("unread, gh: no answer"), status: "unread" },
-        { name: "do", kind: "digitalocean", cap: "$100", spent: "$150", month: "$150", note: sh("over"), status: "over" },
-        { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
+      { id: "ci", name: head("CI"), spent: chip("$113"), month: "~$380", bills: [
+        { name: "github", kind: "github", cap: chip("-"), spent: chip("-"), month: "-", note: sh("unread, gh: no answer"), status: "unread" },
+        { name: "do", kind: "digitalocean", cap: chip("$100"), spent: chip("$150"), month: "$150", note: sh("over"), status: "over" },
+        { name: "aws", kind: "aws", cap: chip("$600"), spent: chip("$113"), month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
-    by_lane: ["Agents: queue $175", "CI: ci $141"],
-    by_project: [{ name: "unity-core-playground", usd: "$334" }, { name: "unattributed", usd: "$91" }],
-    foot: "Cash: what we pay, not list price." };
+    by_lane: [sh("Agents: queue $175"), sh("CI: ci $141")],
+    by_project: [{ name: "unity-core-playground", usd: chip("$334") }, { name: "unattributed", usd: chip("$91") }],
+    foot: sh("Cash: what we pay, not list price.") };
   assert.equal(ctx.route("#costs/budget").arg, "budget", "the Infra Cloud card's link lands here");
   run("st.arg = 'budget'; st.section = null");
   const h = show(board({ budget }));
@@ -947,7 +949,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   assert.doesNotMatch(b, /of \$\d[\d,]*\/mo/, "no list price shown as a share of a fee");
   assert.match(show(board({ budget: { ...budget, stale: true } })), /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="cline warn">stale, as of /);
   // negative control: no file says so, never a $0 table
-  const none = show(board({ budget: { why: "no budget file: the fleet-budget runner has not run" } }));
+  const none = show(board({ budget: { why: sh("no budget file: the fleet-budget runner has not run") } }));
   assert.match(none, /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="panel"><span class="warn">no budget file/);
   run("st.arg = ''");
 });

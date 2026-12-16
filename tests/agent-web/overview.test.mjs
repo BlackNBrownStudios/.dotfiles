@@ -79,12 +79,12 @@ const drawRoot = async (id, d, secs = sections()) => {
   return box.innerHTML;
 };
 
-test("the Overview is Work, Agents and Ops, each heading opening its site root and each card its tab", async () => {
+test("the Overview is Work, Agents and Ops, each heading opening its first tab and each card its tab", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
   assert.doesNotMatch(h, /Work -&gt;<\/a>/, "no strip: the switcher and the headings open each site");
   assert.match(h, /<a class="seclink" href="#agents"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
-  assert.match(h, /<a class="seclink" href="#ops"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
+  assert.match(h, /<a class="seclink" href="#infra"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
   assert.match(h, /<a class="seclink" href="#home"><h2 class="sec warn" id="sec-work">Work<\/h2><\/a>/);
@@ -169,6 +169,17 @@ test("the Ops root draws only its cards, no vitals, keeping the last read under 
   run("ovst.secs = null; ovst.secsErr = null; drawSite('ops')");
   assert.match(box.innerHTML, /Reading\.\.\./);
   assert.match(await drawRoot("ops", answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /<div class="empty">no data<\/div>/);
+});
+
+test("the Ops root lists Infra above Alerts, each under its own heading, red first", async () => {
+  const ops = { site: "ops", title: "Ops", cards: [card("alerts", "Alerts", { tone: "bad" }), card("health", "Health"), card("ci", "CI", { tone: "bad" }), card("releases", "Releases")],
+    groups: [{ title: "Infra", cards: ["ci", "health"] }, { title: "Alerts", cards: ["alerts"] }, { title: "Delivery", cards: ["releases"] }] };
+  const h = await drawRoot("ops", answer(vitals()), [ops]);
+  const at = (t) => h.indexOf(`>${t}</h2>`);
+  assert.ok(at("Infra") > 0 && at("Infra") < at("Alerts") && at("Alerts") < at("Delivery"), "Infra, Alerts, then Delivery");
+  assert.ok(h.indexOf('href="#ci"') < h.indexOf('href="#health"'), "the red card leads its heading");
+  assert.ok(h.indexOf('href="#health"') < at("Alerts") && at("Alerts") < h.indexOf('href="#alerts"'), "each card under its heading");
+  assert.match(h, /<h2 class="sec bad" id="sec-ops-infra">Infra<\/h2>/, "a red card marks its heading");
 });
 
 test("the Directory comes last: one table of every system, its section a facet, each opening in a new tab", async () => {

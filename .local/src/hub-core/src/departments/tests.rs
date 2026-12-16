@@ -47,12 +47,12 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
             (
                 "dept:legal".into(),
                 crate::display::Shown::note("Legal: 2"),
-                vec!["no privacyUrl".to_string(), "no terms".into()]
+                Shown::notes(["no privacyUrl", "no terms"])
             ),
             (
                 "dept:marketing".into(),
                 crate::display::Shown::note("Marketing: 1"),
-                vec!["post waited 9 days".to_string()]
+                Shown::notes(["post waited 9 days"])
             ),
         ],
         "red before amber, worst need first; an ok need and an empty department add no group"
@@ -86,7 +86,7 @@ fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_t
         need_groups: vec![crate::page::NeedGroup {
             kind: "verify".into(),
             says: crate::display::Shown::default(),
-            items: vec!["a".into(), "b".into(), "c".into()],
+            items: crate::display::Shown::notes(["a", "b", "c"]),
         }],
         ..Default::default()
     };
@@ -245,7 +245,9 @@ fn requirements_with_no_departments_table_say_so_and_never_draw_a_blank_grid() {
     });
     let cov = build(&i, &paths(&root), &|_| Ok(200));
     assert!(
-        cov.says.iter().any(|s| s.contains("no Departments table")),
+        cov.says
+            .iter()
+            .any(|s| s.text().contains("no Departments table")),
         "{:?}",
         cov.says
     );
@@ -363,7 +365,7 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
     std::fs::write(&book, "not a dir").unwrap();
     let m = marketing();
     assert!(
-        m.outbound_says.contains("outbound/quiet"),
+        m.outbound_says.full().contains("outbound/quiet"),
         "{}",
         m.outbound_says
     );
@@ -393,13 +395,18 @@ fn a_missing_privacy_url_turns_legal_red_once_its_stage_requires_it() {
             &paths(&root),
             &probe,
         );
+        crate::assert_reads_back(&cov);
         cov.products[0].dept("legal").unwrap().clone()
     };
     let beta = at("beta");
     assert_eq!(beta.cell, Cell::Red);
     assert!(beta.required);
     assert_eq!(beta.due_at.as_deref(), Some("beta"));
-    let items: Vec<(&str, &str)> = beta.checks.iter().map(|c| (c.item, c.state)).collect();
+    let items: Vec<(&str, &str)> = beta
+        .checks
+        .iter()
+        .map(|c| (c.item.text(), c.state.as_ref()))
+        .collect();
     assert_eq!(
         items,
         [
@@ -453,6 +460,7 @@ fn a_due_department_with_nothing_of_its_own_is_red_and_numbers_feed_it() {
     };
     i.numbers = Ok(vec![series("analytics", "players_now", 3.0)]);
     let cov = build(&i, &paths(&root), &|_| Ok(200));
+    crate::assert_reads_back(&cov);
     let a = cov.products[0].dept("analytics").unwrap();
     assert_eq!(a.cell, Cell::Ok);
     assert_eq!(a.numbers[0].says, "3");
@@ -462,7 +470,10 @@ fn a_due_department_with_nothing_of_its_own_is_red_and_numbers_feed_it() {
         cov.products[0].dept("analytics").unwrap().numbers_says,
         reading::NOT_READ
     );
-    assert!(cov.says.iter().any(|s| s.contains("VictoriaMetrics down")));
+    assert!(cov
+        .says
+        .iter()
+        .any(|s| s.text().contains("VictoriaMetrics down")));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -485,13 +496,18 @@ fn an_own_source_feeds_its_department_and_a_missing_one_is_a_gap() {
         &paths(&root),
         &|_| Ok(200),
     );
+    crate::assert_reads_back(&cov);
     let p = &cov.products[0];
     let a = p.dept("analytics").unwrap();
     assert_eq!(a.cell, Cell::Ok);
     assert_eq!(a.pipes.len(), 2, "its own row and its repo's row");
     let runner = a.pipes.iter().find(|x| x.kind == "runner").unwrap();
     assert_eq!(runner.verdict, "WORKED");
-    assert!(runner.last_says.starts_with("ran "), "{}", runner.last_says);
+    assert!(
+        runner.last_says.text().starts_with("ran "),
+        "{}",
+        runner.last_says
+    );
     let s = p.dept("support").unwrap();
     assert_eq!(s.cell, Cell::Amber, "a missing own source, nothing due");
     assert_eq!(s.pipes[0].found, MISSING);
@@ -508,7 +524,7 @@ fn the_coverage_table_sorts_worst_first_and_links_each_cell_to_its_tab() {
         &paths(&root),
         &|_| Ok(200),
     );
-    assert_eq!(cov.products[0].name, "listed", "red rows lead");
+    assert_eq!(cov.products[0].project, "listed", "red rows lead");
     let (rows, _) = View::new::<Product>("", "red", "", "").summary(&cov.products);
     assert_eq!(rows.len(), 1);
     assert_eq!(

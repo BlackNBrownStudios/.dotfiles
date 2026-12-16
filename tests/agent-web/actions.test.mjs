@@ -44,7 +44,7 @@ const table = {
   columns: ["when", "actor", "verb", "prio", "source", "text"].map((k) => col(k)),
   facets: [{ key: "actor", on: ["shepherd"], clear: "", values: [{ value: "shepherd", n: 2, pct: 50, on: true, q: "" }, { value: "notify", n: 1, pct: 50, on: false, q: "actor:shepherd actor:notify" }] }],
 };
-const act = (i, o = {}) => ({ at: 1793942659 - i, actor: "shepherd", verb: "nudge", text: `agent-${i} <stalled>`, priority: null, reference: null, source: "shepherd", ...o });
+const act = (i, o = {}) => ({ at: 1793942659 - i, actor: "shepherd", verb: "nudge", text: { role: "note", text: `agent-${i} <stalled>` }, priority: null, reference: null, source: "shepherd", ...o });
 const data = { actions: [act(1), act(2, { verb: "failed", priority: "high" })], counts: { shepherd: { nudge: 1, failed: 1 }, notify: { page: 1 } }, errors: [], table };
 
 const target = (attrs) => ({ dataset: attrs, closest: (sel) => { const k = /^\[data-(.*)\]$/.exec(sel)?.[1].replace(/-(.)/g, (m, c) => c.toUpperCase()); return k in attrs ? { dataset: attrs } : null; } });
@@ -170,7 +170,7 @@ test("an empty answer says which kind of empty it is", () => {
 
 test("a ledger that could not be read is named above the table", () => {
   fresh();
-  ast.data = { ...data, errors: ["dispatch.log: denied"] };
+  ast.data = { ...data, errors: [{ role: "note", text: "dispatch.log: denied" }] };
   run("ast.render()");
   assert.match(box.innerHTML, /unread: dispatch\.log: denied/);
 });
@@ -187,9 +187,9 @@ test("a failed read says so over the rows it could not replace", () => {
 test("a triaged trip reads trigger -> triage -> fix, linking its item and PR", () => {
   fresh();
   const triage = { key: "watch nightly", item: "#flow/ar-1", pr_url: "https://github.com/o/r/pull/7",
-    word: "route agent nightly-fix, row agent-runtime ar-1, item ar-1 fixing, PR o/r#7" };
-  const trip = act(3, { actor: "sentinel", verb: "tripped", source: "notify", text: "nightly is red", triage });
-  const bare = act(4, { actor: "sentinel", verb: "tripped", source: "notify", text: "gate is red", triage: { key: "watch gate", word: "" } });
+    word: { role: "note", text: "route agent nightly-fix, row agent-runtime ar-1, item ar-1 fixing, PR o/r#7" } };
+  const trip = act(3, { actor: "sentinel", verb: "tripped", source: "notify", text: { role: "note", text: "nightly is red" }, triage });
+  const bare = act(4, { actor: "sentinel", verb: "tripped", source: "notify", text: { role: "note", text: "gate is red" }, triage: { key: "watch gate", word: { role: "note", text: "" } } });
   ast.data = { ...data, actions: [trip, bare] };
   run("ast.render()");
   const h = box.innerHTML;

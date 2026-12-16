@@ -54,6 +54,8 @@ const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application
 const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
 
 const shown = (text) => ({ role: "note", text });
+const chip = (text) => ({ role: "chip", text });
+const lname = (text) => ({ role: "name", text });
 // A shared table's summary as settings.rs sends it with no view keys: every row, the chips the rows
 // fill (a chip with none hides, as HoldRow's do), the columns of the hub_core::settings_rows row.
 const summary = (n, cols, chips = {}) => ({
@@ -66,7 +68,15 @@ const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, ch
 // shape: the projects as Flow's two tables, the holds and watches each with its table and the
 // holds' `held`. Data already in the served shape passes through.
 // /api/settings carries no projects (they are Flow's own read, /api/settings/projects): a test's page keeps them for its helpers.
-const served = (p) => { if (!p) return p; const { projects, ...rest } = p; return rest; };
+// Its Fleet and Bars keys are each one table of SettingRow rows (an item plus its section's title),
+// and its groups only Flow's (intake, dispatch).
+const SET_COLS = ["setting", "section", "value", "source", "by", "since"];
+const setTableOf = (p, inner) => cut(p.groups.filter((g) => g.inner === inner).flatMap((g) => g.items.map((it) => ({ ...it, section: g.title }))), SET_COLS);
+const served = (p) => {
+  if (!p) return p;
+  const { projects, ...rest } = p;
+  return rest.fleet ? rest : { ...rest, fleet: setTableOf(p, "fleet"), bars: setTableOf(p, "bars"), groups: p.groups.filter((g) => g.inner === "intake" || g.inner === "dispatch") };
+};
 const servedProjects = (p) => {
   if (!p?.projects?.rows) return p?.projects;
   const { rows, ...g } = p.projects;
@@ -103,19 +113,41 @@ const edit = (sf, value, key = KEY) => fire("change", { target: { dataset: { sk:
 // Open a key's row to its detail, as a click on its label does.
 const opened = (key = KEY) => { click({ so: key }); return box.innerHTML; };
 
-test("the page opens on the Fleet strip and says what is changed, each group a section that folds over one table of setting rows", () => {
+test("the page opens on the Fleet strip and says what is changed, every key a row of one shared table with its section a column", () => {
   const h = show(page([item()]));
   assert.match(h, /data-itab="fleet"[^>]*>Fleet</);
   assert.match(h, /1 settings, 1 changed from the default/);
-  assert.match(h, /<details class="cfold" data-k="settings-pace" open><summary><span class="sec" id="sec-settings-pace">Pace <span class="n">1<\/span><\/span><\/summary><div class="panel kb-scroll setrows"><table class="tbl">/);
-  assert.match(h, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT"><td><div class="c1" title="Pace slack"><button type="button" class="slab" data-so="pace\.PACE_SLACK_PCT" aria-expanded="false"[^>]*>Pace slack<\/button><\/div><div class="c1 muted"[^>]*>How far past the line a session may start\.<\/div><\/td>/, "the label over its description, one row");
-  assert.match(h, /<b>9<\/b> <span class="cchip state ok">Override<\/span><\/div><div class="c1 muted"[^>]*>by hand, since Mon 09:00<\/div>/, "the value in force, its source, who and since");
+  assert.match(h, /<div data-tbl="f">.*?<div class="panel kb-scroll setrows"><table class="tbl">/s, "Fleet is the shared table under its own view keys");
+  assert.doesNotMatch(h, /data-k="settings-pace"|id="sec-settings-pace"/, "no section fold: the section is a column");
+  assert.match(h, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT"><td><div class="c1" title="Pace slack"><button type="button" class="slab" data-so="pace\.PACE_SLACK_PCT" aria-expanded="false"[^>]*>Pace slack<\/button><\/div><div class="c1 muted"[^>]*>How far past the line a session may start\.<\/div><\/td><td class="muted">Pace<\/td>/, "the label over its description, then its section");
+  assert.match(h, /<td><div class="set-row"><input type="number"[^>]*data-sk="pace\.PACE_SLACK_PCT" data-sf="value" value="9">/, "the value cell is the input");
+  assert.doesNotMatch(h, /in force: /, "no draft: the input is the value in force");
+  edit("value", "20");
+  run("settingsRender()");
+  assert.match(box.innerHTML, /value="20">.*?<\/span><\/div><div class="c1 muted">in force: 9<\/div><\/td>/s, "a draft off it says what is in force under the input");
+  assert.match(h, /<\/div><\/td><td><span class="cchip state ok">Override<\/span><\/td><td class="muted">hand<\/td><td class="muted">Mon 09:00<\/td><\/tr>/, "its source, who and since, each a cell");
   assert.doesNotMatch(h, /data-k="set:|class="sdet"|data-hist=|data-promote=/, "no fold per key, no detail and no per-key History until a row opens");
   const o = opened();
   assert.match(o, /aria-expanded="true"/);
-  assert.match(o, /<tr class="wdet"><td colspan="5"><div class="sdet"><div>How far past the line a session may start\.<\/div><div class="cline"><b>Default<\/b> 5<\/div><div class="cline"><b>Range<\/b> 0 to 50<\/div><div class="cline"><b>Read by<\/b> claude-acct room<\/div><div class="cline"><b>Scope<\/b> fleet<\/div>/);
+  assert.match(o, /<tr class="wdet"><td colspan="6"><div class="sdet"><div>How far past the line a session may start\.<\/div><div class="cline"><b>Default<\/b> 5<\/div><div class="cline"><b>Range<\/b> 0 to 50<\/div><div class="cline"><b>Read by<\/b> claude-acct room<\/div><div class="cline"><b>Scope<\/b> fleet<\/div>/);
   assert.match(o, /data-promote="pace\.PACE_SLACK_PCT"[^>]*>Promote<\/button> opens the PR/, "a standing override offers Promote on its opened row");
   assert.doesNotMatch(opened(), /class="sdet"/, "a second click shuts it");
+});
+
+test("a row's hover title is its detail when it has one, else its description; the opened row shows the description, then the detail", () => {
+  const detail = "Counted against the burn the week sustains, so a high value lets a committed account keep starting sessions.";
+  const h = show(page([item({ detail: shown(detail) })]));
+  assert.match(h, /<div class="c1 muted" title="Counted against the burn[^"]*">How far past the line a session may start\.<\/div>/, "the line is the description, the hover the detail");
+  assert.match(opened(), /<div class="sdet"><div>How far past the line a session may start\.<\/div><div>Counted against the burn[^<]*<\/div><div class="cline"><b>Default<\/b>/);
+  const plain = show(page([item()]));
+  assert.match(plain, /<div class="c1 muted" title="How far past the line a session may start\.">/, "no detail: the hover repeats the description");
+});
+
+test("an opened row shows why its default is what it is under its description, and nothing when the conf gives no reason", () => {
+  show(page([item({ why: "Human, 2026-12-07: 50 -> 100.\nRevisit in a week." })]));
+  assert.match(opened(), /<div>How far past the line a session may start\.<\/div><div class="cline"><b>Why<\/b> <span class="why">Human, 2026-12-07: 50 -&gt; 100\.\nRevisit in a week\.<\/span><\/div>/);
+  show(page([item()]));
+  assert.doesNotMatch(opened(), /<b>Why<\/b>/);
 });
 
 test("a stale override and an unreadable key are flagged in the tally and on the row", () => {
@@ -161,12 +193,29 @@ test("a true/false switch flips the draft, marks a value off its default, and Se
   assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: B, value: "false", from: "", until: "" })]);
 });
 
+test("a search in Fleet's table reads the registry under its own view keys, and a runner's keys are rows of section Runners", async () => {
+  const runner = item({ key: "runner.ask-judge.ENABLED", label: "ask-judge on", kind: "enum", values: ["yes", "no"], value: "yes", value_text: "yes", default: "yes", default_text: "yes", source: "default", source_text: "default", overridden: false, by: "-", since: "-" });
+  const h = show(page([], { groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] }, { id: "runners", inner: "fleet", title: { role: "title", text: "Runners" }, items: [runner] }] }));
+  assert.match(h, /data-key="runner\.ask-judge\.ENABLED"><td>.*?<\/td><td class="muted">Runners<\/td>.*?<td><span class="cchip state">Default<\/span><\/td><td class="muted">-<\/td><td class="muted">-<\/td>/s, "a runner key is a plain row; a default says no who or since");
+  assert.doesNotMatch(h, /data-key="runner:|data-qk=/, "no runner rollup and no quick switch");
+  run("st.views.settings = ''");
+  asked = [];
+  run(`fleetT.view({ q: "section:runners" })`);
+  await tick(); await tick();
+  assert.ok(asked.some(([u]) => u === "/api/settings?fq=section%3Arunners"), JSON.stringify(asked));
+  assert.equal(run("settingsPath()"), "/api/settings?fq=section%3Arunners", "Fleet's view rides on the registry read");
+  run(`st.views.settings = "kq=judge&hq=x"`);
+  assert.equal(run("settingsPath()"), "/api/settings?kq=judge", "Bars' view rides too, and another table's keys do not");
+  run(`st.views.settings = ""`);
+  assert.equal(run("settingsPath()"), "/api/settings", "no view: the bare read");
+});
+
 test("a locked row draws the same cells with a locked pill and no input, and opens to its reason, file and rule; a who: human row says who sets it", () => {
   const lock = item({ key: "hook.release-guard.MODE", label: "Release guard", kind: "locked", value: null, value_text: "-", source: "locked", source_text: "locked",
     range: "PR to .claude/hooks/release-guard.py", who: "", rule: "hook-release-guard", file: ".claude/hooks/release-guard.py", reason: "A pushed tag cannot be taken back.", schedule: [] });
   const human = item({ who: "human", rule: "settings-who-human" });
   const h = show(page([human, lock]));
-  assert.match(h, /<tr class="setrow" data-key="hook\.release-guard\.MODE">.*?>Release guard<\/button>.*?<td colspan="3" class="muted">set by a PR, not here<\/td><td><div class="c1"[^>]*><span class="cchip state">Locked<\/span>/s);
+  assert.match(h, /<tr class="setrow" data-key="hook\.release-guard\.MODE">.*?>Release guard<\/button>.*?<td class="muted">Pace<\/td><td class="muted">set by a PR, not here<\/td><td><span class="cchip state">Locked<\/span><\/td>/s);
   assert.doesNotMatch(h, /data-sk="hook\.release-guard\.MODE"|data-set="hook\.release-guard\.MODE"/, "a locked row has no input and no Set");
   const o = opened("hook.release-guard.MODE");
   assert.match(o, /A pushed tag cannot be taken back\./);
@@ -183,7 +232,7 @@ test("End on the row ends what is in force; the opened row lists each window wit
   const w = item({ source: "window", source_text: "window to Tue 22:00", schedule: [sched({ value: "400", from: "Mon 14:02", until: "Tue 22:00", by: "agent-web", start: 1793990000 }), sched({ value: "9", state: "Shadowed" }), sched({ value: "5", by: "config file", state: "Default", can_end: false })] });
   const h = show(page([w]));
   assert.match(h, /data-set="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:set" data-lock="set:pace\.PACE_SLACK_PCT">Set<\/button> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button>/, "the row's End is the window in force");
-  assert.match(h, /<div class="c1 muted"[^>]*>window to Tue 22:00, by hand, since Mon 09:00<\/div>/);
+  assert.match(h, /<span class="cchip state warn">Window<\/span><\/div><div class="c1 muted"[^>]*>window to Tue 22:00<\/div><\/td><td class="muted">hand<\/td><td class="muted">Mon 09:00<\/td>/, "a window's source says when it ends");
   const o = opened();
   assert.match(o, /<div class="cline"><b>400<\/b> from Mon 14:02 until Tue 22:00, by agent-web <span class="cchip state ok">In force<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-from="1793990000" data-pending="set:pace\.PACE_SLACK_PCT:end:1793990000" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
   assert.match(o, /<div class="cline"><b>9<\/b>, by hand <span class="cchip state">Shadowed<\/span> <button type="button" class="btn sm" data-end="pace\.PACE_SLACK_PCT" data-pending="set:pace\.PACE_SLACK_PCT:end:" data-lock="set:pace\.PACE_SLACK_PCT">End<\/button><\/div>/);
@@ -289,13 +338,15 @@ test("End posts the window's start, or no start for the standing override, and a
 test("Recent changes at the foot is every key's history, read when asked, newest first as the server words it, and read again after a write", async () => {
   show(page([item()]));
   assert.match(box.innerHTML, /<details class="cfold" data-k="settings-recent" open><summary><span class="sec">Recent changes<\/span><\/summary><div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes<\/button>/);
-  answer = (url) => (url === "/api/settings/history" ? json([{ when: 2, at: "Tue 10:00", key: KEY, op: "set", by: "agent-web", what: shown("set 12") }, { when: 1, at: "Mon 09:00", key: "pace.RESERVE_PCT", op: "end", by: "hand", what: shown("ended the standing override") }]) : done);
+  answer = (url) => (url === "/api/settings/history" ? json(cut([{ when: 2, at: "Tue 10:00", key: KEY, op: "set", by: "agent-web", what: shown("set 12") }, { when: 1, at: "Mon 09:00", key: "pace.RESERVE_PCT", op: "end", by: "hand", what: shown("ended the standing override") }], ["when", "setting", "by", "what"], { set: 1, end: 1 })) : done);
   asked = [];
   click({ recent: "" });
   await tick(); await tick(); await tick();
   assert.equal(asked[0][0], "/api/settings/history", "no key: every key's");
   const h = box.innerHTML;
   assert.match(h, /Recent changes <span class="n">2<\/span>/);
+  assert.match(h, /<div data-tbl="ch">/, "the changes are the shared table under the ch view keys");
+  assert.match(h, /id="set-recent-q"/, "with its search bar");
   assert.match(h, /<td class="n">Tue 10:00<\/td><td>pace\.PACE_SLACK_PCT<\/td><td class="muted">agent-web<\/td><td class="wrap">set 12<\/td>/);
   assert.ok(h.indexOf("set 12") < h.indexOf("ended the standing override"));
   asked = [];
@@ -303,7 +354,7 @@ test("Recent changes at the foot is every key's history, read when asked, newest
   await tick(); await tick(); await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings/history"), "a write reads the changes again once they were read");
   answer = () => refuse("settings: cannot read the history");
-  run("sset.recent = null");
+  run("sset.recent = null; recentT.data = null");
   click({ recent: "" });
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /cannot read the history/);
@@ -387,12 +438,12 @@ const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each limit with the binding one marked, the counts, and the projects not taken", () => {
   const now0 = Math.floor(Date.now() / 1000) - 600;
   Object.assign(run("dnow"), { err: null, data: {
-    last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: "load 5.1 over the 4.0 cap", gate: "headroom", started: 0 },
-    pass_error: null, held: "load 5.1 over the 4.0 cap",
+    last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: shown("load 5.1 over the 4.0 cap"), gate: "headroom", started: 0 },
+    pass_error: null, held: shown("load 5.1 over the 4.0 cap"),
     limits: [
-      { key: "pace", label: "pace", now: "3", cap: "5", room: "2", binding: false, note: shown("under") },
-      { key: "load", label: "load", now: "5.1", cap: "4.0", room: "-1.1", binding: true, note: shown("") },
-      { key: "share:personal/demo", label: "share personal/demo", now: "2", cap: "3", room: "1", binding: false, note: shown("33% of starts") },
+      { key: "pace", label: lname("pace"), now: chip("3"), cap: chip("5"), room: chip("2"), binding: false, note: shown("under") },
+      { key: "load", label: lname("load"), now: chip("5.1"), cap: chip("4.0"), room: chip("-1.1"), binding: true, note: shown("") },
+      { key: "share:personal/demo", label: lname("share personal/demo"), now: chip("2/3"), cap: chip("3"), room: chip("1"), binding: false, note: shown("33% of starts") },
     ], limits_error: null,
     counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
     waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
@@ -408,12 +459,12 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
   assert.match(h, /<span class="muted" title="taken once no other board has a row">backfill<\/span>/);
   // Each source fails on its own: a failed pass read leaves the limits and the counts drawn.
-  Object.assign(run("dnow").data, { pass_error: "passes.jsonl: unreadable", last_pass: null, counts: null, counts_error: "queue: no stats" });
+  Object.assign(run("dnow").data, { pass_error: shown("passes.jsonl: unreadable"), last_pass: null, counts: null, counts_error: shown("queue: no stats") });
   const part = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
   assert.match(part, /passes\.jsonl: unreadable/);
   assert.match(part, /queue: no stats/);
   assert.match(part, /<td class="n">load<\/td>/, "the limits still draw");
-  Object.assign(run("dnow").data, { waiting_error: "projects: stats failed" });
+  Object.assign(run("dnow").data, { waiting_error: shown("projects: stats failed") });
   assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /projects: stats failed/, "an unread project list is said, not an empty list");
   Object.assign(run("dnow").data, { waiting_error: null });
   Object.assign(run("dnow").data, { pass_error: null, last_pass: null, counts: { ready: null, held: null, asks: 0 }, counts_error: null });
@@ -430,12 +481,12 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   run("dnow.data = null");
 });
 
-test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, backfill, off whose click posts its word", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, core, backfill, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
+  const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "core", "backfill", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
   assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
-  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="core" aria-pressed="false" data-pending="p:personal\/demo:dispatch:core" data-lock="p:personal\/demo">core<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
   assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
   assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
   assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
@@ -480,6 +531,25 @@ test("Flow's dispatch panel draws the dispatch, class mix and row kind groups as
   assert.doesNotMatch(fleet, /dispatch\.LOW_WATER|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
+test("the KPI bars draw on Settings' Bars and not on Fleet, and the old KPI link opens Bars", () => {
+  const p = page([item()], {
+    groups: [
+      { id: "capacity", inner: "fleet", title: { role: "title", text: "Capacity" }, items: [item()] },
+      { id: "kpi", inner: "bars", title: { role: "title", text: "KPI bars" }, items: [item({ key: "kpi.judge_precision_min", label: "Judge precision", value_text: "90" })] },
+    ],
+  });
+  const fleet = show(p);
+  assert.match(fleet, /data-key="pace\.PACE_SLACK_PCT">.*?<td class="muted">Capacity<\/td>/s);
+  assert.doesNotMatch(fleet, /kpi\.judge_precision_min/, "Fleet draws no bar");
+  const bars = show(p, "bars");
+  assert.match(bars, /<div data-in="bars"/);
+  assert.match(bars, /<div data-tbl="k">/, "Bars is its own table under its own view keys");
+  assert.match(bars, /data-key="kpi\.judge_precision_min">.*?<td class="muted">KPI bars<\/td>/s);
+  assert.match(bars, /<tr class="setrow" data-key="kpi\.judge_precision_min">/);
+  assert.doesNotMatch(bars, /pace\.PACE_SLACK_PCT/, "Bars draws only the bars");
+  assert.deepEqual([...run(`MOVED["settings/settings-kpi"]`)], ["settings", "bars"]);
+});
+
 test("every old Settings link to dispatch's controls opens Flow's dispatch panel", () => {
   for (const old of ["settings-projects", "set-projects", "projects", "settings-dispatch", "settings-classes", "settings-kinds"]) {
     assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["flow", "controls"], old);
@@ -507,9 +577,9 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the three inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
+test("the strip has the four inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "bars", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
@@ -555,6 +625,11 @@ test("Switches' Stages is one line to Flow, where each stage's switch and hold a
   assert.doesNotMatch(h, /data-key="hold:promote"/);
   assert.match(h, /<tr class="setrow" data-key="hold:unity"><td><div class="c1" title="unity">unity<\/div><\/td><td class="muted">resource<\/td>/, "a hold is a setting row");
   assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
+});
+
+test("Switches' Stages line says human in loop while it is on (ar-8563)", () => {
+  assert.match(showLive(live({ holds: { ...live().holds, human_in_loop: true } })), /Human in loop: on\./);
+  assert.doesNotMatch(showLive(live()), /Human in loop/, "off says nothing");
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
@@ -668,7 +743,7 @@ test("the machine mode row links Infra and CI", () => {
 test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
   let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }), "watches");
   assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
-  assert.match(h, /paused \(was OK\)/);
+  assert.match(h, /<span class="cchip state">Paused \(was OK\)<\/span>/);
   lclick("watch-pause", "disk");
   assert.deepEqual(posted(), []);
   lclick("watch-pause", "disk", true);
@@ -746,7 +821,6 @@ test("a refused write shows the server's words under its section, and a section 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
@@ -765,14 +839,13 @@ const showGates = (p, hours = hoursRead([])) => {
   return gates.innerHTML;
 };
 
-test("Flow's intake panel draws the daily cap, the admission window, and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
+test("Flow's intake panel draws the admission window and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
   const h = showGates(intakePage());
   assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3><div class="panel kb-scroll setrows">/, "the gates are setting rows");
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"|data-key="intake\.daily_cap"/, "Settings draws no intake group");
-  assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">/);
-  assert.match(h, /<tr class="setrow" data-key="intake\.daily_cap">.*?<b>10<\/b> <span class="cchip state">Default<\/span>/s);
+  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"/, "Settings draws no intake group");
+  assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">.*?data-sf="value" value="7">.*?<td><span class="cchip state">Default<\/span><\/td>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo">.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/calm">.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
@@ -792,7 +865,7 @@ test("a failed hours read says so and still draws the gates", () => {
   assert.match(h, /Reading the intake record/);
   run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
   assert.match(gates.innerHTML, /notes log: boom/);
-  assert.match(gates.innerHTML, /data-key="intake\.daily_cap"/);
+  assert.match(gates.innerHTML, /data-key="queue\.AQ_HELD_DAYS"/);
   run("fin.err = null");
 });
 

@@ -91,7 +91,9 @@ impl Home {
         fs::write(
             root.join("config.toml"),
             format!(
-                "[profile.personal]\nroot = \"{}\"\n",
+                // `demo` is off the gate list unless a test gates it (`Home::gate`); every board is
+                // gated by default.
+                "intake_gated = [\"agent-runtime\"]\n[profile.personal]\nroot = \"{}\"\n",
                 root.join("notes").display()
             ),
         )
@@ -1167,8 +1169,9 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
 fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
     let h = Home::new("direct-runner");
     let code = |o: Output| o.status.code();
-    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass; its row waits too.
-    for flags in [vec![], vec!["--origin", "ask-sweep"]] {
+    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass with its --cause
+    // (the cause door: `an_origin_named_machine_row_without_a_cause_is_refused`); its row waits too.
+    for flags in [vec![], vec!["--origin", "ask-sweep", "--cause", "sweep:a"]] {
         let o = add_as(
             &h,
             &[("AGENTCTL_NAME", "ask-sweep")],
@@ -1366,11 +1369,53 @@ fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
     );
 }
 
+#[test]
+fn an_origin_named_machine_row_without_a_cause_is_refused() {
+    let h = Home::new("cause-door");
+    let runner = [("AGENTCTL_NAME", "ask-sweep")];
+    let text = "fix(ask): a stuck ask #size/s";
+    // A runner vouching for its own name files a fault, so it names the fault's cause.
+    let o = add_as(&h, &runner, &["--origin", "ask-sweep"], text);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("carries --cause"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    assert!(!outbox(&h).contains("a stuck ask"), "{}", outbox(&h));
+    // NEGATIVE CONTROL: the same add with its cause waits in the outbox, carrying it.
+    let o = add_as(
+        &h,
+        &runner,
+        &["--origin", "ask-sweep", "--cause", "ask:x1"],
+        text,
+    );
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    assert!(outbox(&h).contains("cause:ask:x1"), "{}", outbox(&h));
+    // An origin whose rows another record owns passes with no cause while its admission row is on.
+    let ask = [("AGENTCTL_NAME", "agent-ask")];
+    let o = add_as(
+        &h,
+        &ask,
+        &["--origin", "agent-ask"],
+        "chore(ask): deliver x2 #size/s",
+    );
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    // A person's --origin is theirs to name, and the door is for machines.
+    ok(&add_as(
+        &h,
+        &[],
+        &["--origin", "ask-sweep"],
+        "fix(menu): by hand #size/s",
+    ));
+}
+
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.
 const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
 
 /// inbox-triage switched off (the agentctl stub's answer, `support/caller.rs`): an automated
-/// writer files its own row through the gate and the cap instead of waiting in the outbox.
+/// writer files its own row through the gate and the pause instead of waiting in the outbox.
 const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 /// [`add_as`] on the human lane, where an epic lives.

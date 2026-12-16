@@ -36,7 +36,14 @@ pub(super) fn dept_note(pv: &ProjView, cov: Option<&Coverage>, key: &str) -> Opt
     Some(match cov {
         None => "departments: reading...".into(),
         Some(c) if c.says.is_empty() => format!("departments not read: {key} is not in Coverage"),
-        Some(c) => format!("departments not read: {}", c.says.join(" ")),
+        Some(c) => format!(
+            "departments not read: {}",
+            c.says
+                .iter()
+                .map(hub_core::display::Shown::full)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
     })
 }
 
@@ -76,7 +83,7 @@ pub(super) fn overview(
         ));
         if pv.needs {
             for i in &g.items {
-                out.extend(wrapped("      ", i, Default::default(), p, w));
+                out.extend(wrapped("      ", i.full(), Default::default(), p, w));
             }
         }
     }
@@ -100,7 +107,7 @@ pub(super) fn overview(
     out.push(Line::raw(""));
     out.push(sec_head(
         "SYSTEMS",
-        &pg.systems_says,
+        pg.systems_says.full(),
         "  j/k pick, Enter opens Deliverables filtered to it",
         p,
         w,
@@ -129,11 +136,11 @@ pub(super) fn overview(
 
 /// Stage: the next stage's checks not met, failing first, then a human's, then the rest.
 pub(super) fn stage(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("NEXT STAGE", &pg.next_says, "", p, w)];
+    let mut out = vec![sec_head("NEXT STAGE", pg.next_says.full(), "", p, w)];
     for r in &pg.next_rows {
         out.extend(wrapped(
             &format!("  {:<6} ", r.result),
-            &format!("{} ({})", r.requirement, r.stage),
+            &format!("{} ({})", r.requirement.full(), r.stage),
             warn_if(r.result == "FAIL", p),
             p,
             w,
@@ -193,7 +200,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         w,
     )];
     for e in &t.errors {
-        out.extend(wrapped("  ", e, p.bad(), p, w));
+        out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
     out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
     for e in &t.elsewhere {
@@ -233,9 +240,9 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
 
 /// Activity: the shipped versions, the dev timeline and the agent's status note.
 pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("SHIPPED", &pg.shipped_says, "", p, w)];
+    let mut out = vec![sec_head("SHIPPED", pg.shipped_says.full(), "", p, w)];
     for s in &pg.shipped {
-        out.extend(wrapped("  ", s, Default::default(), p, w));
+        out.extend(wrapped("  ", s.full(), Default::default(), p, w));
     }
     if let Some(t) = &pg.timeline {
         out.push(Line::raw(""));
@@ -273,7 +280,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
 }
 
 /// A doc list as `path  title  day` lines under a head: the first `KNOWLEDGE_SHOWN`, then how
-/// many more the page holds (the CLI caps each list itself).
+/// many more the page holds (the CLI lists every entry).
 pub(super) fn doc_lines(
     head: &str,
     docs: &[hub_core::space::Doc],
@@ -432,7 +439,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     for e in &s.errors {
-        out.extend(wrapped("  ", e, p.dim(), p, w));
+        out.extend(wrapped("  ", e.full(), p.dim(), p, w));
     }
     out
 }

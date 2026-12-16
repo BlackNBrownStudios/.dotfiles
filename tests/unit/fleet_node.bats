@@ -83,7 +83,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-sessions fleet-forge; do
+  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -362,7 +362,7 @@ homes_with_peer() {
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "node2 refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)"
+  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here"
 }
 
 @test "a lease home whose host key this node does not know is named" {
@@ -552,7 +552,7 @@ stub_store_sync() {
   run "$FLEET_NODE" publish
   assert_success
   assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
-  # Not ready, so fleet-lease rehome hands the lease to the next ready home.
+  # Not ready, which fleet-node peers --homes shows the human; the lease stays where it is pinned.
   run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
   assert_output '[true,false]'
   # The play's marker (or the drill's) is not fleet-node's to remove.
@@ -767,50 +767,6 @@ tools_all() {
   assert_line 'node1: lease-ready and tools-ready'
   run "$FLEET_NODE" peers --tools --names
   assert_output node1
-}
-
-@test "home names the first host in the order that may hold the lease, and this machine unless its own record says not" {
-  local now
-  now=$(date +%s)
-  peer_record razer true true 100
-  peer_record asus true true 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_success
-  assert_output razer
-  # Not ready, never a holder, stale (over 40 minutes), or a file whose record names another host: asus is next.
-  peer_record razer true false 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_output asus
-  peer_record razer false true 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_output asus
-  peer_record razer true true 2500
-  run "$FLEET_NODE" home $((now - 3000)) razer asus node1
-  assert_output asus
-  peer_record asus true true 100 && cp "$HOME/.agent/lease-ready/asus" "$HOME/.agent/lease-ready/razer"
-  run "$FLEET_NODE" home $((now - 1000)) razer node1 asus
-  assert_output node1
-  # Written before the caller's tenure began (a home that died with a fresh record): passed over too.
-  peer_record razer true true 100
-  run "$FLEET_NODE" home $((now - 50)) razer asus node1
-  assert_output node1
-  # This machine counts with no record, and with a stale one; only its own fresh record saying not passes it over.
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output node1
-  peer_record node1 true false 2500
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output node1
-  peer_record node1 true false 100
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output razer
-  echo 'not json' >"$HOME/.agent/lease-ready/bad"
-  run "$FLEET_NODE" home $((now - 1000)) node1 bad
-  assert_success
-  assert_output ''
-  run "$FLEET_NODE" home x razer
-  assert_failure 2
-  run "$FLEET_NODE" home
-  assert_failure 2
 }
 
 # -- ready reads its owners (ar-7433) -------------------------------------------------

@@ -13,9 +13,9 @@ use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::routing::{get as read_route, post};
 use axum::{Json, Router};
-use hub_core::reports::{self, Read, Row};
+use hub_core::reports::{self, Read};
 use hub_core::session_actions::System;
-use hub_core::table::{self, Keys};
+use hub_core::table::Keys;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -56,27 +56,20 @@ pub async fn get() -> ApiResult<Json<Value>> {
     Ok(Json(head(&*read_all().await?)))
 }
 
-/// One table's page of `rows` under its view keys: Today's are under `t`, Archive's under `a`
-/// (static/table.js `pre`), paged by the section's `layout::page_rows`.
-fn shown(rows: &[Row], k: Keys, section: &str) -> Value {
-    let (mut page, mut t) = k.view::<Row>().summary(rows);
-    table::page(
-        &mut page,
-        &mut t,
-        k.page(),
-        hub_core::layout::page_rows(section),
-    );
-    json!({ "rows": page, "table": t })
-}
-
 pub async fn today_list(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let r = read_all().await?;
-    Ok(Json(shown(&r.lists.today, Keys::of(&q, "t"), "reports")))
+    Ok(Json(Keys::of(&q, "t").page_json(
+        &r.lists.today,
+        hub_core::layout::page_rows("reports"),
+    )))
 }
 
 pub async fn archive_list(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let r = read_all().await?;
-    Ok(Json(shown(&r.lists.archive, Keys::of(&q, "a"), "archive")))
+    Ok(Json(Keys::of(&q, "a").page_json(
+        &r.lists.archive,
+        hub_core::layout::page_rows("archive"),
+    )))
 }
 
 /// The tab's routes: the head, its two tables and the mark-read.
@@ -147,12 +140,14 @@ mod tests {
         .join("\n");
         let l = reports::lists(&reports::parse(&out).unwrap(), "2026-11-24");
         let q = |k: &str, v: &str| HashMap::from([(k.to_string(), v.to_string())]);
-        let v = shown(&l.today, Keys::of(&q("tq", "from:ar-2"), "t"), "reports");
+        let v = Keys::of(&q("tq", "from:ar-2"), "t")
+            .page_json(&l.today, hub_core::layout::page_rows("reports"));
         assert_eq!(v["rows"].as_array().map(Vec::len), Some(1));
         assert_eq!(v["rows"][0]["id"], "2026-11-24-b");
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(v["table"]["shown"], 1);
-        let v = shown(&l.archive, Keys::of(&q("tq", "from:ar-2"), "a"), "archive");
+        let v = Keys::of(&q("tq", "from:ar-2"), "a")
+            .page_json(&l.archive, hub_core::layout::page_rows("archive"));
         assert_eq!(v["rows"][0]["id"], "2026-11-23-c");
         assert_eq!(v["table"]["total"], 1);
     }

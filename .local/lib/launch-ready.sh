@@ -7,7 +7,7 @@
 #       prompt), and a mode the object leaves out shows nothing to wait on;
 #   {"signal": "none", "why": "<why its pane takes no later input>"}
 #       a run whose brief is an argument of its command: there is nothing to wait for.
-# The wait itself stays claude-acct's one bounded loop (await, CLAUDE_ACCT_MOVE_TIMEOUT): a TUI dialog has no event.
+# The wait itself stays claude-acct's one bounded loop (park/sys.rs poll_until, CLAUDE_ACCT_MOVE_TIMEOUT): a TUI dialog has no event.
 
 # launch_ready <map> <harness> <mode> -> the text the harness's pane shows once <mode> is on, nothing when it has none
 # to wait for, rc 0. rc 2 with the reason on stdout when the map cannot say: unreadable, no entry for the harness,

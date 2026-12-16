@@ -163,6 +163,7 @@ pub fn print_view(
     stats_: bool,
     sprints: Option<&str>,
     version: Option<&str>,
+    only: Option<&str>,
     json: bool,
 ) -> Result<bool> {
     match (sprints, stats_) {
@@ -170,7 +171,7 @@ pub fn print_view(
             Some(v) => show_sprint_page(p, n, v, json)?,
             None => show_sprints(p, n, json)?,
         },
-        (None, true) => stats(json)?,
+        (None, true) => stats(only, json)?,
         (None, false) => return Ok(false),
     }
     Ok(true)
@@ -275,7 +276,8 @@ pub(super) struct ProjectStats {
     pub(super) intake: &'static str,
     /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
     pub(super) inbox: &'static str,
-    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `core` while
+    /// it carries `#dispatch/core` (dispatch starts only its core rows), `backfill`
     /// while it carries `#dispatch/backfill` (dispatch takes its rows once no other board has one
     /// that qualifies), else `on`.
     pub(super) dispatch: &'static str,
@@ -943,6 +945,23 @@ pub(super) fn goal_line(content: &str) -> String {
     head_field(content, "Goal:").unwrap_or_default().to_string()
 }
 
+/// The STATUS block of the project's `summary.md`, empty when it has none.
+fn summary_status(dir: &Path) -> StatusNote {
+    status_note(&read_or_empty(Some(dir.join("summary.md"))))
+}
+
+/// `notes projects --status-date <name>`: the `_YYYY-MM-DD_` date its STATUS line opens with,
+/// or an empty line when it has none. The date `--stats --json` carries as `status_date`, read
+/// from the one project, so a check of one date does not build every project's stats.
+pub fn status_date(p: &Profile, name: &str) -> Result<()> {
+    println!("{}", status_date_of(&project_dir(p, name)?));
+    Ok(())
+}
+
+pub(super) fn status_date_of(dir: &Path) -> String {
+    split_status_date(&summary_status(dir).headline).0
+}
+
 pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectStats {
     let sheet = project_tasks::task_sheet(dir);
     let content = read_or_empty(sheet.clone());
@@ -950,7 +969,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let c = sheet_counts(&content, cur);
     let ix = crate::epics::Index::of(dir, cur);
     let summary = dir.join("summary.md");
-    let note = status_note(&read_or_empty(Some(summary.clone())));
+    let note = summary_status(dir);
     let (status_date, status) = split_status_date(&note.headline);
     let today = chrono::Local::now().date_naive();
     let stage = stage_of(dir).unwrap_or_default();
@@ -1100,6 +1119,11 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
     )
 }
 
+/// Whether `--stats NAME` reads this project: every project with no `only`, else the one named.
+pub(super) fn wanted(only: Option<&str>, name: &str) -> bool {
+    only.is_none_or(|o| o == name)
+}
+
 /// `notes projects --stats` — every profile's indexed projects with their open work, as
 /// TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>low<TAB>
 /// planned<TAB>agent<TAB>sheet`. With `json`, one JSON array of [`ProjectStats`], which
@@ -1107,14 +1131,19 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
 ///
 /// One call for the whole projects popup, across every profile like `focus --all`, so the
 /// switcher opens without a process per project. A profile that does not resolve is
-/// skipped: one broken profile must not blank the list.
-pub fn stats(json: bool) -> Result<()> {
+/// skipped: one broken profile must not blank the list. With `only`, just the project of that
+/// name (in every profile that has one) is read: `project_stats` is the cost, so a caller that
+/// wants one project skips the other nineteen.
+pub fn stats(only: Option<&str>, json: bool) -> Result<()> {
     let mut rows = Vec::new();
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
+            if !wanted(only, &name) {
+                continue;
+            }
             if let Some(dir) = summary.parent() {
                 rows.push(project_stats(&profile, &name, dir));
             }

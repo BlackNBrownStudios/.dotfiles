@@ -94,6 +94,77 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
+@test "a red alert item that took over a watch's cause resolves that watch with its PR; one still tripping lands with a line (ar-9891)" {
+  cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != quarantined ] || exit 0
+printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+rc=$(cat "$NOTES_FIXTURE/watch.rc" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] || echo "TRIP: free-mistral-large FAIL"
+exit "$rc"
+EOF
+  cat >"$SANDBOX/bin/fleet-triage" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "triage --causes" ] || exit 2
+printf 'red alert cause:d7a6\tcheck(alert): LiteLLMUpstreamUnhealthy m firing\n'
+printf 'red watch cause:957b\tcheck(watch): free-routes tripped since 2026-12-15\n'
+EOF
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
+
+  for s in red-up red-up2; do
+    cat >"$AGENT_QUEUE_DIR/running/20261103-100000-$s.md" <<EOF
+slug: $s
+project: dotfiles
+mode: oneshot
+priority: high
+from: fleet-bench
+agent: claude
+tags: red alert cause:d7a6 cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+check(alert): LiteLLMUpstreamUnhealthy m firing since 2026-12-15
+EOF
+  done
+
+  run "$LAND" 42 --item red-up
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  assert_line 'landed #42'
+  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 1 ]
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
+
+  # Still tripping, the taken watch is triage's to retry: the item's own red decides its close.
+  printf '1\n' >"$NOTES_FIXTURE/watch.rc"
+  run "$LAND" 42 --item red-up2
+  assert_success
+  assert_line --partial 'watch free-routes did not read OK on resolve (exit 1): TRIP: free-mistral-large FAIL (a red this item took over, left to triage)'
+  assert_line 'landed #42'
+  run agent-queue show red-up2 --json
+  assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
+
+  # An owner that is no red item, handed one cause (fix-red section 6: another project's work), resolves it too.
+  cat >"$AGENT_QUEUE_DIR/running/20261103-100000-fix-route.md" <<'EOF'
+slug: fix-route
+project: dotfiles
+mode: oneshot
+priority: normal
+from: fleet-bench
+agent: claude
+tags: cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+fix: drop the retired route
+EOF
+  printf '0\n' >"$NOTES_FIXTURE/watch.rc"
+  : >"$LOG"
+  run "$LAND" 42 --item fix-route
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
+}
+
 @test "a red watch item lands while its watch trips under a quarantine with an owner, and records it; with none it still refuses (ar-5973)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
@@ -241,14 +312,46 @@ EOF
   # It records the PR it reviews, which dispatch cuts its worktree from, and owns none (ar-7583).
   assert_equal "$(jq -r '"\(.review_pr)|\(.pr // "")"' <<<"$output")" 'o/r#42|'
   assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit')" 1
+  # The author's item waits on the verdict in review, not running (ar-9051), and a re-run reads it there.
   run agent-queue show crit --json
-  assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'running validate-crit-01234567'
+  assert_equal "$(jq -r '"\(.state) \(.validate) \(.open_pr)"' <<<"$output")" 'review validate-crit-01234567 o/r#42'
 
   run "$LAND" 42 --item crit
   assert_failure 5
   assert_output --partial 'so it waits on validate-crit-01234567'
   assert_equal "$(merges)" 0
   assert_equal "$(ls "$AGENT_QUEUE_DIR"/*/*-validate-crit-* | wc -l)" 1
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" review
+}
+
+# ar-9051: exit 5 parks the author's item in review, and the pass's landing takes it from there to done.
+@test "validate: exit 5 parks the author's item in review, and the landing after the validate item's pass lands it from review" {
+  item crit
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=crit run "$LAND" 42 --item crit
+  assert_failure 5
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.validate) \(.sessions)"' <<<"$output")" 'review validate-crit-01234567 s-author'
+
+  fm validate-crit-01234567 'sessions: s-validator'
+  review_json success 'validate-crit-01234567: read the diff, tests green'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit
+  assert_success
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567'
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.status) \(.pr)"' <<<"$output")" 'done ok o/r#42'
+}
+
+@test "validate: a lander's exit 5 on another session's item leaves that item running" {
+  item crit
+  fm crit 'sessions: s-author'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-lander AGENT_QUEUE_ITEM=land-crit run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(agent-queue show crit --json | jq -r '"\(.state) \(.validate)"')" 'running validate-crit-01234567'
 }
 
 @test "validate: a Forgejo PR's validate item gets the Forgejo brief, carried from agent-land through fleet-dispatch validate --forgejo" {
@@ -309,6 +412,18 @@ EOF
   assert_equal "$(merges)" 1
 }
 
+@test "validate: a non-worker session landing a critical PR by hand is not put on the item's sessions (ar-8585)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  review_json success 'validate-crit-01234567: fine'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-coord run "$LAND" 42 --item crit
+  assert_success
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .sessions <<<"$output")" 's-author'
+}
+
 @test "validate: --verdict pass from the validate item's session posts the review status on HEAD, then lands" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -323,6 +438,59 @@ EOF
   assert_equal "$(grep -c 'gh api repos/o/r/statuses/0123456789abcdef -X POST -f state=success -f context=review -f description=validate-crit-01234567: read the diff, tests green' "$LOG")" 1
   run agent-queue show validate-crit-01234567 --json
   assert_equal "$(jq -r .note <<<"$output")" 'read the diff, tests green'
+}
+
+# ar-8740: a split item (public plus private, two PRs) files one validate item per PR, and its one validate: field
+# names the latest filed. Seen on have-we-finsiehdh-all-scalable-e-p3: each PR's run cancelled the other PR's live item.
+@test "validate: a split item's run for one PR leaves the other PR's live validate item alone, files its own with --partial, and waits on it" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
+  # fm's sed takes the value between slashes, so the slash in a PR ref is escaped
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
+  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item crit --partial
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  refute_output --partial 'could not cancel'
+  # #43's live item is neither cancelled nor replaced; #42 got its own, whose brief lands it --partial.
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r '"\(.state) \(.status // "")"')" 'running '
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r .review_pr <<<"$output")" 'o/r#42'
+  assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit --partial --verdict')" 1
+  # The validate: field names the latest filed; #42's re-run still finds its own by review_pr, not #43's.
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  agent-queue set crit validate=validate-crit-89abcdef >/dev/null
+  run "$LAND" 42 --item crit --partial
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-01234567'
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r .state)" running
+  assert_equal "$(ls "$AGENT_QUEUE_DIR"/*/*-validate-crit-* | wc -l)" 2
+}
+
+# NEGATIVE CONTROL for the above: a lone PR (no --partial) files the bare brief.
+@test "validate: a PR run without --partial files a validate brief without it" {
+  item crit
+  printf '%s\n' README.md .local/lib/judge.sh >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  run agent-queue show validate-crit-01234567 --json
+  assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit --verdict')" 1
+  assert_equal "$(jq -r .task <<<"$output" | grep -c -e ' --partial')" 0
+}
+
+@test "validate: --verdict from the validate item's session lands its PR when the item's validate: field names the other PR's item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-89abcdef'
+  vitem validate-crit-89abcdef crit 'review_pr: o\/r#43'
+  vitem validate-crit-01234567 crit 'sessions: s-validator' 'review_pr: o\/r#42'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff, tests green'
+  assert_success
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
+  assert_line --partial 'validate: pass from validate-crit-01234567 on 01234567'
+  assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r .state)" running
 }
 
 @test "validate: a long item's validate item is filed under the name its validate: records, and that session's pass lands it (ar-6952)" {
@@ -359,6 +527,37 @@ EOF
   run agent-queue show crit --json
   assert_equal "$(jq -r .state <<<"$output")" queued
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
+}
+
+@test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
+  mkdir -p "$AGENT_QUEUE_DIR/done"
+  mv "$AGENT_QUEUE_DIR"/running/*-validate-crit-aaaaaaaa.md "$AGENT_QUEUE_DIR/done/"
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'a stale cap'
+  assert_failure 1
+  assert_output --partial "validate: crit's validate: named validate-crit-aaaaaaaa, now validate-crit-01234567"
+  assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567'
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.description)"' "$NOTES_FIXTURE/review.json")" 'failure validate-crit-01234567: a stale cap'
+  run agent-queue show crit --json
+  assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'queued validate-crit-01234567'
+}
+
+@test "validate: a live validate item for an older head does not take validate: from the new head's (ar-8632)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  touch "$NOTES_FIXTURE/head.foreign"
+  CLAUDE_CODE_SESSION_ID=s-old AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict fail --note old
+  assert_failure 2
+  assert_output --partial "--verdict comes from the session of crit's validate item (validate-crit-01234567)"
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
@@ -457,6 +656,28 @@ EOF
   run grep -c 'statuses/.* -X POST' "$LOG"
   assert_output 0
   assert_equal "$(merges)" 0
+}
+
+@test "validate: a fail on an older head holds across git's own merge of main; a merge that resolved a conflict gets a new validate item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json failure 'validate-crit-aaaaaaaa: keep one slug rule'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-aaaaaaaa failed #42 on 01234567 (keep one slug rule): a fix is a new head'
+  # the merge resolved a conflict: its tree is not git's own, so the fail does not hold and the head is reviewed again
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
@@ -563,6 +784,9 @@ EOF
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  # The older head's item is cancelled as a duplicate of the new one, so reap drops its row, never re-promotes it (ar-8161).
+  run agent-queue show validate-crit-aaaaaaaa --json
+  assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
 @test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
@@ -663,12 +887,98 @@ EOF
   assert_output --partial 'landed #42'
 }
 
+# human.in_loop on stops land like a hold, and no grant lifts it: the human sets it off (ar-8564).
+@test "human in loop on: agent-land refuses before the checks and names the setting; off lands (ar-8564)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'agent-land: hold failed: land is held: land since - by human.in_loop: human in loop'
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  # NEGATIVE CONTROL: off, the same PR lands.
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   item ship
   printf '%s\n' apps/govx/main.go >"$NOTES_FIXTURE/files"
   "$REPO_ROOT/.local/bin/agent-hold" set lock --kind resource --by coordinator --scope 'r:apps/gov,home-config' "locked"
   run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'landed #42'
+}
+
+# An idle lander under a hold holds a dispatch slot and its area until someone notices, so the item's own session
+# parks the item behind the refusing hold and exits 6; release wakes dispatch, which starts it again (plan
+# plsea-look-at-all-composed-chipmunk P2, ar-9776).
+@test "the item's own session refused by the land hold or a scoped hold requeues it behind that hold and exits 6; release frees it (ar-9776)" {
+  # NEGATIVE CONTROL: before ar-9776 the hold gate failed exit 1 in the item's own session too, leaving it running.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  ln -sf "$HOLD" "$SANDBOX/bin/agent-hold"   # agent-queue reads hold:<res> through the agent-hold beside it
+  item ship
+  "$HOLD" set land --kind resource --by coordinator "release freeze"
+  # a hand session still fails, and the item stays running
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'a hand landing moved the item'
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'the hold gate refused #42 while land since'
+  assert_output --partial 'ship is requeued behind hold land with o/r#42 in open_pr:'
+  assert_output --partial '(/wind-down, not auto)'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:land'
+  assert_line 'open_pr: o/r#42'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+  run agent-queue next --json
+  refute_output --partial '"slug":"ship"'
+  run agent-queue show ship --json
+  refute_output --partial 'check failed'
+  "$HOLD" release land
+  run agent-queue next --json
+  assert_output --partial '"slug":"ship"'
+}
+
+@test "the item's own session refused by a hold whose --scope covers its files requeues it behind that hold (ar-9776)" {
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "the human locked the governor"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship is requeued behind hold lock with o/r#42 in open_pr:'
+  run cat "$(find "$AGENT_QUEUE_DIR/queued" -name '*-ship.md')"
+  assert_line 'tags: hold:lock'
+}
+
+@test "the item's own session is refused, not parked, under human.in_loop or a hold granted to it (ar-9776)" {
+  # NEGATIVE CONTROL: human.in_loop has no hold file, so a requeue behind it would never be released.
+  export AGENT_HOLD_DIR="$HOME/.agent/holds"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  item ship
+  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
+  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'human.in_loop parked the item'
+  # a scoped hold granted to the item lets it land in its own session
+  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
+  printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
+  "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "locked"
+  "$HOLD" grant lock "$(agent-queue grant-names ship | cut -d' ' -f1)"
+  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'landed #42'
 }

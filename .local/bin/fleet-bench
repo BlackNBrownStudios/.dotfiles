@@ -1,1 +1,1 @@
-../src/fleet-bench/fleet-bench
+../src/fleet/target/release/fleet-bench

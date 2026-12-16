@@ -23,6 +23,7 @@ if [[ -n "$overlay" ]] && grep -q '@KARAKEEP_KEY@' "$overlay"; then
     fi
     # A locked rbw keeps the key the last build wrote, so a pull never drops it.
     if [[ -z "$key" && -f "$out" ]]; then
+        # bounded: the secret paths in one overlay file, a handful
         key=$(jq -r --argjson ps "$(jq -c '[paths(. == "@KARAKEEP_KEY@")]' "$overlay")" \
             'first($ps[] as $p | getpath($p) // empty | select(type == "string" and . != "")) // ""' "$out" 2>/dev/null) || key=""
         [[ -z "$key" ]] || echo "rbw is locked: kept the Karakeep key from the last build (a key rotated in rbw lands at the next unlocked build)" >&2

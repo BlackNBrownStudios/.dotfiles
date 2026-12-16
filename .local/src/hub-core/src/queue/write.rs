@@ -16,7 +16,7 @@ pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, S
     if !is_slug(slug) {
         return Err("bad slug".into());
     }
-    if !crate::priority::is_word(priority) {
+    if !agent_core::priority::is_word(priority) {
         return Err("priority is urgent, high, normal or low".into());
     }
     runner.run(&argv(&[CLI, "bump", slug, priority]))
@@ -96,7 +96,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if job && !is_run(&a.run) {
         return Err("a job's run is a runner and its arguments, as words");
     }
-    if !crate::priority::is_word(priority) {
+    if !agent_core::priority::is_word(priority) {
         return Err("priority is urgent, high, normal or low");
     }
     if !is_tags(&a.tags) {
@@ -110,10 +110,7 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
     args.extend(["--mode".into(), mode.into()].into_iter().chain(links));
     if job {
-        args.extend([
-            "--run".into(),
-            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
-        ]);
+        args.extend(["--run".into(), agent_core::lines::one_line(&a.run)]);
     }
     if !a.tags.trim().is_empty() {
         args.extend(["--tags".into(), a.tags.trim().into()]);

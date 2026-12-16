@@ -4,7 +4,7 @@
 //! or the newest changes of every key. Both come from the `settings` CLI (`settings --json`,
 //! `settings history [KEY] --json`), the same
 //! read `settings_get` answers from, so the page shows the value the readers act on. The writers
-//! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
+//! are `settings::set_argv` and `settings::end_argv` (run by `set_item` and `end_item`); this module only words what to draw, once for agent-web
 //! and the hub TUI.
 
 use std::borrow::Cow;
@@ -17,29 +17,45 @@ use crate::projects::Stats;
 use crate::session_actions::{argv as argv_of, Runner};
 use crate::settings::{at, source_text, text, Row, Setting, Settings};
 
-/// A registry group's heading; a group not listed takes its id with a capital.
-pub const HEADINGS: &[(&str, &str)] = &[
-    ("pace", "Pace"),
-    ("ci", "CI machines"),
-    ("dispatch", "Dispatch"),
-    ("classes", "Class mix"),
-    ("kinds", "Row kinds"),
-    ("intake", "Intake"),
-    ("queue", "Queue"),
-    ("propose", "Proposals"),
-    ("source", "Capacity sources"),
-    ("model", "Models"),
-    ("locked", "Locked"),
+/// The page's sections, in the order they are drawn: `(id, heading, registry groups)`. A section is
+/// the system its settings belong to, not the first word of a key, so Settings' Fleet reads as a
+/// handful of systems rather than one heading per key prefix (2026-12-08, the human: "seems like
+/// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
+/// the locked rows are one section whatever their group's.
+pub const SECTIONS: &[(&str, &str, &[&str])] = &[
+    ("human", "Human in loop", &["human"]),
+    ("capacity", "Capacity", &["pace", "source", "gh"]),
+    ("runners", "Runners", &["runner"]),
+    ("hooks", "Hooks", &["hook"]),
+    (
+        "sessions",
+        "Sessions and landing",
+        &[
+            "session", "land", "workers", "propose", "notify", "settings",
+        ],
+    ),
+    ("models", "Models and CI", &["model", "ci"]),
+    ("kpi", "KPI bars", &["kpi"]),
+    ("queue", "Queue", &["queue"]),
+    ("dispatch", "Dispatch", &["dispatch"]),
+    ("classes", "Class mix", &["classes"]),
+    ("kinds", "Row kinds", &["kinds"]),
+    // `locked` is no registry group: every locked row comes here, whatever its key's
+    ("locked", "Locked", &["locked"]),
 ];
 
-/// The registry groups Flow's intake link draws (the daily cap and the admission window). agent-web
-/// and hub-tui both read it from `Group::inner`.
-pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+/// The registry groups Flow's intake link draws (the queue settings). agent-web and hub-tui both
+/// read it from `Group::inner`.
+pub const INTAKE_GROUPS: &[&str] = &["queue"];
 
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
 pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
+
+/// The sections Settings' Bars inner tab draws: the scorecard's bars, targets the work is held to
+/// rather than controls the fleet runs on, so they no longer fill half of Fleet.
+pub const BARS_GROUPS: &[&str] = &["kpi"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -82,12 +98,19 @@ pub struct Item {
     pub by: String,
     /// When the standing override was set or the window began, `-` for the default.
     pub since: String,
+    /// `since` as the epoch second it names, which the Fleet table sorts by; None for the default.
+    pub since_at: Option<i64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub values: Vec<String>,
     /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
     pub range: String,
     pub description: String,
+    /// The longer text behind the one-line description; empty when the registry gives none.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub detail: Shown,
+    /// The human's dated reason for its default, from its conf (`settings why`); empty when none.
+    pub why: String,
     pub reader: String,
     pub scope: String,
     /// Who may set it: `human` or `any`; empty on a locked row.
@@ -109,7 +132,7 @@ pub struct Item {
     pub schedule: Vec<Schedule>,
 }
 
-/// One heading of the page and its settings.
+/// One section of the page ([`SECTIONS`]) and its settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
@@ -117,7 +140,7 @@ pub struct Group {
     pub title: Shown,
     pub items: Vec<Item>,
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
-    /// link's panel, or `fleet`, Settings' Fleet.
+    /// link's panel, `bars` (`BARS_GROUPS`), Settings' Bars, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
 }
 
@@ -148,8 +171,9 @@ pub struct ProjectRow {
     pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: Cow<'static, str>,
-    /// `on`, `backfill` or `off`: dispatch starts none of an off project's rows, and a backfill
-    /// project's only once no other board has a row that qualifies.
+    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows, only the
+    /// core rows of a core project, and a backfill project's only once no other board has a row
+    /// that qualifies.
     pub dispatch: Cow<'static, str>,
     /// The most of the starts dispatch gives it, in percent; none with no cap.
     pub share: Option<u32>,
@@ -187,15 +211,32 @@ pub struct Page {
     pub projects: ProjectsGroup,
 }
 
-fn heading(group: &str) -> String {
-    HEADINGS.iter().find(|(g, _)| *g == group).map_or_else(
-        || {
-            let mut c = group.chars();
-            c.next()
-                .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-        },
-        |(_, t)| (*t).to_string(),
-    )
+/// A registry group's section: its id, heading and place in [`SECTIONS`]; a group listed nowhere
+/// is its own, its id with a capital, after every listed one.
+fn section(group: &str) -> (String, String, usize) {
+    SECTIONS
+        .iter()
+        .enumerate()
+        .find(|(_, (_, _, groups))| groups.contains(&group))
+        .map_or_else(
+            || {
+                let mut c = group.chars();
+                let title = c
+                    .next()
+                    .map_or(String::new(), |f| f.to_uppercase().chain(c).collect());
+                (group.to_string(), title, SECTIONS.len())
+            },
+            |(at, (id, title, _))| ((*id).to_string(), (*title).to_string(), at),
+        )
+}
+
+/// Where a group's rows sit within its section: in the order the section lists its groups.
+fn rank_in(section: &str, group: &str) -> usize {
+    SECTIONS
+        .iter()
+        .find(|(id, _, _)| *id == section)
+        .and_then(|(_, _, groups)| groups.iter().position(|g| *g == group))
+        .unwrap_or(0)
 }
 
 /// The range a set of `k` takes.
@@ -331,11 +372,14 @@ fn item(s: &Settings, k: &Setting) -> Item {
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
         since: held.and_then(|r| r.from).map_or("-".into(), at),
+        since_at: held.and_then(|r| r.from),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
         description: k.description.clone().unwrap_or_default(),
+        detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
+        why: k.why.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
@@ -351,6 +395,39 @@ fn item(s: &Settings, k: &Setting) -> Item {
     }
 }
 
+/// Each registry row in its section ([`SECTIONS`]), the sections in their order, each holding its
+/// groups' rows in its order and the registry's order within a group.
+fn sections_of(s: &Settings) -> Vec<Group> {
+    // (section's place, rank of the row's group in it, the row), sorted stably so a section's rows
+    // keep the registry's order within each of its groups
+    let mut rows: Vec<(usize, usize, String, String, Item)> = vec![];
+    for k in &s.settings {
+        // the locked rows are one section whatever their key's: the switches no one sets
+        let group = if k.locked() {
+            "locked"
+        } else {
+            k.group.as_str()
+        };
+        let (id, title, at) = section(group);
+        let rank = rank_in(&id, group);
+        rows.push((at, rank, id, title, item(s, k)));
+    }
+    rows.sort_by_key(|r| (r.0, r.1));
+    let mut groups: Vec<Group> = vec![];
+    for (_, _, id, title, it) in rows {
+        match groups.iter_mut().find(|g| g.id == id) {
+            Some(g) => g.items.push(it),
+            None => groups.push(Group {
+                inner: inner_of(&id).into(),
+                title: Shown::name(&title),
+                id,
+                items: vec![it],
+            }),
+        }
+    }
+    groups
+}
+
 /// The page from one read of `settings --json`. A failed read is the page's error, never an empty
 /// all-clear.
 pub fn page(s: Result<Settings, String>) -> Page {
@@ -363,25 +440,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
             }
         }
     };
-    let mut groups: Vec<Group> = vec![];
-    for k in &s.settings {
-        let it = item(&s, k);
-        // the locked rows are one group whatever their key's: the switches no one sets
-        let id = if k.locked() {
-            "locked"
-        } else {
-            k.group.as_str()
-        };
-        match groups.iter_mut().find(|g| g.id == id) {
-            Some(g) => g.items.push(it),
-            None => groups.push(Group {
-                id: id.to_string(),
-                title: Shown::name(&heading(id)),
-                items: vec![it],
-                inner: inner_of(id).into(),
-            }),
-        }
-    }
+    let groups = sections_of(&s);
     let items = || groups.iter().flat_map(|g| g.items.iter());
     let next_end = items()
         .filter(|i| i.source == "window")
@@ -407,12 +466,14 @@ pub fn page(s: Result<Settings, String>) -> Page {
     }
 }
 
-/// Where a registry group is drawn ([`Group::inner`]).
-pub fn inner_of(group: &str) -> &'static str {
-    if INTAKE_GROUPS.contains(&group) {
+/// Where a section is drawn ([`Group::inner`]): a Flow link's panel, Settings' Bars, or Fleet.
+pub fn inner_of(section: &str) -> &'static str {
+    if INTAKE_GROUPS.contains(&section) {
         "intake"
-    } else if DISPATCH_GROUPS.contains(&group) {
+    } else if DISPATCH_GROUPS.contains(&section) {
         "dispatch"
+    } else if BARS_GROUPS.contains(&section) {
+        "bars"
     } else {
         "fleet"
     }
@@ -445,12 +506,12 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                 } else {
                     "on".into()
                 },
-                dispatch: match s.dispatch.as_str() {
-                    "off" => "off",
-                    "backfill" => "backfill",
-                    _ => "on",
-                }
-                .into(),
+                dispatch: crate::projects::dispatch_words()
+                    .iter()
+                    .find(|w| **w == s.dispatch)
+                    .copied()
+                    .unwrap_or("on")
+                    .into(),
                 share: s.share,
                 prio: if s.prio == "focus" {
                     "focus".into()
@@ -531,8 +592,7 @@ pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, S
     fresh_item(runner, &group, &e.key)
 }
 
-/// Read the registry and the projects, and word the page. Today's intake cap counts are on Flow's
-/// intake link (`pipeline::CapToday`), not here: Settings keeps the controls.
+/// Read the registry and the projects, and word the page.
 pub fn read(runner: &dyn Runner) -> Page {
     let mut p = page(crate::settings::read(runner));
     p.projects = projects_group(crate::projects::stats(runner));
@@ -663,7 +723,7 @@ mod tests {
             .iter()
             .map(|g| (g.id.as_str(), g.title.text()))
             .collect();
-        assert_eq!(ids, [("pace", "Pace"), ("runner", "Runner")]);
+        assert_eq!(ids, [("capacity", "Capacity"), ("runners", "Runners")]);
         let it = items(&p);
         let slack = it[0];
         assert_eq!(
@@ -680,15 +740,15 @@ mod tests {
     }
 
     #[test]
-    fn intakes_and_dispatchs_groups_are_their_flow_links_and_the_rest_fleet() {
+    fn intakes_and_dispatchs_groups_are_their_flow_links_kpi_is_bars_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
+              {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
               {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
         )
@@ -702,15 +762,96 @@ mod tests {
         assert_eq!(
             inner,
             [
-                ("pace", "fleet"),
-                ("intake", "intake"),
+                ("capacity", "fleet"),
+                ("models", "fleet"),
+                ("kpi", "bars"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),
                 ("kinds", "dispatch"),
-                ("ci", "fleet"),
             ]
         );
+    }
+
+    #[test]
+    fn a_section_holds_its_systems_groups_in_its_order_and_an_unlisted_group_comes_last() {
+        let s: Settings = serde_json::from_str(
+            r#"{"now":1795516600,"settings":[
+              {"key":"zeta.ON","group":"zeta","type":"bool","value":true,"default":true,"source":"default"},
+              {"key":"gh.BUDGET_RESERVE","group":"gh","type":"int","value":500,"default":500,"source":"default"},
+              {"key":"land.REVIEW_SHARE","group":"land","type":"int","value":50,"default":50,"source":"default"},
+              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
+              {"key":"session.AWAY_AFTER_MIN","group":"session","type":"int","value":30,"default":30,"source":"default"},
+              {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default"}],
+              "schedule":[]}"#,
+        )
+        .unwrap();
+        let p = page(Ok(s));
+        let shape: Vec<_> = p
+            .groups
+            .iter()
+            .map(|g| {
+                let keys: Vec<_> = g.items.iter().map(|i| i.key.as_str()).collect();
+                (g.id.as_str(), g.title.text(), keys)
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (
+                    "capacity",
+                    "Capacity",
+                    vec!["pace.RESERVE_PCT", "pace.SESSION_RATE", "gh.BUDGET_RESERVE"]
+                ),
+                (
+                    "sessions",
+                    "Sessions and landing",
+                    vec!["session.AWAY_AFTER_MIN", "land.REVIEW_SHARE"]
+                ),
+                ("zeta", "Zeta", vec!["zeta.ON"]),
+            ]
+        );
+        assert_eq!(&*p.groups[2].inner, "fleet");
+    }
+
+    #[test]
+    fn every_id_inner_of_routes_is_a_section_id() {
+        // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
+        let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
+        for id in INTAKE_GROUPS
+            .iter()
+            .chain(DISPATCH_GROUPS)
+            .chain(BARS_GROUPS)
+        {
+            assert!(ids.contains(id), "{id} is no SECTIONS id");
+        }
+    }
+
+    #[test]
+    fn every_registry_group_has_a_section() {
+        // the public fixture is byte-identical to the private registry (settings_registry.bats), so
+        // a new key prefix fails here until SECTIONS places it in a system
+        let reg: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/settings/settings.json"
+        ))
+        .unwrap();
+        let listed: Vec<&str> = SECTIONS
+            .iter()
+            .flat_map(|(_, _, g)| g.iter().copied())
+            .collect();
+        for k in reg["settings"].as_array().unwrap() {
+            let key = k["key"].as_str().unwrap();
+            let group = key.split('.').next().unwrap();
+            assert!(
+                listed.contains(&group),
+                "{key}: group {group} has no section"
+            );
+        }
+        // and no group sits in two sections
+        let mut seen = listed.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), listed.len());
     }
 
     #[test]
@@ -728,7 +869,7 @@ mod tests {
             .iter()
             .map(|g| (g.id.as_str(), g.title.text()))
             .collect();
-        assert_eq!(ids, [("pace", "Pace"), ("locked", "Locked")]);
+        assert_eq!(ids, [("capacity", "Capacity"), ("locked", "Locked")]);
         let it = items(&p);
         let lock = it[1];
         assert_eq!(lock.kind, "locked");
@@ -1009,6 +1150,20 @@ mod tests {
             ("focus", "12-01 14:30")
         );
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
+        // Each dispatch word notes sends is shown as it is, and a word it does not know reads `on`.
+        let stats: Vec<Stats> = serde_json::from_str(
+            r#"[{"profile":"bnb","name":"a","dispatch":"core"},
+                {"profile":"bnb","name":"b","dispatch":"backfill"},
+                {"profile":"bnb","name":"c","dispatch":"off"},
+                {"profile":"bnb","name":"d","dispatch":"paused"}]"#,
+        )
+        .unwrap();
+        let words: Vec<_> = projects_group(Ok(stats))
+            .rows
+            .iter()
+            .map(|r| r.dispatch.to_string())
+            .collect();
+        assert_eq!(words, ["core", "backfill", "off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
     }

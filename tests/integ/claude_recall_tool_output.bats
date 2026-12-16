@@ -265,3 +265,48 @@ skill_fixture() {
   assert_success
   assert_output --partial "fleet-lead"
 }
+
+# One transcript per session kind, each with one Bash result of its own size, plus a subagent thread
+# under the hand session (7 chars) and one under the one-shot (11 chars).
+kind_fixture() {
+  rm -rf "$D/projects/p"; mkdir -p "$D/projects/p/hand/subagents" "$D/projects/p/shot/subagents"
+  local cwd='"cwd":"/home/u/proj"'
+  mk() {  # file, entrypoint, prompt, chars
+    echo "{\"type\":\"user\",$cwd,\"entrypoint\":\"$2\",\"timestamp\":\"2026-10-21T10:00:00Z\",\"message\":{\"content\":\"$3\"}}"
+    echo "{\"type\":\"assistant\",$cwd,\"timestamp\":\"2026-10-21T10:00:01Z\",\"message\":{\"id\":\"m-$1\",$(u 1 0 10 1),\"content\":[{\"type\":\"tool_use\",\"id\":\"t-$1\",\"name\":\"Bash\",\"input\":{\"command\":\"git diff\"}}]}}"
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-21T10:00:02Z\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t-$1\",\"content\":\"$(printf "%0$4d" 0)\"}]}}"
+  }
+  mk hand cli "fix the thing" 100 > "$D/projects/p/hand.jsonl"
+  mk shot cli "<command-message>one-shot</command-message>" 200 > "$D/projects/p/shot.jsonl"
+  mk run sdk-cli "go" 400 > "$D/projects/p/run.jsonl"
+  mk sub1 cli "x" 7 > "$D/projects/p/hand/subagents/agent-a1.jsonl"
+  mk sub2 cli "x" 11 > "$D/projects/p/shot/subagents/agent-a2.jsonl"
+}
+
+@test "--kind hand: only hand sessions and their subagents count, totals included; --kind dispatched and runner likewise" {
+  kind_fixture
+  run jq -c '[.totals.calls, .totals.chars, .totals.turns, .transcripts, .kind]' <<<"$(out --kind hand)"
+  assert_output '[2,107,2,2,"hand"]'
+  run jq -c '[.totals.chars, .transcripts]' <<<"$(out --kind dispatched)"
+  assert_output '[211,2]'
+  run jq -c '[.totals.chars, .transcripts]' <<<"$(out --kind runner)"
+  assert_output '[400,1]'
+  run jq -c '[.rows[] | [.key, .chars]]' <<<"$(out --kind hand --by command)"
+  assert_output '[["git diff",107]]'
+}
+
+@test "--kind subagent keeps only subagent threads; no --kind keeps all five transcripts" {
+  kind_fixture
+  run jq -c '[.totals.chars, .transcripts]' <<<"$(out --kind subagent)"
+  assert_output '[18,2]'
+  run jq -c '[.totals.chars, .transcripts, .kind]' <<<"$(out)"
+  assert_output '[718,5,null]'
+}
+
+@test "--kind: the by-kind cut keeps its meaning (main or subagent) inside a session kind" {
+  kind_fixture
+  run jq -c '[.rows[] | [.key, .chars]]' <<<"$(out --kind hand --by kind)"
+  assert_output '[["main",100],["subagent",7]]'
+  run "$RECALL" tool-output --kind bogus
+  assert_failure
+}

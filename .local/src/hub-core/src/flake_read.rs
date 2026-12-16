@@ -8,7 +8,7 @@
 //! |-----------------------------|---------------------------------------------------------------|
 //! | the file parses             | the repo's rows, worst first, and the gate false-red line     |
 //! | `generated_at` over 36 h    | a stale line: the score stopped (`FLAKE_STALE_SECS`)                |
-//! | no file                     | a missing line, a warning (a node that holds no fleet lease)  |
+//! | no file                     | a missing line, a warning (this machine never scored)         |
 //! | the file does not parse     | the parse error, red, with no rows                            |
 //!
 //! `patterns` are the cause table's static code patterns a case's class contains; the score does
@@ -22,6 +22,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::releases::Level;
 use crate::table::{Row, Val};
 
@@ -41,17 +42,20 @@ pub struct Entry {
     pub f: u64,
     pub n: u64,
     /// `f/n` as a row draws it.
-    pub fails: String,
+    pub fails: Shown,
     /// The Wilson 95% upper bound of the fail rate, 0 to 1.
     pub upper: f64,
     /// `upper` as a percent, one decimal.
-    pub bound: String,
+    pub bound: Shown,
     pub flip_count: u64,
     /// Flips as a row draws them: the count, with an `o` after it when a batch fail passed alone.
-    pub flips: String,
-    /// The cause, empty when the case has none.
-    pub cause: String,
-    pub patterns: Vec<String>,
+    pub flips: Shown,
+    /// The cause's name in the cause table, empty when the case has none.
+    #[serde(rename = "cause")]
+    pub cause_id: String,
+    /// The cause table's code patterns the case's class contains.
+    #[serde(rename = "patterns")]
+    pub pattern_keys: Vec<String>,
 }
 
 impl Entry {
@@ -96,8 +100,8 @@ impl Row for Entry {
             "fails" => Val::Num(self.f as f64),
             "bound" => Val::Num(self.upper),
             "flips" => Val::Num(self.flip_count as f64),
-            "cause" => Val::word(&self.cause),
-            "patterns" => Val::word(&self.patterns.join(",")),
+            "cause" => Val::word(&self.cause_id),
+            "patterns" => Val::word(&self.pattern_keys.join(",")),
             _ => Val::None,
         }
     }
@@ -105,7 +109,7 @@ impl Row for Entry {
     /// `patterns` match one at a time, so `patterns:wait` finds a case that also has `clock`.
     fn vals(&self, col: &str) -> Vec<Val> {
         match col {
-            "patterns" => self.patterns.iter().map(|p| Val::word(p)).collect(),
+            "patterns" => self.pattern_keys.iter().map(|p| Val::word(p)).collect(),
             _ => vec![self.val(col)],
         }
     }
@@ -132,7 +136,7 @@ impl Row for Entry {
 
     /// The case's class is searched too.
     fn text(&self) -> String {
-        format!("{}\n{}\n{}", self.case, self.class, self.cause).to_lowercase()
+        format!("{}\n{}\n{}", self.case, self.class, self.cause_id).to_lowercase()
     }
 }
 
@@ -213,16 +217,20 @@ fn entry(key: String, c: RawCase) -> Entry {
         },
         class: c.class,
         level: Entry::level_of(&b.verdict),
-        fails: format!("{}/{}", b.f, b.n),
-        bound: format!("{:.1}%", 100.0 * b.upper),
-        flips: format!("{}{}", b.flips, if b.order_flips > 0 { "o" } else { "" }),
+        fails: Shown::chip(&format!("{}/{}", b.f, b.n)),
+        bound: Shown::chip(&format!("{:.1}%", 100.0 * b.upper)),
+        flips: Shown::chip(&format!(
+            "{}{}",
+            b.flips,
+            if b.order_flips > 0 { "o" } else { "" }
+        )),
         flip_count: b.flips,
         verdict: b.verdict,
         f: b.f,
         n: b.n,
         upper: b.upper,
-        cause: c.cause.unwrap_or_default(),
-        patterns: c.patterns,
+        cause_id: c.cause.unwrap_or_default(),
+        pattern_keys: c.patterns,
     }
 }
 
@@ -309,7 +317,7 @@ impl File {
 pub struct Reading {
     pub file: Option<Arc<File>>,
     /// Why the file did not parse, or could not be read when it exists.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// No file at all.
     pub missing: bool,
 }
@@ -329,7 +337,7 @@ pub fn read(path: &Path) -> Reading {
         }
         Err(e) => {
             return Reading {
-                error: Some(format!("flake.json: {e}")),
+                error: Some(Shown::note(&format!("flake.json: {e}"))),
                 ..Default::default()
             }
         }
@@ -359,7 +367,7 @@ fn of(r: Result<Arc<File>, String>) -> Reading {
             ..Default::default()
         },
         Err(e) => Reading {
-            error: Some(e),
+            error: Some(Shown::note(&e)),
             ..Default::default()
         },
     }
@@ -405,18 +413,18 @@ pub(crate) mod tests {
         assert_eq!(
             (
                 flaky.verdict.as_str(),
-                flaky.fails.as_str(),
-                flaky.bound.as_str()
+                flaky.fails.text(),
+                flaky.bound.text()
             ),
             ("flaky", "9/400", "4.1%")
         );
         // an order flip is the count with an o after it
-        assert_eq!((flaky.flips.as_str(), flaky.flip_count), ("3o", 3));
-        assert_eq!(flaky.cause, "clock");
-        assert_eq!(flaky.patterns, ["wait", "clock"]);
+        assert_eq!((flaky.flips.text(), flaky.flip_count), ("3o", 3));
+        assert_eq!(flaky.cause_id, "clock");
+        assert_eq!(flaky.pattern_keys, ["wait", "clock"]);
         // a case with no fullname keeps its key, and none has a cause when the score has none
         assert_eq!(r.cases[2].case, "Yard.Fence.Holds");
-        assert_eq!(r.cases[0].cause, "");
+        assert_eq!(r.cases[0].cause_id, "");
         let w = r.window.as_ref().unwrap();
         assert!(w.over);
         assert_eq!(
@@ -461,7 +469,7 @@ pub(crate) mod tests {
         assert!(none.missing && none.file.is_none() && none.error.is_none());
         std::fs::write(&p, "not json").unwrap();
         let bad = read(&p);
-        assert!(bad.file.is_none() && bad.error.unwrap().starts_with("flake.json: "));
+        assert!(bad.file.is_none() && bad.error.unwrap().text().starts_with("flake.json: "));
         std::fs::write(&p, fixture(NOW)).unwrap();
         let good = read(&p);
         assert_eq!(good.file.unwrap().repos["Org/yard"].cases.len(), 3);

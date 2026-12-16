@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
-    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
-    tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, meeting, outbox, phone,
+    project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags,
+    zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{bail, Result};
 
 type Prof = config::Profile;
-type Log = logging::Logger;
+type Log = agent_core::cli::Logger;
 
 /// What a ptask verb on one sheet needs: where it writes, who writes, and how a query finds a row.
 struct PtaskCtx<'a> {
@@ -222,9 +222,10 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
+            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. })
             | PtaskCmd::OneSheet { apply: false },
         ) => None,
-        Some(_) => Some(project_tasks::lock(prof)?),
+        Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
 }
 
@@ -275,6 +276,11 @@ fn cmd_ptask(
             project_tasks::set_owner(prof, log, &name, &id, who, &writer)
         }
         PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
+        // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
+        PtaskCmd::Retire(a) => {
+            let by = project_tasks::Writer::from_env(Some(&a.origin));
+            project_tasks::retire(prof, log, &name, lane, &a, &by)
+        }
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -389,7 +395,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     };
     let q = query.join(" ");
     let pick = if ctx.exact {
-        Pick::Exact(q.trim_end().to_string())
+        Pick::Exact(q.trim().to_string())
     } else {
         Pick::new(&q, false)?
     };
@@ -405,11 +411,20 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         brief,
         was,
         link,
+        cause,
+        origin,
         query,
     } = sub
     else {
         unreachable!("routed by cmd_ptask")
     };
+    if let (Some(id), Some(origin)) = (cause, origin) {
+        let by = project_tasks::Writer::from_env(Some(&origin));
+        let pick = (ctx.pick)(&query)?;
+        return project_tasks::stamp_cause(
+            ctx.prof, ctx.log, ctx.name, &pick, ctx.lane, &id, &origin, by,
+        );
+    }
     match brief {
         Some(b) => project_tasks::rebrief(
             ctx.prof,
@@ -477,6 +492,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        epics,
         weigh: _,
     } = cmd
     else {
@@ -486,6 +502,8 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_version(&v, &projects, json)
     } else if !ids.is_empty() {
         board::print_ids(&ids)
+    } else if epics {
+        board::print_epics()
     } else if json {
         board::print_json(done_days, later)
     } else if agent {
@@ -512,6 +530,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         }
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
+        }
+        Some(OutboxCmd::Idea { project, raw }) => {
+            outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
         Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),
@@ -577,6 +598,7 @@ fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
         a.stats,
         a.sprints.as_deref(),
         a.version.as_deref(),
+        a.name.as_deref(),
         a.json,
     )? {
         return Ok(0);
@@ -608,7 +630,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     }
     // Handled before the lifecycle match because these take a VALUE (`--set`), which its
     // name-keyed tuple has no room for.
-    if projects::ladder_read(a.stages, a.front_page.as_deref())? {
+    if projects::ladder_read(a.stages, a.front_page.as_deref())? || cmd_projects_read(prof, a)? {
         return Ok(Some(0));
     }
     if let Some(n) = &a.stage {
@@ -621,10 +643,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
-    if a.prios {
-        projects::prios()?;
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.prio {
         projects::prio(prof, log, n, set, a.hours)?;
         kick_if(set.is_some());
@@ -633,10 +651,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     if let Some(n) = &a.intake {
         projects::intake(prof, log, n, set)?;
         kick_if(set.is_some());
-        return Ok(Some(0));
-    }
-    if a.switches {
-        projects::switches()?;
         return Ok(Some(0));
     }
     if let Some(n) = &a.inbox {
@@ -671,6 +685,21 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         return Ok(Some(0));
     }
     Ok(None)
+}
+
+/// The `projects` reads that take no `--set` and print one answer (`--prios`, `--switches`,
+/// `--status-date <name>`): true when one ran.
+fn cmd_projects_read(prof: &Prof, a: &ProjectsArgs) -> Result<bool> {
+    if a.prios {
+        projects::prios()?;
+    } else if a.switches {
+        projects::switches()?;
+    } else if let Some(n) = &a.status_date {
+        projects::status_date(prof, n)?;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// The `projects` lifecycle and read flags: they take precedence over the plain list.

@@ -9,7 +9,9 @@
 # (https://gamedev.place). Setup and troubleshooting: docs/operations/mkt.md, "Adapters".
 set -euo pipefail
 
-FOLDER=marketing
+# shellcheck source=../lib/post-client.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/post-client.sh"
+
 ENTRY=mastodon
 # Mastodon's limits (docs.joinmastodon.org/api/rate-limits, read 2026-11-17): 300 calls per 5
 # minutes per account and per IP. A post is one call, one at a time per machine (the flock).
@@ -23,33 +25,26 @@ MAX_WAIT=60       # a longer wait fails instead of blocking the caller
 die() { echo "mastodon-post: $*" >&2; exit "${2:-1}"; }
 usage() { sed -n '3,3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-dry=0 key=''
-while [ $# -gt 0 ]; do
+key='' args=()
+while [[ "${1-}" == -* && "$1" != -- ]]; do
   case "$1" in
-    --dry-run) dry=1; shift ;;
     --key) key=${2-}; shift 2 || usage ;;
-    -h|--help) usage ;;
-    --) shift; break ;;
-    -*) die "unknown flag $1" 2 ;;
-    *) break ;;
+    *) args+=("$1"); shift ;;
   esac
 done
-if [ $# -gt 0 ]; then text="$*"; else text="$(cat)"; fi
-[ -n "${text//[[:space:]]/}" ] || die "empty text" 2
+post_args "${args[@]+"${args[@]}"}" "$@"
 n="$(printf '%s' "$text" | wc -m)"
 [ "$n" -le "$MAX_CHARS" ] || die "text is $n characters; the instance allows $MAX_CHARS" 2
 
 payload="$(jq -cn --arg s "$text" '{status: $s, visibility: "public", language: "en"}')"
 if [ "$dry" = 1 ]; then jq --arg k "$key" '. + (if $k == "" then {} else {"Idempotency-Key": $k} end)' <<<"$payload"; exit 0; fi
 
-token="$(rbw get --folder "$FOLDER" "$ENTRY" 2>/dev/null)" && [ -n "$token" ] ||
-  die "no Mastodon account (rbw $FOLDER/$ENTRY with the access token as its password)"
-instance="$(rbw get --folder "$FOLDER" --field uris "$ENTRY" 2>/dev/null | awk 'NR==1')"
+token="$(rbw get --folder "$MARKETING_FOLDER" "$ENTRY" 2>/dev/null)" && [ -n "$token" ] ||
+  die "no Mastodon account (rbw $MARKETING_FOLDER/$ENTRY with the access token as its password)"
+instance="$(rbw get --folder "$MARKETING_FOLDER" --field uris "$ENTRY" 2>/dev/null | awk 'NR==1')"
 instance="${instance%/}"
-[[ "$instance" =~ ^https://[^/]+$ ]] || die "rbw $FOLDER/$ENTRY has no instance URL (https://<host>)"
+[[ "$instance" =~ ^https://[^/]+$ ]] || die "rbw $MARKETING_FOLDER/$ENTRY has no instance URL (https://<host>)"
 
-# shellcheck source=../lib/post-client.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/post-client.sh"
 post_begin mastodon-post
 printf '%s' "$payload" >"$work/payload"
 # The token goes to curl in a config file, never in argv where ps shows it.
@@ -82,7 +77,7 @@ while :; do
     000|5??)
       [ -n "$key" ] || die "the instance answered ${code/#000/no response}; not retried without --key, the status may have posted, check the profile"
       retry "the instance answered ${code/#000/no response}" $((attempt * 2)) ;;
-    401|403) die "the instance answered $code; check the token's write:statuses scope in rbw $FOLDER/$ENTRY" ;;
+    401|403) die "the instance answered $code; check the token's write:statuses scope in rbw $MARKETING_FOLDER/$ENTRY" ;;
     *) die "the instance answered $code: $(jq -r '.error // empty' "$work/body" 2>/dev/null || head -c 300 "$work/body")" ;;
   esac
 done

@@ -16,9 +16,9 @@
 //! it never writes past the notes either.
 
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md;
 use crate::outbox::Put;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::NaiveDate;
 use serde_json::{json, Value};

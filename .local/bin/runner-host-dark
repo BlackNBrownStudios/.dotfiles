@@ -55,15 +55,16 @@ online=$(prom_range "count by (host) ($W ($ONLINE)) or (count by (host) ($W ($RU
 reg=$(prom_q "count by (host) ($W ($RUNNERS))" "$end") \
   || { echo "unreadable: Prometheus did not answer the registered runners"; exit 1; }
 
-out=$(jq -rn --argjson r "$online" --argjson reg "$reg" \
+# bounded: the pipeline registry, one row per stage; a number, flag or timestamp; a numeric setting
+out=$(jq -rn --slurpfile r <(printf '%s\n' "$online") --argjson reg "$reg" \
   --argjson start "$start" --argjson end "$end" --argjson step "$STEP" --arg win "$win" '
   def by_host($j): [$j.data.result[] | {key: .metric.host, value: (.value[1] | tonumber)}] | from_entries;
-  [$r.data.result[].values[][0]] as $ts
+  [$r[0].data.result[].values[][0]] as $ts
   | if ($ts | length) == 0 or ($ts | max) < $end - $step then "unreadable: the runner exporter gave no runner state (github_runner_state) now"
     else
       by_host($reg) as $regd | ($ts | min) as $first | ($ts | max) as $last
       # Each host'"'"'s last reading with a runner online, null when none in the window.
-      | ($r.data.result | map({key: .metric.host, value: ([.values[] | select((.[1] | tonumber) > 0)] | last)}) | from_entries) as $up
+      | ($r[0].data.result | map({key: .metric.host, value: ([.values[] | select((.[1] | tonumber) > 0)] | last)}) | from_entries) as $up
       | [$regd | keys[] as $h | $regd[$h] as $n | $up[$h] as $u
          | if $u != null and $u[0] >= $last then "ok: \($h) \($u[1]) of \($n) online"
            elif $u != null then "ok: \($h) all \($n) offline, for under \($win)"

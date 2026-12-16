@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use agent_core::agent::{Agent, Gaps};
 
+use crate::display::Shown;
 use crate::session_actions::Runner;
 
 /// Transitions sent to the Sessions tab: about a day of a busy fleet, sync lines included.
@@ -227,17 +228,25 @@ pub struct Ask {
     /// `pending`, or what closed it (`agent-ask list --all`).
     pub status: String,
     pub kind: String,
-    pub question: String,
-    pub options: Vec<String>,
-    pub recommend: String,
+    /// The whole question as asked; `title` and `body_md` are its two parts.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub question: Shown,
+    /// The option names, each the answer its button sends, so a key.
+    #[serde(rename = "options")]
+    pub choices: Vec<String>,
+    /// The option the asker recommends, one of `choices`.
+    #[serde(rename = "recommend")]
+    pub recommended: String,
     /// The queue item it was filed for, empty when for none.
-    pub task: String,
+    #[serde(rename = "task")]
+    pub queue_item: String,
     /// The Claude session that asked, empty for a headless run: only it owns the ask.
     pub claude_session: String,
     /// The tmux session that filed it (`shepherd`, a worktree name), empty for a headless run.
     pub session: String,
     /// The answer judge's shadow call: human, take-recommend or answer:<text>; empty until judged.
-    pub judge: String,
+    #[serde(rename = "judge")]
+    pub judge_call: String,
     /// When it was filed, unix seconds.
     pub created: Option<i64>,
     /// When it was answered, unix seconds; None while it waits.
@@ -250,43 +259,52 @@ pub struct Ask {
     /// sentence too long for headline's cap makes the whole question the title (a TSV row is one
     /// line): a card wraps, so it never shows a cut title over the same question again.
     #[serde(deserialize_with = "crate::display::read::name")]
-    pub title: crate::display::Shown,
-    pub body: String,
+    pub title: Shown,
+    /// Markdown the card renders whole, so not one role's line.
+    #[serde(rename = "body")]
+    pub body_md: String,
     /// What each option does, in `options` order ("" for a bare option), from `--options a=...`.
-    pub notes: Vec<String>,
-    /// The background the asker gave (`--context`), and why it recommends its option (`--why`).
-    pub context: String,
-    pub why: String,
-    /// The judge's policy rule and its reason, who answered (human, judge, shepherd) and the
-    /// message an in-session answer came from: the card's Details fold.
-    pub rule: String,
-    pub reason: String,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub notes: Vec<Shown>,
+    /// The background the asker gave (`--context`), markdown the card renders whole.
+    #[serde(rename = "context")]
+    pub context_md: String,
+    /// Why the asker recommends its option (`--why`).
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: Shown,
+    /// The judge's policy rule (its name) and its reason, who answered (human, judge, shepherd)
+    /// and the message an in-session answer came from: the card's Details fold.
+    #[serde(rename = "rule")]
+    pub judge_rule: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub reason: Shown,
     pub answered_by: String,
-    pub answer_note: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub answer_note: Shown,
     /// When the judge's answer goes out unless the human replies; empty on an ask not armed.
     pub assume_at: String,
     /// Until when the human parked it (`agent-ask park`, UTC); empty on an ask not parked.
     pub parked_until: String,
     /// The file names of its preview images (`--preview`), served by `/api/asks/{id}/preview/{n}`.
     pub previews: Vec<String>,
-    /// The judge's verdict as one line (`Ask::judge_line`); empty for an ask it never judged.
-    pub judge_line: String,
+    /// The judge's verdict as one line (`Ask::judge_words`); empty for an ask it never judged.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub judge_line: Shown,
     /// The id of the live judge answer this ask audits (`--audit-of`); empty for any other ask.
     /// A review sample: hub-core's Needs you (`home::has_decision`) lists no ask that has one.
     pub audit_of: String,
     /// The answer judge's level (`self`, `repo`, `fleet` or `critical`); empty for an ask it never
-    /// levelled (an approval, a gate sent past it, one judged before levels).
+    /// levelled (a gate sent past it, a floor approval, one judged before levels).
     pub judge_level: String,
 }
 
 impl Ask {
-    /// Whether the daily Decisions batch lists it: a question or gate the judge levelled below
-    /// critical. An approval, an ask with no level and a critical one are not batched, since nothing
-    /// shows they can wait a day, and the needs pager pages them (`agent-ask batch`).
+    /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
+    /// approval is batched like any other kind (the judge scores its level and never answers it).
+    /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
+    /// and the needs pager pages them (`agent-ask batch`).
     pub fn batchable(&self) -> bool {
-        self.kind != "approval"
-            && self.audit_of.is_empty()
-            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:
@@ -294,7 +312,7 @@ impl Ask {
     /// so the card says why the judge left the ask to the human, and an armed ask says when its
     /// answer goes out.
     pub fn judge_words(&self) -> String {
-        let j = self.judge.as_str();
+        let j = self.judge_call.as_str();
         if j.is_empty() {
             return String::new();
         }
@@ -305,7 +323,7 @@ impl Ask {
             format!(
                 "assumes {} at {} unless you reply",
                 ans.clone()
-                    .unwrap_or_else(|| format!("\"{}\"", self.recommend)),
+                    .unwrap_or_else(|| format!("\"{}\"", self.recommended)),
                 crate::outbox::clock(&self.assume_at)
             )
         });
@@ -319,15 +337,15 @@ impl Ask {
             (_, Some(a)) => assumes.unwrap_or_else(|| format!("would answer {a}{unproven}")),
             _ => j.to_string(),
         };
-        let rule = if self.rule.is_empty() {
+        let rule = if self.judge_rule.is_empty() {
             String::new()
         } else {
-            format!(" ({})", self.rule)
+            format!(" ({})", self.judge_rule)
         };
         let reason = if self.reason.is_empty() {
             String::new()
         } else {
-            format!(" - {}", self.reason)
+            format!(" - {}", self.reason.full())
         };
         format!("Judge: {what}{rule}{reason}")
     }
@@ -363,36 +381,36 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 project: col(1),
                 status: col(3),
                 kind: col(4),
-                question: col(5),
-                options: list(f[6]),
-                task: col(7),
-                recommend: col(10),
+                question: Shown::note(q),
+                choices: list(f[6]),
+                queue_item: col(7),
+                recommended: col(10),
                 created: crate::fleet::ts(at(11)),
                 answered_at: crate::fleet::ts(at(8)),
                 delivery: col(27),
                 session: col(12),
                 claude_session: col(15),
-                judge: col(16),
+                judge_call: col(16),
                 answered_by: col(17),
-                title: crate::display::Shown::name(&title),
-                body,
-                notes: at(18).split('|').map(String::from).collect(),
-                context: col(19),
-                why: col(20),
-                rule: col(21),
-                reason: col(22),
-                answer_note: col(23),
+                title: Shown::name(&title),
+                body_md: body,
+                notes: Shown::notes(at(18).split('|')),
+                context_md: col(19),
+                why: Shown::note(at(20)),
+                judge_rule: col(21),
+                reason: Shown::note(at(22)),
+                answer_note: Shown::note(at(23)),
                 assume_at: col(24),
                 parked_until: col(26),
                 previews: list(at(31))
                     .iter()
                     .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
                     .collect(),
-                judge_line: String::new(),
+                judge_line: Shown::default(),
                 audit_of: col(32),
                 judge_level: col(33),
             };
-            a.judge_line = a.judge_words();
+            a.judge_line = Shown::note(&a.judge_words());
             Some(a)
         })
         .collect()
@@ -445,7 +463,9 @@ pub struct AskTrace {
     /// None when the judge left no call line for the ask.
     pub call: Option<Vec<(String, String)>>,
     pub langfuse: Option<String>,
-    pub raw: String,
+    /// The judge's call line as it logged it, drawn as a code block.
+    #[serde(rename = "raw")]
+    pub call_json: String,
 }
 
 /// `agent-ask trace <id> --json` worded as an `AskTrace`.
@@ -519,7 +539,7 @@ pub fn ask_trace(r: &dyn Runner, id: &str) -> Result<AskTrace, String> {
         call,
         langfuse: Some(s(&t["langfuse"]))
             .filter(|u| u.starts_with("http://") || u.starts_with("https://")),
-        raw: s(&c["raw"]),
+        call_json: s(&c["raw"]),
     })
 }
 
@@ -785,6 +805,31 @@ pub fn merges_by_hour<Tz: chrono::TimeZone>(rec: &Value, tz: &Tz) -> HourGrid {
     }
 }
 
+/// One project's slice of a day's [`HourGrid`]: the grid's own `hours`, and this project's
+/// `counts` and `total` in them. Empty (`total` 0) when the project merged nothing that day.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ProjectHours {
+    pub hours: Vec<u32>,
+    pub counts: Vec<usize>,
+    pub total: usize,
+}
+
+/// `project`'s row of `grid`, read out of the one grid `merges_by_hour` built, so a project's own
+/// page buckets nothing itself.
+pub fn project_hours(grid: &HourGrid, project: &str) -> ProjectHours {
+    // The grid's rows are keyed by `pr_project`, through the name index; look up the same way.
+    let project = project_map::canonical(project);
+    grid.rows
+        .iter()
+        .find(|r| r.project == project)
+        .map(|r| ProjectHours {
+            hours: grid.hours.clone(),
+            counts: r.counts.clone(),
+            total: r.total,
+        })
+        .unwrap_or_default()
+}
+
 /// The order the Log tabs list projects in: the hour grid's (most merges first), then the
 /// projects with only open PRs, most open first, then by name.
 pub fn project_order(rec: &Value, grid: &HourGrid) -> Vec<String> {
@@ -930,8 +975,10 @@ pub struct Transition {
     /// within a day, so only this ties a close to the nudge before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
-    /// The row's text without the ` sid=<id>` suffix.
-    pub text: String,
+    /// The row as fleet-state logged it, without the ` sid=<id>` suffix: the feed parses its
+    /// cells, so it is sent as written.
+    #[serde(rename = "text")]
+    pub log_line: String,
 }
 
 pub fn parse_transition(line: &str) -> Option<Transition> {
@@ -961,7 +1008,7 @@ pub fn parse_transition(line: &str) -> Option<Transition> {
         to: None,
         fields: vec![],
         sid,
-        text: text.into(),
+        log_line: text.into(),
     };
     if text == "gone" {
         t.kind = "gone";
@@ -1033,7 +1080,8 @@ pub struct LaneSeg {
     pub b: i64,
     pub key: String,
     /// `09:12-10:40`, in the host's clock.
-    pub span: String,
+    #[serde(rename = "span")]
+    pub clock_range: String,
 }
 
 /// One session's last day: its buckets in order. A lane of a session that ended is `gone`.
@@ -1107,12 +1155,11 @@ pub fn lanes<Tz: chrono::TimeZone>(
     };
     let close = |l: &mut Building, at: i64| {
         if let Some(key) = l.cur.take() {
-            let span = format!("{}-{}", clock(l.since), clock(at));
             l.lane.segs.push(LaneSeg {
                 a: l.since,
                 b: at,
                 key,
-                span,
+                clock_range: format!("{}-{}", clock(l.since), clock(at)),
             });
         }
     };
@@ -1196,9 +1243,11 @@ pub struct Phases {
     pub done: u64,
     pub total: u64,
     /// The first unchecked phase.
-    pub next: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::next_opt")]
+    pub next: Option<Shown>,
     /// fleet-bench's finish estimate as fleet-sessions wrote it: `HH:MM <basis>`.
-    pub eta: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub eta: Option<Shown>,
     /// The same estimate as epoch seconds, so a view can tell a past one from a future one.
     pub eta_epoch: Option<i64>,
     /// fleet-sessions' overdue verdict on this session (`overdue`: phase, name, age_min, expected_min,
@@ -1250,11 +1299,11 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
                 Phases {
                     done: r["phases_done"].as_u64().unwrap_or(0),
                     total,
-                    next: r["next_phase"].as_str().map(String::from),
+                    next: r["next_phase"].as_str().map(Shown::next),
                     eta: r["eta"]
                         .as_str()
                         .filter(|e| !e.is_empty() && *e != "-")
-                        .map(String::from),
+                        .map(Shown::note),
                     eta_epoch: r["eta_epoch"].as_i64(),
                     overdue: r.get("overdue").filter(|o| o.is_object()).cloned(),
                 },
@@ -1268,10 +1317,12 @@ pub fn phases(state: &Value) -> std::collections::HashMap<String, Phases> {
 pub struct Rundown {
     /// The file name, `<YYYY-MM-DD>T<HHMM>Z[-N].md`.
     pub file: String,
-    pub title: crate::display::Shown,
+    pub title: Shown,
     /// `YYYY-MM-DD HH:MM UTC`, as written.
     pub stamp: String,
-    pub body: String,
+    /// Markdown the card renders whole, so not one role's line.
+    #[serde(rename = "body")]
+    pub body_md: String,
 }
 
 /// Newest-first sort key for a rundown file: its minute, then the `-N` a second record in the
@@ -1295,16 +1346,16 @@ pub fn parse_rundown(file: &str, text: &str) -> Rundown {
         {
             Rundown {
                 file: file.into(),
-                title: crate::display::Shown::name(title),
+                title: Shown::name(title),
                 stamp: stamp.into(),
-                body: body.trim_end().into(),
+                body_md: body.trim_end().into(),
             }
         }
         _ => Rundown {
             file: file.into(),
-            title: crate::display::Shown::name(file),
+            title: Shown::name(file),
             stamp: String::new(),
-            body: text.trim_end().into(),
+            body_md: text.trim_end().into(),
         },
     }
 }
@@ -1345,8 +1396,10 @@ pub struct DueLine {
     pub role: String,
     /// When a check first printed this line; 0 when the row does not say.
     pub first_seen: u64,
-    /// The line, without its `unhandled: ` prefix.
-    pub line: String,
+    /// The line, without its `unhandled: ` prefix, as the ledger holds it: `shepherd-skip` names
+    /// the line it skips by these words.
+    #[serde(rename = "line")]
+    pub ledger_line: String,
     /// The previous pass was given this line and neither moved nor skipped it.
     pub unhandled: bool,
 }
@@ -1387,7 +1440,7 @@ pub fn due(dir: &Path) -> Due {
                 key,
                 role: f.get(1).cloned().unwrap_or_default(),
                 first_seen: f.get(2).and_then(|s| s.parse().ok()).unwrap_or(0),
-                line,
+                ledger_line: line,
                 unhandled,
             }
         })

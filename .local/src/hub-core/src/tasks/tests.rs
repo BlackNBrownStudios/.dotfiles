@@ -128,7 +128,7 @@ impl Runner for Fake {
     }
 }
 
-fn w(lane: &str, verb: Verb) -> Write {
+pub(super) fn w(lane: &str, verb: Verb) -> Write {
     Write {
         profile: "bnb".into(),
         project: "demo".into(),
@@ -487,7 +487,7 @@ fn a_title_is_the_few_words_before_the_first_clause() {
     // notes sets `type` on exactly these `type(area): ` rows.
     let title = |t: &str| {
         let t = crate::text::title(t);
-        (t.title, t.summary)
+        (t.head, t.rest)
     };
     // The board rows as they stand on unity-core-playground (2026-11-12).
     for (text, want) in [
@@ -1132,7 +1132,7 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     }
     assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
     let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
-    assert_eq!(audit.action, "board.reopened");
+    assert_eq!(audit.verb, "board.reopened");
 }
 
 #[test]
@@ -1346,6 +1346,19 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         };
         let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
         assert_eq!(on.len(), usize::from(want == "1"), "{l}");
+        // The Flow backlog is the board's `totals.backlog`: its open rows no item picked up, so
+        // an open row counts there exactly when the chip counts it. A started row is running's.
+        let listed = Row {
+            stage: "backlog".into(),
+            ..row.clone()
+        };
+        let q = preset("backlog", "2026-12-08").unwrap();
+        let backlog = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&listed));
+        assert_eq!(
+            backlog.len(),
+            usize::from(want == "1" && state == "open"),
+            "backlog: {l}"
+        );
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");

@@ -17,8 +17,9 @@
 #   stages                      the ladder `notes projects --stages` prints
 #   prios                       name  prio, what `notes projects --prios` prints
 #   front-page.<project>        the file `notes projects --front-page <dir>` prints for that dir
+#   status-date.<project>       the date `notes projects --status-date <name>` prints
 #   board.json                  what `notes board --json` prints; its .elsewhere rows only --id finds
-#   ptask.added                 what `notes ptask <name> add` prints (the row, with its id); ptask.add.rc its exit
+#   ptask.added                 what `notes ptask <name> add` prints (the row, with its id); ptask.add.rc its exit, ptask.add.err what it says on stderr (an exit 3 names the open twin)
 #   ptask.agent.added           what `notes ptask <name> --agent add` prints
 #   ptask.agent.add.rc          the code `notes ptask <name> --agent add` exits (0 with none)
 #   stats.fail                  makes `projects --stats` fail
@@ -97,6 +98,8 @@ case "${1:-}" in
         fi ;;
       # `notes projects --stage <name>` -> the bare stage tag, or nothing if undeclared
       --stage) emit "stage.${3:-}" ;;
+      # `notes projects --status-date <name>` -> its STATUS line's date, or nothing
+      --status-date) emit "status-date.${3:-}" ;;
       # `notes projects --roadmap <name>` -> version TAB state TAB open TAB done TAB open_weight TAB done_weight TAB unsized_open
       --roadmap) emit "roadmap.${3:-}" ;;
       # `notes projects --stats [--json]` -> every profile's projects with their open
@@ -123,7 +126,7 @@ case "${1:-}" in
     proj="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
     case "${3:-}" in
       list|"") emit "ptask.${profile:-personal}.${proj}" ;;
-      add) emit ptask.added; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;  # the row the real verb prints; recorded too
+      add) emit ptask.added; [ ! -f "$FIX/ptask.add.err" ] || cat "$FIX/ptask.add.err" >&2; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;  # the row the real verb prints; recorded too
       # `notes ptask <name> --agent add`: the agent row it prints, from ptask.agent.added
       --agent) [ "${4:-}" != add ] || { emit ptask.agent.added; exit "$(cat "$FIX/ptask.agent.add.rc" 2>/dev/null || echo 0)"; } ;;
       *) : ;;                      # done/rm: recorded only

@@ -10,7 +10,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::boards::{self, Ask, AskSet};
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::queue::{self, Item};
 use crate::session_actions::Runner;
 
@@ -178,7 +178,7 @@ pub struct Space {
     #[serde(skip_deserializing)]
     pub queue: Vec<Item>,
     #[serde(skip_deserializing)]
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The cadence as a sentence: `every 14 days promised, 16 measured over 8 cuts, due 2026-12-02`.
@@ -194,27 +194,52 @@ pub fn cadence_says(c: &Cadence) -> String {
     s
 }
 
-/// The page: `notes projects <name> --json`, then the project's asks and queue items.
+/// The page: `notes projects <name> --json`, and the project's asks and active queue items. On a
+/// runner that runs on two threads (`Runner::shared`) the three read side by side: one after the
+/// other they were 1.5 s of the cold page's 2.3 s critical path on razer (ar-8853).
 pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
     if !crate::projects::safe_name(name) {
         return Err(format!("refusing project name {name:?}"));
     }
-    let out = runner.run(&[
-        "notes".into(),
-        "projects".into(),
-        name.into(),
-        "--json".into(),
-    ])?;
+    let page = |r: &dyn Runner| {
+        r.run(&[
+            "notes".into(),
+            "projects".into(),
+            name.into(),
+            "--json".into(),
+        ])
+    };
+    let (out, asks, queue) = match runner.shared() {
+        Some(r) => std::thread::scope(|s| {
+            let asks = s.spawn(|| boards::ask_list(r, AskSet::Pending));
+            let queue = s.spawn(|| queue::list(r, "active"));
+            let out = page(r);
+            let asks = asks.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            let queue = queue
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            (out, asks, queue)
+        }),
+        None => {
+            let out = page(runner)?;
+            (
+                Ok(out),
+                boards::ask_list(runner, AskSet::Pending),
+                queue::list(runner, "active"),
+            )
+        }
+    };
+    let out = out?;
     let mut s: Space =
         serde_json::from_str(&out).map_err(|e| format!("notes projects {name} --json: {e}"))?;
     let mine = |p: &str| p.eq_ignore_ascii_case(&s.project);
-    match boards::ask_list(runner, AskSet::Pending) {
+    match asks {
         Ok(asks) => s.asks = asks.into_iter().filter(|a| mine(&a.project)).collect(),
-        Err(e) => s.errors.push(format!("agent-ask list: {e}")),
+        Err(e) => s.errors.note(format!("agent-ask list: {e}")),
     }
-    match queue::list(runner, "active") {
+    match queue {
         Ok(items) => s.queue = items.into_iter().filter(|i| mine(&i.project)).collect(),
-        Err(e) => s.errors.push(format!("agent-queue list: {e}")),
+        Err(e) => s.errors.note(format!("agent-queue list: {e}")),
     }
     Ok(s)
 }
@@ -271,6 +296,50 @@ mod tests {
         assert!(s.errors.is_empty(), "{:?}", s.errors);
     }
 
+    /// `Fake` on a runner that offers its second thread, as agent-web's and the hub's do.
+    struct Shared(Fake);
+    impl Runner for Shared {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.run(argv)
+        }
+        fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+            Some(self)
+        }
+    }
+
+    #[test]
+    fn the_side_by_side_read_joins_the_same_asks_and_queue_items_and_names_the_same_errors() {
+        let queue = r#"{"slug":"a-1","state":"running","project":"garden"}
+{"slug":"a-2","state":"queued","project":"other"}"#;
+        let r = Shared(Fake(vec![
+            ("notes", Ok(PAGE.into())),
+            ("agent-ask", Ok(String::new())),
+            ("agent-queue", Ok(queue.into())),
+        ]));
+        let s = read(&r, "garden").unwrap();
+        assert_eq!(
+            s.queue.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
+            ["a-1"]
+        );
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+        let r = Shared(Fake(vec![
+            ("notes", Ok(PAGE.into())),
+            ("agent-ask", Err("down".into())),
+            ("agent-queue", Err("down".into())),
+        ]));
+        let s = read(&r, "garden").unwrap();
+        assert_eq!(s.errors.len(), 2);
+        assert!(s.errors[0].full().starts_with("agent-ask list"));
+        let r = Shared(Fake(vec![(
+            "notes",
+            Err("no current project named 'x'".into()),
+        )]));
+        assert!(
+            read(&r, "x").is_err(),
+            "the page read's error wins over the side reads'"
+        );
+    }
+
     #[test]
     fn a_failed_ask_or_queue_read_is_named_and_the_page_still_shows() {
         let r = Fake(vec![
@@ -281,7 +350,7 @@ mod tests {
         let s = read(&r, "garden").unwrap();
         assert_eq!(s.project, "garden");
         assert_eq!(s.errors.len(), 2);
-        assert!(s.errors[0].starts_with("agent-ask list"));
+        assert!(s.errors[0].full().starts_with("agent-ask list"));
     }
 
     #[test]

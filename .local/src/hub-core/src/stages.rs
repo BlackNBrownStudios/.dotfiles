@@ -22,10 +22,7 @@ use crate::links::{Kind, Link};
 use crate::reading::{self, State};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use crate::vocab::Level;
-
-/// stages.json is written once a night; a day and a half without a new one is a stopped filer.
-pub const STALE_SECS: i64 = 36 * 3600;
+use crate::vocab::{Level, HUMAN, NOT_YET};
 
 /// Where the doc a surface links in the tab's head lives.
 pub const DOC: &str = "~/.local/src/docs/stages.md";
@@ -36,10 +33,8 @@ pub fn doc_name() -> &'static str {
 }
 
 /// The check-kind words both surfaces print, the mockup's: a predicate that runs, a human
-/// sign-off, and a row with no check yet (a TODO, never a failure: rule 6).
+/// sign-off (`vocab::HUMAN`), and a row with no check yet (`vocab::NOT_YET`).
 pub const TEST: &str = "test";
-pub const HUMAN: &str = "human";
-pub const NOT_YET: &str = "not yet";
 
 /// A project's state words: the check could not run, a row of its target stage fails, or none does.
 pub const NOT_READ: &str = reading::NOT_READ;
@@ -57,16 +52,10 @@ impl Paths {
     /// project-index runner, `DISPATCH_KINDS` for fleet-dispatch).
     pub fn from_env() -> Paths {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        let var = |k: &str| {
-            std::env::var(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
         Paths {
             stages: agent_core::paths::home_state_dir("AGENTCTL_INBOX", "agentctl/project-index")
                 .join("stages.json"),
-            kinds: var("DISPATCH_KINDS")
+            kinds: agent_core::paths::env_path("DISPATCH_KINDS")
                 .unwrap_or_else(|| home.join(".config/fleet-dispatch/kinds.json")),
         }
     }
@@ -209,14 +198,14 @@ pub struct Requirement {
     pub requirement: String,
     /// The Check cell: a predicate in backticks, `human`, or `not yet...` with what it waits on.
     pub check: String,
-    /// `predicate`, `human` or `not-yet`, the script's word; `says` is the one printed.
+    /// `predicate`, `human` or `not-yet`, the script's word; `check_kind` is the one printed.
     pub kind: String,
     /// The skills the requirement names that exist, the ones that do the work.
     pub skills: Vec<String>,
     /// The Dept cell: the id of the Departments row this requirement belongs to.
     pub dept: String,
-    /// The printed kind and the stage's rank, set after the read like `Project`'s.
-    pub says: Cow<'static, str>,
+    /// The printed kind (`test`, `human` or `not yet`), set after the read from `kind`.
+    pub check_kind: Cow<'static, str>,
     pub stage_rank: Option<usize>,
 }
 
@@ -243,7 +232,7 @@ impl Row for Requirement {
             "stage" => Val::word(&self.stage),
             "applies" => Val::word(&self.applies.join(", ")),
             "requirement" => Val::word(&self.requirement),
-            "check" => Val::word(&self.says),
+            "check" => Val::word(&self.check_kind),
             "by" => Val::word(&self.skills.join(", ")),
             _ => Val::None,
         }
@@ -258,7 +247,7 @@ impl Row for Requirement {
     }
 
     fn in_state(&self, s: &str) -> bool {
-        self.says == s
+        self.check_kind == s
     }
 
     fn text(&self) -> String {
@@ -454,7 +443,7 @@ fn build(
                     .map(|t| t.timestamp());
                 let state = match at {
                     None => State::NotRead("stages.json has no generated_at".into()),
-                    Some(t) => State::of_age(Some(t), now.timestamp(), STALE_SECS),
+                    Some(t) => State::of_age(Some(t), now.timestamp(), crate::costs::STALE_SECS),
                 };
                 (s, state)
             }
@@ -521,7 +510,7 @@ fn build(
                 .requirements
                 .into_iter()
                 .map(|mut q| {
-                    q.says = kind_says(&q.kind).into();
+                    q.check_kind = kind_says(&q.kind).into();
                     q.stage_rank = out.ladder.iter().position(|s| *s == q.stage);
                     q
                 })
@@ -734,8 +723,8 @@ mod tests {
     #[test]
     fn requirements_print_the_mockup_words_and_filter_by_each_applies_tag() {
         let l = build(Ok(snap(now())), reqs(), kinds_ok(), now());
-        let says: Vec<_> = l.requirements.iter().map(|r| &*r.says).collect();
-        assert_eq!(says, [TEST, HUMAN, NOT_YET]);
+        let kinds: Vec<_> = l.requirements.iter().map(|r| &*r.check_kind).collect();
+        assert_eq!(kinds, [TEST, HUMAN, NOT_YET]);
         let pick = |q: &str, s: &str| {
             View::new::<Requirement>(q, s, "", "")
                 .apply(&l.requirements)

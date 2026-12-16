@@ -69,8 +69,8 @@ impl Score {
     /// (`priority::words` order).
     pub(super) fn tier(&self) -> u8 {
         self.priority.as_deref().map_or(0, |p| {
-            let i = crate::priority::rank(p);
-            1 + i.unwrap_or(crate::priority::words().len()) as u8
+            let i = agent_core::priority::rank(p);
+            1 + i.unwrap_or(agent_core::priority::words().len()) as u8
         })
     }
 }

@@ -384,7 +384,7 @@ set -e
 DOTFILES="$HOME/.dotfiles"
 if [ ! -d "$DOTFILES" ]; then
     sudo pacman -Sy --noconfirm --needed git stow
-    git clone https://github.com/kblack0610-lab/.dotfiles.git "$DOTFILES"
+    git clone https://github.com/BlackNBrownStudios/.dotfiles.git "$DOTFILES"
 else
     git -C "$DOTFILES" pull --ff-only || true
 fi

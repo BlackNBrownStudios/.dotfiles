@@ -16,6 +16,7 @@
 use agent_core::fmt::usd_est;
 use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
+use hub_core::display::Shown;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
@@ -78,14 +79,12 @@ pub struct CostsView {
     pub inner: &'static str,
 }
 
-/// Costs' layout entry: its sections and inner tabs.
-fn tab() -> &'static layout::Tab {
-    layout::resolve("costs").expect("costs is a tab")
-}
+/// Costs' id in the layout: its sections and inner tabs.
+const TAB: &str = "costs";
 
 /// The inner tab a word names strictly: an inner id, or a section id for the one holding it.
 fn inner_named(word: &str) -> Option<&'static str> {
-    innertabs::named(tab(), word)
+    innertabs::named(innertabs::of(TAB), word)
 }
 
 impl Default for CostsView {
@@ -112,7 +111,7 @@ impl Default for CostsView {
             tokens: TokensView::default(),
             langfuse: None,
             consumers: None,
-            inner: layout::inner_tab(tab(), None).map_or("", |i| i.id),
+            inner: innertabs::first(TAB),
         }
     }
 }
@@ -244,7 +243,7 @@ impl CostsView {
         }
         match code {
             KeyCode::Left | KeyCode::Right => {
-                self.inner = innertabs::step(tab(), self.inner, code == KeyCode::Left);
+                self.inner = innertabs::step_key(TAB, self.inner, code);
             }
             KeyCode::Char('/') => self.typing = Some(self.q.clone()),
             KeyCode::Char(c @ ('b' | 'B')) => {
@@ -478,9 +477,10 @@ impl CostsView {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let b = self.board(c);
-        let mut out = vec![innertabs::strip(tab(), self.inner, &b.amber, p, w)];
+        let tab = innertabs::of(TAB);
+        let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(tab(), Some(self.inner)).map_or(&[][..], |i| i.sections);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
         for sec in shown {
             at.push((*sec, out.len()));
             match *sec {
@@ -533,7 +533,7 @@ impl CostsView {
         out.push(clip_line(Line::from(direct(b, p)), w));
         out.push(clip_line(Line::from(sources(b, p)), w));
         for e in &b.errors {
-            out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
         }
         if let Some(note) = b.unpriced {
             out.push(clip_line(Line::styled(note, p.warn()), w));
@@ -670,7 +670,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     } else {
         wrote
     };
-    for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
+    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
     out.push(clip_line(
@@ -971,7 +971,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     if let Some(why) = &b.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.warn())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]),
                 w,
             ),
             Line::raw(""),
@@ -994,13 +994,9 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     }
     let mut out = vec![clip_line(Line::from(head), w)];
     if !b.partial.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!("partial, not counted: {}", b.partial.join(", ")),
-                p.warn(),
-            ),
-            w,
-        ));
+        let partial = Shown::joined(&b.partial, ", ");
+        let line = Line::styled(format!("partial, not counted: {partial}"), p.warn());
+        out.push(clip_line(line, w));
     }
     if !b.needs.is_empty() {
         out.push(clip_line(
@@ -1008,7 +1004,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             w,
         ));
         for n in &b.needs {
-            let words: Vec<&str> = n.split(' ').collect();
+            let words: Vec<&str> = n.full().split(' ').collect();
             for l in wrap(&words, " ", w.saturating_sub(2)) {
                 out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
             }
@@ -1018,10 +1014,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let mut rows = vec![];
     for g in &b.groups {
         rows.push(vec![
-            cell(g.name.to_uppercase(), p.head()),
+            cell(g.name.text().to_uppercase(), p.head()),
             Cell::from(""),
             Cell::from(""),
-            cell(g.spent.clone(), p.head()),
+            cell(g.spent.text().to_string(), p.head()),
             cell(g.month.clone(), p.head()),
             Cell::from(""),
         ]);
@@ -1032,10 +1028,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
                 p.warn()
             };
             rows.push(vec![
-                cell(format!("  {}", x.name), s),
+                cell(format!("  {}", x.account), s),
                 cell(x.kind.clone(), p.dim()),
-                x.cap.clone().into(),
-                cell(x.spent.clone(), s),
+                x.cap.text().to_string().into(),
+                cell(x.spent.text().to_string(), s),
                 x.month.clone().into(),
                 cell(x.note.text().to_string(), p.dim()),
             ]);
@@ -1056,12 +1052,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let project: Vec<String> = b
         .by_project
         .iter()
-        .map(|c| format!("{} {}", c.name, c.usd))
+        .map(|c| format!("{} {}", c.project, c.usd))
         .collect();
-    for (head, items) in [
-        ("BY PROJECT  ", project),
-        ("BY LANE     ", b.by_lane.clone()),
-    ] {
+    let lanes = b.by_lane.iter().map(|l| l.full().to_string()).collect();
+    for (head, items) in [("BY PROJECT  ", project), ("BY LANE     ", lanes)] {
         for (i, l) in wrap(&items, "  ", w.saturating_sub(head.len()))
             .into_iter()
             .enumerate()
@@ -1077,7 +1071,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             ));
         }
     }
-    let foot: Vec<&str> = b.foot.split(' ').collect();
+    let foot: Vec<&str> = b.foot.full().split(' ').collect();
     for l in wrap(&foot, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

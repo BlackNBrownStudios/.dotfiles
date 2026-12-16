@@ -17,7 +17,7 @@
 #
 # Examples:
 #   # Pull dotfiles + push configs (default)
-#   irm https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
+#   irm https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/windows/bootstrap.ps1 | iex
 #
 #   # Also install winget packages (WT, GlazeWM, Zebar, PowerToys, Nerd Font)
 #   # and provision WSL2 Arch
@@ -57,7 +57,7 @@ if (Test-Path $SyncScript) {
 } else {
     # Inline bootstrap: pull the sync module from GitHub raw and exec it.
     Write-Step '[1/3] sync_dotfiles.ps1 (remote)'
-    $syncUrl = 'https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/installation_scripts/windows/sync_dotfiles.ps1'
+    $syncUrl = 'https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/windows/sync_dotfiles.ps1'
     Invoke-Expression (Invoke-RestMethod $syncUrl)
 }
 

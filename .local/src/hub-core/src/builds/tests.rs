@@ -123,7 +123,7 @@ fn counts_say_what_they_counted() {
     let look = |b: Builds| b.needs_look(Scope::All);
     assert!(look(builds(c)) && !look(builds(later)));
     let unread = Builds {
-        errors: vec!["runs.jsonl: unreadable".into()],
+        errors: vec![Shown::note("runs.jsonl: unreadable")],
         ..Default::default()
     };
     assert!(unread.needs_look(Scope::Release));
@@ -237,8 +237,11 @@ fn a_missing_ledger_is_an_error_and_the_rest_still_reads() {
     let b = read(&p, None, NOW);
     std::fs::remove_dir_all(&d).unwrap();
     assert!(b.rows.is_empty());
-    assert!(b.errors[0].contains("runs.jsonl"), "{:?}", b.errors);
-    assert!(b.errors.iter().any(|e| e.starts_with("owner session")));
+    assert!(b.errors[0].full().contains("runs.jsonl"), "{:?}", b.errors);
+    assert!(b
+        .errors
+        .iter()
+        .any(|e| e.full().starts_with("owner session")));
     assert!(b.at > 0);
 }
 
@@ -329,13 +332,13 @@ fn the_quarantine_rides_the_read_silent_when_absent_and_red_when_unreadable() {
     assert!(bad.quarantine.is_empty());
     assert!(
         bad.quarantine_error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("quarantine.json:")),
+            .as_ref()
+            .is_some_and(|e| e.full().starts_with("quarantine.json:")),
         "{:?}",
         bad.quarantine_error
     );
     assert!(
-        !bad.errors.iter().any(|e| e.contains("quarantine")),
+        !bad.errors.iter().any(|e| e.full().contains("quarantine")),
         "the runs stay clean: {:?}",
         bad.errors
     );
@@ -888,7 +891,7 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     ];
     let (rows, times) = timed_rows(&lines);
     assert!(
-        rows.iter().all(|r| r.name == "Tests (delta)"),
+        rows.iter().all(|r| r.timed_as == "Tests (delta)"),
         "each row is named as it pools"
     );
     assert_eq!(times.len(), 1);

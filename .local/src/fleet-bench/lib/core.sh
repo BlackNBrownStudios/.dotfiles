@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
+# fleet-bench lib/core.sh: Shared helpers every concern and fleet-triage call: now, the parallel-read and bench_read wrappers, bench_store (the binary's readers), outcome and CI window readers, kv_json, effect_lines, kpi_now, canary_tasks, the Prometheus snapshot readers, usage and main (the subcommand dispatch).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # agent-proof.sh owns the agentctl state dir and the last-outcome contract.
@@ -28,73 +28,118 @@ with_reads() {
   return "$rc"
 }
 
-# bench_read <cmd...> -> the command's output and status. Under with_reads each distinct command
+# bench_read [--once] <cmd...> -> the command's output and status. Under with_reads each distinct command
 # line runs once and every later caller gets that answer, a concurrent section included (it waits
 # on the lock); outside one, the command just runs. A failed read is not kept, so the next caller
-# tries it again. The queue's done read alone is about 3 s and 10 MB, and the KPIs took it four
-# times (ar-4590).
+# tries it again; with --once the failure is kept too, for a read whose caller has an answer for
+# "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
+# cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
+# the KPIs took it four times (ar-4590).
 bench_read() {
+  local once=0
+  [ "${1:-}" != --once ] || { once=1; shift; }
   [ -n "${BENCH_READ_CACHE:-}" ] && command -v flock >/dev/null || { "$@"; return; }
   local f rc=0
   f="$BENCH_READ_CACHE/read.$(printf '%s\0' "$@" | sha1sum | cut -d' ' -f1)"
   {
     flock 9
-    if [ ! -e "$f.ok" ]; then
+    if [ "$once" = 1 ] && [ -e "$f.rc" ]; then
+      rc=$(<"$f.rc"); rc=${rc:-1}
+    elif [ ! -e "$f.ok" ]; then
       "$@" >"$f.out" 9>&- || rc=$?
-      [ "$rc" -ne 0 ] || : >"$f.ok"
+      # the status of the run whose output .out holds; only a --once caller reads it
+      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"; else echo "$rc" >"$f.rc"; fi
     fi
     cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
   } 9>"$f.lock"
   return "$rc"
 }
 
+# queue_view <agent-queue list args...> -> `agent-queue list --json <args>`, the queue reads of BENCH_ITEMS_CMD,
+# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD and PLAN_QUEUE_CMD. Inside a chain count (BENCH_QUEUE_SINCE, a
+# day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
+# from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
+# state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
+# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's ORDER for those states (done
+# items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
+# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
+queue_view() {
+  local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
+  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json "$@"; return; }
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) state=${2:-}; shift 2 || break ;;
+      --since) since=${2:-}; shift 2 || break ;;
+      --brief) shift ;;
+      *) break ;;
+    esac
+  done
+  case "$state" in
+    active) states="waiting review running queued" ;;
+    all) states="waiting review running queued done" ;;
+    queued | running | waiting | review | done) states=$state ;;
+    *) states="" ;;
+  esac
+  if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
+    agent-queue list --json "${args[@]}"; return
+  fi
+  out=$(bench_read agent-queue list --json --state all --since "$share") || return
+  # a done item with no file says the listing changed shape: fail the read rather than count it in no window
+  jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
+    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
+      else $st | contains(" \($s) ") end)' <<<"$out"
+}
+
+# chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
+# day a chain count reads but lead_time_json's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
+# reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
+chain_share() {
+  local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
+  BENCH_QUEUE_SINCE=$(date -d "@$(($1 - days * 86400))" +%F) || return 1
+  "${@:2}"
+}
+
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
-# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name>, par_wait waits for
-# them all. The caller prints the files in its own order, so the output is the serial one.
+# dir, par_go <name> <cmd...> starts one section with its stdout in $PAR/<name> and its exit status
+# in $PAR/<name>.rc, par_wait waits for them all, par_failed names the ones that failed. The caller
+# prints the files in its own order, so the output is the serial one.
 par_open() { PAR=$(mktemp -d "$BENCH_READ_CACHE/par.XXXXXX") && PAR_PIDS=(); }
 
-par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
+par_go() { local n=$1; shift; { "$@" >"$PAR/$n"; echo "$?" >"$PAR/$n.rc"; } & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
 
-# outcomes_newest [<rows file>] [<keep>] -> the newest session-outcomes line per session_id (its own reader rule),
-# in session_id order; with a file, only the sessions its rows' session_id names, picked as the lines stream past;
-# with <keep> (a jq filter), each kept line is cut to what it gives, so only that part is held. canary_lanes joins
-# a few hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
-# every dispatch start (ar-5068). The newest line is folded as the lines stream past, never slurped: slurping
-# all 66k lines (97 MB) held 1 GB, and agent-web's Costs read ran it every two minutes (agent-web-bug-bash-1207).
+# par_failed <name>... -> --no-<name>, one a line, for each named section that did not exit 0, after
+# par_wait: the switch a store op reads as "that input is unknown", never as empty.
+par_failed() { local n; for n; do [ "$(cat "$PAR/$n.rc" 2>/dev/null)" = 0 ] || echo "--no-$n"; done; }
+
+# bench_store <op> ... -> the fleet-bench binary's native reader (.local/src/fleet/src/bench/cli.rs lists the ops).
+bench_store() { "$SPLIT_BIN/fleet-bench" store "$@"; }
+
+# outcomes_newest [<rows file>] [<keep>] -> the newest session-outcomes line per string session_id (its own reader
+# rule: the last line that names it, files in C glob order), in session_id order; with a file, only the sessions
+# its rows' session_id names; with <keep> (a jq filter), each newest line cut to what it gives. The binary folds
+# the store (66k lines, 97 MB) in one pass and holds only the newest line per session; the jq reduce it replaced
+# took 1.3 s and peaked at 1 GB when it slurped (ar-5068, agent-web-bug-bash-1207). A store the binary cannot read
+# fails the call, as the jq did; pipefail in the subshell keeps that failure past the jq after it.
 outcomes_newest() {
-  outcomes_lines "${1:-}" | jq -cn "$(outcomes_fold "${2:-.}")"' | to_entries | sort_by(.key) | .[].value'
+  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" ${1:+--rows "$1"} | jq -c "${2:-.}")
 }
 
-# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, folded as outcomes_newest is.
+# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, picked as outcomes_newest picks.
 outcomes_by_session() {
-  outcomes_lines "" | jq -cn "$(outcomes_fold "$1")"' | to_entries | sort_by(.key) | from_entries'
+  # shellcheck disable=SC2016 # $k and $v are jq variables
+  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_lines [<rows file>] -> every session-outcomes line, or only those of the sessions the file's rows name
-outcomes_lines() {
-  compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null || return 0
-  if [ -n "$1" ]; then
-    cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
-      '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
-  else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
-}
-
-# outcomes_fold <keep> -> the jq that keeps the last line per session_id, cut to <keep>, in one object. The cut is
-# made in the stream, not in the reduce body: there the accumulator is held while it runs, so each set copied the
-# whole object (13 s against 1.3 s on 66k lines). Only a string session_id is a session, as outcomes_lines keeps:
-# a number would otherwise share its key with the same id as a string.
-outcomes_fold() {
-  printf 'reduce (inputs | select((.session_id | type) == "string") | [.session_id, (%s)]) as [$k, $v] ({}; .[$k] = $v)' "$1"
-}
-
-# outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as
-# session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix that rewrote
-# its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's, read
-# once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in).
+# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
+# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
+# escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
+# that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
+# read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
+# other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_by_session '{prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, system, tool_errors: .hard_errors.tool_errors,
+  outcomes_newest "" '{session_id, harness, cost_usd, cost_by_model, models, class, system,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 
@@ -220,6 +265,7 @@ merge_rows() {
     ref=$(merge_proof_ref "$path") || ref=origin/main
     if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
     git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
+  # bounded: a number, flag or timestamp; one entry per canonical project
   done < <(jq -rn --argjson since "$since" --slurpfile m "$BENCH_PROJECT_MAP" \
       --argjson idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)" '
     ($m[0].paths | to_entries | map({key: .value, value: .key}) | from_entries) as $path
@@ -284,10 +330,10 @@ main() {
     review) shift; cmd_review "$@" ;;
     sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
-    ledger) shift; cmd_ledger "$@" ;;
-    rules) shift; cmd_rules "$@" ;;
+    ledger) shift; kept ledger "$@" ;;
+    rules) shift; kept rules "$@" ;;
     gates) shift; cmd_gates "$@" ;;
-    kpi) shift; cmd_kpi "$@" ;;
+    kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
     inflow) shift; cmd_inflow "$@" ;;
@@ -306,6 +352,7 @@ main() {
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
     throughput) shift; cmd_throughput "$@" ;;
+    waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;

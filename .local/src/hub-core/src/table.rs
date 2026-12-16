@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
+use crate::release_lists;
 
 /// A row's value in one column: what `key:value` matches and what the sort orders.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,20 @@ impl From<Option<f64>> for Val {
 }
 
 impl Val {
+    /// A word as a cell where `-` is no value too: a column that draws `-` for nothing.
+    pub fn dash(s: &str) -> Val {
+        if s == "-" {
+            Val::None
+        } else {
+            Val::word(s)
+        }
+    }
+
+    /// A count or an epoch as a cell; none is no value.
+    pub fn int(v: Option<i64>) -> Val {
+        v.map_or(Val::None, |v| Val::Num(v as f64))
+    }
+
     /// A word as a cell: a blank one is no value, so it sorts last and draws as `-`.
     pub fn word(s: &str) -> Val {
         if s.is_empty() {
@@ -450,13 +465,14 @@ pub fn phone_tables() -> Vec<PhoneTable> {
     row_tables()
         .into_iter()
         .chain(fleet_tables())
+        .chain(release_lists::phone_tables())
         .chain(crate::project_lists::phone_tables())
         .chain(cost_tables())
         .collect()
 }
 
-/// The fleet's tables: Runners, a runner page's lists and the judges' verdicts.
-fn fleet_tables() -> [PhoneTable; 8] {
+/// The fleet's tables: Runners, a runner page's lists (an ingest runner's intake steps included) and the judges' verdicts.
+fn fleet_tables() -> [PhoneTable; 9] {
     use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
     [
         phone_table::<Watch>(),
@@ -467,12 +483,13 @@ fn fleet_tables() -> [PhoneTable; 8] {
         phone_table::<Call>(),
         phone_table::<Score>(),
         phone_table::<Cell>(),
+        phone_table::<crate::outbox::Step>(),
     ]
 }
 
 /// The phone layout of every `Row` table.
 fn row_tables() -> Vec<PhoneTable> {
-    vec![
+    let mut all = vec![
         phone_table::<crate::home::Need>(),
         phone_table::<crate::proposals::Proposal>(),
         phone_table::<crate::proposals::StreamRow>(),
@@ -499,6 +516,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::stack::Flow>(),
+        phone_table::<crate::flow::lanes::LaneRow>(),
         phone_table::<crate::stack::Skill>(),
         phone_table::<crate::stack::Agent>(),
         phone_table::<crate::stack::Hook>(),
@@ -523,10 +541,20 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
+    ];
+    all.extend(settings_tables());
+    all
+}
+
+/// The Settings tab's tables, and Flow's project switch tables served from the same read.
+fn settings_tables() -> Vec<PhoneTable> {
+    vec![
+        phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
         phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
+        phone_table::<crate::settings_page::Event>(),
     ]
 }
 
@@ -585,6 +613,24 @@ pub struct Pager {
     pub page: usize,
     pub pages: usize,
     pub per: usize,
+}
+
+/// An opened record `d` as JSON with its `rows` table cut to `view`: page `page` of `per` rows
+/// under `key`, and the controls that drew them, links included, under `<key>_table`.
+pub fn detail_json<D: Serialize, R: Row + Serialize>(
+    d: &D,
+    rows: &[R],
+    key: &str,
+    view: &View,
+    page_at: usize,
+    per: usize,
+) -> Result<String, String> {
+    let (mut kept, mut t) = view.summary(rows);
+    page(&mut kept, &mut t, page_at, per);
+    let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
+    v[key] = serde_json::json!(kept);
+    v[format!("{key}_table").as_str()] = serde_json::json!(t);
+    serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
 /// Keeps page `page` (from 1; past the last reads the last) of `per` rows of a view and lays the
@@ -705,6 +751,14 @@ impl<'a> Keys<'a> {
         let (mut kept, mut table) = self.view::<R>().summary(rows);
         page(&mut kept, &mut table, self.page(), per);
         (kept.into_iter().cloned().collect(), table)
+    }
+
+    /// The page of `rows` these keys ask for, `per` a page, as a surface answers it: the rows it
+    /// keeps and the controls that drew them, `{rows, table}`.
+    pub fn page_json<R: Row + Serialize>(&self, rows: &[R], per: usize) -> serde_json::Value {
+        let (mut kept, mut table) = self.view::<R>().summary(rows);
+        page(&mut kept, &mut table, self.page(), per);
+        serde_json::json!({ "rows": kept, "table": table })
     }
 }
 

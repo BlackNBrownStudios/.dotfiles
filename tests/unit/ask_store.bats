@@ -45,3 +45,28 @@ setup() {
   assert_success
   assert_output "$(printf '%s\n' "$d/a1.md" "$d/a2.md")"
 }
+
+@test "ask_held finds an open ask by its session or its item, parked or not, and nothing for an empty key" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"
+  local d="$AGENT_ASK_ROOT/p"
+  mkdir -p "$d"
+  printf 'id: b1\nclaude_session: s1\ntask: \nstatus: pending\n' > "$d/b1.md"
+  printf 'id: b2\nclaude_session: \ntask: it-2\nstatus: pending\nparked_until: 2099-01-01\n' > "$d/b2.md"
+  printf 'id: b3\nclaude_session: s3\ntask: it-3\nstatus: answered\n' > "$d/b3.md"
+  run ask_held s1
+  assert_success
+  run ask_held "" it-2
+  assert_success
+  run ask_held s9 it-2
+  assert_success
+  # NEGATIVE CONTROLS: an answered ask, an unknown key, and empty keys (which would match the empty fields) hold nothing.
+  run ask_held s3 it-3
+  assert_failure
+  run ask_held s9 it-9
+  assert_failure
+  run ask_held "" ""
+  assert_failure
+  # Under the caller's pipefail, as 88 and 91 run it, a held ask still reads as held.
+  run bash -c 'set -o pipefail; . "$1"; ask_held s1' _ "$REPO_ROOT/.local/lib/ask-store.sh"
+  assert_success
+}

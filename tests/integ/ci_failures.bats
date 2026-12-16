@@ -111,6 +111,16 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'Docs gate line' bucket)" "check"
 }
 
+@test "the pending steps are run-classes.toml's [pending] steps, the list the pr-ci rows read: naming the other step there makes it pending (109, ar-8879)" {
+  sed -i 's/Merge gate line/Docs gate line/' "$CACHE/jobs.jsonl"
+  sed 's/^steps = \["merge gate line"\]$/steps = ["docs gate line"]/' "$REPO_ROOT/.config/ci/run-classes.toml" > "$BATS_TEST_TMPDIR/run-classes.toml"
+  run grep -c '^steps = \["docs gate line"\]$' "$BATS_TEST_TMPDIR/run-classes.toml"
+  assert_output 1
+  export SCHEDULES_RUN_CLASSES="$BATS_TEST_TMPDIR/run-classes.toml"
+  assert_equal "$(field "d['red_runs'], d['pending_runs']")" "5 1"
+  assert_equal "$(sig 'Docs gate line' bucket)" "pending"
+}
+
 @test "negative control: a ledger last synced before the window ends is PARTIAL, exit 3, never a quiet low count" {
   sed -i 's/2026-11-04T00:05:00Z/2026-11-03T23:59:00Z/' "$CACHE/sync.json"
   run count
@@ -119,6 +129,31 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output --partial 'PARTIAL'
   run --separate-stderr field "d['partial_why']"
   assert_output 'run ledger: o/r last synced 2026-11-03T23:59:00Z, not yet past 2026-11-04T00:00:00Z'
+}
+
+@test "a run ledger down for every repo (schedules-sync exit 5) prints unreadable: on stderr, so a watch reads no reading, never a trip (ar-9126)" {
+  printf '#!/bin/sh\necho "ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z" >&2\nexit 5\n' > "$SANDBOX/sync-down"
+  chmod +x "$SANDBOX/sync-down"
+  SCHEDULES_SYNC="$SANDBOX/sync-down" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+  assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial_why'])" "$output")" 'run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+}
+
+@test "a ledger down that says nothing (exit 5, no output) is still unreadable, PARTIAL exit 3, never a parse traceback" {
+  printf '#!/bin/sh\nexit 5\n' > "$SANDBOX/sync-mute"
+  chmod +x "$SANDBOX/sync-mute"
+  SCHEDULES_SYNC="$SANDBOX/sync-mute" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: exit 5'
+}
+
+@test "negative control: a repo's own ledger failure (exit 1) prints no unreadable: line, it stays PARTIAL" {
+  printf '#!/bin/sh\necho "o/r last synced 2026-11-03T20:00:00Z, older than 30m" >&2\nexit 1\n' > "$SANDBOX/sync-own"
+  chmod +x "$SANDBOX/sync-own"
+  SCHEDULES_SYNC="$SANDBOX/sync-own" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'run ledger: o/r last synced 2026-11-03T20:00:00Z, older than 30m'
 }
 
 @test "SENTINEL_SINCE starts the window at a watch's fix: the runs before it are not read; one before the window changes nothing (negative control)" {
@@ -138,6 +173,23 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
   assert_equal "$(field "d['jobs_from_gh'], d['red_runs']")" "1 5"
   assert_equal "$(sig 'words N > N' bucket)" "check"
+}
+
+@test "an attempt the archive lacks is read from gh in pages of 30, every page: its red job on page 2 counts and the cache keeps both pages (104, ar-2940)" {
+  jq -c 'select(.run_id == 104) | [.jobs[] | .html_url = .url | del(.url)] | [{total_count: 2, jobs: [.[0] | .id = 1049 | .name = "Lint" | .conclusion = "success"]}, {total_count: 2, jobs: .}]' "$CACHE/jobs.jsonl" > "$GH_FIXTURE/pages"
+  jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  gh_script '[ "$*" = "api repos/o/r/actions/runs/104/attempts/1/jobs?per_page=30 --paginate --slurp" ] && { cat "$GH_FIXTURE/pages"; exit 0; }; echo "[]"'
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['jobs_from_gh'], d['red_runs'], sorted(d['buckets'].items()))" "$output")" "False 1 5 [('check', 1), ('infra', 2), ('test', 2)]"
+  assert_equal "$(jq -c '[.jobs[].id]' "$CACHE/jobs-104-1.json")" "[1049,1041]"
+}
+
+@test "every reader of an attempt's jobs list pages at schedules-sync's JOBS_PAGE: ci-failures and the hub run page too (ar-2940)" {
+  page=$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py")
+  [ -n "$page" ]
+  assert_equal "$(sed -n 's/^JOBS_PAGE = \([0-9]*\)$/\1/p' "$SCRIPT")" "$page"
+  assert_equal "$(grep -o 'attempts/{}/jobs?per_page=[0-9]*' "$REPO_ROOT/.local/src/hub-core/src/run_page.rs" | cut -d= -f2)" "$page"
 }
 
 @test "negative control: an attempt in neither the archive nor the cache has no jobs, so its red is not read (104)" {
@@ -170,7 +222,7 @@ SH
 @test "a green attempt's jobs list GitHub will not serve is unserved, not PARTIAL: red counts exact, its green@sha lead missing, not cached (104, 105, ar-4272)" {
   run --separate-stderr unserved_105 success
   assert_success
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=30 --paginate --slurp: gh: Server Error (HTTP 502)']"
   assert_equal "$(python3 -c "import json,sys; print([s['green_sha'] for s in json.loads(sys.argv[1])['signatures'] if 'words N > N' in s['signature']])" "$output")" "[False]"
   [ ! -e "$CACHE/jobs-105-1.json" ]
 }
@@ -184,7 +236,7 @@ SH
 @test "negative control: a 5xx on a jobs list with the attempt read failing too (Actions down) is PARTIAL, exit 3 (105)" {
   run --separate-stderr unserved_105 down
   assert_failure 3
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)"
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=30 --paginate --slurp: gh: Server Error (HTTP 502)"
 }
 
 # online <gh stderr>: a run that reaches gh, whose `run view` (a job's log) fails with that message

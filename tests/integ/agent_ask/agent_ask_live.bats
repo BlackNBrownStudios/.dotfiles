@@ -2,7 +2,6 @@
 # agent-ask live answers: a type the judge answers at post, its ceiling, the overrides, precedents and answered_by.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
-# shard-seconds: 18 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 
@@ -23,6 +22,46 @@ load 'common'
   assert_equal "$("$AGENT_ASK" count demo)" 0
 }
 
+@test "an ask posted with --check is left to its check: the judge answers it neither at post nor on a sweep (ar-9091)" {
+  # 2026-12-11 AZxnPM: its check exited 1, the judge answered it at post, and the gate it held read clear.
+  fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  local done="$BATS_TEST_TMPDIR/done" id
+  run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-c "$AGENT_ASK" post --project demo \
+    --options 'fix=fix the test in its own PR|wait=park until the row is fixed' --recommend fix \
+    --context 'a gated ask is the case under test' --check "test -e $done" 'fix it once the row lands?'
+  assert_success
+  id="$output"
+  refute_regex "$stderr" 'Answered by the judge'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; assert_line 'judge: take-recommend'
+  run "$AGENT_ASK" sweep demo
+  assert_success
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  # positive control: the check passing answers it, as the check
+  touch "$done"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'judge_rule: check'
+}
+
+@test "an ask armed before it took a check is not fired from the arm: assume-due drops the arm at its deadline (ar-9091)" {
+  # `agent-ask check` leaves assume_at; at the deadline live_answer is None for an ask with a check, so assume-due drops it.
+  fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=60
+  local id
+  id="$(live_post sid-d 'armed, then gated?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"; assert_line --regexp '^assume_at: '
+  run "$AGENT_ASK" check "$id" false
+  due "$id"
+  run --separate-stderr "$AGENT_ASK" assume-due
+  assert_regex "$stderr" "$id not assumed: its verdict moved or it took a check"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; refute_line --regexp '^assume_at: '
+}
+
 @test "live answers: a shadow rule, an empty DELAY_RULES, an approval and a human call all stay with the human" {
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
@@ -35,8 +74,8 @@ load 'common'
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   id="$("$AGENT_ASK" post --project demo --kind approval 'merge #4?')"
-  assert [ "$(grep -c 'merge #4' "$BATS_TEST_TMPDIR/judge.calls")" = 0 ]
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
+  # The judge scores its level, and an answerable verdict at a live cell still leaves it the human's.
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_level: self'
   fake_judge "$(score knowledge)"
   id="$(live_post sid-c 'human call?')"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
@@ -161,14 +200,14 @@ load 'common'
   fake_judge "$(SCORE_LEVEL=repo score knowledge)"
   id="$(CLAUDE_CODE_SESSION_ID=sid-g3 "$AGENT_ASK" post "${gate[@]}" 'merge #7?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_rule: knowledge'
-  # Negative control: the same repo verdict on an approval never reaches the model.
+  # Negative control: the same repo verdict on an approval is scored for its level and never answers it.
   fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
   rm -f "$BATS_TEST_TMPDIR/judge.calls"
   local approval=(--project demo --kind approval --options 'approve=merge the PR|hold=leave it open' --recommend approve
     --context 'the PR is the change under test')
   id="$(CLAUDE_CODE_SESSION_ID=sid-g4 "$AGENT_ASK" post "${approval[@]}" 'merge #8?' 2>/dev/null)"
-  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
   run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge_rule: gate'
+  assert_line 'judge: human'; assert_line 'judge_level: repo'
 }
 
 # judged_ask <id> <level>: a pending ship_deploy ask the judge would answer `fix`, at <level>.
@@ -254,6 +293,9 @@ audit_of() {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0 AGENT_ASK_JUDGE_TIMEOUT=1
   mkfifo "$BATS_TEST_TMPDIR/never"
   stuck_judge() {
+    # A 1s guard on a loaded runner can end the stub before its first line logs: the file exists
+    # for the count either way (run 48376257955).
+    : >> "$BATS_TEST_TMPDIR/stuck.calls"
     printf '#!/usr/bin/env bash\necho call >> "%s"\nread -r _ < "%s"\n' \
       "$BATS_TEST_TMPDIR/stuck.calls" "$BATS_TEST_TMPDIR/never" > "$BATS_TEST_TMPDIR/judge"
     chmod +x "$BATS_TEST_TMPDIR/judge"; export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"

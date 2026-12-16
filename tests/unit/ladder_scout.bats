@@ -19,7 +19,7 @@ setup() {
   cat > "$LADDER_SCOUT_SOURCES" <<'E'
 # name kind ref
 nim   litellm-key  /x/nim.key  rpm=40 priority=low
-reserve litellm-key /x/reserve.key max_live=2 alert=off
+reserve litellm-key /x/reserve.key parent=lazer
 agy   agy          gemini
 codex codex        /x/codex
 E
@@ -36,8 +36,10 @@ E
   printf '#!/usr/bin/env bash\ncat "$BATS_TEST_TMPDIR/listed"\n' > "$LADDER_SCOUT_MODEL_LANE"
   cat > "$LADDER_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
+[[ "$*" != *" --agent retire "* ]] || { printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/retire.log"; exit "${FAKE_RETIRE_RC:-0}"; }
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
 [[ "$1" == improve ]] && exit "${FAKE_IMPROVE_RC:-0}"
+[[ -z "${FAKE_OPEN:-}" || "$*" != *" --cause $FAKE_OPEN" ]] || exit 3   # that cause's row is open
 [[ -z "${FAKE_NOTES_ERR:-}" ]] || echo "$FAKE_NOTES_ERR" >&2
 exit "${FAKE_NOTES_RC:-4}"
 E
@@ -79,12 +81,12 @@ E
   assert_output --partial "free-qwen (qwen3.8-27b): missing a line in canary-lanes"
 }
 
-@test "a second run inside the refile window files nothing, and one after it asks again" {
+@test "a line sent to intake is not sent again inside the refile window, and is after it" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
   "$SCOUT" > /dev/null
   run "$SCOUT"
   assert_success
-  assert_output --partial "kept"
+  assert_output --partial "sent within 7 days, not sent again"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/notes.log")" = 1 ]
   LADDER_SCOUT_NOW=$((2000000000 + 8 * 86400)) run "$SCOUT"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/notes.log")" = 2 ]
@@ -128,6 +130,24 @@ E
   assert_success
   refute_output --partial "reserve"
   [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
+}
+
+@test "a live override of a source's priority wins over its line: nim set to must is not scouted" {
+  printf 'source.nim.priority|must|0||test\n' >> "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_success
+  refute_output --partial "nim (nim)"
+  # negative control: with the override gone the line's priority=low is read again
+  sed -i '/^source\.nim\.priority|/d' "$SETTINGS_OVERRIDES"
+  run "$SCOUT"
+  assert_output --partial "nim (nim): 2 models"
+}
+
+@test "an unreadable settings registry fails the run instead of scouting no key" {
+  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/no-registry.json" run --separate-stderr "$SCOUT"
+  assert_failure 1
+  [[ "$stderr" == *"cannot read the settings registry"* ]] || fail "$stderr"
+  refute_output --partial "nim (nim)"
 }
 
 @test "a source claude-acct does not carry on this host (exit 3) is skipped, not unread" {
@@ -184,9 +204,63 @@ E
   assert_output --partial 'why: nim catalog unread'
 }
 
+# ar-9446: the gateway down (asus-laptop offline took its postgres) failed nightly-measure each night.
+@test "a catalog unread while the gateway does not answer its liveliness is BLOCKED (exit 75), and FAILED while it does" {
+  rm "$BATS_TEST_TMPDIR/catalog.nim"
+  jq '.gateway.url = "https://gw.test"' "$LADDER_SCOUT_HARNESSES" > "$BATS_TEST_TMPDIR/h2" && mv "$BATS_TEST_TMPDIR/h2" "$LADDER_SCOUT_HARNESSES"
+  export LADDER_SCOUT_CURL="$SANDBOX/bin/fake-curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$BATS_TEST_TMPDIR/curl.log"\nexit "${FAKE_CURL_RC:-0}"\n' > "$LADDER_SCOUT_CURL"
+  chmod +x "$LADDER_SCOUT_CURL"
+  export AGENTCTL_NAME=ladder-scout
+  dir="$AGENTCTL_STATE_DIR/ladder-scout"
+  FAKE_CURL_RC=22 run "$SCOUT"
+  assert_failure 75
+  [ "$(cat "$dir/last-outcome")" = BLOCKED ] || fail "gateway down: $(cat "$dir/last-outcome")"
+  [ ! -s "$dir/bad_streak" ] || fail "a BLOCKED pass counted toward bad_streak"
+  run tail -n 1 "$dir/activity.log"
+  assert_output --partial 'why: gateway down (https://gw.test/health/liveliness did not answer 200; the litellm-gateway watch owns it): nim catalog unread'
+  run cat "$BATS_TEST_TMPDIR/curl.log"
+  assert_output --partial 'https://gw.test/health/liveliness'
+  FAKE_CURL_RC=0 run "$SCOUT"
+  assert_failure 1
+  [ "$(cat "$dir/last-outcome")" = FAILED ] || fail "gateway up: $(cat "$dir/last-outcome")"
+  # A probe that failed on this host (curl 7, could not connect) says nothing about the gateway.
+  FAKE_CURL_RC=7 run "$SCOUT"
+  assert_failure 1
+  [ "$(cat "$dir/last-outcome")" = FAILED ] || fail "probe failed here: $(cat "$dir/last-outcome")"
+}
+
+@test "with no gateway url to ask, an unread catalog stays FAILED and nothing is probed" {
+  rm "$BATS_TEST_TMPDIR/catalog.nim"
+  export LADDER_SCOUT_CURL="$SANDBOX/bin/fake-curl"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$BATS_TEST_TMPDIR/curl.log"\nexit 22\n' > "$LADDER_SCOUT_CURL"
+  chmod +x "$LADDER_SCOUT_CURL"
+  export AGENTCTL_NAME=ladder-scout
+  run "$SCOUT"
+  assert_failure 1
+  [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = FAILED ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
+  [ ! -s "$BATS_TEST_TMPDIR/curl.log" ] || fail "probed with no url: $(cat "$BATS_TEST_TMPDIR/curl.log")"
+}
+
+@test "a refused row beside a down gateway is FAILED and its reason names both" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  printf 'go litellm-key /x/go.key priority=low\n' >> "$LADDER_SCOUT_SOURCES"
+  jq '.gateway.url = "https://gw.test" | .harnesses.go = {source: "go", models: {}}' "$LADDER_SCOUT_HARNESSES" > "$BATS_TEST_TMPDIR/h2" && mv "$BATS_TEST_TMPDIR/h2" "$LADDER_SCOUT_HARNESSES"
+  export LADDER_SCOUT_CURL="$SANDBOX/bin/fake-curl"
+  printf '#!/usr/bin/env bash\nexit 22\n' > "$LADDER_SCOUT_CURL"
+  chmod +x "$LADDER_SCOUT_CURL"
+  export AGENTCTL_NAME=ladder-scout
+  FAKE_NOTES_RC=2 run "$SCOUT"
+  assert_failure 1
+  [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = FAILED ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
+  run tail -n 1 "$AGENTCTL_STATE_DIR/ladder-scout/activity.log"
+  assert_output --partial 'refused (notes exit 2)'
+  assert_output --partial 'gateway down (https://gw.test/health/liveliness did not answer 200; the litellm-gateway watch owns it): go catalog unread'
+}
+
 # The notes-cli gate.rs wording of each exit 6 (2026-12-03, reproduced by hand on the live board).
-GATE_ERR="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
-CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): ..."
+GATE_ERR="agent-runtime takes a session's row only as an evidenced fault at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
+PAUSE_ERR="agent-runtime is paused for intake (#intake/paused on its project page): ..."
 
 @test "a row the intake gate refuses (notes exit 6) is kept as an improvement, stamped, and the pass is WORKED (ar-4272)" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
@@ -208,18 +282,18 @@ CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
 }
 
-@test "a row the daily cap holds (notes exit 6) is no failure and is not stamped, so the next run files it (ar-4272)" {
+@test "a row the board's intake holds (notes exit 6, a pause) is no failure and is not stamped, so the next run files it (ar-4272)" {
   echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
   export AGENTCTL_NAME=ladder-scout
-  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$CAP_ERR" run "$SCOUT"
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$PAUSE_ERR" run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap or pause), filed again next run"
+  assert_output --partial "held by the board's intake, filed again next run"
   refute_output --partial "kept as an improvement"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
   run "$SCOUT"
   assert_success
-  assert_output --partial "row: feat(model-lane): onboard nim gpt-oss-120b"
+  assert_output --partial "sent to intake: feat(model-lane): onboard nim gpt-oss-120b"
 }
 
 @test "an exit 6 that names neither the gate nor the intake fails the pass" {
@@ -228,4 +302,52 @@ CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the
   assert_failure 1
   assert_output --partial "notes exit 6: something new"
   [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
+}
+
+@test "a cleared scout cause closes its row: each read catalog retires its harness's rows but its gaps; an unread one retires none (P6)" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  run "$SCOUT"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/retire.log"
+  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep ladder-scout:nim:free-gpt-oss=20=28gpt-oss-120b=29"
+  # the gap is gone: the same read keeps no cause, so its row closes
+  sed -i '/gpt-oss/d' "$BATS_TEST_TMPDIR/catalog.nim"
+  : > "$BATS_TEST_TMPDIR/retire.log"
+  run "$SCOUT"
+  assert_success
+  run cat "$BATS_TEST_TMPDIR/retire.log"
+  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep"
+  # negative control: an unread catalog retires nothing, and a refused retire fails the pass
+  : > "$BATS_TEST_TMPDIR/retire.log"
+  mv "$BATS_TEST_TMPDIR/catalog.nim" "$BATS_TEST_TMPDIR/catalog.off"
+  run "$SCOUT"
+  assert_failure 1
+  [ ! -s "$BATS_TEST_TMPDIR/retire.log" ]
+  # nor does a catalog read that lists no model: it says nothing of what the key may call
+  : > "$BATS_TEST_TMPDIR/catalog.nim"
+  run "$SCOUT"
+  assert_success
+  assert_output --partial "nim: the catalog lists no model, no row retired"
+  [ ! -s "$BATS_TEST_TMPDIR/retire.log" ]
+  mv "$BATS_TEST_TMPDIR/catalog.off" "$BATS_TEST_TMPDIR/catalog.nim"
+  export AGENTCTL_NAME=ladder-scout
+  FAKE_RETIRE_RC=2 run "$SCOUT"
+  assert_failure 1
+  run tail -n 1 "$AGENTCTL_STATE_DIR/ladder-scout/activity.log"
+  assert_output --partial "why: the cleared rows were not all retired"
+}
+
+@test "an open row (notes exit 3) is stamped and spends no slot of the run's, so a new gap still files; a closed row waits the refile window" {
+  printf '%s\n' 'free-gpt-oss (gpt-oss-120b)' 'free-kimi (kimi-k2)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  FAKE_OPEN=ladder-scout:nim:free-gpt-oss=20=28gpt-oss-120b=29 FAKE_NOTES_RC=0 LADDER_SCOUT_MAX_ROWS=1 run "$SCOUT"
+  assert_success
+  assert_output --partial "row: feat(model-lane): onboard nim gpt-oss-120b as a trainee candidate #ladder-scout (exit 3)"
+  assert_output --partial "row: feat(model-lane): onboard nim kimi-k2 as a trainee candidate #ladder-scout (exit 0)"
+  refute_output --partial "held to the next run"
+  [ "$(wc -l < "$LADDER_SCOUT_STATE/filed.tsv")" = 2 ]
+  # the next night, a row the human closed meanwhile is not filed again before the window ends
+  : > "$BATS_TEST_TMPDIR/notes.log"
+  FAKE_NOTES_RC=0 run "$SCOUT"
+  assert_output --partial "nim:free-kimi (kimi-k2): sent within 7 days, not sent again"
+  [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
 }

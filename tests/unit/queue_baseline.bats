@@ -96,3 +96,79 @@ J
   assert_success
   jq -e '.stopped["long.service"] | .cpu_s == 691200 and .wall_s == 5259600' <<<"$output"
 }
+
+# runtime and load (stages.md evidence, ar-6544): fakes log their HOME and argv, so a test sees which
+# home each write went to.
+qb_fakes() {
+  mkdir -p "$SANDBOX/live/.config/agentctl" "$SANDBOX/tmp"
+  echo '{"live":1}' > "$SANDBOX/live/.config/agentctl/settings.json"
+  cat > "$SANDBOX/bin/log-aq" <<'F'
+#!/usr/bin/env bash
+echo "$HOME|${AGENT_QUEUE_ITEM:-}|$*" >> "$QB_LOG"
+[ -f "$HOME/.config/agentctl/settings.json" ] || exit 9
+[ "$1" = move ] && [ -n "${QB_FAIL_CLOSE:-}" ] && exit 4
+exit 0
+F
+  printf '#!/usr/bin/env bash\necho "$*" >> "$QB_LOG.reads"\nexit 0\n' > "$SANDBOX/bin/ok"
+  # notes: a project is a dir under $HOME/fake-notes, its rows the task lines of its agent/README.md.
+  cat > "$SANDBOX/bin/fake-notes" <<'F'
+#!/usr/bin/env bash
+d="$HOME/fake-notes"; mkdir -p "$d"
+case "$1 $2" in
+  "projects --stats") for p in "$d"/*/; do [ -d "$p" ] || continue
+      n=$(grep -c '^- \[' "$p/agent/README.md"); jq -n --arg n "$(basename "$p")" --arg d "${p%/}" --argjson r "$n" \
+        '{name:$n, dir:$d, open:0, done:0, progress:{open:$r, done:0}}'
+    done | jq -s . ;;
+  "projects --new") mkdir -p "$d/$3/agent"; printf '# board\n### Done\n' > "$d/$3/agent/README.md" ;;
+  *) exit 7 ;;
+esac
+F
+  chmod +x "$SANDBOX/bin/log-aq" "$SANDBOX/bin/ok" "$SANDBOX/bin/fake-notes"
+  export QB_AQ="$SANDBOX/bin/log-aq" QB_HUB="$SANDBOX/bin/ok" QB_DISPATCH="$SANDBOX/bin/ok" QB_NOTES="$SANDBOX/bin/fake-notes"
+  export QB_LOG="$SANDBOX/aq.log" QB_LIVE_HOME="$SANDBOX/live" TMPDIR="$SANDBOX/tmp" AGENT_QUEUE_ITEM=ar-live
+}
+
+@test "runtime times each op and writes the queue only in a scratch home it removes" {
+  qb_fakes
+  run "$QB" runtime --runs 2 --project demo --json
+  assert_success
+  jq -e '.ops | length == 4 and all(.runs == 2 and .failed == 0)' <<<"$output"
+  jq -e '.host != null and .date != null and (.ops | has("hub projects --page demo"))' <<<"$output"
+  [ "$(grep -c '^' "$QB_LOG")" = 6 ]
+  refute grep -q "^$SANDBOX/live|" "$QB_LOG"
+  refute grep -q '|ar-live|' "$QB_LOG"
+  grep -q 'run --dry-run' "$QB_LOG.reads"
+  [ -z "$(ls -A "$SANDBOX/tmp")" ]
+}
+
+@test "runtime negative control: a failed close counts the cycle failed, not timed" {
+  qb_fakes
+  QB_FAIL_CLOSE=1 run "$QB" runtime --runs 2 --json
+  assert_success
+  jq -e '.ops["queue add + close (scratch store)"] | .runs == 0 and .failed == 2' <<<"$output"
+}
+
+@test "load raises a copy to the target, times the reads under writers, reports reached" {
+  qb_fakes
+  mkdir -p "$SANDBOX/live/.notes/lab/x" "$SANDBOX/live/.agent/plans/p" "$SANDBOX/live/.agent/queue"
+  echo live > "$SANDBOX/live/.notes/lab/x/README.md"
+  touch "$SANDBOX/live/.agent/plans/p/a.md"
+  mkdir -p "$SANDBOX/load/fake-notes/big/agent"
+  printf '# board\n- [ ] a\n- [ ] b\n### Done\n- [x] old\n' > "$SANDBOX/load/fake-notes/big/agent/README.md"
+  run "$QB" load --home "$SANDBOX/load" --projects 3 --rows 5 --plans 4 --runs 2 --writers 2 --json
+  assert_success
+  jq -e '.reached | .projects == 3 and .biggest == "big" and .biggest_rows == 5 and .plans == 4' <<<"$output"
+  jq -e '.before.projects == 1 and .target.rows == 5 and .project == "big" and .held == true' <<<"$output"
+  jq -e '.ops["queue add + close x2 writers"].failed == 0' <<<"$output"
+  # the synthetic rows go above the Done section, so they read as open board rows
+  [ "$(sed -n '/^### Done/,$p' "$SANDBOX/load/fake-notes/big/agent/README.md" | grep -c '^- \[')" = 1 ]
+  [ "$(cat "$SANDBOX/load/.notes/lab/x/README.md")" = live ]
+  refute grep -q "^$SANDBOX/live|" "$QB_LOG"
+}
+
+@test "load refuses to run on the live home" {
+  qb_fakes
+  run "$QB" load --home "$SANDBOX/live" --runs 1
+  assert_failure
+  assert_output --partial 'runs on a copy'
+}

@@ -44,7 +44,7 @@ fn dispatch_fixture() -> Dispatch {
 pub fn fixture() -> Fleet {
     Fleet {
         at: NOW,
-        errors: vec!["dispatch: unreadable".into()],
+        errors: vec![hub_core::display::Shown::note("dispatch: unreadable")],
         legend: vec!["lead runs the sessions".into(), "observe reports".into()],
         unled: String::new(),
         workers: vec![
@@ -280,14 +280,14 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
                 key: "k1".into(),
                 role: "shepherd".into(),
                 first_seen: (NOW - 900) as u64,
-                line: "dotfiles-agent-3 stalled 40m".into(),
+                ledger_line: "dotfiles-agent-3 stalled 40m".into(),
                 unhandled: true,
             },
             DueLine {
                 key: "k2".into(),
                 role: String::new(),
                 first_seen: 0,
-                line: "trader-agent-1 landed #12".into(),
+                ledger_line: "trader-agent-1 landed #12".into(),
                 unhandled: false,
             },
         ],
@@ -787,10 +787,10 @@ fn a_narrow_runner_page_fits() {
             counts_7d: [("filed".to_string(), 3)].into(),
             steps: vec![hub_core::outbox::Step {
                 ts: "2026-11-06T09:00:00Z".into(),
-                action: "filed".into(),
+                verb: "filed".into(),
                 from: "inbox".into(),
                 to: "agent-runtime".into(),
-                text: "a scheduled docker prune".into(),
+                text: hub_core::display::Shown::note("a scheduled docker prune"),
                 ..Default::default()
             }],
             partial: false,

@@ -310,12 +310,13 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
 /// `HOLD_HOURS` or until released, a held one the human may lift releases. A claim's lock has no
 /// switch, and says why.
 pub fn link(l: &Link) -> Result<Menu, String> {
+    let name = l.label.full();
     let ask = |mut e: Entry, label: String| {
         e.label = label;
         e.confirm = Confirm::Once;
         e.describe = format!(
-            "hold {}: nothing moves {} until it ends or is released",
-            l.label, l.path
+            "hold {name}: nothing moves {} until it ends or is released",
+            l.path
         );
         e
     };
@@ -324,7 +325,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", HOLD_HOURS),
                     ("reason", RAIL_REASON),
                 ],
@@ -333,7 +334,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", hub_core::settings_live::UNTIL_RELEASED),
                     ("reason", RAIL_REASON),
                 ],
@@ -343,24 +344,28 @@ pub fn link(l: &Link) -> Result<Menu, String> {
         .into_iter()
         .flatten()
         .collect(),
-        Toggle::Release => row("hold-release", &[("target", &l.hold)])
+        Toggle::Release => row("hold-release", &[("target", &l.resource)])
             .into_iter()
             .collect(),
         Toggle::Locked => {
             return Err(format!(
-                "{}: a session's claim holds it, and its holder releases it",
-                l.label
+                "{name}: a session's claim holds it, and its holder releases it"
+            ))
+        }
+        Toggle::HumanInLoop => {
+            return Err(format!(
+                "{name}: human in loop, which the human sets off in Settings (human.in_loop)"
             ))
         }
         Toggle::None => {
-            return Err(format!(
-                "{}: no switch, {}",
-                l.label,
-                l.stop.as_deref().unwrap_or("its holds could not be read")
-            ))
+            let why = l
+                .stop
+                .as_ref()
+                .map_or("its holds could not be read", |s| s.full());
+            return Err(format!("{name}: no switch, {why}"));
         }
     };
-    Ok(Menu::new(format!("stage {}", l.label), entries))
+    Ok(Menu::new(format!("stage {name}"), entries))
 }
 
 #[cfg(test)]
@@ -387,7 +392,7 @@ mod tests {
 
     #[test]
     fn an_items_menu_is_its_states_flow_json_rows_on_their_records() {
-        let i = item_in(State::Review, None, Some("Kblack0610/.dotfiles#12"));
+        let i = item_in(State::Review, None, Some("Kblack0610-lab/.dotfiles#12"));
         let m = item(&i, &acts(&["item-requeue", "hold-repo"]));
         assert_eq!(names(&m), ["Back to queue", "Hold .dotfiles 4h"]);
         let Run::Table { args, .. } = &m.entries[1].run else {
@@ -547,7 +552,7 @@ mod tests {
     fn a_running_stage_holds_a_held_one_releases_and_a_locked_one_says_why() {
         let mut l = Link {
             key: "dispatch".into(),
-            label: "dispatch".into(),
+            label: hub_core::display::Shown::name("dispatch"),
             from: "queued".into(),
             to: "running".into(),
             path: "queued -> running".into(),
@@ -555,7 +560,7 @@ mod tests {
             passes: None,
             count: None,
             state: hub_core::flow::LinkState::On,
-            hold: "dispatch".into(),
+            resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
             held: None,
@@ -576,5 +581,7 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
+        l.switch = Toggle::HumanInLoop;
+        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }

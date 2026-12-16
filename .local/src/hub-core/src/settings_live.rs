@@ -91,6 +91,9 @@ pub struct Holds {
     /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
     /// the Flow tab's connector, so Settings names them and links there.
     pub on_flow: Vec<String>,
+    /// `human.in_loop` is `on` (`settings::human_in_loop`), set by `read_at` (the Settings switches read)
+    /// and left false by `holds_of`, the pure file read.
+    pub human_in_loop: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -154,7 +157,11 @@ pub struct Watches {
     pub error: Option<String>,
     /// Red watches first, then the rest by name, the paused last.
     pub rows: Vec<WatchRow>,
+    /// Watches that read TRIP or ERROR, whatever their severity.
     pub tripped: usize,
+    /// Of those, the red ones: an urgent trip (`Watch::level_of`, `alerts::sev_hue`) with no
+    /// quarantine in force, the only count that turns the Watches head red.
+    pub red: usize,
     pub paused: usize,
     pub quarantined: usize,
     /// What a quarantine lasts, in hours, for the picker.
@@ -189,7 +196,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
             by: h.by.clone(),
             since: h.since.map_or("-".into(), at),
             until: h.until.map_or("-".into(), at),
-            reason: Shown::note(&h.reason),
+            reason: h.reason.clone(),
             can_release: h.kind != "claim",
             level: if h.standing(now) { "warn" } else { "ok" },
             since_at: h.since,
@@ -235,7 +242,7 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
 
 /// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
 /// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
-/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
     let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');
@@ -319,6 +326,10 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     Watches {
         error: None,
         quarantined: rows.iter().filter(|r| r.quarantine.is_some()).count(),
+        red: rows
+            .iter()
+            .filter(|r| r.level == Level::Bad && r.quarantine.is_none())
+            .count(),
         rows,
         tripped,
         paused: n_paused,
@@ -338,6 +349,7 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
         holds.on_flow = flow.into_iter().map(|r| r.resource).collect();
         holds.rows = rest;
     }
+    holds.human_in_loop = crate::settings::human_in_loop(runner);
     Live {
         holds,
         mode: mode_of(runner),
@@ -350,7 +362,7 @@ pub fn read(runner: &dyn Runner) -> Live {
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
-    let r = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let r = agent_core::lines::one_line(raw);
     if r.chars().count() > REASON_MAX {
         return Err(format!("the reason is at most {REASON_MAX} characters"));
     }
@@ -549,7 +561,7 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
             QUARANTINE_HOURS.map(|h| h.to_string()).join(", ")
         ));
     }
-    let why = req.why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = agent_core::lines::one_line(&req.why);
     if why.is_empty() {
         return Err("say what the red waits on".into());
     }

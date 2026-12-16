@@ -40,12 +40,14 @@ const settingsLivePath = () => {
   return "/api/settings/live" + (p ? "?" + p : "");
 };
 
-// The two tables are drawn by settingsRender from the one read; these keep their views and their
-// repaints around a search or dropdown in use.
-const liveTable = (id, pre, part, hint, body) => tblTab({
-  tab: "settings", id, el: "settings", pre, hint, refresh: () => settingsLiveRefresh(), table: () => slive.data?.[part].table,
-  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(slive.data[part]), render: () => settingsRender(),
+// A Settings table, drawn by settingsRender from its source's one read (`src`, a getter of its
+// {rows, table}); it keeps its view and its repaints around a search or dropdown in use. Fleet's and
+// Bars' (settings.js) take it too.
+const settingsTbl = (id, pre, hint, src, refresh, body) => tblTab({
+  tab: "settings", id, el: "settings", pre, hint, refresh, table: () => src()?.table,
+  open: () => sset.open, wrap: (h) => `<div data-tbl="${pre}">${h}</div>`, body: () => body(src()), render: () => settingsRender(),
 });
+const liveTable = (id, pre, part, hint, body) => settingsTbl(id, pre, hint, () => slive.data?.[part], () => settingsLiveRefresh(), body);
 const liveHoldT = liveTable("set-holds", LIVE_HOLDS_PRE, "holds", "search, or kind:claim", (h) => liveHoldsBody(h));
 const liveWatchT = liveTable("set-watches", LIVE_WATCHES_PRE, "watches", "search, or system:fleet", (w) => liveWatchesBody(w));
 
@@ -147,7 +149,7 @@ function settingsHolds(h) {
 // hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
 // keeps the one line that says so and names the held ones.
 function settingsStages(h) {
-  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
+  const held = (h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "") + (h.human_in_loop ? " Human in loop: on." : "");
   return `<div class="panel muted">Each stage's switch and its hold are on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
 }
 
@@ -206,7 +208,7 @@ function liveWatchesBody(w) {
   if (!w.rows.length) return tblEmpty(w.table, "No watch is set.", "panel muted");
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
-    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}${r.quarantine ? "/Q" : ""}</span>`;
+    const state = r.paused ? statePill(`paused (was ${r.state})`, "") : statePill(`${r.state}${r.quarantine ? "/Q" : ""}`, r.level);
     return setRowOf(`watch:${r.name}`, r.name, "", [state, { html: esc(r.severity), cls: "muted" }, { html: esc(r.system), cls: "muted" },
       { html: esc(shownFull(r.what)), cls: "wrap" }, { html: `${watchQuarantine(r, w.hours)} ${act}`, cls: "wrap" }]);
   });
@@ -218,7 +220,7 @@ function settingsWatches(d) {
   if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
   const note = `<div class="panel"><div>${w.table.total} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
     `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>). Only the machine holding the fleet lease runs Sentinel.</div></div>`;
-  return secHead("settings-watches", "Watches", w.table.total, w.tripped ? "bad" : w.paused ? "warn" : "") + note + liveWatchT.html();
+  return secHead("settings-watches", "Watches", w.table.total, w.red ? "bad" : w.tripped || w.paused ? "warn" : "") + note + liveWatchT.html();
 }
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));

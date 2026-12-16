@@ -18,7 +18,9 @@
 # Prints one line per ending owner row, then the totals as the last line.
 # Exit: 0 no entry ends soon, or every one that does has an open owner row holding its note; 1 an
 # entry with no open owner row, a row not noted yet (--dry-run) or that could not be noted, or an
-# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line).
+# end that is not a date; 2 the quarantine or board could not be read (an `unreadable:` line), or
+# nothing trips but a quarantine.json lane's last read failed: its rows are an older read's, so it
+# is listed as unreadable and the other lanes are still noted (ar-9349).
 # A noted row is the warning delivered: with entries ending on most days of a 14-day window, a red
 # for every owned entry never cleared (ar-4494, 2026-11-24).
 set -uo pipefail
@@ -33,10 +35,14 @@ esac
 
 errs="$(mktemp)"; trap 'rm -f "$errs"' EXIT
 soon="$(hub quarantine soon 2>"$errs")"; rc=$?   # 1: an end that is not a date, the rest still print
-if [ "$rc" -gt 1 ]; then
+# 2 with `unreadable: <repo>:` lines: those lanes' last read failed and their rows are an older
+# read's, so they are not listed; the other lanes' rows still print and are noted (ar-9349)
+lanes="$(grep '^hub quarantine soon: unreadable: ' "$errs")"
+if [ "$rc" -gt 1 ] && [ -z "$lanes" ]; then
   echo "unreadable: $(paste -sd';' "$errs")"
   exit 2
 fi
+[ -z "$lanes" ] || { grep -v '^hub quarantine soon: unreadable: ' "$errs" > "$errs.rest"; mv "$errs.rest" "$errs"; }
 if [ -z "$soon" ] && [ "$rc" = 0 ]; then
   echo "No quarantine entry is about to end"
   exit 0
@@ -68,10 +74,10 @@ for ((hop = 0; hop <= DUP_HOPS && ${#want[@]}; hop++)); do
     echo "unreadable: notes board --json --id: $got"
     exit 2
   fi
-  found="$(jq -c --argjson more "$got" '. + $more' <<<"$found")"
+  found="$(jq -c --slurpfile more <(printf '%s\n' "$got") '. + $more[0]' <<<"$found")"
   asked="$(jq -c '. + $ARGS.positional' --args "${want[@]}" <<<"$asked")"
-  mapfile -t want < <(jq -r --argjson asked "$asked" "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
-      | select(. as $d | $asked | index([$d]) | not)] | unique[]' <<<"$found")
+  mapfile -t want < <(jq -r --slurpfile asked <(printf '%s\n' "$asked") "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
+      | select(. as $d | $asked[0] | index([$d]) | not)] | unique[]' <<<"$found")
 done
 # moved[<id>]: the open human row the retired skip exits sent a closed owner to (no dup, and no row its drop
 # names is on a sheet). They dropped the agent row and filed its copy on the same project's
@@ -87,10 +93,10 @@ if [ "$dropped" != '[]' ]; then
     echo "unreadable: notes board --json: ${board:0:200}"
     exit 2
   fi
-  moved="$(jq -c --argjson d "$dropped" '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
-      | $d[] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
+  moved="$(jq -c --slurpfile d <(printf '%s\n' "$dropped") '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
+      | $d[0][] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
       | {key: .id, value: $r}] | unique_by(.key) | from_entries' <<<"$board")"
-  found="$(jq -c --argjson m "$moved" '. + [$m[]]' <<<"$found")"
+  found="$(jq -c --slurpfile m <(printf '%s\n' "$moved") '. + [$m[0][]]' <<<"$found")"
 fi
 # The row that owns $id's entries: {id, row, via, moved, named}, id the last one looked up, row its
 # feed row (null when no sheet has it), via the closed ids passed on the way, moved those of them
@@ -99,13 +105,14 @@ fi
 # none is open), else, when no sheet has any row it names, to its sheet copy. An open copy wins over
 # a closed one: a reopened row's old close is still in its version note.
 resolve() {
-  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --argjson m "$moved" "$FWD"'
+  # bounded: a numeric setting
+  jq -c --arg id "$1" --argjson hops "$DUP_HOPS" --slurpfile m <(printf '%s\n' "$moved") "$FWD"'
     . as $rows
     | def pick($i): first($rows[] | select(.id == $i and .state != "done")) // first($rows[] | select(.id == $i)) // null;
       def follow($i; $via; $mv; $nm): pick($i) as $r
         | (if $r == null then [] else $r | fwd end) as $f
         | (if $r == null or $r.state != "done" then null elif $r.dup != null then $r.dup
-           else first($f[] | select(pick(.) | . != null and .state != "done")) // first($f[] | select(pick(.) != null)) // $m[$i].id end) as $to
+           else first($f[] | select(pick(.) | . != null and .state != "done")) // first($f[] | select(pick(.) != null)) // $m[0][$i].id end) as $to
         | ($r != null and $r.dup == null and ($f | index([$to]))) as $named
         | if $to != null and ($via | length) < $hops and (($via + [$i]) | index([$to]) | not)
           then follow($to; $via + [$i]; $mv + (if $r.dup == null and ($named | not) then [$i] else [] end);
@@ -236,7 +243,16 @@ else line="$entries quarantine entries over $(n_rows "$rows") end soon (next $ne
 [ "$closed" = 0 ] || line+=", $closed with no open owner row"
 [ "$failed" = 0 ] || line+=", $failed could not be noted"
 [ "$undated" = 0 ] || line+="; $(n_rows "$undated") with an end that is not a date"
+unread=0
+while IFS= read -r e; do
+  [ -n "$e" ] || continue
+  unread=$((unread + 1))
+  echo "${e#hub quarantine soon: }, so its entries are not read"
+done <<<"$lanes"
+if [ "$unread" = 1 ]; then line+="; 1 lane unreadable"; elif [ "$unread" -gt 1 ]; then line+="; $unread lanes unreadable"; fi
 echo "$line"
-# hub's own exit too: an undated end it reported with no stderr line is still not a clear
-[ "$rc$closed$failed$undated$pending" = 00000 ] && exit 0
-exit 1
+# a red wins over unreadable: it names work to do now. hub's own exit 1 too: an undated end it
+# reported with no stderr line is still not a clear
+[ "$closed$failed$undated$pending" = 0000 ] && [ "$rc" != 1 ] || exit 1
+[ "$unread" = 0 ] || exit 2
+exit 0

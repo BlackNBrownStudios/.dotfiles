@@ -79,7 +79,7 @@ fn cell_style(c: DCell, p: Palette) -> Style {
 
 fn row(r: &Product, p: Palette) -> Vec<Cell> {
     let mut out: Vec<Cell> = vec![
-        r.name.clone().into(),
+        r.project.clone().into(),
         dash(&r.kind).into(),
         dash(&r.stage).into(),
     ];
@@ -120,7 +120,7 @@ pub fn page(
         out[0].spans[0].style = p.bad();
     }
     for s in &c.says {
-        out.extend(wrapped("", s, p.warn(), p, w));
+        out.extend(wrapped("", s.full(), p.warn(), p, w));
     }
     let rows: Vec<Vec<Cell>> = shown.iter().map(|r| row(r, p)).collect();
     let none = if c.products.is_empty() {
@@ -163,7 +163,7 @@ pub fn dept(c: Option<&Coverage>, key: &str, id: &str, p: Palette, w: usize) -> 
         let mut out: Vec<Line<'static>> = c
             .says
             .iter()
-            .flat_map(|s| wrapped("  ", s, p.warn(), p, w))
+            .flat_map(|s| wrapped("  ", s.full(), p.warn(), p, w))
             .collect();
         out.push(Line::styled(
             format!("  {key} has no {id} row in Coverage."),
@@ -185,7 +185,7 @@ pub fn dept(c: Option<&Coverage>, key: &str, id: &str, p: Palette, w: usize) -> 
         ]),
         w,
     )];
-    out.extend(wrapped("  ", &d.question, p.dim(), p, w));
+    out.extend(wrapped("  ", d.question.full(), p.dim(), p, w));
     out.push(Line::raw(""));
     needs(&mut out, d, p, w);
     if d.id == "marketing" {
@@ -218,7 +218,7 @@ fn needs(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
     let sent = d.outbound.iter().filter(|i| i.state == "sent").count();
     let says = match (d.outbound.is_empty(), d.outbound_says.is_empty()) {
-        (true, false) => d.outbound_says.clone(),
+        (true, false) => d.outbound_says.text().to_string(),
         (true, true) => "nothing in the ledger".into(),
         _ => format!("{sent} sent in 30d"),
     };
@@ -228,12 +228,12 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
             .outbound
             .iter()
             .map(|i| {
-                let style = match i.state {
+                let style = match i.state.as_ref() {
                     "sent" => Style::default(),
                     "review" => p.warn(),
                     _ => p.dim(),
                 };
-                let review = [i.verdict.as_str(), i.reviewed_by.as_str()]
+                let review = [i.verdict.as_str(), i.reviewer.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
                     .copied()
@@ -248,8 +248,8 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     i.channel.clone().into(),
                     i.title.text().into(),
                     dash(&review).into(),
-                    cell(i.state, style),
-                    dash(&i.results).into(),
+                    cell(i.state.as_ref(), style),
+                    dash(i.results.text()).into(),
                     dash(&i.url).into(),
                 ]
             })
@@ -272,7 +272,8 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 }
 
 fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
-    use hub_core::departments::{GAP, MET, NOT_YET};
+    use hub_core::departments::{GAP, MET};
+    use hub_core::vocab::NOT_YET;
     let met = d.checks.iter().filter(|c| c.state == MET).count();
     out.push(sec_head(
         "CHECKLIST",
@@ -285,16 +286,16 @@ fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
         .checks
         .iter()
         .map(|c| {
-            let style = match c.state {
+            let style = match c.state.as_ref() {
                 GAP => tone(c.level, p),
                 NOT_YET => p.dim(),
                 _ => Style::default(),
             };
             vec![
-                c.item.into(),
-                cell(c.state, style),
+                c.item.text().into(),
+                cell(c.state.as_ref(), style),
                 dash(c.says.text()).into(),
-                dash(&c.evidence).into(),
+                dash(&c.evidence_ref).into(),
             ]
         })
         .collect();
@@ -314,7 +315,7 @@ fn checklist(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 
 fn numbers(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
     let says = if d.numbers.is_empty() {
-        d.numbers_says.clone()
+        d.numbers_says.text().to_string()
     } else {
         d.numbers.len().to_string()
     };
@@ -364,7 +365,7 @@ fn pipes(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
             vec![
                 source.into(),
                 r.kind.clone().into(),
-                cell(dash(&r.last_says), tone(r.level, p)),
+                cell(dash(r.last_says.text()), tone(r.level, p)),
                 cell(dash(&r.verdict), tone(r.level, p)),
             ]
         })
@@ -390,11 +391,12 @@ fn pipes(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use hub_core::departments::{Check, Need, Number, Pipe, GAP, NOT_YET};
+    use hub_core::departments::{Check, Need, Number, Pipe, GAP};
     use hub_core::display::Shown;
     use hub_core::outbound::Item;
     use hub_core::stages::Department;
     use hub_core::vocab::Level;
+    use hub_core::vocab::NOT_YET;
 
     /// The nine departments, as stages.md's Departments table gives them (titles and questions
     /// here are stand-ins; the TUI draws whatever the read carries).
@@ -418,11 +420,13 @@ pub(crate) mod tests {
         Dept {
             id: d.id,
             title: Shown::title(d.title.full()),
-            question: d.question,
+            question: Shown::sub(&d.question),
             cell,
             ..Default::default()
         }
     }
+
+    const NO_NUMBERS: &str = "Not read: kb_project_number: no VictoriaMetrics";
 
     /// garden, a beta game whose Legal is red; demo, an app nothing feeds.
     pub fn coverage() -> Coverage {
@@ -441,26 +445,26 @@ pub(crate) mod tests {
         ];
         legal.checks = vec![
             Check {
-                item: "Privacy policy",
-                state: GAP,
+                item: Shown::name("Privacy policy"),
+                state: GAP.into(),
                 says: Shown::note("answers 404"),
-                evidence: "https://example.com/privacy".into(),
+                evidence_ref: "https://example.com/privacy".into(),
                 level: Level::Bad,
             },
             Check {
-                item: "Content rating",
-                state: NOT_YET,
+                item: Shown::name("Content rating"),
+                state: NOT_YET.into(),
                 says: Shown::note("no check yet"),
-                evidence: String::new(),
+                evidence_ref: String::new(),
                 ..Default::default()
             },
         ];
-        legal.numbers_says = hub_core::reading::NO_DATA.into();
+        legal.numbers_says = Shown::note(hub_core::reading::NO_DATA);
         legal.pipes = vec![
             Pipe {
                 source: "legal-scan".into(),
                 kind: "runner".into(),
-                last_says: "ran 04:30".into(),
+                last_says: Shown::note("ran 04:30"),
                 verdict: "WORKED".into(),
                 ..Default::default()
             },
@@ -484,7 +488,7 @@ pub(crate) mod tests {
                 id: "261115-aaaaaa".into(),
                 channel: "reddit".into(),
                 title: hub_core::display::Shown::name("devlog"),
-                state: "review",
+                state: "review".into(),
                 created: Some(1_794_700_000),
                 ..Default::default()
             },
@@ -493,17 +497,17 @@ pub(crate) mod tests {
                 channel: "bluesky".into(),
                 title: hub_core::display::Shown::name("clip"),
                 verdict: "hand".into(),
-                reviewed_by: "human".into(),
+                reviewer: "human".into(),
                 url: "https://bsky.app/x".into(),
-                results: "9 wishlist adds 7d".into(),
-                state: "sent",
+                results: hub_core::display::Shown::note("9 wishlist adds 7d"),
+                state: "sent".into(),
                 sent: Some(1_794_650_000),
                 ..Default::default()
             },
         ];
         let garden = Product {
             profile: "personal".into(),
-            name: "garden".into(),
+            project: "garden".into(),
             stage: "beta".into(),
             kind: "game".into(),
             stage_rank: Some(3),
@@ -517,7 +521,7 @@ pub(crate) mod tests {
         };
         let demo = Product {
             profile: "bnb".into(),
-            name: "demo".into(),
+            project: "demo".into(),
             stage: "dev".into(),
             kind: "app".into(),
             stage_rank: Some(1),
@@ -532,7 +536,7 @@ pub(crate) mod tests {
             amber: 1,
             off: 7,
             departments: departments(),
-            says: vec!["Not read: kb_project_number: no VictoriaMetrics".into()],
+            says: vec![Shown::note(NO_NUMBERS)],
         }
     }
 

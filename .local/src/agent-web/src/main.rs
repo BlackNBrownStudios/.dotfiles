@@ -28,6 +28,7 @@ use departments::get_project as project_departments;
 mod epics;
 mod feed;
 mod fleet;
+mod flow_lanes;
 mod focus;
 mod heap;
 mod hosts;
@@ -49,6 +50,7 @@ mod releases;
 mod remote;
 mod reports;
 mod reqlog;
+mod restarts;
 mod schedules;
 mod sessions;
 mod settings;
@@ -129,7 +131,7 @@ struct AppState {
     machines: infra::Pages<hub_core::machine_page::MachinePage>,
     pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
-    apps: infra::Pages,
+    apps: infra::Pages<hub_core::app_status::AppStatus>,
     alerts: alerts::Cache,
     jobs: jobs::Cache,
     actions: feed::Cache,
@@ -157,6 +159,7 @@ struct AppState {
     push: push::Pusher,
     /// What `/api/phone*` reads from the environment: the HA token, and the `notes` it runs.
     phone: phone::Config,
+    restarts: restarts::Sources,
     /// `/api/watch` as served: the fleet state with its asks, and the shepherd's transitions.
     watch: cache::EventCache<(Bytes, bool), WATCH_SECS>,
 }
@@ -216,6 +219,7 @@ fn new_state(
         handoffs: auth::Handoffs::default(),
         sites,
         phone,
+        restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
@@ -279,6 +283,7 @@ async fn serve() -> Result<()> {
     // channel holds takes a lag as a change and reads again, so it holds about a quarter hour.
     let (events, _) = broadcast::channel(EVENT_BACKLOG);
     cache::announce_to(events.clone());
+    cache::limit_refreshes(cache::REFRESH_SLOTS);
     let watch_off = WatchOff::default();
     watch(events.clone(), watch_off.clone())?;
     let (stop, stopping) = watch::channel(false);
@@ -321,6 +326,14 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
+/// The probe and the keyless health documents: no credential and nothing from a request, so a watch needs no Secret.
+fn health_routes() -> Router<Shared> {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz/phone", get(phone::health))
+        .route("/healthz/restarts", get(restarts::health))
+}
+
 /// The Log tab's per-record routes: one read-only table over each record.
 fn log_routes() -> Router<Shared> {
     Router::new()
@@ -361,7 +374,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .route("/api/flow", get(tasks::rail))
+        .merge(flow_lanes::routes())
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
@@ -387,7 +400,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
         .route("/api/deliverables", get(deliverables::get))
-        .route("/api/stages", get(stages::get))
+        .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
         .route("/api/projects/prio", post(projects::set_prio))
@@ -410,7 +423,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let app = signin::routes()
-        .route("/healthz", get(|| async { "ok" }))
+        .merge(health_routes())
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.
         .route("/static/{name}", get(static_file))
@@ -534,10 +547,12 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),
@@ -690,6 +705,9 @@ async fn session_options() -> Json<actions::Options> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendBody {
+    /// The session to type into. Defaulted so a body with none reaches `send`, which says what is
+    /// missing, in place of serde's "missing field" 422.
+    #[serde(default)]
     t: String,
     #[serde(default)]
     text: String,
@@ -699,6 +717,12 @@ struct SendBody {
 }
 
 async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
+    if b.t.trim().is_empty() {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            "send needs t, the session to type into",
+        ));
+    }
     if let Some(k) = b.key.as_deref() {
         if !KEYS.contains(&k) {
             return Err(bad(
@@ -1027,7 +1051,7 @@ async fn directory(
 }
 
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too. The
-/// build is kept while each read under it is the same one (`cards::home`).
+/// build is kept while each read under it is the same one (`cards::home_from`).
 async fn home_read(s: &Shared) -> Result<Arc<Home>, String> {
     home_built(s).await.map(|(home, _)| home)
 }
@@ -1040,13 +1064,7 @@ async fn home_built(s: &Shared) -> Result<(Arc<Home>, cards::HomeReads), String>
         s.home.get((), HomeParts::read),
         board::kept()
     );
-    let reads = cards::HomeReads {
-        parts: parts?,
-        feed: feed?,
-        queue,
-        infra,
-    };
-    Ok((cards::home(reads.clone()).await?, reads))
+    cards::home_from(&cards::API_HOME, parts, feed, Ok(queue), Ok(infra)).await
 }
 
 /// Home with the state and queue it was built from, for a reader that joins more onto them (the
@@ -1130,14 +1148,17 @@ async fn infra_machine(
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-#[derive(Deserialize)]
-struct AppQuery {
-    app: String,
-}
-
-/// One app's status page, read only when `#releases/apps/<app>` opens. An unknown name is a 404.
-async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> ApiResult<Response> {
-    let json = s.apps.app(q.app).await?;
+/// One app's status page, read only when `#releases/apps/<app>` opens, its incidents under the
+/// view the page's `ri` keys ask for. An unknown name is a 404.
+async fn releases_app(
+    State(s): State<Shared>,
+    Query(q): Query<infra::ViewQuery>,
+) -> ApiResult<Response> {
+    let app = q.get("app").cloned().unwrap_or_default();
+    if app.is_empty() {
+        return Err(bad(StatusCode::BAD_REQUEST, "an app is required"));
+    }
+    let json = s.apps.app(app, q).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1181,7 +1202,7 @@ async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        fleet::get(&s.fleet, q).await,
+        fleet::get(s, q).await,
     )
         .into_response()
 }
@@ -1204,19 +1225,16 @@ async fn jobs_list(State(s): State<Shared>, Query(q): Query<jobs::JobsQuery>) ->
         .into_response()
 }
 
-async fn releases_list(State(s): State<Shared>, Query(q): Query<releases::Query>) -> Response {
+async fn releases_list(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        releases::get(q, s.queue.items().await).await,
+        releases::get(q.into(), s.queue.items().await).await,
     )
         .into_response()
 }
 
 /// One release's page (`hub_core::release_page`), read when `#releases/apps/<app>/<version>` opens.
-async fn releases_release(
-    State(s): State<Shared>,
-    Query(q): Query<releases::ReleaseQuery>,
-) -> Response {
+async fn releases_release(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::release(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),
@@ -1224,10 +1242,7 @@ async fn releases_release(
 }
 
 /// One version's page (`hub_core::version_page`), read when `#releases/versions/<project>/<version>` opens.
-async fn releases_version(
-    State(s): State<Shared>,
-    Query(q): Query<releases::VersionQuery>,
-) -> Response {
+async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>) -> Response {
     match releases::version(q, s.queue.items().await).await {
         Ok(body) => ([(header::CONTENT_TYPE, "application/json")], body).into_response(),
         Err(e) => e.into_response(),

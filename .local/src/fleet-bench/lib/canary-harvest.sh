@@ -35,11 +35,13 @@ canary_harvest() {
   [ -n "$days" ] || days=$(jq -r '.days // 7' <<<"$cfg")
   week=$(canary_week)
   kept=0; [ ! -s "$HARVEST_LOG" ] || kept=$(jq -s --arg w "$week" 'map(select(.kept and .week == $w)) | length' "$HARVEST_LOG" 2>/dev/null) || kept=0
+  # bounded: a number, flag or timestamp
   left=$(jq -r --argjson k "$kept" '[.per_week - $k, .per_run] | min' <<<"$cfg")
   [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "nothing to verify: week $week has $kept of per_week $(jq .per_week <<<"$cfg") kept, per_run $(jq .per_run <<<"$cfg")"; return 0; }
   [ -n "$dry" ] || [ "$BENCH_CANARY_HARVEST_DIR" != "$BENCH_CANARY_DIR" ] || { report_outcome FAILED "the harvest dir is the hand-made set's"; return 1; }
   declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
   # A PR is decided once, except a verify that may have failed for the host's sake (retry), tried `retries` times.
+  # bounded: a number, flag or timestamp
   if [ -s "$HARVEST_LOG" ]; then while read -r i; do seen[$i]=1; done < <(jq -rs --argjson n "$(jq '.retries // 2' <<<"$cfg")" \
     'group_by(.id)[] | select(any(.retry != true) or length >= $n) | .[0].id' "$HARVEST_LOG" 2>/dev/null); fi
   while IFS=$'\t' read -r proj stack; do
@@ -79,11 +81,11 @@ harvest_one() {
     return 0; }
   text=$(so_pr_view "$num" "$repo" title,body,url '[.title, .body, .url] | @json' 2>/dev/null) && [ -n "$text" ] ||
     { say "harvest: $id: its PR could not be read, left for the next pass"; return 0; }
-  task=$(jq -c --arg id "$id" --arg p "$proj" --arg w "$week" --argjson t "$text" --argjson c "$cfg" '
-    ($t[1] // "" | split("\n") | map(select(test("^(Item|Task|Review|After deploy|Dup|Split|assumed|Co-Authored-By):|Generated with"; "i") | not))
+  task=$(jq -c --arg id "$id" --arg p "$proj" --arg w "$week" --slurpfile t <(printf '%s\n' "$text") --slurpfile c <(printf '%s\n' "$cfg") '
+    ($t[0][1] // "" | split("\n") | map(select(test("^(Item|Task|Review|After deploy|Dup|Split|assumed|Co-Authored-By):|Generated with"; "i") | not))
        | join(" ") | gsub("\\s+"; " ") | ltrimstr(" ")) as $body
-    | {id: $id, project: $p, pr: ($t[2] // "" | sub("^https?://(github\\.com/)?"; "") | sub("/pulls?/(?<n>[0-9]+)$"; "#\(.n)")),
-       task: ("\($t[0])\(if $body == "" then "" else ". \($body)" end)" | .[:$c.max_chars // 1500]), harvested: $w} + .' <<<"$task") ||
+    | {id: $id, project: $p, pr: ($t[0][2] // "" | sub("^https?://(github\\.com/)?"; "") | sub("/pulls?/(?<n>[0-9]+)$"; "#\(.n)")),
+       task: ("\($t[0][0])\(if $body == "" then "" else ". \($body)" end)" | .[:$c[0].max_chars // 1500]), harvested: $w} + .' <<<"$task") ||
     { say "harvest: $id: its PR text is not usable, left for the next pass"; return 0; }
   if [ -n "$dry" ]; then echo "would verify $id: $(jq -r '"\(.pts) pts, \(.accept | length) new tests, lays \(.oracle.paths | length) files, runs \(.oracle.cmd | map(@sh) | join(" "))"' <<<"$task")"; return 0; fi
   h_ran=$((h_ran + 1))
@@ -100,29 +102,30 @@ harvest_task() {
   st=$(jq -ce --arg s "$2" '.stacks[$s] | select(.tests and .lay and .name and .cmd)' <<<"$cfg") || { echo "no stack $2 in the harvest config"; return 1; }
   base=$(git -C "$repo" rev-parse -q --verify "$sha^1") || { echo "no parent"; return 1; }
   files=$(git -C "$repo" diff --no-renames --diff-filter=d --name-only "$base" "$sha") || { echo "no diff"; return 1; }
-  mapfile -t tf < <(jq -Rr --argjson s "$st" 'select(length > 0 and test($s.tests))' <<<"$files")
+  mapfile -t tf < <(jq -Rr --slurpfile s <(printf '%s\n' "$st") 'select(length > 0 and test($s[0].tests))' <<<"$files")
   [ "${#tf[@]}" -gt 0 ] || { echo "no test file changed"; return 1; }
   # Each test name added (+) and not removed (-), with the file it was added in: {tests} names only those files.
   names=$(git -C "$repo" diff -U0 --no-renames "$base" "$sha" -- "${tf[@]}" |
-    jq -Rsc --argjson s "$st" 'reduce (split("\n")[]) as $x ({f: null, r: []};
+    jq -Rsc --slurpfile s <(printf '%s\n' "$st") 'reduce (split("\n")[]) as $x ({f: null, r: []};
         if ($x | startswith("+++ b/")) then .f = $x[6:] elif ($x | startswith("+++ ") or startswith("--- ")) then .
-        elif ($x | startswith("+") or startswith("-")) then (($x[1:] | capture($s.name)? | .n) // null) as $n
+        elif ($x | startswith("+") or startswith("-")) then (($x[1:] | capture($s[0].name)? | .n) // null) as $n
           | if $n then .r += [{f: .f, n: $n, add: ($x[:1] == "+")}] else . end
         else . end)
       | (.r | map(select(.add | not) | .n)) as $gone | [.r[] | select(.add and (.n | IN($gone[]) | not))] | unique_by(.n)')
   [ "$names" != '[]' ] || { echo "no new test"; return 1; }
   lines=$(git -C "$repo" diff --numstat --no-renames "$base" "$sha" |
-    jq -Rs --argjson s "$st" '[split("\n")[] | split("\t") | select(length == 3 and (.[2] | test($s.lay) or test($s.tests) | not))
+    jq -Rs --slurpfile s <(printf '%s\n' "$st") '[split("\n")[] | split("\t") | select(length == 3 and (.[2] | test($s[0].lay) or test($s[0].tests) | not))
       | (.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)] | add // 0')
   [ "$lines" -gt 0 ] || { echo "no change outside its tests"; return 1; }
+  # bounded: the finding limits, one number per key
   pts=$(jq -r --argjson l "$lines" 'first(.pts[] | select($l <= .lines) | .pts) // empty' <<<"$cfg")
   [ -n "$pts" ] || { echo "$lines lines changed outside its tests, past the last size"; return 1; }
-  jq -nc --argjson s "$st" --arg b "$base" --arg m "$sha" --argjson r "$names" \
-    --argjson p "$pts" --rawfile f <(printf '%s' "$files") '
-    ($r | map(.f) | unique) as $t | ($r | map(.n)) as $n
-    | {base: $b, merge: $m, pts: $p, accept: $n,
-       oracle: {paths: ($f | split("\n") | map(select(length > 0 and (test($s.lay) or test($s.tests)))) | unique),
-                cmd: [$s.cmd[] | if . == "{tests}" then $t[] elif . == "{filter}" then
+  jq -nc --slurpfile s <(printf '%s\n' "$st") --arg b "$base" --arg m "$sha" --slurpfile r <(printf '%s\n' "$names") \
+    --slurpfile p <(printf '%s\n' "$pts") --rawfile f <(printf '%s' "$files") '
+    ($r[0] | map(.f) | unique) as $t | ($r[0] | map(.n)) as $n
+    | {base: $b, merge: $m, pts: $p[0], accept: $n,
+       oracle: {paths: ($f | split("\n") | map(select(length > 0 and (test($s[0].lay) or test($s[0].tests)))) | unique),
+                cmd: [$s[0].cmd[] | if . == "{tests}" then $t[] elif . == "{filter}" then
                       "^(" + ($n | map(gsub("(?<c>[\\]\\[\\\\.(){}*+?^$|])"; "\\\(.c)")) | join("|")) + ")$" else . end]}}' ||
     { echo "its task could not be built"; return 1; }
 }
@@ -144,6 +147,7 @@ harvest_keep() {
 # harvest_log <id> <project> <pr> <kept> <why> <week> [retry] -> one decision row in HARVEST_LOG; retry true: harvest_seen tries it again
 harvest_log() {
   mkdir -p "$DIR"
+  # bounded: a number, flag or timestamp; a number or flag with a null or zero default
   jq -nc --argjson e "$(now)" --arg w "$6" --arg i "$1" --arg p "$2" --arg pr "$3" --argjson k "$4" --arg y "$5" --argjson r "${7:-false}" \
     '{epoch: $e, week: $w, id: $i, project: $p, pr: $pr, kept: $k, why: $y} + if $r then {retry: true} else {} end' >> "$HARVEST_LOG"
 }

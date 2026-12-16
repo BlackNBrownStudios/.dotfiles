@@ -6,7 +6,8 @@
 load 'common'
 
 # quarantine_files: o/game's base has scripts/test/quarantine.py, a stand-in that reports the
-# list's line count and the --today it was given, and a two-entry config/ci/quarantine.txt.
+# list's line count and the --today it was given, and a two-entry config/ci/quarantine.txt beside
+# nightly.json; results.py, which nothing imports, has no blob.
 quarantine_files() {
   QUAR="$XDG_STATE_HOME/ci/quarantine.json"
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
@@ -21,6 +22,7 @@ n = sum(1 for l in open(a[a.index("--file") + 1]) if l.strip())
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": n, "rows": [{"row": "ucp-1", "entries": n, "ends": "2025-11-10", "days_left": 4}]}))'
   blob o/game q2 'P.A.one  2025-11-10  ucp-1 leak
 P.A.two  2025-11-10  ucp-1 leak'
+  blob o/game q7 '{"night":[]}'
 }
 
 # The nightly 50 stored its summary and suite output in the home store; 51, newer, skipped (no summary).
@@ -79,7 +81,7 @@ night_file() {
     "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" \
     "$(gh_run 10 .github/workflows/checks.yml 2025-11-04T10:00:00Z completed success 1 push)"
   feed 2 e1 3 false "$(frec 31 1 false 2025-11-06T11:00:00Z)"
-  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[{"id":1,"name":"a","conclusion":"success","steps":[]}],"total_count":1}' | serve 'repos/o/game/actions/runs/10/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .source, .complete, (.jobs | map(.name))])' "$JOBS"
@@ -213,7 +215,7 @@ night_file() {
     "$(gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed success 2)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z in_progress null)" \
     "$(gh_run 25 .github/workflows/test.yml 2025-11-04T10:20:00Z completed success 2)"
-  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=100"; done
+  for r in 24 25; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/2/jobs?per_page=30"; done
   runs "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z queued null)" \
        "$(gh_run 22 .github/workflows/test.yml 2025-11-04T10:05:00Z queued null)" \
     | serve 'repos/o/game/actions/runs?status=queued&per_page=100&page=1'
@@ -224,7 +226,7 @@ night_file() {
   feed 1 e1 1 false ''
   # ar-4126: no listing serves attempt 1 again, so it is read from its attempt, once
   gh_run 24 .github/workflows/test.yml 2025-11-04T10:15:00Z completed cancelled | serve 'repos/o/game/actions/runs/24/attempts/1'
-  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=100"
+  echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/24/attempts/1/jobs?per_page=30"
   : > "$GHD/calls"
   SCHEDULES_NOW=1762430700 run "$SUBJECT"
   assert_success
@@ -326,7 +328,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   # two days pass with the lease on another machine: run 40 started and ended, and the feed's window moved past it
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-07T08:00:00Z completed success 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
+  echo '{"jobs":[],"total_count":0}' | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   gap_pass 1762606800   # 2025-11-08T13:00Z
   assert_success
@@ -364,7 +366,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
     | serve 'repos/o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T00:30:00Z&per_page=100&page=1'
   runs "$(gh_run 42 .github/workflows/checks.yml 2025-11-07T09:00:00Z completed failure 1 push)" \
     | serve 'repos/o/game/actions/runs?created=2025-11-07T00:30:00Z..2025-11-07T14:00:00Z&per_page=100&page=1'
-  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 41 42; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   no_gap 2025-11-06T11:00:00Z..2025-11-07T14:00:00Z
   # negative control first: with the feed down, the repos wait and ask GitHub for nothing
   touch "$KD/down"
@@ -396,19 +398,19 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_output '[41,42]'
 }
 
-@test "direct: a run of 130 jobs pages through; a page that fails after the first keeps the read jobs as partial" {
+@test "direct: a run of 130 jobs pages through in pages of 30; a page that fails after the first keeps the read jobs as partial" {
   game_files
   runs "$(gh_run 40 .github/workflows/checks.yml 2025-11-04T11:00:00Z completed success 1 push)" \
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" | page1
-  jobs100=$(jq -nc '[range(100) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  jobs30=$(jq -nc '[range(100;130) | {id: ., name: "j\(.)", conclusion: "success"}]')
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100'
-  echo "{\"total_count\":130,\"jobs\":$jobs30}" | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=100&page=2'
-  echo "{\"total_count\":130,\"jobs\":$jobs100}" | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=100'
+  # jobs_page <n>: page n of a 130-job attempt, 30 a page
+  jobs_page() { jq -nc --argjson p "$1" '{total_count: 130, jobs: [range(($p - 1) * 30; [$p * 30, 130] | min) | {id: ., name: "j\(.)", conclusion: "success"}]}'; }
+  jobs_page 1 | serve 'repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30'
+  for p in 2 3 4 5; do jobs_page "$p" | serve "repos/o/game/actions/runs/40/attempts/1/jobs?per_page=30&page=$p"; done
+  jobs_page 1 | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=30'
   run "$SUBJECT"
   assert_success
   run jq -sc 'map([.run_id, .complete, (.jobs | length)])' "$JOBS"
-  assert_output '[[30,true,3],[41,false,100],[40,true,130]]'  # 30 is game_files' feed record
+  assert_output '[[30,true,3],[41,false,30],[40,true,130]]'  # 30 is game_files' feed record
   # the partial one is asked again next pass, the complete one is not
   : > "$GHD/calls"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
@@ -424,7 +426,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-04T11:10:00Z completed success 1 push)" \
        "$(gh_run 42 .github/workflows/checks.yml 2025-11-04T11:20:00Z completed success 1 push)" \
        "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:50:00Z completed success 1 push)" | page1
-  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=100"; done
+  for r in 40 41 42 43; do echo '{"jobs":[],"total_count":0}' | serve "repos/o/game/actions/runs/$r/attempts/1/jobs?per_page=30"; done
   SCHEDULES_BACKFILL_CALLS=2 run "$SUBJECT"
   assert_success
   run jq -sc 'map(.run_id)' "$JOBS"
@@ -461,12 +463,58 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_failure 2
 }
 
+@test "a moved repo: its rows under the old slug, in any case, are refiled under the new one, which the ledger lists one of its run ids under" {
+  mkdir -p "$(dirname "$JOBS")"
+  run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":1,"created_at":"2025-11-06T0%s:00:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  # run 20 is listed under both slugs, as a pass re-lists a moved repo's runs; 21, 23 (another spelling) and Gone/Repo's 22
+  # only under their old one; the new slug's own record of 20 is incomplete, so the old complete one wins
+  { run_row O/Game 20 1; run_row Old/Game 20 1; run_row Old/Game 21 2; run_row Gone/Repo 22 3; run_row old/game 23 4; } > "$LEDGER"
+  { rec github Old/Game 20 1; rec github Old/Game 21 2; rec github Gone/Repo 22 3; rec forgejo Old/Game 20 4; rec github old/game 23 5
+    rec github O/Game 20 1 | jq -c '.complete = false'; } > "$JOBS"
+  game_files
+  feed 0 e1 1 false ''
+  runs | page1
+  run "$SUBJECT"
+  assert_success
+  assert_output --partial "schedules-sync: refiled Old/Game under O/Game, old/game under O/Game"
+  run jq -sc 'map(select(.id < 30) | [.repo, .id]) | sort' "$LEDGER"
+  assert_output '[["Gone/Repo",22],["O/Game",20],["O/Game",21],["O/Game",23]]'
+  run jq -sc 'map(select(.run_id < 30) | [.forge, .repo, .run_id, .complete]) | sort' "$JOBS"
+  assert_output '[["forgejo","Old/Game",20,true],["github","Gone/Repo",22,true],["github","O/Game",20,true],["github","O/Game",21,true],["github","O/Game",23,true]]'
+  run "$SUBJECT" jobs o/game
+  run jq -c 'map(select(.run_id < 30) | .run_id) | sort' <<<"$output"
+  assert_output '[20,21,23]'
+  # once: the next pass has nothing left to refile
+  run "$SUBJECT"
+  refute_output --partial "refiled"
+}
+
+@test "jobs --run reads a moved repo's record archived under its old slug, before a pass refiles it" {
+  mkdir -p "$(dirname "$JOBS")"
+  run_row() { printf '{"forge":"github","repo":"%s","id":%s,"attempt":1,"status":"completed","conclusion":"success","created_at":"2025-11-06T0%s:00:00Z"}\n' "$@"; }
+  rec() { printf '{"forge":"%s","repo":"%s","run_id":%s,"attempt":1,"created_at":"2025-11-06T0%s:00:00Z","source":"exporter","complete":true,"jobs":[]}\n' "$@"; }
+  # run 20 is in the ledger under O/Game and archived under Old/Game; run 22 is Gone/Repo's, a repo that did not move
+  { run_row O/Game 20 1; run_row Gone/Repo 22 3; } > "$LEDGER"
+  { rec github Old/Game 20 1; rec github Gone/Repo 22 3; } > "$JOBS"
+  run "$SUBJECT" jobs o/game --run 20
+  assert_success
+  run jq -c 'map([.repo, .run_id])' <<<"$output"
+  assert_output '[["O/Game",20]]'
+  run "$SUBJECT" jobs o/game --run 20 --since 2025-11-06T02:00:00Z
+  assert_output '[]'
+  run "$SUBJECT" jobs o/game --run 22
+  assert_output '[]'
+  run "$SUBJECT" jobs o/game
+  assert_output '[]'
+}
+
 @test "quarantine: a lane per repo with quarantine.py and quarantine.txt on its base: its report, and the last nightly's KNOWN and now-passing counts" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos | map([.repo, .base, .error, .report.today, .report.entries, .report.rows[0].row, .files])' "$QUAR"
-  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}]]'
+  assert_output '[["o/game","main",null,"2025-11-06",2,"ucp-1",{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2","config/ci/nightly.json":"q7"}]]'
   # 51 has no summary (a skipped night), so 50 is the last nightly; an editor.log is not read,
   # and a test named in a batch and alone counts once.
   run jq -c '.repos[0] | [.nightly.run_id, .nightly.known, .nightly.now_passing, .nightly.now_passing_tests, .nightly.logs, .no_summary]' "$QUAR"
@@ -504,7 +552,7 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos[0].files' "$QUAR"
-  assert_output '{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}'
+  assert_output '{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2","config/ci/nightly.json":"q7"}'
 }
 
 @test "quarantine: the nightly's test-runs come from the store, never GitHub's artifacts API" {
@@ -572,10 +620,12 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
 @test "quarantine: a report that imports siblings, which read a table by its repo-root path, runs from the cache" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   # as the playground's: quarantine.py imports flake_patterns.py, which reads config/ci/flake-causes.json
-  # at the path config_paths.py gives, from the repo root two levels above itself
+  # at the path config_paths.py gives, from the repo root two levels above itself, and imports
+  # playmode_dirs.py, which opens playmode-dirs.txt beside itself by a string literal (ar-9503)
   serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
 [{"name":"quarantine.py","sha":"q4","type":"file"},{"name":"flake_patterns.py","sha":"q5","type":"file"},
- {"name":"config_paths.py","sha":"q8","type":"file"}]
+ {"name":"config_paths.py","sha":"q8","type":"file"},{"name":"playmode_dirs.py","sha":"q9","type":"file"},
+ {"name":"playmode-dirs.txt","sha":"q10","type":"file"}]
 EOF
   serve 'repos/o/game/contents/config/ci?ref=main' <<'EOF'
 [{"name":"quarantine.txt","sha":"q2","type":"file"},{"name":"flake-causes.json","sha":"q6","type":"file"}]
@@ -586,17 +636,22 @@ a = sys.argv
 print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [], "causes": flake_patterns.names()}))'
   blob o/game q5 'import json
 import config_paths
+from playmode_dirs import PLAYMODE
 def names():
     with open(config_paths.FLAKE_CAUSES) as f:
         return [c["name"] for c in json.load(f)["causes"]]'
   blob o/game q8 'import os
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
+  blob o/game q9 'import os
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "playmode-dirs.txt")) as f:
+    PLAYMODE = tuple(s for s in f.read().split() if s)'
+  blob o/game q10 'Assets/Tests/PlayMode'
   blob o/game q6 '{"causes":[{"name":"frame-timing"}]}'
   TZ=UTC run "$SUBJECT"
   assert_success
   run jq -c '.repos[0] | [.error, .report.causes, (.files | keys)]' "$QUAR"
-  assert_output '[null,["frame-timing"],["config/ci/flake-causes.json","config/ci/quarantine.txt","scripts/test/config_paths.py","scripts/test/flake_patterns.py","scripts/test/quarantine.py"]]'
+  assert_output '[null,["frame-timing"],["config/ci/flake-causes.json","config/ci/quarantine.txt","scripts/test/config_paths.py","scripts/test/flake_patterns.py","scripts/test/playmode-dirs.txt","scripts/test/playmode_dirs.py","scripts/test/quarantine.py"]]'
 
   # a day later both listings are a 304: the report runs again from the cached siblings, no blob read
   : > "$GHD/calls"
@@ -605,6 +660,18 @@ FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
   assert_output '[null,"2025-11-07",["frame-timing"]]'
   run grep -c 'blobs/q' "$GHD/calls"
   assert_output 0
+
+  # a lane cached under the older closure rule, without the literal-named table, lists again though both listings
+  # would be a 304, and reads only the two blobs it lacks (ar-9503)
+  jq '.repos[0] |= (del(.closure) | .files |= with_entries(select(.key | test("playmode") | not)))' "$QUAR" > "$SANDBOX/q" && mv "$SANDBOX/q" "$QUAR"
+  rm "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test/playmode_dirs.py" "$XDG_STATE_HOME/ci/quarantine/o/game/scripts/test/playmode-dirs.txt"
+  : > "$GHD/calls"
+  SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
+  run jq -c '.repos[0] | [.error, .report.causes, (.files | keys | map(select(test("playmode"))))]' "$QUAR"
+  assert_output '[null,["frame-timing"],["scripts/test/playmode-dirs.txt","scripts/test/playmode_dirs.py"]]'
+  run grep -o 'blobs/q[0-9a-z]*' "$GHD/calls"
+  assert_output 'blobs/q9
+blobs/q10'
 
   # the table moves: only its blob is read again
   blob o/game q6b '{"causes":[{"name":"frame-timing"},{"name":"scene-load"}]}'
@@ -620,8 +687,40 @@ FLAKE_CAUSES = os.path.join(ROOT, "config/ci/flake-causes.json")'
   quarantine_files
   SCHEDULES_NOW=$((SCHEDULES_NOW + 86400)) TZ=UTC run "$SUBJECT"
   run bash -c 'cd "$1" && find scripts/test config/ci -maxdepth 1 -type f | sort' _ "$XDG_STATE_HOME/ci/quarantine/o/game"
-  assert_output 'config/ci/quarantine.txt
+  assert_output 'config/ci/nightly.json
+config/ci/quarantine.txt
 scripts/test/quarantine.py'
+}
+
+@test "quarantine: a module the reader newly imports, at any depth, is cached from the listing with no hand list" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  # the base's reader gains a sibling that imports another, as the playground's flake_patterns.py gained
+  # playmode_dirs (#3739): one in a function, one by `from x import`
+  serve 'repos/o/game/contents/scripts/test?ref=main' <<'EOF'
+[{"name":"quarantine.py","sha":"q9","type":"file"},{"name":"rows.py","sha":"q10","type":"file"},
+ {"name":"playmode_dirs.py","sha":"q11","type":"file"},{"name":"results.py","sha":"q3","type":"file"}]
+EOF
+  blob o/game q9 'import json, sys
+def main():
+    import rows
+    a = sys.argv
+    print(json.dumps({"today": a[a.index("--today") + 1], "entries": 2, "rows": [{"row": rows.ROW}]}))
+main()'
+  blob o/game q10 'from playmode_dirs import PLAYMODE
+ROW = PLAYMODE'
+  blob o/game q11 'PLAYMODE = "ucp-9"'
+  : > "$GHD/calls"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0] | [.error, .report.rows[0].row, (.files | keys)]' "$QUAR"
+  assert_output '[null,"ucp-9",["config/ci/nightly.json","config/ci/quarantine.txt","scripts/test/playmode_dirs.py","scripts/test/quarantine.py","scripts/test/rows.py"]]'
+  # only the moved reader and its new imports are read; results.py, which nothing imports, never is
+  run bash -c 'grep -o "blobs/q[0-9a-z]*" "$1" | sort' _ "$GHD/calls"
+  assert_output 'blobs/q10
+blobs/q11
+blobs/q9'
 }
 
 @test "negative control: a base with quarantine.py but no config/ci/quarantine.txt has no lane" {

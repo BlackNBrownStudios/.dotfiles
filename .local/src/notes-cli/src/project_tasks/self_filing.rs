@@ -5,8 +5,8 @@
 use super::*;
 
 /// A keyed filer triage files for proposes its key once, on the outbox path and while it files
-/// its own row: an open outbox line, or a triage drop within the window, under the key holds the
-/// add, and the filer still takes exit 4 ([`proposed_earlier`]).
+/// its own row: an open outbox line under the key, or a triage drop of the same incident within
+/// the window, holds the add, and the filer still takes exit 4 ([`proposed_earlier`]).
 pub(super) fn keyed_earlier(
     p: &Profile,
     writer: &Writer,
@@ -16,7 +16,7 @@ pub(super) fn keyed_earlier(
     let Some(k) = writer.key.as_deref().filter(|_| writer.triages()) else {
         return Ok(None);
     };
-    if !proposed_earlier(p, name, k)? {
+    if !proposed_earlier(p, name, k, text)? {
         return Ok(None);
     }
     println!("inboxed earlier: {text}");
@@ -54,16 +54,16 @@ impl Writer {
 
     /// The writer of an automated outbox line `notes outbox file` files while inbox-triage is off:
     /// the writer that left it is gone, so it files as a runner filing its own row (gated and
-    /// capped), named by the line's carried origin (`#origin/`, written only by
+    /// paused), named by the line's carried origin (`#origin/`, written only by
     /// [`inbox_followup`] for a vouched writer), else its `#from/` writer, else [`OUTBOX_ORIGIN`]:
-    /// a named `added` is never read as the person's own add by the daily cap's count, whoever
-    /// runs the pass.
+    /// a named `added` is never read as the person's own add, whoever runs the pass.
     pub(crate) fn outbox_line(origin: Option<&str>, from: Option<&str>) -> Writer {
         Writer {
             automated: true,
             ingest: false,
             runner: true,
             key: None,
+            cause: None,
             name: Some(origin.or(from).unwrap_or(OUTBOX_ORIGIN).to_string()),
             refused: None,
             from: from.map(str::to_string),
@@ -71,6 +71,7 @@ impl Writer {
             session: false,
             triage: Triage::Off,
             queue: None,
+            pr: None,
         }
     }
 
@@ -95,8 +96,8 @@ impl Writer {
     }
 
     /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer
-    /// files it on its board itself, gated and capped as triage gates a follow-up
-    /// ([`Writer::gated`], [`Writer::capped`]), and a claude session's is held to triage's grammar
+    /// files it on its board itself, gated and paused as triage gates a follow-up
+    /// ([`Writer::gated`], [`Writer::held_by_pause`]), and a claude session's is held to triage's grammar
     /// ([`Writer::held_to_grammar`]).
     pub(super) fn self_files(&self) -> bool {
         self.triages() && !self.triage.on()
@@ -114,7 +115,7 @@ impl Writer {
 
     /// The writer vouched for a carried origin: a plan's phases (`--origin plan`) or agent-queue's
     /// story row (`--origin agent-queue`). It waits in the outbox carrying the origin
-    /// ([`CARRIED_ORIGINS`]) while triage reads it, and passes the gate and the cap by it either way.
+    /// ([`CARRIED_ORIGINS`]) while triage reads it, and passes the gate and the pause by it either way.
     pub(super) fn carried(&self) -> bool {
         self.name
             .as_deref()

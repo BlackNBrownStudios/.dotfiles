@@ -17,10 +17,12 @@ const box = (id) => (boxes[id] ||= Object.assign(el(), { innerHTML: "", scrollTo
 const doc = { getElementById: box, addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [] };
 // The split pane's media query (sessions.js SPLIT): narrow unless a test widens it.
 const mq = { matches: false, addEventListener() {} };
+// The phone width (ui.js PHONE_WIDTH) is its own query: narrow unless a test shrinks it.
+const mqPhone = { matches: false, addEventListener() {} };
 const store = new Map();
 const ctx = vm.createContext({
   console,
-  matchMedia: () => mq,
+  matchMedia: (q) => (/max-width/.test(q) ? mqPhone : mq),
   URLSearchParams,
   document: doc,
   window: { addEventListener() {} },
@@ -56,9 +58,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
-  { text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
-  { text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ name: "LIVE", value: "38", sub: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
+  { name: "DISPATCH", value: "on", sub: "next 13:01", text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
+  { name: "SHEPHERD", value: "stopped", sub: "", text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -83,12 +85,15 @@ function setup() {
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
 }
 
-test("the header is hub-core's parts: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
+test("the header is hub-core's parts as typed tiles: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /38 live: 14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span> \| <span class="">dispatch on, next 13:01/);
-  assert.match(html, /<span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.match(html, /<div class="kb-tiles roomy stats">/);
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">LIVE<\/span><span class="tv">38<\/span><span class="ts1">14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span><\/div>/);
+  assert.match(html, /<span class="tl">DISPATCH<\/span><span class="tv">on<\/span><span class="ts1">next 13:01<\/span>/);
+  assert.doesNotMatch(html, / \| /, "no run-on line of parts");
+  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-stalled\)"><span class="tl">SHEPHERD<\/span><span class="tv">stopped<\/span><span class="ts1"> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
@@ -437,6 +442,49 @@ test("a session opened off the side list's page reads the page holding it; a pag
   run(`load = __load; st.sel = null; st.views = {}`);
 });
 
+test("under 900px an open session opens the list as a drawer, read only while open, and a row tap switches and closes it", async () => {
+  setup();
+  await new Promise(setImmediate);
+  run(`__load = load; load = () => {}; __asked = []; api = async (u) => { __asked.push(u); return { rows: [], table: TABLE }; }`);
+  run(`st.tab = "sessions"; st.arg = "sessions"; st.page = "sessions/k0"; st.sel = { target: "hub/b:1", session: "hub/b:1-id" }; sst.data = __d`, { rows: ROWS, errors: [], table: TABLE });
+  run("renderSide()");
+  assert.equal(boxes.side.innerHTML, "", "closed: nothing drawn");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.doesNotMatch(run("__asked.join()"), /sessions\/table/, "closed: the table is not read");
+  run("__asked.length = 0");
+  run("sideDrawer(true)");
+  assert.equal(run("side.drawer"), true);
+  assert.equal((boxes.side.innerHTML.match(/class="srow/g) || []).length, 3, "open: the table's rows, compact");
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /^\/api\/sessions\/table\?sel=hub%2Fb%3A1-id/, "opening reads the page holding the open session, so the rows are live");
+  run("__asked.length = 0");
+  run(`sessQ.onEvent({ kind: "queue" })`);
+  await new Promise(setImmediate);
+  assert.match(run("__asked.join()"), /sessions\/table/, "open: an event reads the table again");
+  run(`sideDrawer(false)`);
+  assert.equal(run("side.drawer"), false);
+  assert.equal(boxes.side.innerHTML, "", "closed again: nothing drawn");
+  run(`sideDrawer(true); st.sel = null; renderSide()`);
+  assert.equal(run("side.drawer"), false, "leaving the session closes it");
+  mq.matches = true;
+  run(`st.sel = { target: "k0" }; sideDrawer(true)`);
+  assert.equal(run("side.drawer"), false, "from 900px the split pane stands and no drawer opens");
+  mq.matches = false;
+  run(`load = __load; api = __api; st.sel = null; st.tab = ""; st.arg = ""; st.page = ""`);
+});
+
+test("on a phone the Sessions tab draws the compact rows in place of the table, 900px and up the table", () => {
+  setup();
+  const body = () => run("sessionsBody(sst.data)");
+  assert.match(body(), /<tr class="click"/, "wide: the table");
+  mqPhone.matches = true;
+  const h = body();
+  assert.equal((h.match(/class="srow/g) || []).length, 3, "phone: one compact row each");
+  assert.doesNotMatch(h, /<table|<tr/, "phone: no wide table");
+  mqPhone.matches = false;
+});
+
 const VOCAB = ["NEEDS", "STALLED", "DONE", "LANDED", "CHAT", "WORKING", "PARKED"];
 
 test("the bucket order and colours come from the published vocabulary, not a list in the page", () => {
@@ -569,8 +617,8 @@ test("Log's ranked sessions are a shared table: the week worst first under tblHe
   run(`rkt.data = __d; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05",
     table: { q: "", state: "all", shown: 2, total: 2, columns: cols, facets: [], states: [{ name: "all", n: 2 }] },
     rows: [
-      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: "9 nudges", cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: "1 denied", cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
+      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: { role: "note", text: "9 nudges" }, cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
+      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: { role: "note", text: "1 denied" }, cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
     ] });
   run("rkt.render()");
   const html = boxes["log-ranked"].innerHTML;
@@ -716,8 +764,8 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   setup();
   ctx.CSS = { escape: (x) => x };
   try {
-    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
-      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: { role: "note", text: "up" } };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: { role: "note", text: "down since 10:00" } } : __d2; }`, ACT_ROWS);
     ctx.__d2 = CAP;
     run("sst.render()");
     let html = boxes["ov-sessions"].innerHTML;

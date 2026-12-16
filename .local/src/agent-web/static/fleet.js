@@ -30,7 +30,7 @@ const VERDICTS_PRE = "v";
 
 // The runner page's lists, each a table under its own view keys in the Sessions URL beside
 // Runners' `r` and the verdicts' `v` (agent-web fleet.rs RUNNER_TABLES, which writes this line).
-const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj" };
+const RUNNER_TABLES = { runs: "ur", activity: "ua", recent_calls: "uc", rules: "ue", cells: "uj", steps: "us" };
 
 // The open runner page: whose, what it read, the run whose log is shown, whether its conf's
 // "+N more" was pressed, and which folds are open (by data-k, kept on toggle).
@@ -56,7 +56,8 @@ const refreshRunner = () => fleetQ.refresh();
 
 const cut = (s, n = FLEET_CLIP) => (s.length > n ? `<span title="${esc(s)}">${esc(s.slice(0, n - 2))}..</span>` : esc(s));
 
-const okClass = (ok) => (ok === false ? "bad" : ok == null ? "warn" : "");
+// An outcome's ok (hub_core::fleet::Outcome) as its pill's level: a failure red, no verdict amber.
+const okLevel = (ok) => (ok === false ? "bad" : ok == null ? "warn" : "ok");
 
 const base = (p) => p.split("/").pop();
 
@@ -81,17 +82,18 @@ function registryLine(r) {
 const CALL_COLS = { when: ["when", "n"], took: ["took", "n"], model: ["model"], cost: ["$", "n"], tokens: ["tokens", "n"], ok: ["ok"], trace: ["trace"] };
 const CALL_CELLS = {
   when: (x) => td("n", when(x.at)), took: (x) => td("n", secs(x.ms / 1000)), model: (x) => `<td class="muted">${esc(x.model)}</td>`,
-  cost: (x) => td("n", usd(x.cost)), tokens: (x) => td("n", kfmt(x.tokens)), ok: (x) => `<td class="${x.ok ? "" : "bad"}">${x.ok ? "ok" : "error"}</td>`,
+  cost: (x) => td("n", usd(x.cost)), tokens: (x) => td("n", kfmt(x.tokens)), ok: (x) => td("", statePill(x.ok ? "ok" : "error", x.ok ? "ok" : "bad")),
   trace: (x) => `<td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">Langfuse</a>` : `<span class="muted">${esc(x.id)}</span>`}</td>`,
 };
 
 // The table's headers: hub_core::fleet::who::Who::COLUMNS (checked by assets.rs).
 const FLEET_COLS = { kind: ["kind"], who: ["who"], state: ["state"], cost: ["cost 24h", "n"], since: ["since", "n"], for: ["for"], doing: ["doing now"], under: ["under it"] };
-const STATE_CLASS = { failed: "bad", held: "bad", stalled: "warn", idle: "muted", off: "muted" };
+// A who row's STATE as its pill's level (hub_core::fleet::who::Who::tone reads held red too); the rest are grey.
+const WHO_LEVEL = { failed: "bad", held: "bad", stalled: "warn" };
 // A runner opens its page, one line a row (clamp1). `l`: the row's links (tblLinks), its who to that page.
 function whoRow(r, l) {
   return `<tr class="wr" data-href="${esc(l.who || "")}"><td class="muted">${esc(r.kind)}</td><td>${tblLink(l.who, r.who)}</td>` +
-    `<td class="${STATE_CLASS[r.state] || ""}">${esc(r.state)}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
+    `<td>${statePill(r.state, WHO_LEVEL[r.state])}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
     `<td>${clamp1(esc(r.for), r.for)}</td><td>${clamp1(esc(r.doing), r.doing)}</td><td class="muted">${clamp1(esc(r.under), r.under)}</td></tr>`;
 }
 
@@ -216,7 +218,19 @@ const RUNS_CELLS = { started: (j) => td("n", when(j.started)), took: (j) => td("
 const runAttrs = (j, i) => ` class="jr rr${jobKey(j) === rst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-i="${i}"`;
 // Its activity log, newest first (hub_core::fleet::Outcome).
 const ACT_COLS = { when: ["when", "n"], outcome: ["outcome"], text: ["text"] };
-const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => `<td class="${okClass(a.ok)}">${esc(a.word)}</td>`, text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => td("", statePill(a.word, okLevel(a.ok))), text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+// Its intake steps (hub_core::outbox::Step), the week's: the project column shows where the line
+// came from and went, a left or refused step is the warm row.
+const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
+const STEP_CELLS = {
+  when: (t) => td("n", when(t.ts)),
+  action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
+  project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
+  by: (t) => td("muted", esc(t.by || "-")),
+  line: (t) => td("wrap", `${cut(shownFull(t.text))}${t.row && shownFull(t.row) !== shownFull(t.text) ? `<div class="muted">=&gt; ${cut(shownFull(t.row))}</div>` : ""}`),
+  why: (t) => td("wrap muted", cut(shownFull(t.why))),
+};
+const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");
 // Each list's columns, cells, what it says with no row on its view, and its rows' attributes.
 const RUNNER_LISTS = {
   runs: [RUNS_COLS, RUNS_CELLS, "No run in 14 days.", runAttrs],
@@ -224,6 +238,7 @@ const RUNNER_LISTS = {
   recent_calls: [CALL_COLS, CALL_CELLS, "No call in the tail read."],
   rules: [EVAL_COLS, EVAL_CELLS, "No verdicts under its current prompt."],
   cells: [CELL_COLS, CELL_CELLS, "No verdicts under its current prompt."],
+  steps: [STEP_COLS, STEP_CELLS, "No intake step in 7 days.", stepAttrs],
 };
 // The runner page's tables, read and drawn with the page (refreshRunner, renderRunner).
 const RUNNER_T = Object.fromEntries(Object.entries(RUNNER_LISTS).map(([name, [cols, cells, empty, attrs]]) => {
@@ -257,12 +272,11 @@ function runnerExtras(x) {
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
       const tiles = kinds.map((k) => tile(k, x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
-      const rows = firstRows(x.steps, rst.data.shown).map((t) => `<tr><td class="n">${when(t.ts)}</td><td>${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}</td><td class="muted">${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}</td><td class="muted">${esc(t.by || "-")}</td><td class="wrap">${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}</td><td class="wrap muted">${cut(t.why || "")}</td></tr>`).join("");
+      const n = rst.data.tables.steps.table.total;
+      const steps = n ? cfold("steps", `Intake steps in 7 days (${n})`, runnerList(rst.data, "steps"), rst.folds) : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`;
       return secHead("", "Intake") +
-        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
-        (rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>', rows)
-          : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`) +
-        (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
+        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") + steps +
+        (rst.data.tables.steps.table.total > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
     case "sentinel-watches": {
       // Every watch, its state and owner are on Alerts; Runners keeps the count, and a tripped one

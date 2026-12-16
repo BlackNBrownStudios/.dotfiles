@@ -3,6 +3,7 @@
 //! chain event log `status/inbox.md` is drawn from). The writer is `notes outbox put --base`, run
 //! by agent-web, which this reader never calls: a read cannot change the file.
 
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
@@ -20,8 +21,9 @@ pub struct Doc {
     pub path: String,
     /// What `put --base` takes: the items' hash when they were read.
     pub hash: String,
-    /// The `## Outbox` items, the text the page edits.
-    pub text: String,
+    /// The `## Outbox` items, the markdown the page edits.
+    #[serde(rename = "text")]
+    pub body_md: String,
     /// Lines the sweep has not taken yet.
     pub waiting: usize,
     /// The intake tags a line may carry, notes-cli's one table (`notes outbox tags`).
@@ -33,7 +35,8 @@ pub struct Doc {
 #[serde(default)]
 pub struct Tag {
     pub tag: String,
-    pub does: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub does: Shown,
 }
 
 /// One intake step from the chain event log.
@@ -41,16 +44,22 @@ pub struct Tag {
 #[serde(default)]
 pub struct Step {
     pub ts: String,
-    pub action: String,
+    /// The intake step: `filed`, `dup`, `left` and the rest of [`HANDLED`].
+    #[serde(rename = "action")]
+    pub verb: String,
     pub from: String,
     pub to: String,
     pub lane: String,
-    pub text: String,
+    /// The line's words.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
     pub id: Option<String>,
     /// How the sweep decided it, or why the line stayed.
-    pub why: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     /// The first row's words as filed.
-    pub row: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub row: Option<Shown>,
     /// Who wrote it: `inbox-triage`, a session, a queue item, `human`.
     pub by: String,
 }
@@ -82,11 +91,11 @@ impl Row for Step {
     fn val(&self, col: &str) -> Val {
         match col {
             "when" => Val::word(&self.ts),
-            "action" => Val::word(&self.action),
+            "action" => Val::word(&self.verb),
             "project" => Val::word(&self.to),
             "id" => self.id.as_deref().map_or(Val::None, Val::word),
-            "line" => Val::word(&self.text),
-            "why" => self.why.as_deref().map_or(Val::None, Val::word),
+            "line" => Val::word(self.text.full()),
+            "why" => self.why.as_ref().map_or(Val::None, |w| Val::word(w.full())),
             "lane" => Val::word(&self.lane),
             "by" => Val::word(&self.by),
             _ => Val::None,
@@ -94,7 +103,7 @@ impl Row for Step {
     }
 
     fn in_state(&self, state: &str) -> bool {
-        self.action == state
+        self.verb == state
     }
 
     fn link(&self, col: &str) -> Option<Link> {
@@ -108,7 +117,7 @@ pub struct View {
     /// Today's steps, newest first.
     pub handled: Vec<Step>,
     /// `3 filed, 1 left`: one count per action, in [`HANDLED`] order, zeros left out.
-    pub counts: String,
+    pub counts: Shown,
 }
 
 /// The outbox alone; agent-web reads its path to know which directory to watch.
@@ -140,7 +149,7 @@ pub fn steps(log: &str) -> Vec<Step> {
     let mut handled: Vec<Step> = log
         .lines()
         .filter_map(|l| serde_json::from_str::<Step>(l).ok())
-        .filter(|s| HANDLED.contains(&s.action.as_str()))
+        .filter(|s| HANDLED.contains(&s.verb.as_str()))
         .collect();
     handled.reverse();
     handled
@@ -152,15 +161,15 @@ pub fn build(doc: Doc, log: &str) -> View {
     let counts = HANDLED
         .iter()
         .filter_map(|a| {
-            let n = handled.iter().filter(|s| s.action == *a).count();
+            let n = handled.iter().filter(|s| s.verb == *a).count();
             (n > 0).then(|| format!("{n} {a}"))
         })
         .collect::<Vec<_>>()
         .join(", ");
     View {
+        counts: Shown::note(&counts),
         doc,
         handled,
-        counts,
     }
 }
 
@@ -180,11 +189,11 @@ pub fn say(s: &Step) -> String {
     };
     let why = s
         .why
-        .as_deref()
+        .as_ref()
         .filter(|w| !w.is_empty())
-        .map(|w| format!(" (why: {w})"))
+        .map(|w| format!(" (why: {})", w.full()))
         .unwrap_or_default();
-    format!("{}{id}{place}: {}{why}", s.action, s.text)
+    format!("{}{id}{place}: {}{why}", s.verb, s.text.full())
 }
 
 #[cfg(test)]
@@ -214,12 +223,12 @@ not json
         let doc = r##"{"path":"/n/outbox.md","hash":"ab","text":"- [ ] two","waiting":1,"tags":[{"tag":"#ask","does":"a quick answer"}]}"##;
         let v = read(&Fake(doc.into(), Ok(LOG.into())), "2026-11-05").unwrap();
         assert_eq!(v.doc.hash, "ab");
-        assert_eq!(v.doc.text, "- [ ] two");
+        assert_eq!(v.doc.body_md, "- [ ] two");
         assert_eq!(
             v.doc.tags,
             [Tag {
                 tag: "#ask".into(),
-                does: "a quick answer".into()
+                does: Shown::note("a quick answer")
             }]
         );
         let said: Vec<String> = v.handled.iter().map(say).collect();

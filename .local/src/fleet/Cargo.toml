@@ -26,6 +26,10 @@ name = "agent-ask"
 path = "src/bin/agent-ask.rs"
 
 [[bin]]
+name = "fleet-bench"
+path = "src/bin/fleet-bench.rs"
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 

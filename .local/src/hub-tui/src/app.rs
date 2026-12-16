@@ -45,7 +45,9 @@ use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
 use crate::stacktab::StackView;
 use crate::tasktab::{self, TaskView};
-use crate::{board, day, fleet, fleettab, focustab, hometab, logtab, outboxtab, reportstab};
+use crate::{
+    board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
+};
 
 /// How often Prometheus is read again, and the job sources with no file to watch (CI, k8s,
 /// timers in the journal). A genuine UI cadence: Prometheus has no push, and its rules
@@ -72,6 +74,12 @@ pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
+/// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
+/// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
+pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
+/// Shepherd's pass card runs `fleet-shepherd stats` (most of a second) at most this often; its
+/// ledger, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
 pub const COVERAGE_REFRESH: Duration = Duration::from_secs(300);
@@ -130,9 +138,9 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Ops,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
+        Tab::Ops,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -152,8 +160,8 @@ impl Tab {
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
-        Tab::Alerts,
         Tab::Infra,
+        Tab::Alerts,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -272,22 +280,13 @@ const WORK_FOCUSED_ROWS: usize = 200;
 /// Lines an opened run's log keeps under its detail, however many jobs the detail lists.
 const BUILD_LOG_MIN: usize = 6;
 
-/// Infra's layout entry: its sections and inner tabs.
-fn infra_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("infra").expect("infra is a tab")
-}
-fn log_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("log").expect("log is a tab")
-}
-pub(crate) fn sessions_tab() -> &'static hub_core::layout::Tab {
-    hub_core::layout::resolve("sessions").expect("sessions is a tab")
-}
 /// The tabs that read the CI runs ledger: Infra's Runs, and Releases for its Release runs count.
 fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
 }
 /// The footer while a table's query is being typed.
-const QUERY_HINT: &str = "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
+pub(crate) const QUERY_HINT: &str =
+    "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
 
 /// The files the Sessions and Log tabs are read from.
 #[derive(Clone)]
@@ -425,13 +424,6 @@ pub type PassCard = Result<hub_core::shepherd::Card, String>;
 /// One shepherd read: the ledger and the pass card.
 pub type ShepherdRead = (boards::Due, Option<PassCard>);
 
-/// The ledger is a file; the pass card is `fleet-shepherd stats`. Blocking, so a caller on the
-/// draw thread (`--once` aside) reads it in a thread.
-fn shepherd_read(dir: &Path) -> ShepherdRead {
-    let pass = hub_core::shepherd::read(&actions::System).map(|v| hub_core::shepherd::Card::of(&v));
-    (boards::due(dir), Some(pass))
-}
-
 pub enum Msg {
     Input(Event),
     Tick,
@@ -448,6 +440,8 @@ pub enum Msg {
     ProposalActed(Result<String, String>),
     /// A job source's file changed (a run started or ended).
     Files,
+    /// agentctl made a job dir: watch it (main.rs), then read as for `Files`.
+    JobDir(PathBuf),
     /// The nightly token run wrote a snapshot (`~/.agent/token-usage`): Costs' token folds.
     TokenFiles,
     /// The fleet state, watch.log or a day record changed.
@@ -506,6 +500,8 @@ pub enum Msg {
     SprintAcross(String, Box<hub_core::sprint_page::Across>),
     /// The Costs tab's one read of every source it cuts (hub_core::costs::read).
     Costs(Box<hub_core::costs::Costs>),
+    /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
+    Trader(Vec<hub_core::money::Source>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
@@ -542,6 +538,8 @@ pub enum Msg {
     Acted(Result<String, String>),
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
+    /// The held queue memo's kept list lapses now, so a write it has not seen shows (`queue_files`).
+    QueueDue,
     Queue(Box<Queue>),
     /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
@@ -566,6 +564,8 @@ pub enum Msg {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
+    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    armed: bool,
 }
 
 impl Read {
@@ -587,16 +587,17 @@ impl Read {
 }
 
 /// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
-/// and Infra's Providers, read beside each Infra read.
+/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
     pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
-/// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
-/// for the tick's refresh (`Polled::due`).
+/// A read no file feeds (a tab's, Shepherd's pass card): the last result, the read in flight and
+/// when it finished, for the tick's refresh (`Polled::due`).
 pub struct Polled<T> {
     pub data: Option<T>,
     read: Read,
@@ -703,8 +704,8 @@ pub struct App {
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
     /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
-    /// there is none. None until the first read.
-    pub shepherd_pass: Option<PassCard>,
+    /// there is none, and the read of both (`shepherd.rs`). No data until the first read.
+    pub shepherd_pass: Polled<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
     /// None is the Runners table.
     pub fleet_page: Option<String>,
@@ -830,7 +831,6 @@ pub struct App {
     work_read: Read,
     fleet_read: Read,
     fleet_runner_read: Read,
-    shepherd_read: Read,
     infra_page_read: Read,
     pipeline_read: Read,
     focus_read: Read,
@@ -864,14 +864,20 @@ mod handle;
 mod keys;
 
 mod draw;
+mod queuedue;
+mod shepherd;
+mod trader;
 
-/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`), and the
+/// view on the Settings tables it shows.
+#[derive(Debug)]
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    /// Settings: Fleet, Bars, Switches or Watches.
     pub settings: &'static str,
+    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    pub tables: crate::settingstab::Tables,
 }
 
 impl Default for InnerOn {
@@ -879,6 +885,7 @@ impl Default for InnerOn {
         InnerOn {
             reports: "today",
             settings: "fleet",
+            tables: crate::settingstab::Tables::default(),
         }
     }
 }
@@ -932,9 +939,9 @@ impl App {
             daily_outbox: false,
             fleet_table: DataTable::default(),
             fleet_follow: false,
-            sessions_inner: hub_core::layout::inner_tab(sessions_tab(), None).map_or("", |i| i.id),
+            sessions_inner: innertabs::first("sessions"),
             shepherd: None,
-            shepherd_pass: None,
+            shepherd_pass: Polled::default(),
             fleet_page: None,
             fleet_runner: None,
             infra_page: None,
@@ -963,7 +970,7 @@ impl App {
             day: None,
             log_days: false,
             hist_sel: 0,
-            log_inner: hub_core::layout::inner_tab(log_tab(), None).map_or("", |i| i.id),
+            log_inner: innertabs::first("log"),
             ask_filter: 0,
             actions: None,
             actions_table: DataTable::default(),
@@ -975,7 +982,7 @@ impl App {
             sections: vec![],
             seek: None,
             infra_open: None,
-            infra_inner: hub_core::layout::inner_tab(infra_tab(), None).map_or("", |i| i.id),
+            infra_inner: innertabs::first("infra"),
             infra_all: false,
             scroll: 0,
             quit: false,
@@ -1006,7 +1013,6 @@ impl App {
             work_read: Read::default(),
             fleet_read: Read::default(),
             fleet_runner_read: Read::default(),
-            shepherd_read: Read::default(),
             infra_page_read: Read::default(),
             pipeline_read: Read::default(),
             focus_read: Read::default(),
@@ -1032,7 +1038,7 @@ impl App {
     /// job started or ended), then the board files and agent-queue's store.
     pub fn watched(&self) -> Vec<(PathBuf, bool)> {
         let mut v = vec![
-            (self.paths.agentctl.clone(), true),
+            (self.paths.agentctl.clone(), false),
             (self.files.shepherd.clone(), false),
             (self.files.rundowns(), false),
             (self.files.daylog.clone(), false),
@@ -1044,14 +1050,21 @@ impl App {
             (self.files.releases.clone(), false),
             (self.files.watches.clone(), false),
         ];
+        v.extend(
+            job_dirs(&self.paths.agentctl)
+                .into_iter()
+                .map(|d| (d, false)),
+        );
         if let Some(d) = self.files.builds.ledger.parent() {
             v.push((d.to_path_buf(), false));
         }
-        // The nightly stage pass's stages.json, unless it is under agentctl's, watched already.
+        // The nightly stage pass's stages.json, unless its dir is agentctl's or a job dir,
+        // watched already; one deeper under agentctl is not.
         let stages = hub_core::stages::Paths::from_env().stages;
+        let st = self.paths.agentctl.as_path();
         if let Some(d) = stages
             .parent()
-            .filter(|d| !d.starts_with(&self.paths.agentctl))
+            .filter(|d| *d != st && d.parent() != Some(st))
         {
             v.push((d.to_path_buf(), false));
         }
@@ -1103,6 +1116,39 @@ fn cands_of(c: &Option<Result<Candidates, String>>) -> &[Candidate] {
 /// `done/<date>/<slug>.md`, and nothing else under the dir means a change.
 pub fn is_queue_file(dir: &Path, p: &Path) -> bool {
     p.starts_with(dir) && p.extension().is_some_and(|e| e == "md")
+}
+
+/// agentctl's job dirs, where each run writes its `run` marker. Each is watched flat, never the
+/// tree: a job keeps its own files below its dir (an opencode lane its whole sandbox, temp dirs
+/// and all), and a recursive watch took one inotify watch per dir in it, 196k on razer, until
+/// systemd could not watch a path unit (ar-8903).
+pub fn job_dirs(agentctl: &Path) -> Vec<PathBuf> {
+    agent_core::paths::subdirs(agentctl)
+}
+
+/// What a watch event on agentctl's dirs asks for: a new job dir to watch, or a jobs read when a
+/// run started or ended.
+pub fn job_msg(paths: &Paths, e: &notify::Event) -> Option<Msg> {
+    match new_job_dir(paths, e) {
+        Some(d) => Some(Msg::JobDir(d)),
+        None => e
+            .paths
+            .iter()
+            .any(|p| is_job_file(paths, p))
+            .then_some(Msg::Files),
+    }
+}
+
+/// A job dir agentctl made after the watch was set, to be watched too (`job_dirs`).
+pub fn new_job_dir(paths: &Paths, e: &notify::Event) -> Option<PathBuf> {
+    use notify::event::{CreateKind, EventKind};
+    if !matches!(e.kind, EventKind::Create(CreateKind::Folder)) {
+        return None;
+    }
+    e.paths
+        .iter()
+        .find(|p| p.parent() == Some(paths.agentctl.as_path()))
+        .cloned()
 }
 
 /// Whether a changed path means a job started or ended (agentctl's stdout logs change all the

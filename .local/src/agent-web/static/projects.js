@@ -111,9 +111,9 @@ const dQ = tblReads(dst, { tab: "projects-deliv", kinds: ["watch", "queue"] });
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
   `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
-  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(r.brief_says)}</td>` +
-  `<td class="n" title="plan phases ticked of all">${pDash(r.plan_says)}</td>` +
-  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
+  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(shownFull(r.brief_says))}</td>` +
+  `<td class="n" title="plan phases ticked of all">${pDash(shownFull(r.plan_says))}</td>` +
+  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(shownFull(r.done_says))}</td>` +
   `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
@@ -123,7 +123,7 @@ function dBody(d) {
   return (d.rows.length
     ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
-    `<div class="muted qstats">${esc(d.coverage_says)}; ${esc(d.legend)}</div>`;
+    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}; ${esc(d.legend)}</div>`;
 }
 
 // With something open, or a deep link on its way, the URL's view is the rows', so every card is
@@ -261,6 +261,20 @@ const pTimeline = (t) => pLines(t.notes, "muted") + t.lines.map((l) => {
 // in full (the badge's `link`, a hub_core::links address), hued by its level.
 const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<a class="${b.level === "ok" ? "" : b.level}" href="${esc(b.link)}">${esc(shownFull(b.says))}</a>` : esc(shownFull(b.says))}</div>` : "");
 
+// The project's merged PRs today by local hour: its row of the day record's grid
+// (hub_core::boards::project_hours, served as page.merges_today), placed into the 24 hours as the
+// Log tab's byHour places the all-project grid. Null is no record for today yet.
+function pMerges(m) {
+  if (!m) return `<div class="cline muted">merged today: ${NOT_READ}</div>`;
+  if (!m.total) return `<div class="cline muted">merged today: nothing yet</div>`;
+  const hh = (h) => String(h).padStart(2, "0");
+  const cols = Array.from({ length: 24 }, (_, h) => {
+    const n = m.counts[m.hours.indexOf(h)] || 0;
+    return { key: "h" + h, label: h % 3 === 0 ? hh(h) : "", tip: `${hh(h)}:00 ${n} merged`, segs: [{ v: n, color: SLOTS[0] }] };
+  });
+  return `<div class="cline">merged today: ${m.total}</div>${columns(cols, { height: 60 })}`;
+}
+
 // The opened project's header: the card, its goal, one epics line per version, Flow, releases, checks, alerts and the next stage's
 // gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
 // human and on Stage the failing checks.
@@ -270,9 +284,10 @@ function pOpened(c) {
     (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
   const got = pst.page[c.name], pg = got && got.data;
   if (pg) {
-    if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
+    if (pg.flow_line) html += `<div class="cline">flow: ${esc(shownFull(pg.flow_line))}</div>`;
+    html += pMerges(pg.merges_today);
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
-    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
+    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(shownFull(pg.next_says))}</a></div>`;
     if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
     html += pActions(c, pg);
     html += errPanels(pg.errors);
@@ -363,7 +378,7 @@ function pOverview(c, pg) {
     const groups = pNeedGroups(pg, pKey(c)), n = pg.need_count, note = pDeptNote(c);
     html += secHead("p-needs", "Needs you", n);
     if (groups.length || note) html += `<div class="kb-card">` + groups.map((g) => cfold(`pg:need:${g.kind}`,
-      `<b>${esc(shownFull(g.says))}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items), pst.folds)).join("") +
+      `<b>${esc(shownFull(g.says))}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items.map(shownFull)), pst.folds)).join("") +
       (note ? `<div class="muted">${esc(note)}</div>` : "") + `</div>`;
   }
   // The running items are Queue's Running table, one full home; here the served count links to it
@@ -383,7 +398,7 @@ function pStage(pg) {
   const rows = pg.next_rows;
   const g = pg.gate;
   return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
-    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
+    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(shownFull(r.requirement))} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
     : "");
 }
 
@@ -395,10 +410,10 @@ function pStage(pg) {
 // hover), or its count linking to its app page.
 function pFlagCell(a, fl) {
   if (!fl || (!fl.data && !fl.err)) return `<td class="muted">reading...</td>`;
-  const err = fl.err || fl.data.error;
+  const err = fl.err || shownFull(fl.data.error);
   if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
   const n = fl.data.apps.find((x) => x.app === a.app);
-  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(shownFull(n.text))}</a></td>` : `<td class="muted">-</td>`;
 }
 function pReleases(pg, name) {
   const t = pg.release_tab;
@@ -417,7 +432,7 @@ function pReleases(pg, name) {
 function pActivity(c, pg) {
   let html = "";
   if (pg) {
-    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped)}</div>` : "");
+    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped.map(shownFull))}</div>` : "");
     if (pg.timeline) html += secHead("p-timeline", "Timeline", pg.timeline.lines.length + pg.timeline.older) + `<div class="kb-card">${pTimeline(pg.timeline)}</div>`;
   }
   // The headline, then the labelled lines as a key table (hub_core::projects::Status, drawn as
@@ -561,7 +576,7 @@ const P_VER = {
   labels: { version: ["version"], status: ["status"], line: ["line"], rows: ["rows"], cut: ["cut"] },
   cells: {
     version: (v) => `<td><a href="${esc(v.href)}">${esc(v.version)}</a></td>`,
-    status: (v) => `<td class="${levelClass(v.level)}">${esc(v.status)}</td>`,
+    status: (v) => `<td>${statePill(v.status, v.level)}</td>`,
     line: (v) => `<td class="muted">${esc(v.line_text)}</td>`,
     rows: (v) => `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td>`,
     cut: (v) => `<td class="wrap muted">${esc(v.cut_text)}</td>`,
@@ -573,7 +588,7 @@ const P_APP = {
   labels: { app: ["app"], status: ["status"], deployed: ["deployed"], released: ["released"], line: ["line"], flags: ["flags"] },
   cells: {
     app: (a) => `<td><a href="${esc(a.href)}">${esc(a.app)}</a></td>`,
-    status: (a) => `<td class="${levelClass(a.level)}">${esc(a.status_text)}</td>`,
+    status: (a) => `<td>${statePill(a.status_text, a.level)}</td>`,
     deployed: (a) => `<td class="wrap">${esc(a.live_text)}</td>`,
     released: (a) => `<td class="wrap muted">${esc(a.released_text)}</td>`,
     line: (a) => `<td class="muted">${esc(a.line_text)}</td>`,

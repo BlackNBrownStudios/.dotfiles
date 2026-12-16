@@ -54,8 +54,8 @@ in_flight() {
   rows=$(jq -c -n '[inputs | select(.row // "" | contains(":")) | if .facet == null then error("a row with no facet") else {(.row): .facet} end] | add // {}' "$PICKS" 2>/dev/null) || return 1
   [ "$rows" != '{}' ] || return 0
   out=$(notes board --json 2>/dev/null) && [ -n "$out" ] || return 1
-  jq -r --argjson want "$rows" '.rows[]? | ("\(.project):\(.id)") as $r | select($want | has($r))
-    | if .state == "open" then "open\t\($want[$r])" else "\(.id) board row on \(.project), \(.state)" end' <<<"$out"
+  jq -r --slurpfile want <(printf '%s\n' "$rows") '.rows[]? | ("\(.project):\(.id)") as $r | select($want[0] | has($r))
+    | if .state == "open" then "open\t\($want[0][$r])" else "\(.id) board row on \(.project), \(.state)" end' <<<"$out"
 }
 
 # last_pick <facet>: the epoch day it was last filed, or empty.
@@ -135,29 +135,23 @@ queue() {
   return 1
 }
 
-# add <board> <text>: file one row. The exit of notes: 0 filed, 3 an open twin, 4 sent to the outbox, else failed.
+# roster_cause <project> -> its roster row's cause, roster:<project>, each byte notes' cause alphabet lacks as `_`.
+roster_cause() { local c=${1//[^A-Za-z0-9._@-]/_}; printf 'roster:%s\n' "${c//--/-_}"; }
+
+# add <board> <text> <cause>: file one row with its cause. The exit of notes: 0 filed, 3 that cause's row
+# is open (whatever the board or cleanup made of its title), 4 sent to the outbox, else failed.
 add() {
   if [ "$DRY" = 1 ]; then printf 'would file [%s] %s\n' "$1" "$2"; return 0; fi
-  notes ptask "$1" --agent add "$2" --origin research-pick >/dev/null 2>&1
-}
-
-# roster_open: 0 when a roster row is open on the agent-runtime board, 1 when none is, 2 when the
-# board cannot be read. The board rewrites the row's scope to its area (research(roster): lists as
-# research(notes):) and cleanup rewords it, so a row is a research(<scope>): row that names
-# research-facets.json, not one with our exact text. The list is read whole first: a reader that stops at
-# the first hit (grep -q) leaves the writer an EPIPE, which pipefail turns into "none open".
-roster_open() {
-  local rows
-  rows=$(notes ptask agent-runtime --agent list 2>/dev/null) || return 2
-  awk -F'\t' '$4 ~ /research\([^)]*\): add a .*facet.*research-facets\.json/ { hit = 1 } END { exit !hit }' <<<"$rows"
+  notes ptask "$1" --agent add "$2" --origin research-pick --cause "$3" >/dev/null 2>&1
 }
 
 # uncovered: project-map projects on disk that no facet's repo lies in or under and the roster
-# does not exclude, one name a line.
+# does not exclude, one "name TAB path" a line, in the map's order; rc 1 when the roster or the map is unread.
 uncovered() {
-  local path name hit repo
+  local path name hit repo map listed
   local -a repos
-  mapfile -t repos < <(jq -r '.facets[].repo' "$RESEARCH_FACETS")
+  listed=$(jq -r '.facets[].repo' "$RESEARCH_FACETS") && map=$(jq -r '.paths | to_entries[] | [.key, .value] | @tsv' "$RESEARCH_MAP") || return 1
+  mapfile -t repos <<<"$listed"
   while IFS=$'\t' read -r path name; do
     [ -d "$path" ] || continue
     jq -e --arg n "$name" '(.exclude // []) | index($n)' "$RESEARCH_FACETS" >/dev/null && continue
@@ -167,7 +161,7 @@ uncovered() {
       case "$repo/" in "$path"/*) hit=1; break ;; esac
     done
     [ "$hit" = 1 ] || printf '%s\t%s\n' "$name" "$path"
-  done < <(jq -r '.paths | to_entries[] | [.key, .value] | @tsv' "$RESEARCH_MAP")
+  done <<<"$map"
 }
 
 cmd_rank() {
@@ -207,22 +201,23 @@ cmd_run() {
         -) say "$id: filed through the outbox, nothing queued and no row to watch: inbox-triage files it" ;;
         *) say "$id: filed on its board as $ROW, nothing queued: only the board fills the queue, and dispatch pulls it" ;;
       esac
+      # bounded: a number, flag or timestamp
       [ "$DRY" = 1 ] || jq -cn --arg f "$id" --argjson d "$today" --arg r "$ROW" \
         '{facet: $f, day: $d, date: (now | strftime("%Y-%m-%d"))} + (if ($r | contains(":")) then {row: $r} else {} end)' >> "$PICKS"
     fi
   fi
 
-  # One coverage row a night, the first uncovered project, unless one is already open.
-  local gap name path rc
-  gap="$(uncovered)"
+  # One coverage row at a time: the first uncovered project's, which stays first, and so its row's cause
+  # stays the open one, until the roster covers or excludes it. Then its row retires and the next one files.
+  local gap name path rc keep=()
+  gap="$(uncovered)" || { say "coverage: the roster or the project map is unread, nothing filed or retired"; return 0; }
+  while IFS=$'\t' read -r name _; do [ -n "$name" ] && keep+=("$(roster_cause "$name")"); done <<<"$gap"
+  local dry=(); [ "$DRY" != 1 ] || dry=(--dry-run)
+  notes ptask agent-runtime --agent retire --origin research-pick --within roster: --keep "${keep[@]}" "${dry[@]}" >/dev/null ||
+    say "coverage: the roster rows of covered projects were not all retired"
   [ -n "$gap" ] || return 0
   IFS=$'\t' read -r name path <<<"${gap%%$'\n'*}"
-  roster_open; rc=$?
-  case $rc in
-    0) say "coverage: $name uncovered, a roster row is already open"; return 0 ;;
-    2) say "coverage: $name uncovered, the board could not be read, nothing filed"; return 0 ;;
-  esac
-  add agent-runtime "research(roster): add a facet for $name ($path) to research-facets.json, or list it under exclude #research #size/s"
+  add agent-runtime "research(roster): add a facet for $name ($path) to research-facets.json, or list it under exclude #research #size/s" "$(roster_cause "$name")"
   rc=$?
   case $rc in
     0) if [ "$DRY" = 1 ]; then say "coverage: would file a roster row for $name"; else say "coverage: filed a roster row for $name"; fi ;;

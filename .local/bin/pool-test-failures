@@ -6,7 +6,9 @@
 # scripts/test/slots.sh). A gate on the runner pool (playground #1256) leaves its names only in its
 # artifacts, as summary.txt files: playmode-summary (a full run), playmode-shard-<n> (each shard; a
 # scoped gate uploads no playmode-summary, test.yml) and editmode-summary. Each FAIL line ends in a
-# tab, "cases:", and each failed case after a tab (playground scripts/test/failed-cases.py).
+# tab, "cases:", and each failed case after a tab (playground scripts/test/failed-cases.py). A class
+# run alone after its batch adds a tab, "batch:", and the cases it failed in the batch (playground
+# scripts/test/suite.sh); those did not fail it, so reading stops there (ucp-4480).
 # sync appends one line per failed case per run to pool-failures.tsv beside the local ledger, in its
 # columns: the epoch the run ended, the local worktree on that branch (- when none), the branch,
 # the full test name. fleet-sessions reads both ledgers for its SHARED rows.
@@ -48,7 +50,7 @@ gh_t() {
 # itself, so one with no final newline cannot run into the next one's first line.
 failed_cases() {
   find "$1" -name summary.txt -exec awk -F'\t' '
-    /^FAIL / { for (i = 2; i <= NF; i++) if ($i == "cases:") { for (j = i + 1; j <= NF; j++) if ($j != "") print $j; next } }' {} + 2>/dev/null |
+    /^FAIL / { for (i = 2; i <= NF; i++) if ($i == "cases:") { for (j = i + 1; j <= NF && $j != "batch:"; j++) if ($j != "") print $j; next } }' {} + 2>/dev/null |
     sort -u
 }
 

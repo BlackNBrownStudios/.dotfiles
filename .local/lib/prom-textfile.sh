@@ -59,3 +59,22 @@ prom_textfile() {
   rm -f "$tmp"
   return 1
 }
+
+# The start every reporting tool shares (store-reviews, store-sales, sentry-issues): one JSON
+# document on stdout, and with `publish` its textfile too. Each calls the tool's own usage and die.
+#   prom_tool_mode [arg]   MODE for a tool whose one argument is [--json] or publish: json, or
+#                          publish; help is `usage 0`, anything else `usage`
+#   prom_tool_scratch      TMP, a scratch dir the EXIT trap removes
+prom_tool_mode() {
+  MODE=json
+  case "${1:-}" in
+    ""|--json) ;;
+    publish) MODE=publish ;;
+    -h|--help|help) usage 0 ;;
+    *) usage ;;
+  esac
+}
+prom_tool_scratch() {
+  TMP="$(mktemp -d)" || die "cannot make a scratch dir"
+  trap 'rm -rf "$TMP"' EXIT
+}

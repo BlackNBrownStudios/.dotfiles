@@ -36,7 +36,7 @@ pub fn page(
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let mut out = vec![];
     for e in &f.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let rows = shown(f, t);
     out.push(clip_line(
@@ -207,9 +207,9 @@ pub fn shepherd_page(
                         t => dur_secs((now - t as i64) as f64).into(),
                     },
                     if l.unhandled {
-                        cell(format!("unhandled: {}", l.line), p.warn())
+                        cell(format!("unhandled: {}", l.ledger_line), p.warn())
                     } else {
-                        l.line.clone().into()
+                        l.ledger_line.clone().into()
                     },
                 ]
             })
@@ -740,7 +740,7 @@ pub fn runner_page(
 fn runner_summary(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     for e in &r.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let lane = if r.lane.is_empty() {
         "no lane"
@@ -1054,9 +1054,9 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                 };
                 out.push(clip_line(
                     Line::from(vec![
-                        Span::raw(format!("  {at} {} ", t.action)),
+                        Span::raw(format!("  {at} {} ", t.verb)),
                         Span::styled(format!("{}{to} ", t.from), p.dim()),
-                        Span::raw(t.text.clone()),
+                        Span::raw(t.text.full().to_string()),
                     ]),
                     w,
                 ));

@@ -46,7 +46,7 @@ pub struct Run {
     pub at: Option<i64>,
     pub result: String,
     pub ok: Option<bool>,
-    /// A CI run's failed jobs.
+    /// A CI run's failed jobs; empty while they are not known yet.
     pub failed: Vec<String>,
     /// Where the run opens; empty when it has no page.
     pub url: String,
@@ -225,26 +225,21 @@ impl Row for Schedule {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "kind" => text(&self.kind),
-            "name" => text(&self.name),
-            "state" => text(self.state.word()),
-            "schedule" => text(&self.schedule),
-            "last" => num(self.last),
-            "took" => num(self.took),
-            "passed" => num(self.ok_at),
-            "failed" => num(self.fail_at),
-            "result" => text(&self.result),
+            "kind" => Val::dash(&self.kind),
+            "name" => Val::dash(&self.name),
+            "state" => Val::dash(self.state.word()),
+            "schedule" => Val::dash(&self.schedule),
+            "last" => Val::int(self.last),
+            "took" => Val::int(self.took),
+            "passed" => Val::int(self.ok_at),
+            "failed" => Val::int(self.fail_at),
+            "result" => Val::dash(&self.result),
             // Negated, so a header's first click (biggest first) puts the longest red on top.
             "streak" if self.streak != 0 => Val::Num(-f64::from(self.streak)),
-            "triage" => text(&self.triage),
-            "repo" => text(&self.repo),
-            "next" => num(self.next),
+            "triage" => Val::dash(&self.triage),
+            "repo" => Val::dash(&self.repo),
+            "next" => Val::int(self.next),
             _ => Val::None,
         }
     }
@@ -291,7 +286,8 @@ pub struct Schedules {
     pub summary: crate::display::Shown,
     pub rows: Vec<Schedule>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// The newest-first runs' streak and, when red, when it began. A run that neither passed nor
@@ -597,7 +593,9 @@ pub struct CiWorkflow {
 pub struct CiJob {
     pub id: String,
     pub name: Option<String>,
-    pub needs: Vec<String>,
+    /// The ids of the jobs it waits on.
+    #[serde(rename = "needs")]
+    pub deps: Vec<String>,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -608,7 +606,8 @@ pub struct CiRun {
     pub ended_at: Option<String>,
     pub status: String,
     pub conclusion: Option<String>,
-    pub failed_jobs: Vec<String>,
+    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
+    pub failed_jobs: Option<Vec<String>>,
 }
 
 /// state.json's text parsed, or why it did not.
@@ -630,7 +629,7 @@ pub fn layers(jobs: &[CiJob]) -> String {
     for _ in 0..jobs.len() {
         for j in jobs {
             let d = j
-                .needs
+                .deps
                 .iter()
                 .filter_map(|n| depth.get(n.as_str()))
                 .map(|d| d + 1)
@@ -700,7 +699,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                         took: start.zip(end).map(|(s, e)| e - s).filter(|t| *t >= 0),
                         ok: jobs::conclusion_ok(&c),
                         result: c,
-                        failed: r.failed_jobs,
+                        failed: r.failed_jobs.unwrap_or_default(),
                         url: r.url,
                     }
                 })
@@ -1391,7 +1390,7 @@ pub fn read_with(
         let board = s.spawn(|| tasks::feed(runner));
         let live = s.spawn(|| {
             runner
-                .output(&["agentctl", "liveness"].map(String::from))
+                .output(&["agentctl", "liveness", "--peek"].map(String::from))
                 .map(|(_, out)| parse_liveness(&out))
         });
         let gone = || "panicked".to_string();
@@ -1448,7 +1447,7 @@ pub fn read_with(
         .zip(&mine)
         .flat_map(|(r, m)| red_keys(r, m))
         .collect();
-    let routes = noted(reds::routes(runner, keys), "triage routes", &mut errors);
+    let routes = noted(reds::routes(keys), "triage routes", &mut errors);
     // reds::read words its own error (`fleet-bench reds: ...`).
     let reds = reds.unwrap_or_else(|e| {
         errors.push(e);
@@ -1477,7 +1476,7 @@ pub fn read_with(
         at,
         summary: Shown::sub(&summary(&rows, ci_at, at)),
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 

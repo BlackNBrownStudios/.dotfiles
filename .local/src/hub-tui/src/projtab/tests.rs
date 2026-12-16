@@ -1,5 +1,6 @@
 use super::*;
 use crate::fit::plain;
+use hub_core::display::Shown;
 use hub_core::projects::Progress;
 
 pub fn fixture() -> Projects {
@@ -69,17 +70,17 @@ fn a_page() -> Page {
         alerts: None,
         checks: None,
         check_groups: vec![],
-        flow_line: Some(
-            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0".into(),
-        ),
+        flow_line: Some(Shown::note(
+            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
+        )),
         systems: vec![
             hub_core::page::System {
                 id: "ui".into(),
-                head: "ui  25%  1 feature, 0 done  criteria 5 of 7".into(),
+                head: Shown::sub("ui  25%  1 feature, 0 done  criteria 5 of 7"),
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  behind".into(),
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
                     behind: true,
                 }],
                 closed: "+1 closed, 1 verified".into(),
@@ -88,24 +89,24 @@ fn a_page() -> Page {
             },
             hub_core::page::System {
                 id: "ci".into(),
-                head: "ci  criteria 1 of 2".into(),
+                head: Shown::sub("ci  criteria 1 of 2"),
                 ..Default::default()
             },
         ],
-        systems_says: "2 systems, 1 open epics (2 rows with no epic)".into(),
-        next_says: "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet".into(),
+        systems_says: Shown::sub("2 systems, 1 open epics (2 rows with no epic)"),
+        next_says: Shown::sub("beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet"),
         gate: None,
         next_rows: vec![hub_core::page::Requirement {
             stage: "beta".into(),
             result: "FAIL".into(),
-            requirement: "a soak test".into(),
+            requirement: Shown::note("a soak test"),
         }],
-        shipped_says: "none yet".into(),
+        shipped_says: Shown::sub("none yet"),
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
             says: hub_core::display::Shown::note("1 epic landed with no live proof"),
-            items: vec!["Saves (4 of 4 rows landed)".into()],
+            items: vec![Shown::note("Saves (4 of 4 rows landed)")],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
@@ -118,7 +119,7 @@ fn a_page() -> Page {
             older: 3,
             notes: vec!["PRs: the origin is not GitHub".into()],
         }),
-        errors: vec!["project-stage-check --systems: exited 2".into()],
+        errors: vec![Shown::note("project-stage-check --systems: exited 2")],
         ..Default::default()
     }
 }
@@ -141,7 +142,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert_eq!(l[0], "Projects > garden  on track  personal, alpha");
     assert_eq!(l[2], "  goal     the human can see where each project is");
     assert!(l[3].starts_with("  flow     ideas 3 | briefs 1"), "{l:?}");
-    assert!(l[4].starts_with("  next     beta  4 of 12 met"), "{l:?}");
+    assert!(l[4].starts_with("  next     beta 4 of 12 met"), "{l:?}");
     assert_eq!(l[5], "  project-stage-check --systems: exited 2");
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
@@ -719,10 +720,10 @@ fn deliverable(project: &str, id: &str, title: &str, system: &str, track: &str) 
         done: 8,
         total: 19,
         percent: Some(60),
-        done_says: "60% 8/19".into(),
-        step: "rows".into(),
-        brief_says: "yes".into(),
-        plan_says: "2 of 7".into(),
+        done_says: Shown::chip("60% 8/19"),
+        chain_step: "rows".into(),
+        brief_says: Shown::chip("yes"),
+        plan_says: Shown::chip("2/7"),
         plan_share: Some(2.0 / 7.0),
         prs: 3,
         eta: Some(1),
@@ -738,7 +739,7 @@ fn delivs() -> Result<Deliverables, String> {
             deliverable("demo", "d-1", "Lobby", "netcode", "on track"),
         ],
         says: Shown::note("Deliverables (2 open, 0 ready to verify, 1 on track, 1 behind)"),
-        coverage_says: "Coverage: 4 linked / 9 open rows (44%)".into(),
+        coverage_says: Shown::note("Coverage: 4 linked / 9 open rows (44%)"),
         legend: hub_core::deliverables::LEGEND,
         ..Default::default()
     })
@@ -785,8 +786,8 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     assert_eq!(
         s[3].split_whitespace().collect::<Vec<_>>(),
         [
-            "garden", "school", "days", "gameplay", "rows", "yes", "2", "of", "7", "60%", "8/19",
-            "3", "11-13", "behind"
+            "garden", "school", "days", "gameplay", "rows", "yes", "2/7", "60%", "8/19", "3",
+            "11-13", "behind"
         ]
     );
     assert!(
@@ -1081,7 +1082,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // A Coverage read without this product says why, too.
     let none = Coverage {
-        says: vec!["catalog not read".into()],
+        says: vec![hub_core::display::Shown::note("catalog not read")],
         ..Default::default()
     };
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), Some(&none), None, &pv, p, 80).0);
@@ -1195,23 +1196,30 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
 }
 
 fn past_pg() -> Page {
+    use agent_core::board_feed;
     use hub_core::project_sprints::Past;
     let mut pg = a_page();
     pg.sprint_past = vec![
         Past {
-            version: "v0.2.0".into(),
-            committed: 5,
-            delivered: 4,
-            carried: 1,
-            timing: Some("1d late".into()),
-            line: "delivered 4 of 5".into(),
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.2.0".into(),
+                committed: 5,
+                delivered: 4,
+                carried: 1,
+                timing: Some("1d late".into()),
+                line: "delivered 4 of 5".into(),
+                ..Default::default()
+            },
+            link: None,
         },
         Past {
-            version: "v0.1.0".into(),
-            committed: 3,
-            delivered: 3,
-            ..Default::default()
+            window: board_feed::Past {
+                version: "v0.1.0".into(),
+                committed: 3,
+                delivered: 3,
+                ..Default::default()
+            },
+            link: None,
         },
     ];
     pg
@@ -1295,7 +1303,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
         "personal",
         "garden",
     );
-    a.errors.push("v0.0.9: no sprints/v0.0.9.md".into());
+    a.errors.push(Shown::note("v0.0.9: no sprints/v0.0.9.md"));
     pv.across.as_mut().unwrap().table = Some(a);
     let t = draw(&pv);
     let at = t
@@ -1305,7 +1313,7 @@ fn the_sprint_tab_ends_on_by_area_across_sprints_oldest_first() {
     let body: Vec<String> = t[at + 1..]
         .iter()
         .take(4)
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| agent_core::lines::one_line(l))
         .collect();
     assert_eq!(
             body,

@@ -6,7 +6,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 
 | File | What it is |
 |---|---|
-| `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, type scale, dark mode, the two `@font-face` rules, and the body base |
+| `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, the 4px spacing scale and sidebar width, type scale, dark mode, the two `@font-face` rules, and the body base |
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
 | `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
@@ -101,7 +101,7 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 |---|---|---|
 | `.kb-card` | One opened record or block of text: a panel with a hairline border and the card radius; tighter padding at phone width | `<div class="kb-card">...</div>` |
 | `.kb-tiles` | A grid of KPI tiles, as many across as fit at 104px or more | `<div class="kb-tiles">tiles</div>` |
-| `.kb-tile` | One KPI: a label (`.tl`) over its value (`.tv`), an optional sub line (`.ts1`). `--c` (inline style) or `data-tone` hues the value; `.on` marks the selected one. A `<button>` filters, an `<a>` links | `<button class="kb-tile on" data-tone="bad"><span class="tl">STUCK</span><span class="tv">3</span></button>` |
+| `.kb-tile` | One KPI: a label (`.tl`) over its value (`.tv`), with an optional unit or split (`.ts1`) right after the value, drawn inline beside it in muted text (ui.md rule 8). `--c` (inline style) or `data-tone` hues the value; `.on` marks the selected one. A `<button>` filters, an `<a>` links | `<button class="kb-tile on" data-tone="bad"><span class="tl">STUCK</span><span class="tv">3</span></button>` |
 | `.kb-badge` | A count on a tab or a button, in the broken hue unless `data-tone` says `ok` or `warn` | `<span class="kb-badge">2</span>` |
 | `.kb-scroll` | A box whose content can be wider than it (a table, a strip of tabs or tiles): it scrolls sideways and shades each edge with more beyond it, since a phone or an overlay scrollbar shows no bar until it moves. The covers that hide a shade at its end are drawn in `--kb-scroll-bg`, the colour under the box: `.kb-card` sets it, a site's own panel sets it too, and the page's `--bg` is the default. Fill the box with `background-color`, never the `background` shorthand, which drops the shades | `<div class="kb-card kb-scroll"><table>...</table></div>` |
 
@@ -122,7 +122,7 @@ A tile's `.tl`, `.tv` and `.ts1` are defined only inside `.kb-tile`, so a site m
 A pinned site's `kit.lock` is JSON: `repo`, `commit`, `path` (this directory) and `files`, a sha256 per kit file it serves. Its image build fetches `fetch-kit.py` at the pinned commit and runs it, so a file whose hash is not the lock's fails the build before any file is written:
 
 ```dockerfile
-ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
+ADD --checksum=sha256:<sha256 of fetch-kit.py> https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/<commit>/.local/src/web-kit/fetch-kit.py /tmp/fetch-kit.py
 RUN python3 /tmp/fetch-kit.py web/kit.lock web/static/kit
 ```
 

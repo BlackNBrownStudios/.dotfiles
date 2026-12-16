@@ -27,7 +27,7 @@ const tkDash = (v) => esc(v == null || v === "" ? "-" : v);
 function tasksHead(d) {
   return pageHead("tasks", "Tasks", null, `<button type="button" class="btn" id="tasks-refresh">Refresh</button>`) +
     `<div class="muted qstats">${esc(d.count || "")}</div>` +
-    errPanels((d.errors || []).map((e) => `unread: ${e}`));
+    errPanels((d.errors || []).map((e) => `unread: ${errText(e)}`));
 }
 
 // An opened row: what the stage knows of it, then its stage's actions on its item. item-reopen

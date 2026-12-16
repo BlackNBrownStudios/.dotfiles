@@ -22,16 +22,8 @@
 
 set -euo pipefail
 
-# Resolve this script's real directory, following symlinks (portable; macOS has
-# no GNU `readlink -f`). md-export is invoked via a symlink in ~/.local/bin.
-SOURCE="${BASH_SOURCE[0]}"
-while [[ -h "$SOURCE" ]]; do
-  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
-  SOURCE="$(readlink "$SOURCE")"
-  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
-CSS="${SCRIPT_DIR}/theme.css"
+# theme.css sits beside the real script: md-export is invoked via a symlink in ~/.local/bin.
+CSS="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/theme.css"
 
 die() { printf 'md-export: %s\n' "$*" >&2; exit 1; }
 

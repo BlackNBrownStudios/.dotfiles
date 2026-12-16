@@ -55,7 +55,7 @@ const reqst = tblTab({
 const R_KIND = { test: "", human: "warn", "not yet": "muted" };
 const rLine = (r) =>
   `<tr><td>${esc(r.stage)}</td><td>${esc(r.applies.join(" "))}</td><td>${clamp2(esc(r.requirement), r.requirement)}</td>` +
-  `<td${R_KIND[r.says] ? ` class="${R_KIND[r.says]}"` : ""} title="${esc(r.check)}">${esc(r.says)}</td><td>${pDash(r.skills.join(" "))}</td></tr>`;
+  `<td${R_KIND[r.check_kind] ? ` class="${R_KIND[r.check_kind]}"` : ""} title="${esc(r.check)}">${esc(r.check_kind)}</td><td>${pDash(r.skills.join(" "))}</td></tr>`;
 
 function rBody(d) {
   const t = d.table;

@@ -42,7 +42,7 @@ load 'main'
 
   run t3_rows ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   assert_equal "$(pr_lane_keys)" 'requested row,untagged'
 }
@@ -56,7 +56,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'route the reds,retire the hook'
 }
 
-@test "tier3 gate: no area holds a row (two share timers), up to the pass limit: observer rows first, then #high, newest first" {
+@test "tier3 gate: one row an area, as a day row (two share timers, the second waits), up to the pass limit: observer rows first, then #high, newest first" {
   pr_lane_ready
   row agent-runtime agent 'add a panel' '- [ ] add a panel for y #high'
   row agent-runtime agent 'shorter briefs' '- [ ] shorter briefs for tier3 items #kpi/board_open #high'
@@ -68,10 +68,10 @@ load 'main'
   pr_lane_verdict 'retire the timer' timers; pr_lane_verdict 'retire the hook' timers; pr_lane_verdict 'add w'
 
   fill --dry-run --json
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook,retire the timer'
+  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'shorter briefs,add a column,add a panel,add w,retire the hook'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "fill --dry-run queued an item"
   [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
-  DISPATCH_PER_PASS=3 fill
+  fill
   assert_success
   assert_equal "$(pr_lane_keys)" 'add a column,add a panel,shorter briefs'
   [ "$(state_of 'retire the hook')" = '- [ ]' ] || fail "a fourth row was started"
@@ -135,7 +135,7 @@ load 'main'
 {"verdicts":[{"project": "agent-runtime", "lane": "agent", "key": "fix it", "tier": 3, "size": "S", "area": "hooks", "clear": true, "agent_only": true, "verdict": "dispatch", "rule": "fits", "reason": "tier 3"},
 {"project": "agent-runtime", "lane": "agent", "key": "vague", "tier": 3, "size": "S", "area": "hooks", "clear": false, "agent_only": true, "verdict": "skip", "rule": "unclear", "reason": "not clear"}]}
 J
-  DISPATCH_PER_PASS=5 fill
+  fill
   assert_success
   # an untagged agent-runtime row goes to the judge as its tier-3 copy, so tier 3 is the highest it may dispatch at
   grep -qF '"key":"fix it"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -296,8 +296,16 @@ J
   run cat "$NOTES_FIXTURE/fb.log"
   assert_output --regexp '^triage --backs ef56 [0-9]+ links$'
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_output --partial 'came back after each earlier fix merged: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item'
+  assert_output --partial 'came back after each earlier close: o/r#5 (item ar-1, finished 2026-11-20T00:00:00Z), o/r#6 (item ar-3, finished 2026-11-21T00:00:00Z). So this is its cause item, the one owner of the loop'
   assert_output --partial 'before and after (fix-red step 5); the probe output now is in /st/links.out. Before any fix'
+  refute_output --partial 'for an alert'
+  # an alert's cause item names its rule's for: and threshold as the check that may be wrong
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug r4 --tags 'red alert cause:ab9f cause retry:ar-1,ar-3' "check(alert): Drift on h1" >/dev/null
+  cmd_start --item r4 >/dev/null || fail "start r4"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial 'what it counts; for an alert, its rule'
+  assert_output --partial 'for: duration or threshold), not the system'
   # ar-6929: a final item's brief carries what each earlier try recorded, and how to name a human-only step
   : > "$NOTES_FIXTURE/cmds.log"
   agent-queue add --project game --slug f1 --tags 'red cause:gh78' "fix f" >/dev/null
@@ -634,6 +642,33 @@ J
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
   unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
+}
+
+# 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows
+# on a pending ask and called an area-held row "listed and runnable".
+@test "requested-stalled: an unlisted project's row on a pending ask is not named, one with no gate names why its project is unlisted, and an area-held row names its holder (ar-9843)" {
+  mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/sketch"
+  project game beta "$SANDBOX/repos/game"
+  project sketch draft "$SANDBOX/repos/sketch"
+  local old; old=$(date -u -d '-4 days' +%F)
+  row sketch agent sk-1 "- [ ] fix(sketch): old ask on an open ask #requested since:$old $T #ask/a1 <!-- id:sk-1 -->"
+  row sketch agent sk-2 "- [ ] fix(sketch): old ask, no gate #requested since:$old $T <!-- id:sk-2 -->"
+  row game agent gm-1 "- [ ] fix(game): old ask, area held #requested since:$old $T <!-- id:gm-1 -->"
+  gate_ask a1 pending
+  verdict game agent gm-1 dispatch S 1 jump
+  started_item other-1 lab:other-1 run jump
+  run cmd_requested_stalled
+  assert_failure 1
+  refute_output --partial '  sk-1 ('
+  assert_output --regexp '  sk-2 \(sketch, [0-9]+h\): dispatch does not list project sketch: it is a draft \(stage draft\)[^;]*; never judged'
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): waits on area game/jump, which other-1 \(running\) holds; last verdict dispatch'
+  # NEGATIVE CONTROL: the ask answered, sk-1 is named like sk-2; the area free, gm-1 is listed and runnable.
+  gate_ask a1 answered judge
+  rm "$AGENT_QUEUE_DIR"/running/*-other-1.md
+  run cmd_requested_stalled
+  assert_failure 1
+  assert_output --regexp '  sk-1 \(sketch, [0-9]+h\): dispatch does not list project sketch: '
+  assert_output --regexp '  gm-1 \(game, [0-9]+h\): listed and runnable, no pass started it'
 }
 
 @test "idle pool rank: fill reads the pool from prometheus and picks a row on an idle pool ahead of another project's on a tie, naming and logging it; a busy pool or no knob gives no boost" {

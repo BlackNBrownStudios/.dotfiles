@@ -18,7 +18,7 @@
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session, here:<slug> waiting here,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), handed:row:<id> pr <n>
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
@@ -28,6 +28,7 @@
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
 #                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
 #                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
+#                [<landers: its own running items own_parked_pr stamped pr_owner: land (item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
 # <git> is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
 # Who must act decides before whether the session is active: an ask waits on the human, and
@@ -150,16 +151,27 @@ queue_gate() {
 # suite.sh gate prints into Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background
 # shell idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a minute
 # (2026-11-10 agent-92's gate-and-land.sh, 2h behind #2103, read STALLED CI red, ar-1334). The mtime is the event; a
-# gate that ended leaves a log whose age only grows. idle_min and the wake and close reads keep the transcript's own idle.
+# gate that ended leaves a log whose age only grows. A local shell that is no gate or test (job jobs or none) counts the
+# write to any open task's output file the same way (open_tasks, ar-9004); a worker's row has no output file to read.
+# idle_min and the wake and close reads keep the transcript's own idle.
 gate_log_idle() {
-  local idle="$5" age root
+  local idle="$5" age root logs="$FLEET_GATE_LOGS"
   local -a outs=()
-  { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; }; then
+    # No gate or test: only an open task's own output file counts (not the worktree's gate logs), and only a row already idle
+    # past FLEET_IDLE_MIN is worth the transcript scan. The file's mtime is trusted, as a gate's is (ar-9004, 2026-12-11
+    # hp-victus dotfiles-agent-30: a paced purge printing as it went read STALLED).
+    [ -n "${6:-}" ] && [ "$idle" -ge "$FLEET_IDLE_MIN" ] || { echo "$idle"; return; }
+    mapfile -t outs < <(open_tasks "$6" | cut -f2)
+    logs=""
+  else
+    { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+    [ "$1" != - ] || [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
+  fi
   if [ "$1" = - ]; then
     # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
     root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
-    [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
-    age="$(gate_log_min "$root" "${outs[@]}")"
+    age="$(FLEET_GATE_LOGS="$logs" gate_log_min "$root" "${outs[@]}")"
   else
     age="$(jq -r '.log_min // empty' <<<"$7" 2>/dev/null)"
   fi
@@ -316,9 +328,9 @@ live_wait() {
   if [ -r "$conf" ]; then
     # Each line's text must start the process's argv, past the wrappers (time_use_argv_lines, the rule the other readers
     # share), so `vim x.bats` and `grep make test` are not a test run. gate beats test beats build whatever the line order.
-    want="$(printf '%s\n' "${cmds[@]}" | jq -nRr --argjson lines "$(time_use_argv_lines)" '
+    want="$(printf '%s\n' "${cmds[@]}" | jq -nRr --slurpfile lines <(printf '%s\n' "$(time_use_argv_lines)") '
       [inputs] as $cmds
-      | first(("gate", "test", "build") as $k | $lines[] | select(.kind == $k and (.re as $re | any($cmds[]; test($re)))) | $k) // empty')" \
+      | first(("gate", "test", "build") as $k | $lines[0][] | select(.kind == $k and (.re as $re | any($cmds[]; test($re)))) | $k) // empty')" \
       || { echo "fleet-sessions: live_wait could not match $conf; it reads no wait" >&2; want=""; }
     [ -z "$want" ] || { echo "$want"; return 0; }
   fi
@@ -346,20 +358,21 @@ git_checkout() {
     || [[ "$1" =~ ^([^\ ]*/)?git-lfs[[:space:]]+(smudge|filter-process|pull|fetch|checkout)([[:space:]]|$) ]]
 }
 
-# queue_gate_of <cwd> [<claude pid>] [<worker wait>] -> "<minutes>\t<repo>\t<pr>" of the oldest FLEET_QUEUE_GATES process live_wait
+# queue_gate_of <cwd> [<claude pid>] [<worker wait>] -> "<minutes>\t<repo>\t<pr>\t<dir>" of the oldest FLEET_QUEUE_GATES process live_wait
 # would find, or nothing. <minutes> is how long the session has waited its landing turn (ar-2525: 2026-11-15
 # unity-core-playground-agent-3's gate-and-land.sh sat 3.5h behind #2733 with #2726 green); one `ps` of the matched
 # pids, and a pid gone since the snapshot reads nothing. collect asks for a session whose open job is queue and for
 # one whose PR is held by the landing queue or a train, since a gate-and-land behind another PR's re-check can read
 # as another open job (ar-3486: agent-27 #2900 behind #2539 read overdue). <repo> is the owner/repo that gate lands in
 # (agent-land's own order: --repo, the item's recorded pr:, its cwd's origin) and <pr> the number `agent-land <N>`
-# names, each "-" when the command line or checkout does not say. A worker's process gives its age from <worker wait>
-# and no checkout here.
+# names, each "-" when the command line or checkout does not say. <dir> is the oldest gate's own working directory (the
+# worktree it runs in, which names the project the wait is in); "-" for a worker's process, which gives its age from
+# <worker wait> and no checkout here.
 # Why: a lander the session runs from another repo's worktree (2026-11-21 lab/dotfiles-agent-24: a gate-line.py --land
 # on unity-core-playground #2492) waits on that repo's PR, and the landing line read the session's own, `dotfiles PR
 # #2492` (ar-4303).
 queue_gate_of() {
-  local pid cmd pids="" age top="" old="" repo="" pr=- dir
+  local pid cmd pids="" age top="" old="" repo="" pr=- dir=
   local -A cmds=()
   while IFS=$'\t' read -r pid cmd; do
     if [ -n "$pid" ] && queue_gate "$cmd"; then pids+="${pids:+,}$pid"; cmds[$pid]="$cmd"; fi
@@ -373,6 +386,8 @@ queue_gate_of() {
             else ps -o etimes=,pid= -p "$pids" 2>/dev/null; fi)
   [ -n "$top" ] || return 0
   cmd="${cmds[$old]:-}"
+  # A worker's pid names another machine's process: its cwd is not this one's.
+  [ -n "${3:-}" ] || dir="$(readlink "/proc/$old/cwd" 2>/dev/null)" || dir=
   # agent-land <pr>'s number: its first bare integer before --plan and --phase (their text holds numbers), past any --flag value.
   if [[ "$cmd" =~ agent-land[[:space:]](.*) ]]; then
     local -a w; read -ra w <<<"${BASH_REMATCH[1]}"
@@ -395,23 +410,22 @@ queue_gate_of() {
     fi
     if [ -z "$repo" ]; then
       repo=-
-      # A worker's pid names another machine's process: its cwd is not this one's.
-      if [ -z "${3:-}" ] && dir="$(readlink "/proc/$old/cwd" 2>/dev/null)" && [ -n "$dir" ]; then repo="$(origin_repo "$dir" 2>/dev/null)" || repo=-; fi
+      if [ -n "$dir" ]; then repo="$(origin_repo "$dir" 2>/dev/null)" || repo=-; fi
     fi
   fi
   [ -n "$repo" ] || repo=-
-  printf '%s\t%s\t%s\n' $(( top / 60 )) "$repo" "$pr"
+  printf '%s\t%s\t%s\t%s\n' $(( top / 60 )) "$repo" "$pr" "${dir:--}"
 }
 
-# queue_wait_of <cwd> <claude pid> <git dir or -> [<worker wait>] -> "<minutes>\t<repo>\t<pr>" of queue_gate_of, each "-" when unknown, the repo
+# queue_wait_of <cwd> <claude pid> <git dir or -> [<worker wait>] -> "<minutes>\t<repo>\t<pr>\t<dir>" of queue_gate_of, each "-" when unknown, the repo
 # "-" too when it is the row's own (<git dir>'s origin, compared case-insensitively): only a lander run from another
-# repo's worktree names its repo (ar-4303).
+# repo's worktree names its repo (ar-4303). <dir> is the gate's working directory, always given: collect names its project.
 queue_wait_of() {
-  local w r p own=-
-  IFS=$'\t' read -r w r p < <(queue_gate_of "$1" "$2" "${4:-}")
+  local w r p d own=-
+  IFS=$'\t' read -r w r p d < <(queue_gate_of "$1" "$2" "${4:-}")
   [ "$3" = - ] || own="$(origin_repo "$3" 2>/dev/null)" || own=-
   [ "${r,,}" != "${own,,}" ] || r=-
-  printf '%s\t%s\t%s\n' "${w:--}" "${r:--}" "${p:--}"
+  printf '%s\t%s\t%s\t%s\n' "${w:--}" "${r:--}" "${p:--}" "${d:--}"
 }
 
 # wait_procs <cwd> [<claude pid>] [<worker wait>] -> "pid<TAB>command line" of each process live_wait reads: wp_procs'
@@ -469,16 +483,18 @@ self_wait() {
     }'
 }
 
-# api_error_stop <transcript>: "<code>\t<timestamp to the minute>" when the transcript's last message
+# api_error_stop <transcript> [<end line>]: "<code>\t<timestamp to the minute>" when the transcript's last message
 # is Claude Code's own `API Error: <code>` line (claude_end: a provider end; a limit notice
 # with no code is the limit watch's), else nothing. The
 # CLI retries first, so that line means the turn is over and only a message restarts it. 2026-11-13
 # 01:46-01:51 PST a transient Cloudflare 403 stopped 10 sessions at an idle prompt; each read WORKING
 # until it tripped overdue, and three never moved without a nudge. Only the tail is read (a first
-# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last.
+# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last. A worker's row
+# gives claude_end's line as <end line>, read where its transcript is; that line is then the only source.
 api_error_stop() {
   local why code at
-  IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true
+  if [ -n "${2:-}" ]; then IFS=$'\t' read -r why code at <<<"$2" || true
+  else IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true; fi
   [ "${why:-}" != provider ] || printf '%s\t%s\n' "$code" "$at"
 }
 
@@ -509,23 +525,26 @@ resume_killed_gate() {
       | [$n, (.timestamp // "-")[:16], ([$c | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0]] | join(" "))] | @tsv' 2>/dev/null | tac)
 }
 
-# stopped_bucket <transcript> <bucket> <main red|-> -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
+# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
 # its own stop line, else nothing: nothing in such a session wakes without a message. An API Error (api_error_stop) replaces
-# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run). A resume that killed a background gate or test
+# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run) and a STALLED, LANDED or UNCLEAR one that reads "clean, nothing
+# on the branch": a stop with no work to show is the stop's own fact (ar-8599). A resume that killed a background gate or test
 # (resume_killed_gate) replaces a WORKING or STALLED one, since rerunning it is the next step whatever the tree reads, but
 # not a nightly-red suspect, a PR conflict or a red CI run, whose own nudge comes first (ar-1902 review).
 stopped_bucket() {
   local s k at
-  if [[ "$2" == WORKING* ]]; then
-    s="$(api_error_stop "$1")"
-    [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; }
-  fi
+  case "$2" in
+    WORKING* | STALLED*"clean, nothing on the branch"* | LANDED*"clean, nothing on the branch"* | UNCLEAR*"clean, nothing on the branch"*)
+      s="$(api_error_stop "$1" "${4:-}")"
+      [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; } ;;
+  esac
   case "$2" in
     WORKING*) ;;
     "STALLED PR #"*" conflicts with the default branch" | "STALLED PR #"*" CI red") return 0 ;;
     STALLED*) [ "$3" = - ] || return 0 ;;
     *) return 0 ;;
   esac
+  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
   IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
   [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
 }
@@ -550,6 +569,7 @@ stopped_bucket() {
 pending_wakes() {
   [ -s "${1:-}" ] || return 0
   local since="${2:--}"; [[ "$since" =~ ^[0-9]+$ ]] || since=9999999999
+  # bounded: a number, flag or timestamp
   { grep -a -E 'Scheduled recurring job|Scheduled one-shot task|Cancelled job|scheduled_task_fire|Monitor started \(task|Successfully stopped task|<task-id>|"name":"ScheduleWakeup","input"' "$1" 2>/dev/null || :; } \
     | { grep -a -v '^{"type":"api-request' || :; } | jq -Rrn --argjson since "$since" --argjson now "$3" '
     def text: if type == "array" then map(.text? // "") | join(" ") else tostring end;
@@ -680,8 +700,7 @@ bucket_facts() {
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
       elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
       elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
-      elif [ "$landed" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
-      else plan_bucket "clean, nothing on the branch" "$phases" "$next" 0 "$item" "$cron" "$carried"; fi ;;
+      else clean_bucket "$landed" "$phases" "$next" "$item" "$cron" "$carried" "${26:--}" "${17:--}"; fi ;;
   esac
 }
 
@@ -752,27 +771,38 @@ handed_off() {
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
 # <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> the item the bucket reads:
-# handed:<slug> pr <n> when the PR is open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a
-# re-gate item it was handed to), and handed_off passes on it, so the row reads the PR as that item's (ar-5184);
+# handed:<slug> pr <n> when the PR is open, pr_owner names an open item that owns it, and handed_off passes on it, so the
+# row reads the PR as that item's: with the answer - or moved:, an item whose pr: lists it (a re-gate item it was handed
+# to, ar-5184) or a land step of it; with own: or here:, a land step of it only, the follow-up the session filed to land
+# its item's PR behind a blocker (agent-land <N> --item <slug>, held after: it; landing.md "Blocked on another queue
+# item"), while a re-gate item beside a running item is still that item's work, and the session's own items are never their
+# own owner (a land step requeued while its session holds it). agent-33 sat keep on #5733 with
+# ar-9360 waiting here and land-ar-9360-once-git-kblab-me-answers queued behind hold:forgejo (ar-9523);
 # handed:row:<id> pr <n> when no item does, the answer is moved: and the item's own board row is gated and names the PR
 # (gated_row_owner: the item was returned to its row with the PR, ar-8167); else the answer, so a moved: one keeps its
 # relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
 handed_item() {
-  local h="" repo
-  if [ "$3" = OPEN ] && { [ "$2" = - ] || [ "$2" = moved ]; }; then h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")"; fi
+  local h="" repo o
+  if [ "$3" = OPEN ]; then
+    case "$2" in
+      - | moved) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")" ;;
+      own | here) o="${1#*:}"; h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}" '' "${o%% *}")" ;;
+    esac
+  fi
   if [ -z "$h" ] && [ "$3" = OPEN ] && [ "$2" = moved ] && [ "${13:--}" != - ] && repo="$(pr_repo "$5" "$6")"; then h="$(gated_row_owner "${13}" "$repo" "$7")"; fi
   if [ -n "$h" ] && handed_off "handed:$h pr $7" "$7" "$8" "$9" "${10}"; then echo "handed:$h pr $7"; else echo "$1"; fi
 }
 
-# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
-# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>: pr_repo), else nothing. A bare pr:
+# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
+# pr_repo), or that is a land step of it (its title, lands_pr), else nothing. A bare pr:
 # number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
 # session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
 # A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
 pr_owner() {
   local repo
   [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
-  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
+  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" "${8:--}" "${5:-}" "${6:-}" "$1" 1
 }
 
 # pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else
@@ -850,7 +880,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
+        red="${13:--}" phases="${14:--}" next="${15:--}" item="${20:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -877,7 +907,7 @@ work_blockers() {
           elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
-      cs="$(canary_open "${20:--}")"
+      cs="$(canary_open "${20:--}")"; [ $((dirty + ahead)) -gt 0 ] || item="$(lander_rest "$item" "${26:--}" "${17:--}")"
       if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
       elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
       else
@@ -885,8 +915,8 @@ work_blockers() {
         [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
       fi ;;
   esac
-  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here.
-  [ "$left" = 1 ] ||
+  # A failed validation (validate_failed_bucket), an item that moved on with the PR (pr_left) or a lander that ended its turn (lander_rest) took its phases along.
+  [ "$left" = 1 ] || [[ "${20:--}" == own:* && "$item" = - ]] ||
   case "$phases" in
     # An item that moved on took the work with it: nothing here is left to finish.
     -) [ "$merged" = 1 ] || [[ "${20:--}" == moved:* ]] || b+=("no plan file and $mwhy") ;;
@@ -895,11 +925,11 @@ work_blockers() {
     *) if [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; then :
        else b+=("next phase: $next"); fi ;;
   esac
-  if [[ "${20:--}" == own:* ]]; then
+  if [[ "$item" == own:* ]]; then
     # Every phase ticked or held by another item leaves only the item to close (the requeued
     # case, ucp-agent-82 2026-11-11: apo-120 stayed open after its partial landing while its
     # phases ran as items elsewhere). Its close verdict is then after, not keep.
-    local own="${20#own:}" held=0
+    local own="${item#own:}" held=0
     case "$phases" in -|none|missing) ;; *) { [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; } && held=1 ;; esac
     for id in ${own//,/ }; do
       if [ "$held" = 1 ]; then b+=("its item $id is still open with every phase done or queued")
@@ -945,17 +975,65 @@ carried_by() {
 # and the item's idle session has nothing to do: carried like a filed item, never STALLED (ar-3580: ucp-671 PR #2506 on
 # agent-37's branch, in train #2919, read STALLED on agent-15). A red PR is nobody's landing, so the row stays STALLED.
 # The store is read with its checks, once per repo per pass (repo_prs): a PR merged since the last poll reads open for
-# at most one poll. A repo the store cannot answer for carries nothing.
+# at most one poll. A repo the store cannot answer for carries nothing. A green PR untouched for FLEET_GREEN_IDLE_MIN
+# and not in the merge queue carries nothing either: a lander or train that holds it pushes, edits or merges it well inside that, so no one is
+# landing it and its session reads STALLED, which the shepherd nudges (2026-12-15: 17 green PRs sat 2 days after
+# agent-land died on the private forge's 403, their sessions read WORKING and nothing re-ran a landing).
+# A lander's item (item_landers) records the PR its own session lands, so it carries nothing: a live agent-land
+# reads WORKING already (ar-9777).
+: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
+[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
+# shellcheck source=../../../lib/fmt.sh
+[ -n "${JQ_EPOCH:-}" ] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/fmt.sh"   # JQ_EPOCH: the iso-time owner
 item_open_prs() {
   local refs repo out=""
-  refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
+  refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.pr_owner // "") != "land" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
       | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
   [ -n "$refs" ] || { printf -- -; return; }
   while IFS= read -r repo; do
-    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" '.[] | select(.state == "OPEN" and (.ci // "") != "FAIL") | "\($r)#\(.number)"')"$'\n'
+    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" "$JQ_EPOCH"'.[]   # bounded: one integer
+      | select(.state == "OPEN" and (.ci // "") != "FAIL")
+      | select(.ci != "PASS" or .merge_queue == true
+          or ((.updated_at // "") | epoch // now) > now - $idle)
+      | "\($r)#\(.number)"')"$'\n'
   done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
   out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
   printf '%s' "${out:--}"
+}
+
+# item_landers <queue lines: q_row> <comma list of a session's own item slugs> -> the comma list of those running items
+# own_parked_pr (fleet-dispatch adopt.sh) stamped `pr_owner: land`, else -. A lander's session is its item's one landing
+# attempt: once its turn ended with a clean tree and nothing on its branch, nothing here is left to lose, and
+# fleet-dispatch reap moves the running item of a closed session to review, where own_parked_pr starts the next try
+# (lander_rest). 2026-12-12..14 landers that agent-land refused on hold forgejo sat idle for days, each read carried
+# by its own PR and held a dispatch slot (ar-9777).
+item_landers() {
+  local out
+  out="$(jq -r --arg own ",$2," 'select(.state == "running" and .pr_owner == "land" and (.slug // "") != ""
+      and (.slug as $s | $own | contains("," + $s + ","))) | .slug' <<<"$1" 2>/dev/null | sort -u | paste -sd, -)"
+  printf '%s' "${out:--}"
+}
+
+# clean_bucket <landed> <phases> <next> <item> <cron> <carried> <landers> <job> -> bucket_facts' answer for a clean tree with
+# nothing on the branch and no PR: DONE once every own item is a lander that ended its turn (lander_rest), else the plan's.
+clean_bucket() {
+  local rest; rest="$(lander_rest "$4" "$7" "$8")"
+  if [[ "$4" == own:* && "$rest" = - ]]; then
+    echo "DONE clean, nothing on the branch, its lander item ${4#own:} ended its turn: reap hands it back to own_parked_pr"
+  elif [ "$1" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $1 merged" "$2" "$3" 1 "$rest" "$5" "$6"
+  else plan_bucket "clean, nothing on the branch" "$2" "$3" 0 "$rest" "$5" "$6"; fi
+}
+
+# lander_rest <item_of's answer> <landers: item_landers' answer> <job> -> an own:<slugs> answer without its lander slugs, -
+# when none is left, any other answer as given. A live gate or queue waiter (agent-land) is the lander still landing: as
+# pr_left and handed_off, the answer is then left whole, and the session_bucket gate and shell branches read it WORKING. bucket_facts and work_blockers read it only for a clean tree with nothing
+# on the branch and no PR: a lander there neither names the row nor holds it.
+lander_rest() {
+  [[ "$1" == own:* && "${2:--}" != - && "${3:--}" != gate && "${3:--}" != queue ]] || { printf '%s' "$1"; return; }
+  local s out=""
+  local IFS=,
+  for s in ${1#own:}; do [[ ",$2," == *",$s,"* ]] || out="${out:+$out,}$s"; done
+  printf '%s' "${out:+own:$out}"; [ -n "$out" ] || printf -- -
 }
 
 # session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries

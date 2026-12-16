@@ -123,7 +123,7 @@ function click(id, dataset, row) {
 }
 
 test("the list is one table row per project with its counts, and the card's words stay on the card", () => {
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", phases: { done: 1, total: 3, next: shown("next", "web") } }];
   const { cards } = draw(list([card({ running, state: "at risk", state_level: "warn", queued: 2, waiting: 1, in_flight: true, prio: "focus", net7d_cell: "+120", growing: true, status: NOTE, status_date: "2026-11-05", pace: 4.3, doing: 1, hot: 1, today: { shipped: 3, checks: 1 }, oldest: "30h" }), card({ profile: "personal", name: "garden", state: "parked", state_level: null, stage: "", version: null, window: null, window_share: null, window_says: "no window", window_cell: "no window", due_cell: "-", summary: "no version no rows", oldest: "" })], { unlinked: ["dotfiles: tidy"] }));
   assert.match(cards, /<h2 class="sec" id="sec-cards">Projects <span class="n">2<\/span><\/h2>/);
   assert.doesNotMatch(cards, /qstats|progress is the open version/, "the in-flight count is its state chip");
@@ -186,26 +186,26 @@ test("with a project open every card is read, and an answer for a list no longer
 });
 
 const page = {
-  project: "demo", flow_line: "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
+  project: "demo", flow_line: shown("note", "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0"),
   need_count: 5,
   need_groups: [
-    { kind: "verify", says: shown("note", "1 epic landed with no live proof"), items: ["verify: Saves (4 of 4 rows landed, no live proof)"] },
-    { kind: "plan", says: shown("note", "2 plans with no epic"), items: ["plan with no epic: a", "plan with no epic: <b>"] },
-    { kind: "stage", says: shown("note", "1 beta check failing, 1 for a human"), items: ["HUMAN sign off", "FAIL a soak test"] },
+    { kind: "verify", says: shown("note", "1 epic landed with no live proof"), items: [shown("note", "verify: Saves (4 of 4 rows landed, no live proof)")] },
+    { kind: "plan", says: shown("note", "2 plans with no epic"), items: [shown("note", "plan with no epic: a"), shown("note", "plan with no epic: <b>")] },
+    { kind: "stage", says: shown("note", "1 beta check failing, 1 for a human"), items: [shown("note", "HUMAN sign off"), shown("note", "FAIL a soak test")] },
   ],
   alerts: { says: shown("note", "2 watches, 1 firing"), level: "bad", link: "#alerts?q=project:demo" },
   checks: { says: shown("note", "Partial outage: api"), level: "bad", link: "#releases/apps/demo" },
   systems: [
-    { id: "ui", head: "ui  25%  1 feature, 0 done  criteria 5 of 7", percent: 25, closed: "+1 closed, 1 verified", criteria_met: 5, criteria_total: 7,
+    { id: "ui", head: shown("sub", "ui 25% 1 feature, 0 done criteria 5 of 7"), percent: 25, closed: "+1 closed, 1 verified", criteria_met: 5, criteria_total: 7,
       features: 1, features_done: 0, standing: 1, open_rows: 3, behind: 1, wave: { id: "de-9", title: shown("title", "Menus"), percent: 25, more: 2 },
-      epics: [{ id: "de-9", line: "Menus  25%  [rows]  behind", behind: true }] },
-    { id: "ci", head: "ci  criteria 1 of 2", percent: null, epics: [], closed: "", criteria_met: 1, criteria_total: 2, features: 0, features_done: 0, standing: 0, open_rows: 0, behind: 0, wave: null },
+      epics: [{ id: "de-9", line: shown("note", "Menus 25% [rows] behind"), behind: true }] },
+    { id: "ci", head: shown("sub", "ci criteria 1 of 2"), percent: null, epics: [], closed: "", criteria_met: 1, criteria_total: 2, features: 0, features_done: 0, standing: 0, open_rows: 0, behind: 0, wave: null },
   ],
-  systems_says: "2 systems, 1 open epics (2 rows with no epic)", next_says: "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet",
+  systems_says: shown("sub", "2 systems, 1 open epics (2 rows with no epic)"), next_says: shown("sub", "beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet"),
   gate: { stage: "beta", met: 4, total: 12, fail: 1, human: 1 },
   // hub-core sorts them (`Requirement::rank`): failing first, then a human's.
-  next_rows: [{ stage: "beta", result: "FAIL", requirement: "a soak test" }, { stage: "beta", result: "HUMAN", requirement: "sign off" }, { stage: "beta", result: "TODO", requirement: "a playtest" }],
-  shipped_says: "none yet", shipped: [], errors: [],
+  next_rows: [{ stage: "beta", result: "FAIL", requirement: shown("note", "a soak test") }, { stage: "beta", result: "HUMAN", requirement: shown("note", "sign off") }, { stage: "beta", result: "TODO", requirement: shown("note", "a playtest") }],
+  shipped_says: shown("sub", "none yet"), shipped: [], errors: [],
   release_tab: { versions: [], apps: [], legacy_versions: [], legacy_apps: [], line_text: "no app releases under this project, so no line", legacy_says: "0 versions, 0 apps", elsewhere: [], errors: [] },
   timeline: { says: shown("note", "7d: 1 commit (1 red on CI), 1 PR"), older: 3, notes: ["PRs: the origin is not GitHub"], lines: [
     { line: "2h  commit  fix the menu  CI red", level: "bad", url: "https://ci.example/run/1" },
@@ -217,7 +217,7 @@ const pinOf = (pane, id) => (pane.match(new RegExp(`<div data-pin="${id}"( hidde
 
 test("an opened project is a header and an inner tab strip over Overview, never every epic's tasks", async () => {
   ctx.answers = { "/api/projects/demo/page": page, "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
-  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: "web" } }];
+  const running = [{ slug: "s1", title: shown("title", "wire the bar"), project: "demo", row: "ar-9", phases: { done: 1, total: 3, shown: "1/3", next: shown("next", "web") } }];
   const flight = { says: { role: "note", text: "In flight: 1 running -> Flow (project:demo)" }, n: 1, level: "neutral", href: "#flow?q=project:demo" };
   const c = card({ running, flight, state: "on track", state_level: "ok", counts: "1 running, 0 waiting, 0 queued; 1 rows #requested, 2 in the inbox", status: NOTE, status_date: "2026-11-05", version_lines: ["v0.2.0: 2 open epics, 5 of 20 points done <b>"] });
   let { head, pane } = draw(list([c]), "bnb/demo");
@@ -231,7 +231,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(head, /<div class="cline">alerts: <a class="bad" href="#alerts\?q=project:demo">2 watches, 1 firing<\/a><\/div>/);
   // The checks line opens the app's status page, and sits between releases and alerts.
   assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
-  assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta  4 of 12 met, 1 failing/);
+  assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta 4 of 12 met, 1 failing/);
   // The strip: Overview open, its count what needs the human (1 verify, 2 plans, 2 checks), Stage's the failing checks.
   assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
@@ -422,6 +422,24 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
   assert.doesNotMatch(read().rows, /data-reopen=/, "negative control: no reopen when hub-core gives none");
+});
+
+// nc-160: an open human row goes to the AI lane by its id, not started; the row reads agent at once.
+test("a human row with an id goes to the AI lane by its id, and an agent row has no such button", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.input = { human: { ...rows[0], lane: "human", owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.human] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.match(read().rows, /data-lane="0" title="onto the agent board, not started"[^>]*>To AI lane<\/button>/);
+  ctx.sent = [];
+  click("b-root", { lane: "0" });
+  await settle(); await settle();
+  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", lane: "human", raw: rows[0].raw });
+  assert.equal(vm.runInContext("bst.feed.rows[0].lane", ctx), "agent", "the patched row reads the agent lane");
+  assert.match(vm.runInContext("bst.msg", ctx), /dm-4 is on the AI lane, not started/);
+  vm.runInContext(`bst.feed = { ...bst.feed, rows: [${JSON.stringify(rows[0])}] }; bst.sel = null; bst.render();`, ctx);
+  click("b-root", {}, "0");
+  assert.doesNotMatch(read().rows, /data-lane=/, "NEGATIVE CONTROL: no lane action from hub-core, no button");
 });
 
 test("an edit sends new text or words to add, and a detail line alone when the text is unchanged", async () => {
@@ -808,12 +826,12 @@ test("the Board count is written only from a current answer with a number", asyn
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", step: "rows", brief_says: "yes", plan_says: "2 of 7", prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", step: "landed", brief_says: "no", plan_says: "", prs: 0, eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: shown("chip", "75% 3/4"), step: "rows", brief_says: shown("chip", "yes"), plan_says: shown("chip", "2/7"), prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: shown("chip", "100% 2/2"), step: "landed", brief_says: shown("chip", "no"), plan_says: shown("note", ""), prs: 0, eta: null, eta_day: "", track: "verify" },
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
-    coverage_says: "Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config", legend: "percent is by size, then rows done/all",
+    coverage_says: sh("Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config"), legend: "percent is by size, then rows done/all",
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
       states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
@@ -838,7 +856,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
   assert.match(html, /home-config; percent is by size, then rows done\/all/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2 of 7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);
 });
@@ -907,8 +925,8 @@ const ladder = (o = {}) => ({
   ...o,
 });
 const reqs = () => ({
-  rows: [{ stage: "dev", applies: ["base"], requirement: "CI runs on <every> PR", check: "`ci-green`", kind: "predicate", skills: ["fix-ci"], says: "test" },
-    { stage: "prod", applies: ["game", "store"], requirement: "Store page signed off", check: "human", kind: "human", skills: [], says: "human" }],
+  rows: [{ stage: "dev", applies: ["base"], requirement: "CI runs on <every> PR", check: "`ci-green`", kind: "predicate", skills: ["fix-ci"], check_kind: "test" },
+    { stage: "prod", applies: ["game", "store"], requirement: "Store page signed off", check: "human", kind: "human", skills: [], check_kind: "human" }],
   says: "", table: ladTable(["stage", "applies", "requirement", "check", "by"], 2, [{ name: "all", n: 2 }]),
 });
 const drawLadder = async (l) => {
@@ -957,23 +975,23 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
 // A display::Shown as the page sends it.
 const sh = (text) => ({ role: "note", text });
 // hub_core::departments for one product, as /api/projects/{key}/departments sends it.
-const dept = (id, title, o = {}) => ({ id, title: sh(title), question: `Is ${title} in hand?`, cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: "no kb_project_number series for it", pipes: [], checks: [], grafana: null, outbound: [], outbound_says: "", ...o });
+const dept = (id, title, o = {}) => ({ id, title: sh(title), question: shown("sub", `Is ${title} in hand?`), cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: sh("no kb_project_number series for it"), pipes: [], checks: [], grafana: null, outbound: [], outbound_says: sh(""), ...o });
 const depts = () => ({
   says: "",
   product: {
     profile: "bnb", name: "demo", stage: "beta", type: "game", stage_rank: 3,
     depts: [dept("analytics", "Analytics"), dept("marketing", "Marketing", {
         cell: "amber", needs: [{ level: "warn", says: sh("post \"devlog\" on reddit has waited 9 days on your review (ask Ab12Cd)") }],
-        outbound: [{ id: "261115-aaaaaa", channel: "reddit", kind: "post", title: shown("title", "devlog"), state: "review", verdict: "", reviewed_by: "", url: "", created: 1794700000, sent: null, results: "" },
-          { id: "261114-bbbbbb", channel: "bluesky", kind: "mockup", title: shown("title", "clip"), state: "sent", verdict: "hand", reviewed_by: "human", url: "https://bsky.app/x", created: 1794600000, sent: 1794650000, results: "9 wishlist adds 7d, so far to 2026-11-16" }],
+        outbound: [{ id: "261115-aaaaaa", channel: "reddit", kind: "post", title: shown("title", "devlog"), state: "review", verdict: "", reviewed_by: "", url: "", created: 1794700000, sent: null, results: sh("") },
+          { id: "261114-bbbbbb", channel: "bluesky", kind: "mockup", title: shown("title", "clip"), state: "sent", verdict: "hand", reviewed_by: "human", url: "https://bsky.app/x", created: 1794600000, sent: 1794650000, results: sh("9 wishlist adds 7d, so far to 2026-11-16") }],
       }),
       dept("legal", "Legal", {
         cell: "red", required: true, due_at: "beta",
         needs: [{ level: "bad", says: sh("privacy policy: no privacyUrl in game.json") }],
-        checks: [{ item: "privacy policy", state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
-          { item: "support URL", state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
+        checks: [{ item: shown("name", "privacy policy"), state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
+          { item: shown("name", "support URL"), state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
         numbers: [{ metric: "reviews", value: 3, says: sh("3 store reviews") }], grafana: "https://grafana.example/d/kb-project?var-project=demo",
-        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: "never ran", verdict: "", level: "warn" }],
+        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: sh("never ran"), verdict: "", level: "warn" }],
       }),
       dept("support", "Support"), dept("money", "Money")],
   },
@@ -982,8 +1000,8 @@ const depts = () => ({
   dept_total: 2,
   // Product::need_groups over the depts above: red first.
   need_groups: [
-    { kind: "dept:legal", says: shown("note", "Legal: 1"), items: ["privacy policy: no privacyUrl in game.json"] },
-    { kind: "dept:marketing", says: shown("note", "Marketing: 1"), items: ["post \"devlog\" on reddit has waited 9 days on your review (ask Ab12Cd)"] },
+    { kind: "dept:legal", says: shown("note", "Legal: 1"), items: [shown("note", "privacy policy: no privacyUrl in game.json")] },
+    { kind: "dept:marketing", says: shown("note", "Marketing: 1"), items: [shown("note", "post \"devlog\" on reddit has waited 9 days on your review (ask Ab12Cd)")] },
   ],
 });
 const DEPT_API = "/api/projects/bnb%2Fdemo/departments";
@@ -1025,11 +1043,11 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   vm.runInContext(`pInner("departments/legal")`, ctx);
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === DL + "checks?dept=legal"), "a department's list is read for the chip that shows");
-  assert.match(box("p-l-checks").innerHTML, /<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(box("p-l-checks").innerHTML, /<td><span class="cchip state bad">Gap<\/span><\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
   assert.match(box("p-l-pipes").innerHTML, /every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
   vm.runInContext(`pInner("departments/marketing")`, ctx);
   await settle(); await settle();
-  assert.match(box("p-l-outbound").innerHTML, /<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td class="warn">review<\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td class="">sent<\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
+  assert.match(box("p-l-outbound").innerHTML, /<td>reddit<\/td><td>post<\/td><td class="wrap">devlog <span class="muted">261115-aaaaaa<\/span><\/td><td>-<\/td><td><span class="cchip state warn">Review<\/span><\/td><td>-<\/td>.*<a class="tl" href="https:\/\/bsky.app\/x"[^>]*>clip<\/a>.*<td>hand by human<\/td><td><span class="cchip state ok">Sent<\/span><\/td><td>9 wishlist adds 7d, so far to 2026-11-16<\/td>/s, "open items and sends, a send linked to its post and its numbers");
   assert.match(mk, /sec-p-marketing-needs.*sec-p-marketing-outbound.*sec-p-marketing-numbers/s, "Outbound sits under Needs you");
   // The retired inner id lands on Deliverables, in the URL too.
   vm.runInContext(`pInner("build")`, ctx);
@@ -1127,8 +1145,8 @@ test("Coverage is one row per typed project, a cell its department's word linked
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
   assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
-  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td class="muted">off<\/td>){6}<td class="bad"><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal">red<\/a><\/td><td class="warn">amber<\/td><td>ok<\/td><\/tr>/);
-  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td class="muted">off<\/td><td>ok<\/td><td class="warn">amber<\/td>(<td class="muted">off<\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
+  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
+  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);
   assert.match(box("p-strip").innerHTML, /data-itab="coverage" class="on"[^>]*>Coverage <span class="muted">1<\/span>/, "the strip counts products with a red cell");
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
@@ -1149,7 +1167,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
-  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
+  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: shown("note", "13 flags") }, { app: "demo-<old>", flags: 0, text: shown("note", "no flags") }] };
   const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";
   ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts,
     [PL + "versions"]: plist(VC, release_tab.versions), [PL + "apps"]: plist(AC, release_tab.apps),
@@ -1164,7 +1182,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="kb-card err">release-state: stale<\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
   assert.match(rel, /id="sec-p-versions".*<div data-plist="versions"><\/div>.*id="sec-p-apps".*<div data-plist="apps"><\/div>/s, "the line's versions and apps are the shared table's");
   const vers = box("p-l-versions").innerHTML, apps = box("p-l-apps").innerHTML, legV = box("p-l-legacy-versions").innerHTML, legA = box("p-l-legacy-apps").innerHTML;
-  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
+  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td><span class="cchip state ok">Released<\/span><\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td><span class="cchip state warn">Unreleased<\/span><\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
   assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>/);
   assert.match(apps, /<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
   assert.match(rel, /id="sec-p-legacy">Legacy <span class="n">2<\/span><\/h2><div class="kb-card"><details class="cfold" data-k="pg:legacy"><summary><span class="muted">1 version, 1 app from before the release line<\/span><\/summary>/);
@@ -1218,4 +1236,149 @@ test("a refused board edit keeps its dialog open with what was typed; a done one
   await settle(); await settle();
   assert.equal(vm.runInContext("bst.form", ctx), null);
   assert.doesNotMatch(read().rows, /data-form/, "no form is under the row");
+});
+
+test("compose a version wave with two new tasks, then dispatch exactly those tasks to AI", async () => {
+  await drawn(list(), "bnb/demo");
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.2.0");
+  assert.match(box("b-new-body").innerHTML, /id="b-to"[^>]*value="v0.2.0"/);
+  const was = ctx.fetch, tasks = [], posts = [];
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b);
+    if (b.verb === "add") tasks.push({ ...rows[0], ...b, id: `dm-${tasks.length + 1}`, sheet: "demo.md", version: b.to, state: "open", raw: `- [ ] ${b.text} #${b.to}`, title: shown("title", b.text) });
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true, out: "queued" }) };
+  };
+  try {
+    for (const text of ["feat(ui): menu", "test(ui): menu check"]) {
+      for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-lane": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
+      await vm.runInContext("bAdd()", ctx);
+    }
+    ctx.waveTasks = tasks;
+    vm.runInContext(`bst.feed = { ...bst.feed, rows: waveTasks }; renderBoard(); bWaveSelect(waveTasks[0]); bWaveSelect(waveTasks[1]);`, ctx);
+    assert.match(read().rows, /Wave v0.2.0: 2 selected/);
+    assert.match(read().rows, /data-wave="0"[^>]* checked/);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts.map((p) => p.verb), ["add", "add", "start", "start"]);
+    assert.deepEqual(posts.slice(0, 2).map((p) => [p.lane, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
+    assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.lane, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+    assert.match(read().rows, /Queued 2 tasks for AI in v0.2.0/);
+  } finally { ctx.fetch = was; }
+});
+
+test("a wave keeps unsent tasks after a refusal and retries only those exact lines", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTasks = [1, 2, 3].map((i) => ({ ...rows[0], id: `dm-${i}`, version: "v0.2.0", raw: `- [ ] task ${i}` }));
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); waveTasks.forEach(bWaveSelect);`, ctx);
+  const was = ctx.fetch, posts = [];
+  let refuse = true;
+  ctx.fetch = async (u, o) => {
+    if (!o?.body) return was(u, o);
+    const b = JSON.parse(o.body); posts.push(b.raw);
+    return b.raw === "- [ ] task 2" && refuse
+      ? { ok: false, status: 409, statusText: "Conflict", headers: { get: () => "text/plain" }, text: async () => "task changed; read again" }
+      : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) };
+  };
+  try {
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2"]);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 2);
+    assert.match(read().rows, /task changed; read again/);
+    refuse = false;
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.deepEqual(posts, ["- [ ] task 1", "- [ ] task 2", "- [ ] task 2", "- [ ] task 3"]);
+  } finally { ctx.fetch = was; }
+});
+
+test("wave selection stays within one version and project and survives another page", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard();
+    bWaveSelect({ ...waveTask, version: "v0.3.0" }); bWaveSelect({ ...waveTask, project: "other" });
+    bWaveSelect({ ...waveTask, state: "done" }); bWaveSelect({ ...waveTask, type: "epic" });
+    bWaveSelect({ ...waveTask, actions: [] });`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  vm.runInContext(`bWaveSelect(waveTask); st.views.projects += "&pg=2"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 1);
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.3.0"; renderBoard();`, ctx);
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(vm.runInContext("bst.draft.to", ctx), "v0.3.0");
+});
+
+
+test("the open version links to wave composition; queued and closed windows do not", () => {
+  const d = { page: { version: "v0.2.0", state: "open", head: [], errors: [] }, area_table: sprSum(["group"], 0, "group"), area_heads: { group: "AREA" }, table: { total: 0 }, areas: [] };
+  ctx.wavePage = d;
+  const html = vm.runInContext(`pst.open = "bnb/demo"; spgHead(wavePage)`, ctx);
+  assert.match(html, /href="#projects\/bnb%2Fdemo%2Frows\?q=version%3A%3Dv0.2.0">Compose wave<\/a>/);
+  for (const state of ["queued", "closed"]) {
+    d.page.state = state;
+    assert.doesNotMatch(vm.runInContext("spgHead(wavePage)", ctx), /Compose wave/);
+  }
+});
+
+test("a selected task that left the board can be cleared without dispatching it", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask);
+    bst.feed.rows = []; bst.render();`, ctx);
+  assert.match(read().rows, /id="b-wave-clear"[^>]*>Clear selection/);
+  ctx.sent = [];
+  for (const f of box("b-root").on.click) f({ target: { id: "b-wave-clear" } });
+  assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  assert.equal(ctx.sent.filter((x) => x.body).length, 0);
+});
+
+test("dispatch cannot run twice while pending, and navigation hides the previous wave", async () => {
+  await drawn(list(), "bnb/demo");
+  ctx.waveTask = { ...rows[0], id: "dm-8", version: "v0.2.0" };
+  vm.runInContext(`st.views.projects = "q=version%3A%3Dv0.2.0"; renderBoard(); bWaveSelect(waveTask); bWaveSelect({ ...waveTask, id: "dm-9", raw: "- [ ] second task" });`, ctx);
+  const was = ctx.fetch;
+  let answer, posts = 0;
+  ctx.fetch = (u, o) => o?.body ? (posts++, new Promise((resolve) => { answer = resolve; })) : was(u, o);
+  try {
+    const pending = vm.runInContext("bWaveDispatch()", ctx);
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 1);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await settle();
+    await vm.runInContext("bWaveDispatch()", ctx);
+    assert.equal(posts, 2, "the next task holds the same pending control");
+    vm.runInContext("bst.render()", ctx);
+    assert.match(read().rows, /id="b-wave-dispatch"[^>]* disabled/);
+    vm.runInContext(`pst.open = "personal/garden"; renderBoard();`, ctx);
+    assert.doesNotMatch(read().rows, /id="b-wave-dispatch"|data-wave=/);
+    answer({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ ok: true }) });
+    await pending;
+    assert.equal(posts, 2);
+    assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
+  } finally { ctx.fetch = was; }
+});
+
+test("an opened project's head shows its state pill and its merged PRs by hour, none of another project's", async () => {
+  const merges = (o) => ({ ...page, merges_today: o });
+  const open = async (m) => {
+    ctx.answers = { "/api/projects/demo/page": merges(m), "/api/projects/demo/lists/systems": plist(P_SYS_COLS, page.systems) };
+    draw(list([card({ state: "at risk", state_level: "warn" })]), "bnb/demo");
+    await settle();
+    return read().head;
+  };
+  // hub_core::boards::project_hours as sent: the grid's hours, this project's counts in them.
+  let head = await open({ hours: [16, 17, 18], counts: [2, 0, 1], total: 3 });
+  assert.match(head, /<span class="cchip state warn">At risk<\/span>/, "the state pill");
+  assert.match(head, /<div class="cline">merged today: 3<\/div>/);
+  assert.match(head, /data-key="h16" data-tip="16:00 2 merged"/);
+  assert.match(head, /data-key="h17" data-tip="17:00 0 merged"/);
+  assert.match(head, /data-key="h18" data-tip="18:00 1 merged"/);
+  assert.match(head, /data-key="h9" data-tip="09:00 0 merged"/, "an hour outside the span is a zero column");
+  // A project that merged nothing today says so, and draws no strip.
+  head = await open({ hours: [], counts: [], total: 0 });
+  assert.match(head, /merged today: nothing yet/);
+  assert.doesNotMatch(head, /data-key="h16"/);
+  // NEGATIVE CONTROL: no day record for today reads as not read, never as nothing merged.
+  head = await open(null);
+  assert.match(head, /merged today: not read/);
+  assert.doesNotMatch(head, /nothing yet/);
 });

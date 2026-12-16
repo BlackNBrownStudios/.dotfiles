@@ -251,15 +251,15 @@ impl Row for Item {
             "item" => Val::word(self.title.text()),
             "id" => Val::word(&self.id),
             "review" => Val::word(
-                &[self.verdict.as_str(), self.reviewed_by.as_str()]
+                &[self.verdict.as_str(), self.reviewer.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
                     .copied()
                     .collect::<Vec<_>>()
                     .join(" by "),
             ),
-            "state" => Val::word(self.state),
-            "result" => Val::word(&self.results),
+            "state" => Val::word(&self.state),
+            "result" => Val::word(self.results.full()),
             _ => Val::None,
         }
     }
@@ -280,10 +280,10 @@ impl Row for Check {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "item" => Val::word(self.item),
-            "state" => Val::word(self.state),
+            "item" => Val::word(self.item.full()),
+            "state" => Val::word(&self.state),
             "says" => Val::word(self.says.text()),
-            "evidence" => Val::word(&self.evidence),
+            "evidence" => Val::word(&self.evidence_ref),
             _ => Val::None,
         }
     }
@@ -293,7 +293,7 @@ impl Row for Check {
     }
 
     fn tone(&self) -> Option<(&str, Level)> {
-        Some((self.state, self.level))
+        Some((self.state.as_ref(), self.level))
     }
 }
 
@@ -419,7 +419,7 @@ mod tests {
             id: id.into(),
             channel: channel.into(),
             title: Shown::name(id),
-            state,
+            state: state.into(),
             ..Default::default()
         };
         let items = vec![
@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(n(&items, "", "sent"), 2);
         assert_eq!(n(&items, "channel:reddit", ""), 1);
         let check = |item: &'static str, state: &'static str| Check {
-            item,
-            state,
+            item: crate::display::Shown::name(item),
+            state: state.into(),
             ..Default::default()
         };
         let checks = vec![check("privacy", "ok"), check("terms", "gap")];
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(n(&checks, "terms", ""), 1);
         let pipe = |source: &str, found: &'static str, shared: bool| Pipe {
             source: source.into(),
-            found,
+            found: found.into(),
             shared,
             ..Default::default()
         };

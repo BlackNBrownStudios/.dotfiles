@@ -5,7 +5,7 @@
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block) and the next waiting job that fits it (red past the load chip's HOT_RATIO), under it one line per
 # run there in words, the 1h and 5h pass rates in the head, the idle Forgejo pods, the RUNS WAITING table, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
-# long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
+# long runs; a failed hub read shows `CI: prom down` and a failed GitHub read the glance's unread words, never the last numbers or r:0 q:0.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -189,6 +189,14 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   glance '{"feed": "runner exporter missed its last scrape: runner rows may be missing"}'
   run "$MODULE"
   [[ "$(tip | sed -n 3p)" == *", <span color='#ef5734'>runner exporter missed its last scrape: runner rows may be missing</span>" ]]
+}
+
+@test "a failed GitHub read (the glance's unread) shows its words in amber and warns, never r:0 q:0" {
+  glance '{"busy": 0, "queued": 0, "unread": "GitHub rate-limited until 16:35", "feed": "GitHub rate limit spent: runner jobs and history unread until it resets"}'
+  run "$MODULE"
+  assert_equal "$(bar)" "<span color='#7f7f7f'>CI: </span><span color='#ffcc2f'>GitHub rate-limited until 16:35</span>"
+  assert_equal "$(jq -r .class <<< "$output")" warning
+  [[ "$(tip | sed -n 3p)" == *"GitHub rate limit spent: runner jobs"* ]]
 }
 
 @test "jobs by kind: running, waiting, oldest, done, usual and pass, no FREE and no WEIGHT; none read is a dash" {

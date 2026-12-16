@@ -180,15 +180,11 @@ def check(head, argv, env, cwd):
 def decide(data):
     # gate: hook-scratch-rm-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
+    cmd = hooklib.bash_command(data)
+    if cmd is None or not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
         return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
-        return None
-    FORGE = FORGE or hooklib.load("forge-guard")
     STATE["me"] = data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
-    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), check)
+    return hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

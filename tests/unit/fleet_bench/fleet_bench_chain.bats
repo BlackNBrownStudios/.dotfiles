@@ -107,7 +107,7 @@ bats_require_minimum_version 1.5.0
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
-  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT" | tr ' ' '\n' > "$SANDBOX/chain.keys"
+  sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
   printf '%s\n' ledger_coverage_min=0 epic_linked_share_min=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
@@ -139,13 +139,15 @@ bats_require_minimum_version 1.5.0
   printf 'FAIL  line 4: an epic belongs on the human sheet\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
-  assert_output 'doctor_fail 1 (max 0)'
+  # each counted doctor FAIL is a RED line, and the sentinel keys the red on the first, so a doctor fault after a
+  # fixed one is a new red, not the old one reopened; the stage-gate line it leaves out is no evidence either (ar-9329)
+  assert_output "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # negative control: a FAIL that only names the tool is still a doctor break
   rm -f "$FLEET_BENCH_DIR/chain.0.counts"
   printf 'FAIL  project-stage-check is missing, so no stage of "shooter" was read\n' >> "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_failure 1
-  assert_output 'doctor_fail 2 (max 0)'
+  assert_output "$(printf '%s\n' 'doctor_fail 2 (max 0)' 'RED  line 4: an epic belongs on the human sheet' 'RED  project-stage-check is missing, so no stage of "shooter" was read')"
   run "$SUBJECT" chain --check --kpi not_a_kpi
   assert_failure 2
   assert_output --partial 'not_a_kpi is not a chain KPI'
@@ -199,12 +201,14 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  # the fixture has no chain record, so prio_default reads ?, never every row counted without filing times (ar-8982)
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
-  # and request_to_live_h reads BENCH_LEAD_DAYS (28) back, so a merge released this week counts
-  assert_output "$(printf -- '--since %s\n' "$(date -d "@$((T0 - 28 * 86400))" +%F)" "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)")"
+  # and request_to_live_h reads BENCH_LEAD_DAYS (28) back, so a merge released this week counts, cut to the keys it reads (DONE_KEYS_SIZES)
+  assert_output "$({ printf -- '--keys %s --since %s\n' "$(sed -n 's/^DONE_KEYS_SIZES=//p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")" "$(date -d "@$((T0 - 28 * 86400))" +%F)"
+    printf -- '--since %s\n' "$(date -d "@$((T0 - 8 * 86400))" +%F)" "$(date -d "@$((T0 - 86400))" +%F)"; } | sort -u)"
 }
 
 @test "chain: the release link counts a sheet project or a prod app its tag owns a day past its cut, and a sheet off its tag" {
@@ -337,6 +341,13 @@ LIB
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'prio_default 4 (max 0)'
+  # the chain-prio_default watch's probe, the single-KPI read, counts what the table does (ar-8982)
+  run "$SUBJECT" chain --check --kpi prio_default
+  assert_failure 1
+  assert_output 'prio_default 4 (max 0)'
+  run "$SUBJECT" chain --kpi prio_default
+  assert_success
+  assert_line '| prio_default (now) | 4 | - | max 0 | past |'
   run "$SUBJECT" prio-defaults
   assert_success
   assert_output "$(printf '%s\n' 'prio_default 4' '  agent-queue 2  d-2 d-3' '  human 1  d-4' '  unrecorded 1  d-5')"
@@ -350,7 +361,7 @@ LIB
   assert_success
   assert_line 'prio_default 4'
   # the gauge names the filer, so the front page can say whose default it is
-  source "$SUBJECT"
+  source "$SUBJECT_SRC"
   run bench_prom "$T0" '{"steps": []}'
   assert_line 'agent_bench_kpi_subject{kpi="prio_default",subject="agent-queue"} 1'
   # a row with no event is no filer, so a board that only has those names no subject
@@ -374,32 +385,39 @@ LIB
   # d-4 has no event and was written on the 29th (a since day counts from its end, local time: UTC here),
   # d-5 on the 30th, d-6 says neither; d-7 moved here after the pass read this board (ar-6525), d-8 before;
   # d-9 was added before the pass and reopened after it (closed when it read the board; the record lists that
-  # reopen before an older one, the latest wins), d-10 reopened before
+  # reopen before an older one, the latest wins), d-10 reopened before; d-11 and d-12 are `ptask split` children
+  # with no added event and their parent's since day, d-11 split after the pass, d-12 before it, by ar-7000 (ar-6525);
+  # d-13 was added before the pass and is also named by the split: its first filing event wins (the guard)
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
     {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
     {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
     {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
-    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []}),
+    ("d-11", "d-12", "d-13" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-27", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-7", by: "s1", origin: "agent-queue"}, ({ts: "2026-11-30T05:00:00Z", id: "d-7"}, {ts: "2026-11-29T12:00:00Z", id: "d-8"} | . + {action: "rehomed", from: "other", to: "game", by: "s2"})'
     jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-9", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-28T09:00:00Z", action: "added", id: "d-13", by: "s1", origin: "agent-queue"}'
+    jq -cn '{ts: "2026-11-30T09:44:05Z", action: "split", id: "d-20", by: "ar-7923", why: "split -> d-11, d-13"}, {ts: "2026-11-29T12:00:00Z", action: "split", id: "d-21", by: "ar-7000", why: "split -> d-12"}'
     jq -cn '({ts: "2026-11-30T23:49:02.390554535-08:00", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-9"}, {ts: "2026-11-29T12:00:00Z", id: "d-10"}) | . + {action: "reopened", by: "ask-u0flgw"}'
-    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T20:36:29.434861200-08:00", action: "tagged", id: "g-1", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-29T20:30:00.123456789-08:00", action: "tagged", id: "g-4", by: "inbox-priority", why: "+#why/fault +#normal"}'
-    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-priority", why: "+#why/fault +#normal"}'
+    jq -cn '{ts: "2026-11-29T04:30:00Z", action: "tagged", id: "g-2", by: "inbox-triage", why: "+#why/fault +#normal"}'
     jq -cn '{ts: "2026-11-30T11:00:00Z", action: "tagged", id: "g-3", by: "inbox-size", why: "+#pts/3"}'
+    # control: a later inbox-triage tag that sets no priority is no pass, so the pass start stays the one above
+    jq -cn '{ts: "2026-11-30T12:00:00Z", action: "tagged", id: "g-5", by: "inbox-triage", why: "+#why/fault"}'
   } > "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 5' '  unrecorded 4  d-4 d-6 d-8' '  agent-queue 1  d-2')"
+  assert_output "$(printf '%s\n' 'prio_default 7' '  unrecorded 4  d-4 d-6 d-8' '  agent-queue 2  d-2 d-13' '  ar-7000 1  d-12')"
   # negative control: with no pass in the record every row counts, as before
-  sed -i '/inbox-priority/d' "$BENCH_INGEST"
+  sed -i '/inbox-priority\|inbox-triage/d' "$BENCH_INGEST"
   TZ=UTC run "$SUBJECT" prio-defaults
   assert_success
-  assert_output "$(printf '%s\n' 'prio_default 9' '  unrecorded 5  d-4 d-5 d-6' '  agent-queue 4  d-2 d-3 d-7')"
+  assert_output "$(printf '%s\n' 'prio_default 12' '  agent-queue 5  d-2 d-3 d-7' '  unrecorded 5  d-4 d-5 d-6' '  ar-7000 1  d-12' '  ar-7923 1  d-11')"
 }
 
 @test "triage: every red row it files carries a reason of its own priority, so none is a prio_default" {
@@ -446,7 +464,7 @@ LIB
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
     done: [
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
-       text: "check(watch): spend tripped since 2026-11-13, expected: old"},
+       text: "check(watch): spend tripped since 2026-11-13, expected: old", marker: "id:ar-77 cause:check.watch:spend+tripped+since origin:fleet-bench"},
       {profile: "bnb", project: "agent-runtime", lane: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
        text: "other"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
@@ -758,7 +776,7 @@ LIB
   restore
   # the doctor failed a check
   printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
-  check 'doctor_fail 1 (max 0)'
+  check "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # an open row whose #of/ parent is no open row
   jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   check 'orphan_request_rows 1 (max 0)'
@@ -872,11 +890,42 @@ LIB
   assert_output 'null'
 }
 
+@test "chain: resolved chain-<key> watches with their own fix watermarks run no full chain count each, only the sections that read the watermark (ar-8221)" {
+  chain_fixture
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  local w k
+  for w in 60 120 180; do
+    for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
+      SENTINEL_SINCE=$((T0 - w)) run "$SUBJECT" chain --check --kpi "$k"
+      [ "$status" -le 2 ] || fail "$k: exit $status: $output"
+    done
+    # the watermark's file holds the sections that read it and nothing else: no lead-time, pipeline or local section ran
+    assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts")" "$T0"
+    grep -q '^ledger_coverage=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no ledger_coverage in the count for $w"
+    grep -q '^reds_unfixed=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no reds_unfixed in the count for $w"
+    ! grep -qE '^(request_to_live_h|doctor_fail|chain_drift)=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "a full count ran for the watermark $w"
+  done
+  [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a watermark probe of fix keys took the full count"
+  # a key no watermark changes still reads the one full count, taken once for any number of watermarks
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi doctor_fail
+  [ "$status" -le 2 ] || fail "doctor_fail: exit $status: $output"
+  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
+  # a probe naming a fix key and another key under a watermark grades both: the other from the full count, the fix key from its own
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 3600))" +%FT%TZ)\"}" > "$DONE"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(uncaused_close_share|merged_open_rows)$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 1 '
+  refute_output --partial 'unreadable'
+  grep -q '^uncaused_close_share=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
+}
+
 @test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
   # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
   local lib="$REPO_ROOT/.local/src/fleet-bench" readers
   readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
-  assert_equal "$readers" "bottleneck_check_stalled chain_links chain_snapshot reds_counts wants_stats "
+  assert_equal "$readers" "chain_links chain_snapshot reds_counts wants_stats "
   # the list the test above walks is the one chain_snapshot reads
   assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"
 }
@@ -998,9 +1047,7 @@ lead_fixture() {
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'dup_pairs 61 (max 60)'
-  # a fix shows at once: a nightly dups.json from before it is not read (ar-6519)
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  echo '{"pairs":99}' > "$BENCH_DOCS_CLEANUP_DIR/20261106/dups.json"
+  # a fix shows at once: the count is taken live, never from a nightly dups.json (ar-6519)
   echo '{"pairs":60}' > "$SANDBOX/dups.json"
   run "$SUBJECT" chain --check
   assert_success
@@ -1012,41 +1059,46 @@ lead_fixture() {
   assert_equal "$(jq -r '.dup_pairs["7d"]' <<<"$output")" null
 }
 
-@test "chain: copy_stock_over counts the over lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: copy_stock_over counts the over lines of the last night's stock.last; none reads ?" {
   chain_fixture
+  # the synced store's copy, whichever host ran the night; a reader of this host's own night dirs never sees it
+  export BENCH_STOCK_LAST="$SANDBOX/stock.last"
   printf '%s\n' copy_stock_over_max=0 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\nover b_sites 3 (no baseline line)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\nlower b_sites to 2\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on razer-laptop\na_sites=8\nlower b_sites to 2\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_sites=9\nover a_sites 9 (baseline 8)\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261107 on razer-laptop\na_sites=9\nover a_sites 9 (baseline 8)\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'copy_stock_over 1 (max 0)'
-  # a newest night with no stock.txt is a scan that stopped: ?, never the older night's count
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  # a scan past BENCH_STOCK_MAX_AGE_H is a runner that stopped, and one with no scanned line cannot be dated: both ?
+  printf '# scanned %s night 20261104 on razer-laptop\nover a_sites 9 (baseline 8)\n' "$(( BENCH_NOW - 49 * 3600 ))" > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+  printf 'over a_sites 9 (baseline 8)\n' > "$BENCH_STOCK_LAST"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
+  # a scan that could not run removed it: ?, never an older night's count
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.copy_stock_over["7d"]' <<<"$output")" null
 }
 
-@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of the newest night's stock.txt; a night with none reads ?" {
+@test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last; a scan with none reads ?" {
   chain_fixture
   printf '%s\n' fn_over_cap_max=10 >> "$KPI_THRESHOLDS"
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261105" "$BENCH_DOCS_CLEANUP_DIR/20261106"
-  printf 'a_fn_over_cap=40\n' > "$BENCH_DOCS_CLEANUP_DIR/20261105/stock.txt"
-  printf 'a_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=6\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf 'a_fn_over_cap=8\nb_fn_over_cap=3\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  printf '# scanned %s night 20261106 on h\na_fn_over_cap=8\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
   assert_output --partial 'fn_over_cap 11 (max 10)'
-  # negative control: a night from before shape-grow printed the count is ?, never 0
-  printf 'a_sites=8\n' > "$BENCH_DOCS_CLEANUP_DIR/20261106/stock.txt"
+  # negative control: a scan from before shape-grow printed the count is ?, never 0
+  printf '# scanned %s night 20261106 on h\na_sites=8\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"]' <<<"$output")" null
-  mkdir -p "$BENCH_DOCS_CLEANUP_DIR/20261107"
+  rm "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.fn_over_cap["7d"], .copy_stock_over["7d"]' <<<"$output" | tr '\n' ' ')" 'null null '
 }
@@ -1133,4 +1185,37 @@ counts_one() {
   # a child closed as a dup did no work that took the close
   kid_closed g-2 2026-11-01 true '"g-8"'
   counts_one
+}
+
+@test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0
+  assert_success
+  assert_equal "$(grep -c '=?$' <<<"$output")" 10
+  printf '[]\n' > "$SANDBOX/done.json"
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --done "$SANDBOX/done.json"
+  assert_success
+  assert_line 'uncaused_close_share=-'
+  assert_line 'cost_per_merged_item=?'
+  assert_equal "$(grep -c '=?$' <<<"$output")" 9
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --nope x
+  assert_failure 64
+}
+
+@test "chain: store chain-release prints the two release KPIs from the release rollup on stdin" {
+  run "$SUBJECT" store chain-release <<<'{}'
+  assert_success
+  assert_output $'release_overdue=0\nversion_tag_drift=0'
+}
+
+@test "chain: one count lists the queue once, but for lead_time_json's month of headers (ar-9440)" {
+  chain_fixture
+  unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD PLAN_QUEUE_CMD
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo "$*" >> %q\nexit 0\n' "$SANDBOX/lists" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  BENCH_NOW=$T0 run "$SUBJECT" chain --json
+  assert_success
+  run grep -v -- --keys "$SANDBOX/lists"
+  assert_output "list --json --state all --since $(date -d "@$((T0 - 8 * 86400))" +%F)"
+  # NEGATIVE CONTROL: the month of headers still lists on its own
+  grep -q -- '--keys' "$SANDBOX/lists"
 }

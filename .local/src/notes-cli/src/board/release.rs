@@ -276,40 +276,28 @@ pub fn print_version(version: &str, projects: &[String], json: bool) -> Result<i
     let want = crate::projects::parse_version(version.trim())
         .ok_or_else(|| anyhow::anyhow!("--version wants vX.Y.Z, got '{version}'"))?;
     let ver = crate::projects::fmt_version(want);
-    let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
     let mut feed: Vec<VersionProject> = Vec::new();
     let mut out = String::new();
     let (mut n_open, mut n_closed) = (0, 0);
-    for name in config::all_profile_names()? {
-        let Ok(p) = config::resolve(Some(&name)) else {
+    for (name, proj, dir) in project_dirs(projects)? {
+        if json {
+            feed.extend(VersionProject::of(&proj, &dir, want));
             continue;
-        };
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            if !wanted.is_empty() && !wanted.contains(&proj.to_lowercase()) {
-                continue;
-            }
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            if json {
-                feed.extend(VersionProject::of(&proj, dir, want));
-                continue;
-            }
-            let (open, closed) = release_view(dir, want);
-            if open.is_empty() && closed.is_empty() {
-                continue;
-            }
-            n_open += open.len();
-            n_closed += closed.len();
-            out.push_str(&format!(
-                "\n## {name}/{proj} - {} open, {} closed\n",
-                open.len(),
-                closed.len()
-            ));
-            for (lane, l) in open.iter().chain(&closed) {
-                out.push_str(&release_line(*lane, l));
-                out.push('\n');
-            }
+        }
+        let (open, closed) = release_view(&dir, want);
+        if open.is_empty() && closed.is_empty() {
+            continue;
+        }
+        n_open += open.len();
+        n_closed += closed.len();
+        out.push_str(&format!(
+            "\n## {name}/{proj} - {} open, {} closed\n",
+            open.len(),
+            closed.len()
+        ));
+        for (lane, l) in open.iter().chain(&closed) {
+            out.push_str(&release_line(*lane, l));
+            out.push('\n');
         }
     }
     if json {

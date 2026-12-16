@@ -21,6 +21,8 @@ fixtures = []
 
 [dependencies]
 agent-core = { path = "../agent-core" }
+# fleet-triage's route lookup (reds::routes); renamed, as this crate has its own `fleet` module.
+fleet-tools = { package = "fleet", path = "../fleet" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

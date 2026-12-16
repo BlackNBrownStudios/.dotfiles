@@ -110,13 +110,24 @@ async function refusal(path, r, verb) {
   return new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
 }
 
+// An action row's required params the write leaves blank, from the table's own rows (actbar.js
+// abRow, the one copy of them): the words the server would answer with, said before any request
+// goes, so no page needs its own list of what a row requires. "" when none is missing, or the
+// rows are not read yet (the server still refuses then).
+function missingParams(name, params) {
+  const row = typeof abRow === "function" ? abRow(name) : null;
+  const blank = row ? (row.params ?? []).filter((p) => p.required && String(params?.[p.name] ?? "") === "").map((p) => p.name) : [];
+  return blank.length ? `${row.label} needs ${blank.join(" and ")}.` : "";
+}
+
 // A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
 const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
 //   route        a write route ("/api/board"), sent as o.method (POST unless named)
-//   params       the body, or an async fn giving it for a write that reads first (Home's sheet
+//   params       the body (an action row's required params left blank are refused here, with no
+//                request: missingParams), or an async fn giving it for a write that reads first (Home's sheet
 //                close reads its row): the control is pending through that read, and a throw in
 //                it is the write's failure; such a write is told apart from another only by pending,
 //                so one with no pending is refused
@@ -158,6 +169,9 @@ async function mutate(o) {
     if (o.throws) throw new Error("The same write is still running; try again when it answers.");
     return null;
   }
+  // A plain body is checked before any confirm is asked: no one confirms a write that cannot go.
+  const lacks = o.action && typeof o.params !== "function" && missingParams(o.action, o.params);
+  if (lacks) { if (o.throws) throw new Error(lacks); (o.say || mutateToast)(lacks); return null; }
   const asks = o.ask == null || o.ask === true ? [] : [].concat(o.ask);
   for (const q of asks) if (!confirm(q)) return null;
   if (one) MUTATING.add(one);
@@ -168,6 +182,8 @@ async function mutate(o) {
   try {
     mutatePatch(o.patch, pins);
     const params = typeof o.params === "function" ? await o.params() : o.params;
+    const need = o.action && typeof o.params === "function" && missingParams(o.action, params);
+    if (need) throw new Error(need);
     const body = o.action && (asks.length || o.ask === true) ? { ...params, confirm: true } : params;
     const r = await reach(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
     if (r.status === 401) signedOut();
@@ -257,11 +273,12 @@ const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).p
 // When a tab's data was read (epoch seconds), as a quiet line at its foot: a time is not a count,
 // so it is never a tile (dashboards.md). `more` is trusted HTML.
 const readLine = (at, more = "") => `<div class="muted fold">Read ${at ? clock(at * 1e3) : "-"}${more ? `, ${more}` : ""}.</div>`;
-// A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
-// (a legacy release, grey) as muted, "" for the rest.
+// A hub level (a row's tone, hub_core::vocab::Level) as the class of hued text that is not a state word
+// (a note, a sentence line, a number, a time): "bad", "warn", "neutral" (a legacy release, grey) as
+// muted, "" for the rest. A state word is statePill, never a levelClass cell (ui.md rule 4, look.test.mjs).
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");
 // A row's tone as the class of a chip, tile, bar run or banner, which wears green for ok and stays
-// plain for neutral (no data); a table cell takes levelClass.
+// plain for neutral (no data).
 const toneClass = (tone) => (tone === "ok" || tone === "warn" || tone === "bad" ? tone : "");
 
 // A time (epoch seconds, or an ISO string) as HH:MM today, with its weekday within six days,
@@ -344,16 +361,28 @@ const tile = (l, v, c, sub, href) => {
   return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 
+// A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
+const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
+// A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name,
+// value and unit line as a tile, amber when `warn`, grey when unread, else the no-verdict blue; `more` is trusted HTML
+// beside the unit line (a part's action button).
+const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_TONE.warn : s.value === NO_DATA || s.value === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(s.sub) + more);
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.
 // A small label tinted by cls: waiting, running, ok, bad, or prio with urgent or high.
 const cchip = (cls, html, tip) => `<span class="cchip ${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${html}</span>`;
 // A state word as ui.md rule 4's soft pill: a dot and the word in sentence case, in the hue of
-// level (ok, warn, bad), grey with none; "-" for no word.
-const statePill = (word, level) => word
-  ? cchip(`state${level ? ` ${level}` : ""}`, esc(word[0].toUpperCase() + word.slice(1)))
-  : "-";
+// level (ok, warn, bad), grey with any other (neutral, info) or none; "-" for no word.
+const statePill = (word, level) => {
+  const w = word == null ? "" : String(word);
+  return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
+};
+// A forge run or job conclusion's pill level, as hub_core::builds state_of reads one: a failure is
+// bad, a cancel or a stale run warn, success ok, and none (still running) or a skip grey.
+const conclusionLevel = (c) =>
+  c === "failure" || c === "timed_out" || c === "startup_failure" || c === "action_required" ? "bad"
+    : c === "success" ? "ok" : c === "cancelled" || c === "stale" ? "warn" : "neutral";
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.
@@ -373,9 +402,11 @@ const cfold = (k, summary, inner, open, section) =>
   fold("cfold", summary, inner, { k, open: section ? secOpen(open, k) : open && open[k] });
 // A page that has not drawn yet: the read's error (text) as an error card, else the wait word (text).
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
+// One error's words: a display::Shown's full words, or a plain string from a source still sending one.
+const errText = (e) => (typeof e === "string" ? e : shownFull(e));
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
-const errPanels = (errs) => (errs || []).filter(Boolean).map(errCard).join("");
+const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");
 // A page drawn from its last good read whose re-read failed: says so and why (text), above what it
 // kept; nothing when the last read was good.
 const stalePanel = (err) => (err ? errPanel(`Last read kept, ${NOT_READ} again: ${err}`, { card: true }) : "");
@@ -404,8 +435,8 @@ function facts(rows) {
 function etaText(p) {
   const o = p && p.overdue;
   const eta = p && p.eta_epoch ? `ETA ${stamp(p.eta_epoch)}` : "";
-  if (o) return `<span class="qlate" title="estimate ${esc(p.eta || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
-  return eta ? `<span title="estimate ${esc(p.eta || "")}">${eta}</span>` : "";
+  if (o) return `<span class="qlate" title="estimate ${esc(shownFull(p.eta) || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
+  return eta ? `<span title="estimate ${esc(shownFull(p.eta))}">${eta}</span>` : "";
 }
 // A linked count served by hub_core::count_line::CountLine: its words are the link to the fact's one
 // full home (`href` is the hub_core::links address), hued by its level, and an unread source says so.

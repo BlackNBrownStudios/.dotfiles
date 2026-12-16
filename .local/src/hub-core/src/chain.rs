@@ -13,6 +13,7 @@
 use serde::Serialize;
 
 use crate::bar::{BarCandidate, BarHost, BarSession, Count, Ready};
+use crate::display::Shown;
 use crate::flow::{Node, Rail, Target};
 use crate::queue::{Closed, Queue, State};
 use crate::stage_switch::Stages;
@@ -42,7 +43,8 @@ pub struct ChainNode {
     pub why: Option<String>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
     /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
-    pub summary: Vec<String>,
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
     pub rows: Vec<String>,
     /// Rows past the cap: the `+N more`.
@@ -221,13 +223,21 @@ fn running_rows(f: &Feeds) -> Rows {
         } else {
             format!(", PR {pr}")
         };
-        let line = format!("{} {}{said}, {}{on_pr}", s.project, s.task, s.runs_on);
+        let line = format!(
+            "{} {}{said}, {}{on_pr}",
+            s.project,
+            s.task.full(),
+            s.runs_on
+        );
         let state = if s.bucket == "STALLED" {
             "stuck"
         } else {
             "working"
         };
-        cells(line, &[&s.project, state, &pr, &idle, &s.runs_on, &s.task])
+        cells(
+            line,
+            &[&s.project, state, &pr, &idle, &s.runs_on, s.task.full()],
+        )
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
@@ -255,11 +265,11 @@ fn running_rows(f: &Feeds) -> Rows {
 fn machine_line(h: &BarHost) -> String {
     let named = |cs: &[Count]| {
         cs.iter()
-            .map(|c| format!("{} {}", c.name, c.n))
+            .map(|c| format!("{} {}", c.part, c.n))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut line = format!("{} {} running", h.name, h.running);
+    let mut line = format!("{} {} running", h.host, h.running);
     if h.stuck > 0 {
         line += &format!(", {} stuck", h.stuck);
     }
@@ -308,8 +318,8 @@ fn review_rows(f: &Feeds) -> Rows {
             "no checks".to_string()
         };
         let pr = s.pr.as_deref().unwrap_or_default();
-        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
-        cells(line, &[&format!("#{pr}"), &ci, &s.project, &s.task])
+        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task.full());
+        cells(line, &[&format!("#{pr}"), &ci, &s.project, s.task.full()])
     };
     Rows {
         list: prs.iter().map(row).collect(),
@@ -459,7 +469,7 @@ impl Chain {
                 sub: sub_of(&st.id, f),
                 tone,
                 why,
-                summary: l.summary,
+                summary: l.summary.iter().map(|s| Shown::sub(s)).collect(),
                 rows: l.rows,
                 more: l.more,
                 head: l.head,
@@ -491,7 +501,7 @@ impl Chain {
 fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-    } else if let Some(s) = r.stop.clone().or(held) {
+    } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))

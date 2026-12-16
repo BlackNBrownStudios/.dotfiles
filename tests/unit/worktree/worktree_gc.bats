@@ -44,10 +44,10 @@ make_forgejo_candidate() {
   export SO_FORGEJO_HOSTS=git.example.test HEAD_OID
 }
 
-# queue_item <state> <slug> <session> [body] -- one agent-queue item file in the sandbox store.
+# queue_item <state> <slug> <session> [body] [host] -- one agent-queue item file in the sandbox store; no `host:` line without [host].
 queue_item() {
   mkdir -p "$HOME/.agent/queue/$1"
-  printf 'slug: %s\nsession: %s\n---\n%s\n' "$2" "$3" "${4:-task}" > "$HOME/.agent/queue/$1/20261117-000000-$2.md"
+  printf 'slug: %s\n%ssession: %s\n---\n%s\n' "$2" "${5:+host: $5$'\n'}" "$3" "${4:-task}" > "$HOME/.agent/queue/$1/20261117-000000-$2.md"
 }
 
 # -- the hold: a slot cut by `new` is git-locked until `reap` frees it --
@@ -168,12 +168,245 @@ held_slot() {
 
 @test "a Forgejo PR the store first read after its branch was deleted (no branch) is reapable by its head" {
   make_forgejo_candidate
-  ss_answer prs.git.example.test_me_repo.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  # the head pass reads every repo's store (`prs all`), Forgejo's rows among them
+  ss_answer prs.all.out "$(printf '[{"number":7,"branch":null,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_success
   assert_output ''
   # negative control: a branchless merged PR whose head is another commit is not this tree's
-  ss_answer prs.git.example.test_me_repo.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  ss_answer prs.all.out '[{"number":7,"branch":null,"state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a detached tree at a merged PR's head is reapable, whichever repo's store holds the PR, and a later commit pins it" {
+  # A review checkout (`gh pr checkout --detach`) has no branch; the PR it checked out may be another
+  # repo's, when the review was cut in the wrong slot (2026-12-08: two such trees, archived as 160 MB bundles).
+  make_squash_candidate
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach
+  # NEGATIVE CONTROL: no merged PR, or a merged PR at another head, keeps it
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out '[{"number":9,"repo":"me/other","branch":"fix/y","state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  # an open PR at this head is not landed either
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"fix/y","state":"OPEN","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  # the PR merged, in another repo's store: landed
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","branch":"fix/y","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # a commit past the merged head is this tree's own work
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "a validate tree cut from a PR head that took more commits before the squash merge is reapable, and its own commit pins it" {
+  # 2026-12-13 razer (ar-9558): validate trees on their own agent-N branch at an early head of
+  # another branch's PR read "no upstream" after the squash, since the merged head was a later commit.
+  make_squash_candidate
+  local later
+  later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  # NEGATIVE CONTROL: the same PR still open keeps it
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"OPEN","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"branch":"agent-20-x","state":"MERGED","head_sha":"%s"}]' "$later")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # a commit made in the validate tree is in no PR
+  printf 'more\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  git -C "$WT_ROOT/repo-agent-1" commit --quiet -am more
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+}
+
+@test "the head pass never fetches a merged head a partial clone lacks from its promisor (ar-9783)" {
+  # 2026-12-15 workstation: platform and unity-core are blob:none clones, so each of the store's
+  # 16783 merged heads they lacked was fetched from GitHub, and agentctl@gc ran past its 3600s step.
+  make_squash_candidate
+  printf '#!/bin/sh\ntouch "%s/fetched"\nexit 1\n' "$SANDBOX" > "$SANDBOX/spy-upload-pack"
+  chmod +x "$SANDBOX/spy-upload-pack"
+  git -C "$MAIN" config core.repositoryformatversion 1
+  git -C "$MAIN" config extensions.partialclone spy
+  git -C "$MAIN" remote add spy "$ORIGIN"
+  git -C "$MAIN" config remote.spy.promisor true
+  # git runs uploadpack through sh, and the sandbox path has a space
+  git -C "$MAIN" config remote.spy.uploadpack "'$SANDBOX/spy-upload-pack'"
+  local absent=0123456789abcdef0123456789abcdef01234567
+  # NEGATIVE CONTROL: a plain lookup of the absent head does fetch from the promisor
+  run git -C "$MAIN" cat-file -e "$absent"
+  assert_failure
+  assert [ -e "$SANDBOX/fetched" ]
+  rm "$SANDBOX/fetched"
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$absent")"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  assert [ ! -e "$SANDBOX/fetched" ]
+  # bundle-state's walk of a rev that is not HEAD
+  run wt_in_merged_pr "$MAIN" feat/x "$HEAD_OID"
+  assert_failure
+  assert [ ! -e "$SANDBOX/fetched" ]
+  # a slot scan's one walk of every merged head (ar-9889: 2026-12-15, this walk lazy-fetched for 5h41m
+  # inside a local `wt new`, so the dispatch kick waiting on it held the reap pass lock for 4h)
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  wt_merged_heads_warm "$MAIN"
+  assert_equal "$WT_MERGED_ONLY_MAINS" "$MAIN"$'\n'
+  assert [ ! -e "$SANDBOX/fetched" ]
+}
+
+@test "every rev-list over merged heads on stdin goes through wt_walk_heads (ar-9889)" {
+  # #5883 added a walk while #5876 gave the walks then on main GIT_NO_LAZY_FETCH, and the new one
+  # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
+  run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
+  assert_success
+  assert_equal "${#lines[@]}" 1
+  assert_output --partial 'GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"'
+}
+
+@test "a walk over merged heads hands rev-list only the heads the repo holds, and fails when it cannot list them (ar-9905)" {
+  # 2026-12-15: the playground clone has 2137 packs, and git rescans them for each head it lacks, so a
+  # walk of the store's 16,937 heads took 380s; gc paid it once for the warm walk and once a tree.
+  make_squash_candidate
+  local absent=0123456789abcdef0123456789abcdef01234567 real
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/spybin" "$SANDBOX/failbin"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" rev-list "*" --stdin "*) tee -a %q | %q "$@"; exit ;; esac\nexec %q "$@"\n' \
+    "$SANDBOX/revs" "$real" "$real" > "$SANDBOX/spybin/git"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec %q "$@"\n' "$real" > "$SANDBOX/failbin/git"
+  chmod +x "$SANDBOX/spybin/git" "$SANDBOX/failbin/git"
+  # the work commit is a held head; the absent one never reaches git
+  PATH="$SANDBOX/spybin:$PATH" run wt_walk_heads "$MAIN" --not --remotes < <(printf '%s\n' "$absent" "$HEAD_OID")
+  assert_success
+  assert_output "$HEAD_OID"
+  assert_equal "$(cat "$SANDBOX/revs")" "$HEAD_OID"
+  # an exclusion keeps its ^, so the head pass still reads a tree in a merged head as landed
+  rm "$SANDBOX/revs"
+  PATH="$SANDBOX/spybin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$absent" "$HEAD_OID"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/revs")" "^$HEAD_OID"
+  # a listing that fails is a failed walk, never an empty one that reads as landed
+  PATH="$SANDBOX/failbin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_failure
+  # NEGATIVE CONTROL: with the listing working, that same tree reads landed
+  run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_success
+}
+
+@test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {
+  # 2026-12-12: the store is 11 MB on a worker and the slot scan read it once per held tree, so a
+  # remote `wt new` ran past fleet-dispatch's 90s ssh deadline. Three trees with unpushed work: the
+  # first two are not merged, the third is a merged PR's head.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # a partial read (a stale repo: exit 1 with rows) is kept for the scan
+  ss_answer prs.all.rc 1
+  : > "$SS_FIXTURE/calls.log"
+  run wt_next_slot repo "$MAIN"
+  assert_output "3${PANEL_TAB}recycle"
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: a read that failed with no rows is not kept, so each tree reads again
+  ss_answer prs.all.out ''
+  ss_answer prs.all.rc 3
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_line --regexp $'^held\tkept\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs all ' "$SS_FIXTURE/calls.log"
+  assert_output 4
+}
+
+@test "a slot scan and a gc rule out a tree with unmerged work by one walk a scan, no branch read (ar-9795)" {
+  # 2026-12-15: on hp-victus each held tree that reached the head pass read the store by branch and
+  # walked HEAD against all 16,796 merged heads, 13s of every parallel `wt new` scan. Trees 1 and 2
+  # hold a commit in no merged PR; tree 3 is a two-commit merged PR's head plus a clean merge of the trunk.
+  make_repo
+  local n
+  for n in 1 2 3; do
+    git -C "$MAIN" worktree add --quiet --no-track "$WT_ROOT/repo-agent-$n" -b "feat/x$n" origin/main
+    printf 'work %s\n' "$n" > "$WT_ROOT/repo-agent-$n/file.txt"
+    git -C "$WT_ROOT/repo-agent-$n" commit --quiet -am "work $n"
+  done
+  printf 'more\n' >> "$WT_ROOT/repo-agent-3/file.txt" # two held commits, so the held join matches each
+  git -C "$WT_ROOT/repo-agent-3" commit --quiet -am "work 3b"
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$(git -C "$WT_ROOT/repo-agent-3" rev-parse HEAD)")"
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+  trunk_moves
+  git -C "$WT_ROOT/repo-agent-3" merge --quiet --no-edit origin/main
+  ss_answer prs.me_repo.out '[]'
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "3${PANEL_TAB}recycle"
+  # only tree 3, which the walk could not rule out, read the store by branch
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  : > "$SS_FIXTURE/calls.log"
+  run cmd_gc -n --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^held\tkept\trepo-agent-1\t.*not merged'
+  assert_line --regexp $'^held\tkept\trepo-agent-2\t.*not merged'
+  assert_line --regexp $'^landed\twould reap\trepo-agent-3\t'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+  # NEGATIVE CONTROL: outside a scan nothing was walked, so the tree takes the branch read and the full walk
+  : > "$SS_FIXTURE/calls.log"
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  run grep -c '^schedules-sync prs me/repo ' "$SS_FIXTURE/calls.log"
+  assert_output 1
+}
+
+@test "a stale repo in the store does not hide another repo's merge from a detached tree, and a store that cannot answer pins it" {
+  make_squash_candidate
+  git -C "$WT_ROOT/repo-agent-1" switch --quiet --detach
+  # `prs all` exits 1 naming a stale repo and still prints every repo's rows: a merged row stays true
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  ss_answer prs.all.rc 1
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: a store that prints nothing (or fails otherwise) keeps the tree
+  ss_answer prs.all.out ''
+  run wt_reap_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'not merged'
+  ss_answer prs.all.out "$(printf '[{"number":9,"state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  ss_answer prs.all.rc 2
   run wt_reap_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output --partial 'not merged'
@@ -475,18 +708,82 @@ held_slot() {
   assert_success
 }
 
-@test "a waiting or review item claims its tree, a bare or padded session name included" {
+@test "a waiting item claims its tree, a bare or padded session name included" {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
   queue_item waiting parked repo-agent-1
-  queue_item review in-review $'hub:repo-agent-2 \r'
+  queue_item waiting padded $'hub:repo-agent-2 \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
   assert_output 'queue item parked (waiting) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
   assert_failure
-  assert_output 'queue item in-review (review) names its session'
+  assert_output 'queue item padded (waiting) names its session'
+}
+
+@test "a review item frees its tree: gc reaps it once its session is gone" {
+  # Its PR head is pushed and its lander works in gh pr checkout; review items held 13 of
+  # hp-victus's 66 dotfiles trees with no session (2026-12-15).
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  queue_item review in-review "hub:repo-agent-1" task "$WT_HOST"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-1\t'
+}
+
+@test "an item on another fleet host does not claim this host's tree of the same name (ar-9173)" {
+  # Every host cuts the same slot names, so a worker's item names a session on the worker.
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
+  queue_item running far lab:repo-agent-1 task far-host
+  queue_item running near lab:repo-agent-2 task "$WT_HOST"
+  queue_item waiting padded lab:repo-agent-3 task "$WT_HOST"$' \r'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  run wt_occupied_reason "$WT_ROOT/repo-agent-2"
+  assert_failure
+  assert_output 'queue item near (running) names its session'
+  run wt_occupied_reason "$WT_ROOT/repo-agent-3"
+  assert_failure
+  assert_output 'queue item padded (waiting) names its session'
+  # The same name on this host as well as another: this host's item still claims it.
+  queue_item waiting here-too lab:repo-agent-1 task "$WT_HOST"
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'queue item here-too (waiting) names its session'
+}
+
+@test "with all 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
+  # 2026-12-11: hp-victus and razer-laptop items held 54 of the 99 dotfiles slots on the
+  # workstation, so every start there failed with 'no free slot'. Here every slot has a tree
+  # and an item naming its session, and two of those items run on another host.
+  make_repo
+  local n on
+  for n in $(seq 1 99); do
+    git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-$n" origin/main
+    on=$WT_HOST
+    case "$n" in 40 | 77) on=far-host ;; esac
+    queue_item running "item-$n" "lab:repo-agent-$n" task "$on"
+  done
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "40${PANEL_TAB}recycle"
+  run cmd_gc --tsv "$MAIN"
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-agent-40\t'
+  assert_line --regexp $'^landed\treaped\trepo-agent-77\t'
+  assert_line --regexp $'^claimed\tkept\trepo-agent-41\t[^\t]+\tqueue item item-41 \\(running\\) names its session$'
+  [ ! -e "$WT_ROOT/repo-agent-40" ]
+  [ ! -e "$WT_ROOT/repo-agent-77" ]
+  run wt_next_slot repo "$MAIN"
+  assert_success
+  assert_output "40${PANEL_TAB}fresh"
 }
 
 @test "a lock with no reason is foreign, and a reworded wt hold is still wt's" {

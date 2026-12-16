@@ -15,7 +15,7 @@
 # heartbeat, no agent.
 set -euo pipefail
 
-PUSH_URL="https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/src/fleet-pulse/push.sh"
+PUSH_URL="https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/fleet-pulse/push.sh"
 CFG_DIR="$HOME/.config/fleet-pulse"
 SRC_DIR="$HOME/.local/src/fleet-pulse"
 

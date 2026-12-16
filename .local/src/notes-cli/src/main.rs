@@ -30,6 +30,7 @@ mod improve;
 mod inbox;
 mod index;
 mod ingest;
+mod intake_ledger;
 mod knowledge;
 mod knowledge_gate;
 mod knowledge_hubs;
@@ -40,7 +41,6 @@ mod knowledge_repo;
 mod knowledge_retired;
 mod lab_refresh;
 mod live_plans;
-mod logging;
 mod md;
 mod meeting;
 mod one_sheet;
@@ -196,7 +196,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`
+        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
+        /// words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
@@ -249,6 +250,11 @@ enum Cmd {
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
         ids: Vec<String>,
+        /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
+        /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
+        /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
+        #[arg(long, requires = "json", conflicts_with_all = ["agent", "version", "done_days", "later", "ids"])]
+        epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
         /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
         /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
@@ -570,6 +576,10 @@ struct ProjectsArgs {
     /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
     #[arg(long, value_name = "NAME")]
     stage: Option<String>,
+    /// Print the date of a project's STATUS line (`YYYY-MM-DD`, empty when it has none): the
+    /// `status_date` of `--stats --json`, read from that one project's summary.md
+    #[arg(long, value_name = "NAME")]
+    status_date: Option<String>,
     /// Print the maturity ladder, least to most real, on one line. Shell readers take
     /// the vocabulary from here instead of keeping a copy
     #[arg(long)]
@@ -589,7 +599,8 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
     /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
-    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// (only the person's own --want, an urgent fault and work already on the board pass), --set
+    /// open takes it back. Dispatch
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
@@ -597,8 +608,8 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
-    /// (they stay with the human), --set backfill takes them only once no other board has a row
+    /// Print `on`, `core`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set core only its core rows (the rest wait parked), --set backfill takes them only once no other board has a row
     /// that qualifies, --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
@@ -607,7 +618,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off`, `core` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -785,7 +796,7 @@ enum PtaskCmd {
     },
     /// Add a task to the open version, or aim it at a later release with --to. Exit 3 and
     /// write nothing when an open row on the sheet has the same text, nearly the same text,
-    /// or lands the same PR
+    /// or lands the same PR, or a live queue item owns its --cause or --pr
     Add {
         /// Aim it at this release instead (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
@@ -799,9 +810,9 @@ enum PtaskCmd {
         want: Option<String>,
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin, and a plan's
-        /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
+        /// phase or a story row passes the gate and the pause by it. It files nothing directly: any
         /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
-        /// while inbox-triage is off, files itself under triage's gate and cap
+        /// while inbox-triage is off, files itself under triage's gate and the pause
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
         /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
@@ -812,6 +823,19 @@ enum PtaskCmd {
         /// board_upsert): a near twin is then only a row under the same key
         #[arg(long, value_name = "PREFIX")]
         key: Option<String>,
+        /// The stable key of the fault this row is about (a cause hash, a unit, a watch). It goes
+        /// in the row's marker with the writer's name, out of reach of a title edit: an open row
+        /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
+        /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
+        /// writer's vouched --origin must, but for an origin whose rows another record owns (a
+        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
+        #[arg(long, value_name = "ID")]
+        cause: Option<String>,
+        /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
+        /// asks `agent-queue owner-check` and is refused (exit 3, the owning item's line on stdout)
+        /// when a live item owns either
+        #[arg(long, value_name = "PR")]
+        pr: Option<String>,
         /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
         /// owner). The sheet it lands on is still the lane's
         #[arg(long, value_name = "WHO")]
@@ -857,6 +881,11 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
+    /// Close the open rows a writer filed with --cause whose cause is no longer live: each open
+    /// row whose marker names `origin:<writer>` and a cause not given to --keep is checked off
+    /// with --proof. Only that writer may run it; a started row stays. Call it only after a
+    /// complete read of the source: an unreadable source keeps everything, so do not call it then
+    Retire(project_tasks::RetireArgs),
     /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
     /// picked by its id and must already be closed with a `done:` day
     Redate {
@@ -871,7 +900,7 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the pause and cap do not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause does not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
         to: agent_sheet::Lane,
@@ -968,7 +997,7 @@ enum PtaskCmd {
         #[arg(
             long,
             conflicts_with = "append",
-            required_unless_present_any = ["append", "detail", "brief"]
+            required_unless_present_any = ["append", "detail", "brief", "cause"]
         )]
         text: Option<String>,
         /// Words to add to the end of the task's text
@@ -990,6 +1019,13 @@ enum PtaskCmd {
         /// other leaf with no `#of/` is refused and nothing is edited
         #[arg(long, requires = "text")]
         link: bool,
+        /// Stamp this cause on a row filed before causes were (a one-time backfill): only the
+        /// writer named by --origin may, and a row that names a cause keeps it
+        #[arg(long, value_name = "ID", requires = "origin", conflicts_with_all = ["text", "append", "detail", "brief"])]
+        cause: Option<String>,
+        /// The writer the stamped cause belongs to (its runner name, or an --origin it vouches for)
+        #[arg(long, value_name = "NAME", requires = "cause")]
+        origin: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
@@ -1022,7 +1058,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and the pause and cap pass them (`notes-cap-split`)
+    /// each must pass the ready check, and a paused board passes them (`notes-pause-split`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
@@ -1097,18 +1133,6 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
-    /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
-    /// the cap refused, oldest first and today last
-    /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
-    /// fleet-bench's churn KPIs use
-    Cap {
-        /// How many local days, today included
-        #[arg(long, default_value_t = 7)]
-        days: i64,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 /// `notes ingest record`: one chain event a shell writer made, appended to the record.
@@ -1147,36 +1171,17 @@ fn ingest_record(prof: &config::Profile, r: RecordArgs) -> i32 {
     0
 }
 
-/// `notes ingest <sub>`: the record, import, page and cap commands.
+/// `notes ingest <sub>`: the record, import and page commands.
 fn ingest_sub(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     sub: IngestCmd,
 ) -> anyhow::Result<i32> {
     Ok(match sub {
         IngestCmd::Record(r) => ingest_record(prof, *r),
         IngestCmd::Import => ingest_import(prof)?,
         IngestCmd::Page => daily::publish_inbox_page(prof, log)?,
-        IngestCmd::Cap { days, json } => ingest_cap(prof, days, json)?,
     })
-}
-
-/// `notes ingest cap`: the cap's admitted and refused rows a day ([`gate::cap_days`]).
-fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i32> {
-    if days < 1 {
-        anyhow::bail!("--days is a whole number of days, at least 1");
-    }
-    for d in gate::cap_days(prof, days)? {
-        if json {
-            println!("{}", serde_json::to_string(&d)?);
-        } else {
-            println!(
-                "{} {}: {} admitted, {} refused (cap {})",
-                d.date, d.project, d.admitted, d.refused, d.cap
-            );
-        }
-    }
-    Ok(0)
 }
 
 /// `notes ingest import`: a worker's record on stdin; prints where its next read starts.
@@ -1381,18 +1386,6 @@ enum MeetingCmd {
     },
 }
 
-/// Restore default SIGPIPE handling so piping into `head`/`less` exits quietly
-/// (like `cat`) instead of panicking with "Broken pipe". Rust ignores SIGPIPE
-/// by default, which turns a closed pipe into a panic.
-#[cfg(unix)]
-fn reset_sigpipe() {
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
-}
-#[cfg(not(unix))]
-fn reset_sigpipe() {}
-
 fn read_stdin() -> Result<String> {
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
@@ -1403,7 +1396,7 @@ fn read_stdin() -> Result<String> {
 /// Both run, so a day with no note to summarize still archives.
 fn summarize_nightly(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &agent_core::cli::Logger,
     date: Option<&str>,
     force: bool,
 ) -> Result<()> {
@@ -1414,13 +1407,13 @@ fn summarize_nightly(
 }
 
 fn main() -> Result<()> {
-    reset_sigpipe();
+    agent_core::cli::reset_sigpipe();
     let cli = Cli::parse();
     if let Some(done) = profile_free(&cli.cmd) {
         return done;
     }
     let prof = config::resolve(cli.profile.as_deref())?;
-    let log = logging::Logger::new(prof.log_file.clone(), cli.verbose);
+    let log = agent_core::cli::Logger::new(prof.log_file.clone(), cli.verbose);
 
     let code = dispatch::cmd_dispatch(&prof, &log, cli.cmd)?;
 

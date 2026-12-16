@@ -76,7 +76,7 @@ fn ok_watches() -> Vec<Watch> {
 }
 
 #[test]
-fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
+fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
     let hold = |resource: &str, kind: &str, by: &str, age: i64| Hold {
         resource: resource.into(),
         kind: kind.into(),
@@ -84,8 +84,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         since: Some(NOW - age),
         ends: false,
         until: None,
-        reason: format!("why {resource}"),
-        chore_open: false,
+        reason: crate::display::Shown::note(&format!("why {resource}")),
     };
     let mut ws = ok_watches();
     ws.push(watch(HOLD_WATCH, "TRIP", "high", Some(NOW - 600)));
@@ -111,12 +110,17 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     // One row a hold: neither the watch's row nor its Prometheus twin stands beside it.
     assert_eq!(rows, [("hold critical", HOLD)]);
     let r = &a.firing[0];
-    assert_eq!(r.hue(), Level::Red);
+    // A hold is not a critical system: amber, never red (the human, 2026-12-15).
+    assert_eq!(r.hue(), Level::Warn);
     assert!(r.unfixed());
     assert_eq!(r.since, Some(NOW - 8 * 86400));
-    assert!(r.place.contains("agent-hold show critical"), "{}", r.place);
-    assert_eq!(r.evidence, "held 8d by human");
-    assert_eq!(a.level, Level::Red);
+    assert!(
+        r.location.contains("agent-hold show critical"),
+        "{}",
+        r.location
+    );
+    assert_eq!(r.probe_output, "held 8d by human");
+    assert_eq!(a.level, Level::Warn);
     // Negative control: with no standing hold the watch's own row stays, and a hold read
     // that fails is an error line, never a green tab.
     let a = join(
@@ -129,7 +133,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     );
     assert_eq!(a.firing.len(), 1);
     assert_eq!(a.firing[0].what, HOLD_WATCH);
-    assert!(a.errors.contains(&"holds: denied".to_string()));
+    assert!(a.errors.iter().any(|e| e == "holds: denied"));
 }
 
 #[test]
@@ -264,8 +268,8 @@ fn a_tripped_watch_takes_its_severitys_hue() {
     );
     let hue = |w: &str| a.firing.iter().find(|r| r.what == w).unwrap().hue();
     assert_eq!(hue("urgent-one"), Level::Red);
-    assert_eq!(hue("high-one"), Level::Red);
-    // Under the old rule every tripped watch was red.
+    // Only urgent is red (the human, 2026-12-15: red means critical only); high is amber.
+    assert_eq!(hue("high-one"), Level::Warn);
     assert_eq!(hue("normal-one"), Level::Warn);
     // A firing watch is never green: low and unlabelled read amber.
     assert_eq!(hue("low-one"), Level::Warn);
@@ -401,7 +405,7 @@ fn a_red_is_being_fixed_only_while_its_fix_is_in_hand_and_on_time() {
     ];
     let ws = names
         .iter()
-        .map(|n| watch(n, "TRIP", "high", Some(NOW - 60)))
+        .map(|n| watch(n, "TRIP", "urgent", Some(NOW - 60)))
         .collect();
     let fixes = reds::split(vec![
         fix(
@@ -455,7 +459,7 @@ fn a_red_is_being_fixed_only_while_its_fix_is_in_hand_and_on_time() {
     );
     let by = |w: &str| {
         let r = a.firing.iter().find(|r| r.what == w).unwrap();
-        (r.fixing_by.as_str(), r.unfixed())
+        (r.fixer.as_str(), r.unfixed())
     };
     assert_eq!(by("on-time"), ("dotfiles-agent-7", false));
     assert_eq!(by("queued"), ("ar-8", false));
@@ -642,7 +646,7 @@ fn history_is_the_alert_senders_pages_of_the_window_newest_first_capped() {
 
 fn am(name: &str, sev: &str, summary: &str) -> Firing {
     Firing {
-        name: name.into(),
+        alertname: name.into(),
         severity: sev.into(),
         since: Some(NOW - 120),
         summary: crate::display::Shown::sub(summary),
@@ -711,7 +715,7 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
         Ok(vec![]),
         NOW,
     );
-    assert_eq!(a.level, Level::Red);
+    assert_eq!(a.level, Level::Warn);
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
@@ -727,10 +731,10 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
     );
     let r = &a.firing[1];
     assert_eq!(r.about, "HomelabBackupStale");
-    assert!(r.action.contains("routed to ntfy"), "{}", r.action);
+    assert!(r.action.full().contains("routed to ntfy"), "{}", r.action);
     let page = &r.pages[0];
     assert_eq!(page.what, "Backup stale: freqtrade/lab");
-    assert_eq!(page.place, "namespace=freqtrade");
+    assert_eq!(page.location, "namespace=freqtrade");
     assert_eq!(
         (a.counts.tripped, a.counts.no_owner),
         (1, 1),
@@ -783,13 +787,13 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     );
     let rule = &a.firing[0];
     assert_eq!(rule.since, Some(NOW - 600), "its oldest start");
-    let places: Vec<&str> = rule.pages.iter().map(|p| p.place.as_str()).collect();
+    let places: Vec<&str> = rule.pages.iter().map(|p| p.location.as_str()).collect();
     assert_eq!(places, ["image=postgres", "image=nginx", "image=alpine"]);
     assert!(
         rule.text().contains("image=nginx"),
         "a search finds a place"
     );
-    assert!(rule.action.contains("routed to ntfy"), "shared: on the row");
+    assert!(rule.action.full().contains("routed to ntfy"), "on the row");
     // The counts are rows, the alerts under them their own count.
     let c = &a.counts;
     assert_eq!((c.firing, c.alertmanager, c.alertmanager_alerts), (2, 2, 4));
@@ -798,7 +802,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     assert_eq!(a.pages().count(), 4, "a machine page matches each alert");
 
     // A rule going from one place to two keeps its row: the same what and place.
-    let key = |a: &Alerts| (a.firing[0].what.clone(), a.firing[0].place.clone());
+    let key = |a: &Alerts| (a.firing[0].what.clone(), a.firing[0].location.clone());
     i.alertmanager = Some(Ok(vec![cve("warning", "alpine", 60)]));
     let one = join(
         &i,
@@ -809,7 +813,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
         NOW,
     );
     let mut other = cve("warning", "nginx", 600);
-    other.description = "nginx has 3".into();
+    other.description = Shown::note("nginx has 3");
     i.alertmanager = Some(Ok(vec![cve("warning", "alpine", 60), other]));
     let two = join(
         &i,
@@ -823,7 +827,7 @@ fn a_rule_firing_in_many_places_is_one_row_with_its_alerts_and_counts_each() {
     // Text the alerts do not share is each alert's, never one alert's on the row.
     let rule = &two.firing[0];
     assert_eq!(rule.about, "", "the descriptions differ");
-    let abouts: Vec<&str> = rule.pages.iter().map(|p| p.about.as_str()).collect();
+    let abouts: Vec<&str> = rule.pages.iter().map(|p| p.about.full()).collect();
     assert_eq!(
         abouts,
         [
@@ -975,7 +979,7 @@ fn a_firing_row_takes_its_watchs_system_and_the_facet_filters_on_it() {
 fn a_project_card_counts_its_watches_and_the_ones_firing_and_a_fleet_wide_watch_is_nobodys() {
     let mut ws = vec![
         watch("a", "OK", "high", None),
-        watch("b", "TRIP", "high", None),
+        watch("b", "TRIP", "urgent", None),
         watch("c", "ERROR", "high", None),
         watch("d", "OK", "high", None),
         watch("fleet", "TRIP", "high", None),
@@ -1074,16 +1078,124 @@ fn the_pending_list_is_agent_notify_pending_line_by_line() {
             self.0.clone()
         }
     }
-    let mut a = Alerts::default();
-    with_pending(&mut a, pending(&Says(Ok(out.into()))));
-    assert_eq!(a.pending.len(), 2);
-    let mut a = Alerts::default();
-    with_pending(
-        &mut a,
+    assert_eq!(pending(&Says(Ok(out.into()))).unwrap().len(), 2);
+    assert_eq!(
         pending(&Says(Err("agent-notify: not found".into()))),
+        Err("agent-notify pending: agent-notify: not found".into())
     );
-    assert!(a.pending.is_empty());
-    assert_eq!(a.errors, ["agent-notify pending: agent-notify: not found"]);
+}
+
+/// A page spooled `mins` minutes before `NOW`, as agent-notify writes its time.
+fn spooled(mins: i64) -> Pending {
+    let at = chrono::DateTime::from_timestamp(NOW - mins * 60, 0).unwrap();
+    Pending {
+        at: at.to_rfc3339(),
+        priority: "high".into(),
+        title: Shown::name("Sentinel: spend"),
+    }
+}
+
+/// Prometheus answering with the agents domain amber, seven sessions, two stalled; `stuck` adds
+/// a stuck run, a machinery red.
+fn pulse_alerts(stuck: bool) -> Alerts {
+    let mut i = infra(&[]);
+    i.instant.get_mut("cc").unwrap().push(series(
+        &[("__name__", "cc:domain_status"), ("domain", "agents")],
+        1.0,
+    ));
+    if stuck {
+        let run = [("repo", "app"), ("branch", "main"), ("stuck", "true")];
+        i.instant.insert("waiting", vec![series(&run, 7200.0)]);
+    }
+    i.sessions = Some(crate::session_table::Count {
+        total: 7,
+        by_bucket: BTreeMap::from([("WORKING".into(), 5), ("STALLED".into(), 2)]),
+        ..Default::default()
+    });
+    let ok = || Ok(String::new());
+    join(
+        &i,
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        ok(),
+        Ok(vec![]),
+        NOW,
+    )
+}
+
+fn says(a: &Alerts, p: Result<&[Pending], &str>) -> Vec<(&'static str, Level, String)> {
+    pulse(a, p, NOW)
+        .into_iter()
+        .map(|l| (l.name, l.level, l.why.full().to_string()))
+        .collect()
+}
+
+#[test]
+fn the_ntfy_line_is_amber_young_red_old_ok_empty_and_no_data_unread() {
+    let a = pulse_alerts(false);
+    let young = [spooled(3)];
+    let warn = ("ntfy", Level::Warn, "1 page waiting, oldest 3m".to_string());
+    assert_eq!(says(&a, Ok(&young))[0], warn);
+    let mut clear = spooled(20);
+    clear.priority = "-".into();
+    let old = [spooled(3), spooled(20), clear];
+    assert_eq!(
+        says(&a, Ok(&old))[0],
+        (
+            "ntfy",
+            Level::Red,
+            "2 pages and 1 clear waiting, oldest 20m".into()
+        ),
+        "the oldest decides, at or over PENDING_RED_MIN; a clear is not a page"
+    );
+    let ok = ("ntfy", Level::Ok, "no pages waiting".to_string());
+    assert_eq!(says(&a, Ok(&[]))[0], ok);
+    let down = "agent-notify pending: timed out";
+    assert_eq!(
+        says(&a, Err(down))[0],
+        ("ntfy", Level::Nodata, down.into()),
+        "a failed read says why, never ok"
+    );
+}
+
+#[test]
+fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level() {
+    let a = pulse_alerts(false);
+    let lines = says(&a, Ok(&[]));
+    let names: Vec<&str> = lines.iter().map(|l| l.0).collect();
+    assert_eq!(
+        names,
+        ["ntfy", "agents", "ci"],
+        "three lines, in this order"
+    );
+    // Negative control: the chips differ, so each line took its own.
+    let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
+    assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
+    let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
+    assert_eq!(lines[1], agents);
+    let ci = ("ci", chip("ci"), "no runner down or stuck run".to_string());
+    assert_eq!(lines[2], ci);
+
+    // A machinery red turns the ci line red, as it turns the CI card, and names itself.
+    let stuck = says(&pulse_alerts(true), Ok(&[]));
+    let red = ("ci", Level::Red, "stuck run: app main, 2h, no jobs".into());
+    assert_eq!(stuck[2], red);
+
+    // Prometheus down: no chip, so both say no data and why; agents keeps its own read.
+    let ok = || Ok(String::new());
+    let down = join(
+        &Infra::default(),
+        Ok(ok_watches()),
+        Ok(Reds::default()),
+        ok(),
+        Ok(vec![]),
+        NOW,
+    );
+    let lines = says(&down, Ok(&[]));
+    let gone = "no status: Prometheus did not answer";
+    let unread = format!("{gone}; sessions unread: fleet state stale or missing");
+    assert_eq!(lines[1], ("agents", Level::Nodata, unread));
+    assert_eq!(lines[2], ("ci", Level::Nodata, gone.into()));
 }
 
 #[test]

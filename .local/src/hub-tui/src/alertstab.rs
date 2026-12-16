@@ -8,7 +8,7 @@
 
 use hub_core::alerts::{Alert, Alerts};
 use hub_core::home::{Chip, Level};
-use hub_core::layout::{self, Tab, FOLD_ROWS};
+use hub_core::layout::{self, FOLD_ROWS};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -45,12 +45,11 @@ pub type RowId = (String, String, String);
 
 /// Source, what and where: one Alertmanager rule fires once per place, under one summary.
 pub fn row_id(a: &Alert) -> RowId {
-    (a.source.clone(), a.what.full().to_string(), a.place.clone())
-}
-
-/// Alerts' layout entry: its sections and inner tabs.
-pub fn tab() -> &'static Tab {
-    layout::resolve("alerts").expect("alerts is a layout tab")
+    (
+        a.source.clone(),
+        a.what.full().to_string(),
+        a.location.clone(),
+    )
 }
 
 fn status(l: Level) -> Option<f64> {
@@ -80,7 +79,7 @@ impl AlertsView {
 
     /// The inner tab shown.
     pub fn on(&self) -> &'static str {
-        layout::inner_tab(tab(), Some(self.inner)).map_or("", |i| i.id)
+        layout::inner_tab(innertabs::of("alerts"), Some(self.inner)).map_or("", |i| i.id)
     }
 
     /// The page as lines, and where each section starts: the strip, then the inner tab's
@@ -97,7 +96,8 @@ impl AlertsView {
         let word = hub_core::alerts::head_word(a.level);
         let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
-        let mut l = vec![innertabs::strip_of(tab().inner, self.on(), strip, p, w)];
+        let t = innertabs::of("alerts");
+        let mut l = vec![innertabs::strip_of(t.inner, self.on(), strip, p, w)];
         l.push(clip_line(
             Line::from(vec![
                 Span::styled("ALERTS  ", p.head()),
@@ -123,7 +123,6 @@ impl AlertsView {
             at.push((name, l.len()));
             l.extend(lines);
         };
-        let t = tab();
         let shown = layout::inner_tab(t, Some(self.on())).map_or(&[][..], |i| i.sections);
         let mut row = None;
         for &sec in t.sections {
@@ -332,16 +331,16 @@ pub fn detail(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             ));
         }
     };
-    part("What it checks", &r.about);
-    part("Where", &r.place);
-    part("What to do", &r.action);
+    part("What it checks", r.about.full());
+    part("Where", &r.location);
+    part("What to do", r.action.full());
     if !r.slug.is_empty() {
         part("Its fix", &format!("{}: i opens it on Queue", r.owner));
     }
     if let Some(u) = &r.pr_url {
         part("Fix PR", &format!("{u} (o opens it)"));
     }
-    for e in r.evidence.lines() {
+    for e in r.probe_output.lines() {
         out.push(clip_line(Line::styled(format!("      {e}"), p.dim()), w));
     }
     if out.is_empty() {
@@ -364,12 +363,15 @@ pub fn detail(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
 /// to do that are its own.
 fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    for (label, text) in [("What it checks", &r.about), ("What to do", &r.action)] {
+    for (label, text) in [
+        ("What it checks", r.about.full()),
+        ("What to do", r.action.full()),
+    ] {
         if !text.is_empty() {
             out.push(clip_line(
                 Line::from(vec![
                     Span::styled(format!("    {label:<LABEL$} "), p.dim()),
-                    Span::raw(text.clone()),
+                    Span::raw(text.to_string()),
                 ]),
                 w,
             ));
@@ -383,14 +385,14 @@ fn pages(r: &Alert, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Line::from(vec![
                 Span::styled(format!("      {:<8} {:>4}  ", x.sev, since), p.dim()),
                 Span::raw(format!("{}  ", x.what.full())),
-                Span::styled(x.place.clone(), p.dim()),
+                Span::styled(x.location.clone(), p.dim()),
             ]),
             w,
         ));
         for (shared, own) in [(&r.about, &x.about), (&r.action, &x.action)] {
             if shared.is_empty() && !own.is_empty() {
                 out.push(clip_line(
-                    Line::styled(format!("                     {own}"), p.dim()),
+                    Line::styled(format!("                     {}", own.full()), p.dim()),
                     w,
                 ));
             }
@@ -443,7 +445,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Span::styled(format!("  {rest}"), style),
         ])
     };
-    if let Some(e) = a.errors.iter().find(|e| e.starts_with("fleet-bench reds:")) {
+    if let Some(e) = a.unread("fleet-bench reds:") {
         return vec![
             head("read failed".into(), p.bad()),
             clip_line(Line::styled(format!("  {e}"), p.bad()), w),
@@ -532,7 +534,7 @@ fn history(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
             Line::from(vec![
                 Span::styled(format!("  {:<11} ", clock(x.at, now)), p.dim()),
                 Span::styled(format!("{} ", x.verb), p.dim()),
-                Span::raw(x.text.clone()),
+                Span::raw(x.text.full().to_string()),
             ]),
             w,
         ));
@@ -590,7 +592,7 @@ pub(crate) mod tests {
     /// a tripped watch whose fix is open, an error watch and an ok one.
     pub(crate) fn sample() -> Alerts {
         let fix = reds(&[
-            r#"{"slug":"ar-9","red":"watch playground-nightly","queued":"2025-11-03T10:00:00Z","outcome":"fixing","pr":"Kblack0610/.dotfiles#1170","pr_url":"https://github.com/Kblack0610/.dotfiles/pull/1170"}"#,
+            r#"{"slug":"ar-9","red":"watch playground-nightly","queued":"2025-11-03T10:00:00Z","outcome":"fixing","pr":"Kblack0610-lab/.dotfiles#1170","pr_url":"https://github.com/Kblack0610-lab/.dotfiles/pull/1170"}"#,
         ]);
         hub_core::alerts::join(
             &crate::board::tests::fixture(),
@@ -707,16 +709,18 @@ pub(crate) mod tests {
             sev: sev.into(),
             what: hub_core::display::Shown::note(&format!("CVEs in {place}")),
             source: "alertmanager".into(),
-            place: format!("image={place}"),
+            location: format!("image={place}"),
             since: Some(NOW - 7200),
-            about: format!("HomelabCriticalVulnerability: {place} has 3"),
-            action: "routed to ntfy".into(),
+            about: hub_core::display::Shown::note(&format!(
+                "HomelabCriticalVulnerability: {place} has 3"
+            )),
+            action: hub_core::display::Shown::next("routed to ntfy"),
             ..Default::default()
         };
         let rule = |pages: Vec<Alert>, about: &str| Alert {
             what: hub_core::display::Shown::note("HomelabCriticalVulnerability"),
-            about: about.into(),
-            place: String::new(),
+            about: hub_core::display::Shown::note(about),
+            location: String::new(),
             pages,
             ..am("api", "high")
         };
@@ -903,9 +907,9 @@ pub(crate) mod tests {
     fn fixes_shows_open_rows_worst_first_folds_settled_and_caps_at_fold_rows() {
         let mut a = sample();
         a.fixes = reds(&[
-            r#"{"slug":"ar-1","red":"watch a","queued":"2026-11-06T10:00:00Z","merged":"x","fix_min":34,"pr":"Kblack0610/.dotfiles#1185","outcome":"fixed"}"#,
+            r#"{"slug":"ar-1","red":"watch a","queued":"2026-11-06T10:00:00Z","merged":"x","fix_min":34,"pr":"Kblack0610-lab/.dotfiles#1185","outcome":"fixed"}"#,
             r#"{"slug":"red-x-1106","row":"ar-2","red":"watch playground-nightly","queued":"2026-11-06T11:00:00Z","outcome":"queued"}"#,
-            r#"{"slug":"ar-3","row":"ar-3","red":"runner dream","queued":"2026-11-05T12:00:00Z","merged":"y","fix_min":60,"pr":"Kblack0610/.dotfiles#1170","outcome":"came back"}"#,
+            r#"{"slug":"ar-3","row":"ar-3","red":"runner dream","queued":"2026-11-05T12:00:00Z","merged":"y","fix_min":60,"pr":"Kblack0610-lab/.dotfiles#1170","outcome":"came back"}"#,
             r#"{"slug":"ar-4","red":"watch b","queued":"2026-11-06T09:00:00Z","outcome":"cancelled"}"#,
         ]);
         let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
@@ -971,17 +975,13 @@ pub(crate) mod tests {
     #[test]
     fn history_counts_the_pages_and_sends_the_older_ones_to_log() {
         let mut a = sample();
-        a.history = vec![hub_core::actions::Action {
-            at: NOW - 600,
-            actor: "sentinel".into(),
-            verb: "tripped".into(),
-            text: "Sentinel: playground-nightly".into(),
-            priority: None,
-            failed: false,
-            reference: None,
-            source: "agent-notify".into(),
-            triage: None,
-        }];
+        a.history = vec![hub_core::actions::Action::new(
+            NOW - 600,
+            "sentinel",
+            "tripped",
+            "Sentinel: playground-nightly",
+            "agent-notify",
+        )];
         a.counts.history = 1;
         a.counts.history_older = 3;
         let (s, _) = page(&every(), &a, 160);

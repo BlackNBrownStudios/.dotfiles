@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_trainee*.bats (four files) all load, so CI shards can spread them.
+# The setup and fixtures tests/unit/fleet_dispatch/fleet_dispatch_run_trainee*.bats (five files) all load, so CI shards can spread them.
 
 load 'common'
 bats_require_minimum_version 1.5.0

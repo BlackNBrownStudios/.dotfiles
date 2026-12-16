@@ -136,12 +136,12 @@ cache_save() {
   size=$(stat -c %s "$tmp/layer.tgz")
   printf '{}' >"$tmp/config"
   tag="$(h16 "$RESTORE_KEYS")-$(date -u +%Y%m%dT%H%M%SZ)-$(h16 "$KEY")"
-  jq -n --arg d "$digest" --argjson s "$size" --arg e "$EMPTY" '{
+  jq -n --arg d "$digest" --slurpfile s <(printf '%s\n' "$size") --arg e "$EMPTY" '{
     schemaVersion: 2,
     mediaType: "application/vnd.oci.image.manifest.v1+json",
     artifactType: "application/vnd.kblab.cargo-cache.v1",
     config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
-    layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s}]
+    layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s[0]}]
   }' >"$tmp/manifest.json"
   if upload "$tmp/config" "$EMPTY" && upload "$tmp/layer.tgz" "$digest" &&
     reg --max-time 60 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then

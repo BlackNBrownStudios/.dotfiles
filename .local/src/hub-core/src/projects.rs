@@ -24,6 +24,10 @@ use crate::table::Val;
 use crate::tasks::Feed;
 use crate::vocab::Level;
 
+mod switches;
+use switches::switch_value_ok;
+pub use switches::{dispatch_words, SWITCHES};
+
 /// The open version's rows and closes, as notes-cli counts them (`Progress` there).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -116,8 +120,9 @@ pub struct Stats {
     pub intake: String,
     /// `off` while the page carries `#inbox/off` (inbox-triage leaves its inbox), else `on`.
     pub inbox: String,
-    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `backfill`
-    /// while it carries `#dispatch/backfill` (taken once no other board has a row), else `on`.
+    /// `off` while the page carries `#dispatch/off` (dispatch starts none of its rows), `core`
+    /// while it carries `#dispatch/core` (only its core rows start), `backfill` while it carries
+    /// `#dispatch/backfill` (taken once no other board has a row), else `on`.
     pub dispatch: String,
     /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
     pub share: Option<u32>,
@@ -271,7 +276,7 @@ pub fn note_line(c: &Card, w: usize) -> String {
         return head;
     };
     let room = w.saturating_sub(head.chars().count() + 2);
-    let words = h.full().split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = agent_core::lines::one_line(h.full());
     let shown = if words.chars().count() <= room {
         words
     } else if room > 3 {
@@ -317,28 +322,11 @@ pub fn set_prio(
     runner.run(&argv)
 }
 
-/// The project switches the Settings tab writes: a field, and the words it takes. `share` also
-/// takes a whole percent, 1 to 100.
-pub const SWITCHES: &[(&str, &[&str])] = &[
-    ("intake", &["paused", "open"]),
-    ("inbox", &["on", "off"]),
-    ("dispatch", &["on", "backfill", "off"]),
-    ("share", &["none"]),
-];
-
-fn switch_value_ok(field: &str, value: &str) -> bool {
-    let Some((_, words)) = SWITCHES.iter().find(|(f, _)| *f == field) else {
-        return false;
-    };
-    words.contains(&value)
-        || (field == "share" && value.parse::<u32>().is_ok_and(|n| (1..=100).contains(&n)))
-}
-
 /// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
-/// none of its rows, `dispatch backfill` only once no other board has a row that qualifies; a
-/// `share` caps its part of the starts.
+/// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
+/// board has a row that qualifies; a `share` caps its part of the starts.
 pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
@@ -699,10 +687,15 @@ pub struct Projects {
     pub cards: Vec<Card>,
     /// Active queue items no card could claim, as `project: title`.
     pub unlinked: Vec<String>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
+    /// The Board count every surface draws: the chain's Board node (`flow::backlog_count`), the agent
+    /// rows no item has picked up. The bar's Projects chip reads this, never `board_open`, which
+    /// also holds the rows a session runs and the ones queued. None when the snapshot is unread.
+    pub board_backlog: Option<usize>,
     /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
     /// marker), what holds a queue item no session has started (`board_queued`) and the open
     /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
@@ -722,6 +715,12 @@ pub struct Projects {
 }
 
 impl Projects {
+    /// The Board count from fleet-bench's snapshot, the one `flow::backlog_count` the chain's Board
+    /// node draws. None when the snapshot is unread.
+    pub fn set_backlog(&mut self, p: Option<&crate::pipeline::Pipeline>) {
+        self.board_backlog = crate::flow::backlog_count(p).and_then(|n| usize::try_from(n).ok());
+    }
+
     /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
     /// the rows a session runs, the doing rows no session has started and the open rows still
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
@@ -1122,7 +1121,7 @@ pub fn build(
                 .find(|c| c.name == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
-                c.agent_tiers = Some(p.agent_tiers());
+                c.agent_tiers = Some(crate::tasks::Tiers::of(p));
             }
         }
         for r in &f.rows {
@@ -1347,16 +1346,21 @@ fn gather_read<R: Runner + Sync>(
     });
     let queue = Queue::from_reads(items, Ok(Default::default()));
     move |feed| match stats {
-        Ok(stats) => build_with_flow(
-            &stats,
-            feed,
-            &state,
-            Some(&queue),
-            &board_flow(&crate::boards::daylog_dir()),
-            chrono::Utc::now(),
-        ),
+        Ok(stats) => {
+            let flows = board_flow(&crate::boards::daylog_dir());
+            let mut p = build_with_flow(
+                &stats,
+                feed,
+                &state,
+                Some(&queue),
+                &flows,
+                chrono::Utc::now(),
+            );
+            p.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
+            p
+        }
         Err(e) => Projects {
-            errors: vec![e],
+            errors: vec![crate::display::Shown::note(&e)],
             ..Default::default()
         },
     }

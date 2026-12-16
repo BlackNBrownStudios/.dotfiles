@@ -1,16 +1,16 @@
 #!/usr/bin/env bats
-# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, and the usage exit.
+# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, iso_epoch, and the usage exit.
 # Each case runs the lib in a child bash (land) with agent-queue stubbed on PATH and chain_event logging; the setup is in common.bash beside it.
-# shard-seconds: 6 (an estimate, never measured)
+# shard-seconds: 7 (an estimate, never measured)
 
 load 'common'
 
-# land <script>: runs <script> in a fresh bash with lib/core.sh sourced, the entry's knobs at test values and
+# land <script>: runs <script> in a fresh bash with lib/core.sh and fmt.sh (JQ_EPOCH) sourced, as the entry point has them, the entry's knobs at test values and
 # chain_event logging its args to chain.log. A child, so the lib's fail never replaces bats-support's here.
 land() {
-  bash -c '. "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
+  bash -c '. "$4"; . "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
     chain_event() { printf "%s\n" "$*" >>"$CHAIN_LOG"; }
-    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$BATS_TEST_TMPDIR/chain.log" "$1"
+    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$BATS_TEST_TMPDIR/chain.log" "$1" "$REPO_ROOT/.local/lib/fmt.sh"
 }
 
 # queue_seq <rc>...: agent-queue exits with each rc in turn (the last repeats), printing out:<n> and err:<n> on each call.
@@ -45,11 +45,22 @@ STUB
   assert_equal "$stderr" 'agent-land: checks failed: red: lint'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game #42 --item ship --pr  --why checks: red: lint'
   rm "$BATS_TEST_TMPDIR/chain.log"
-  # Merged: the hint names the re-run with the repo and item, and the record says merged.
+  # Merged on GitHub: the hint names the re-run with the repo and item, and the record says merged.
   run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42; fail record 'agent-queue move: lock busy'"
   assert_failure 1
   assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
   assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but record: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
+  rm "$BATS_TEST_TMPDIR/chain.log"
+  # Forgejo: --repo only redirects gh, so the hint names a checkout of the PR's repo and no --repo.
+  run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r fj=forge.example/o/r pr_ref=o/r#42; fail record 'agent-queue move: lock busy'"
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but record: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
+  rm "$BATS_TEST_TMPDIR/chain.log"
+  # No repo from --repo or the item: the checkout's repo comes from fj (host/owner/repo).
+  run --separate-stderr land "project=game pr=42 item=ship pr_landed=1 fj=forge.example/o/r; fail record 'agent-queue move: lock busy'"
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: from a checkout of o/r, re-run agent-land 42 --item ship to finish it'
 }
 
 @test "core land_failed: a dry run and the refusals (repo, match, head, review, outage) record nothing; any other step does" {
@@ -126,4 +137,25 @@ STUB
   assert_failure 1
   assert_output 'net=2'
   assert_equal "$stderr" 'agent-land: checks failed: lost the connection to the API 3 times: HTTP 504'
+}
+
+@test "core iso_epoch: GitHub's Z and Forgejo's offset, fractional seconds or not, read as one instant; junk fails; agent-land calls no date -d (ar-9207)" {
+  # BSD date (the mac-mini) has no -d, so --supersedes read no time there, the outage item's at: hold was empty and a merge-queue wait had no since.
+  local t
+  for t in 2026-11-11T03:00:00Z 2026-11-11T04:30:00.123+01:30 2026-11-10T22:00:00-05:00; do
+    run land "iso_epoch $t"
+    assert_success
+    assert_output 1794366000
+  done
+  # NEGATIVE CONTROL: no time, a date alone and a stray suffix fail, so the caller dies, never compares an empty string
+  for t in junk 2026-11-11 2026-11-11T03:00; do
+    run land "iso_epoch $t"
+    assert_failure
+    assert_output ''
+  done
+  run land "iso_epoch ''"
+  assert_failure
+  # forge.sh's pr_merge is the one exception: its date -d has a BSD -r fallback and fails loud on neither (ar-9118).
+  run grep -rnE --exclude=forge.sh '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
+  assert_failure
 }

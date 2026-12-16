@@ -71,7 +71,8 @@ pub struct Facts {
     pub runs: Vec<Run>,
     pub tags: Vec<Tag>,
     pub notes: Vec<String>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<crate::display::Shown>,
     #[serde(skip)]
     pub channels: Vec<Release>,
 }
@@ -319,7 +320,7 @@ mod tests {
                 "in_progress"
             }
             .into(),
-            conclusion: conclusion.map(String::from),
+            result: conclusion.map(String::from),
             created_at: iso(t),
             started_at: Some(iso(t)),
             url: format!("https://x/runs/{sha}"),

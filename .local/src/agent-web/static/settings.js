@@ -2,13 +2,16 @@
 // The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
 // registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
-// Each group is a collapsible section holding one table of setting rows (setrow.js `setRow`: the
-// input, how long it lasts, Set and End on the row; a click on the label opens its detail). Each
+// Fleet's keys, and Bars' KPI bars, are each one shared table (hub_core::settings_rows::SettingRow,
+// cut by the server to the view keys under FLEET_PRE and BARS_PRE): its section
+// (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a column and a
+// facet, and each row is a setrow.js `setRow` (the input, how long it lasts, Set and End on the row; a
+// click on the label opens its detail). A runner's keys are rows of section Runners. Each
 // write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
 // back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
-// is every key's history, read when asked.
-// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// is every key's history on the shared table, read when asked.
+// Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
@@ -19,7 +22,7 @@
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -33,7 +36,7 @@ const sset = {
   draft: {}, msg: {},
   // Per key: its row opened to its detail.
   row: {},
-  // Every key's newest changes, read on demand: null, "loading", { err } or { rows }.
+  // Every key's newest changes, read on demand: null, "loading" or "read" (its rows and error are recentT's).
   recent: null,
   // Per key, what its Promote printed (the PR).
   said: {},
@@ -44,7 +47,9 @@ const sset = {
 const setPend = (key, what) => pendingAttrs(`set:${key}:${what}`, { lock: `set:${key}` });
 const projPend = (key, field, v = "") => pendingAttrs(`p:${key}:${field}${v ? `:${v}` : ""}`, { lock: `p:${key}` });
 const settingsEpoch = (minute) => (minute ? `@${Math.floor(new Date(minute).getTime() / 1000)}` : "");
-const settingsItemOf = (key) => sset.data?.groups.flatMap((g) => g.items).find((i) => i.key === key);
+// Every key the read holds: Fleet's and Bars' rows on screen, and Flow's groups.
+const settingsItems = () => (sset.data ? [...(sset.data.fleet?.rows || []), ...(sset.data.bars?.rows || []), ...sset.data.groups.flatMap((g) => g.items)] : []);
+const settingsItemOf = (key) => settingsItems().find((i) => i.key === key);
 // What the editor shows: the draft while one is being typed, else the value now in force. Drawing never stores one, so a refresh shows the fresh value.
 const settingsDraft = (it) => sset.draft[it.key] || { value: it.kind === "bool" ? it.value_text : it.value_text === "-" ? "" : it.value_text, lasts: "", from: "", until: "" };
 
@@ -76,25 +81,47 @@ async function settingsPromote(key) {
 // What every setting row on a surface draws from (setrow.js `setRow`).
 const settingsRowOpts = () => ({ open: sset.row, draft: settingsDraft, msg: sset.msg, said: sset.said, maxDays: sset.data?.tally.window_max_days });
 
-// Every key's newest changes, read when asked; a write that lands reads them again once they were read.
+// Recent changes: every key's newest changes on the shared table (hub_core::settings_rows, the
+// view keys under RECENT_PRE as /api/settings/history takes them), read when asked; a write that
+// lands reads them again once they were read. Its read is the history's own, not the registry's.
+const RECENT_PRE = "ch";
+const CHANGE_COLS = { when: ["when", "n"], setting: ["setting"], by: ["by"], what: ["what"] };
+const recentCell = {
+  when: (e) => td("n", esc(e.at)),
+  setting: (e) => td("", esc(e.key)),
+  by: (e) => td("muted", esc(e.by)),
+  what: (e) => td("wrap", esc(shownFull(e.what))),
+};
+const recentT = tblTab({
+  tab: "settings", id: "set-recent", el: "settings", pre: RECENT_PRE, hint: "search, or by:agent-web",
+  api: () => "/api/settings/history", open: () => sset.open, wrap: (h) => `<div data-tbl="${RECENT_PRE}">${h}</div>`,
+  body: (t) => tableRows(t.data, CHANGE_COLS, recentCell, "No change has been made with settings.", (e) => (e.op === "refused" ? ' class="warn"' : "")),
+  render: () => settingsRender(),
+});
+
 function settingsRecent() {
-  const r = sset.recent;
+  const r = sset.recent, t = recentT;
   const body = !r ? `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
     : r === "loading" ? `<div class="muted">Reading the changes...</div>`
-    : r.err ? errPanel(r.err)
-    : !r.rows.length ? `<div class="muted">No change has been made with settings.</div>`
-    : tblPanel(`<tr><th class="n" data-role="glance">when</th><th data-role="lead">setting</th><th>by</th><th>what</th></tr>`,
-      r.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td>${esc(e.key)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`));
-  return cfold("settings-recent", secHead("", "Recent changes", r?.rows ? r.rows.length : null, "", "span"), body, sset.open, true);
+    : !t.data ? errPanel(t.err || "The changes were not read.") + `<div class="panel"><button type="button" class="btn sm" data-recent="">Read recent changes</button></div>`
+    : t.html();
+  return cfold("settings-recent", secHead("", "Recent changes", t.data ? t.data.table.total : null, "", "span"), body, sset.open, true);
 }
 
-// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet, each a section that
-// folds over one table; intake's and dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
-function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
-    cfold("settings-" + g.id, secHead("settings-" + g.id, g.title.text, g.items.length, "", "span"), setTable(g.items, settingsRowOpts()), sset.open, true)).join("") +
-    settingsRecent();
-}
+// Fleet's keys and Bars' KPI bars: each one shared table of setting rows (hub_core::settings_rows::
+// SettingRow), its view under its own keys in the URL and in /api/settings (settings.rs FLEET_PRE,
+// BARS_PRE), read with the registry. Intake's and dispatch's keys are Flow's link panels
+// (flow-intake.js, flow-dispatch.js).
+const FLEET_PRE = "f", BARS_PRE = "k";
+const SETTING_COLS = { setting: ["setting"], section: ["section"], value: ["value", "", true], source: ["source"], by: ["by", "", true], since: ["since", "n", true] };
+const settingsRegBody = (v, none) => (v.rows.length
+  ? tblPanel(tblHead(v.table, SETTING_COLS), v.rows.map((it) => setRow(it, { ...settingsRowOpts(), section: true })), "setrows")
+  : tblEmpty(v.table, none, "panel muted"));
+const settingsTable = (id, pre, part, hint, none) => settingsTbl(id, pre, hint, () => sset.data?.[part], () => settingsRefresh(), (v) => settingsRegBody(v, none));
+const fleetT = settingsTable("set-fleet", FLEET_PRE, "fleet", "search, or section:Hooks", "No setting is in the registry.");
+const barsT = settingsTable("set-bars", BARS_PRE, "bars", "search, or changed", "No KPI bar is in the registry.");
+const settingsBody = (d) => settingsTally(d) + fleetT.html() + settingsRecent();
+const settingsBars = () => barsT.html();
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
 const settingsFocus = () => {
@@ -111,12 +138,13 @@ const settingsFocus = () => {
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings" || liveHoldT.repaint() || liveWatchT.repaint()) return;
+  if (!el || st.tab !== "settings" || [fleetT, barsT, liveHoldT, liveWatchT, recentT].some((t) => t.repaint())) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
+    bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
@@ -124,13 +152,17 @@ function settingsRender() {
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// /api/settings/projects with the views of Flow's two project tables (flow-intake.js, flow-dispatch.js).
-// Their view keys carry these prefixes (gbq, dpq, ...) in the URL and in /api/settings (settings.rs
-// INTAKE_PRE, DISPATCH_PRE). Declared here, not in those scripts: every landing read asks each tab
-// for its reads, and one that lands while the page still fetches a later script would find no name.
+// /api/settings with the views of Fleet's and Bars' tables (fq, ks, ...), and /api/settings/projects
+// with those of Flow's two project tables (flow-intake.js, flow-dispatch.js), whose view keys carry
+// these prefixes (gbq, dpq, ...) in the URL and in the API (settings.rs INTAKE_PRE, DISPATCH_PRE).
+// Declared here, not in those scripts: every landing read asks each tab for its reads, and one that
+// lands while the page still fetches a later script would find no name.
 const GATES_PRE = "gb";
 const CONTROLS_PRE = "dp";
-const settingsPath = () => "/api/settings";
+const settingsPath = () => {
+  const p = tblViews(st.views.settings, [FLEET_PRE, BARS_PRE]);
+  return "/api/settings" + (p ? "?" + p : "");
+};
 const settingsProjectsPath = () => {
   const p = new URLSearchParams([GATES_PRE, CONTROLS_PRE].flatMap((pre) => [...tblParams(st.views.flow, pre)])).toString();
   return "/api/settings/projects" + (p ? "?" + p : "");
@@ -148,19 +180,19 @@ async function settingsRefresh() {
 }
 
 async function settingsRecentLoad() {
-  sset.recent = "loading";
+  // A re-read keeps the rows on screen; only the first read says it is reading.
+  sset.recent = recentT.data ? "read" : "loading";
   settingsRender();
-  try { sset.recent = { rows: await query("/api/settings/history", { stale: 0 }) }; } catch (e) { sset.recent = { err: e.message }; }
+  await recentT.refresh();
+  sset.recent = "read";
   settingsRender();
 }
 
-// One key's fresh item (the answer of a Set or End) put in its place in the read the page holds.
+// One key's fresh item (the answer of a Set or End) put in its place in the read the page holds; a
+// table row keeps its section.
 function settingsPatch(item) {
-  if (!item?.key || !sset.data) return;
-  for (const g of sset.data.groups) {
-    const i = g.items.findIndex((x) => x.key === item.key);
-    if (i >= 0) { g.items[i] = item; return; }
-  }
+  const it = item?.key && settingsItemOf(item.key);
+  if (it) Object.assign(it, item);
 }
 
 // A write: pending for its span, then the draft is dropped and the registry is read again (mutate's

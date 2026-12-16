@@ -15,7 +15,7 @@
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
-//! `fleet-triage triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
+//! fleet-triage's table (`reds::routes`, in process) and its fix item from `fleet-bench reds`. `gather`
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Serialize;
 
+use crate::display::{Notes, Shown};
 use crate::jobs::read_or_empty;
 use crate::links::{Kind, Link};
 use crate::queue::Item;
@@ -44,7 +45,11 @@ pub struct Action {
     /// `nudge`, `escalate`, `skip`, `start`, `reap`, `tripped`, `page`, `failed`, `queue`, ...,
     /// or an audited change's `noun.verb` (`hold.placed`, `queue.bumped`).
     pub verb: String,
-    pub text: String,
+    pub text: Shown,
+    /// The line as its ledger wrote it, before [`Shown::note`] cleaned it: what `hub actions
+    /// --records` sends comms-lint, which grades the writer, not the page ([`Action::record`]).
+    #[serde(skip)]
+    written: String,
     /// The page's priority, for an agent-notify action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
@@ -78,7 +83,7 @@ pub struct Triage {
     pub pr_url: Option<String>,
     /// `route agent ci-cost, row agent-runtime ar-1557, item ar-1557 fixed, PR o/r#9`: the line
     /// both surfaces print under the trip, and what a search matches. Empty until joined.
-    pub word: String,
+    pub word: Shown,
 }
 
 /// A page at one of these priorities is under the `loud` chip; normal and low ones are not.
@@ -99,7 +104,7 @@ impl Row for Action {
             "verb" => text(&self.verb),
             "prio" => self.priority.as_deref().map_or(Val::None, text),
             "source" => text(&self.source),
-            "text" => text(&self.text),
+            "text" => text(self.text.full()),
             _ => Val::None,
         }
     }
@@ -112,13 +117,15 @@ impl Row for Action {
         }
     }
 
-    /// The columns' text and a trip's triage line, so a search for its fix item finds the trip.
+    /// The columns' text, the line as written (its ids and tags, which the page's line drops) and
+    /// a trip's triage line, so a search for an item id or a trip's fix item finds the row.
     fn text(&self) -> String {
         let cols = Self::COLUMNS.iter().filter_map(|c| match self.val(c) {
             Val::Text(t) => Some(t),
             _ => None,
         });
-        cols.chain(self.triage.iter().map(|t| t.word.clone()))
+        cols.chain([self.written.clone()])
+            .chain(self.triage.iter().map(|t| t.word.full().to_string()))
             .collect::<Vec<_>>()
             .join("\n")
             .to_lowercase()
@@ -126,18 +133,27 @@ impl Row for Action {
 }
 
 impl Action {
-    fn new(at: i64, actor: &str, verb: &str, text: &str, source: &str) -> Action {
+    pub fn new(at: i64, actor: &str, verb: &str, text: &str, source: &str) -> Action {
         Action {
             at,
             actor: actor.into(),
             verb: verb.into(),
-            text: text.into(),
+            text: Shown::note(text),
+            written: text.into(),
             priority: None,
             failed: false,
             reference: None,
             source: source.into(),
             triage: None,
         }
+    }
+
+    /// The action as one `hub actions --records` line: its JSON with `text` the line as written,
+    /// for comms-lint's `fleet-log` channel, which grades what the writer wrote.
+    pub fn record(&self) -> serde_json::Result<serde_json::Value> {
+        let mut v = serde_json::to_value(self)?;
+        v["text"] = self.written.clone().into();
+        Ok(v)
     }
 }
 
@@ -149,10 +165,12 @@ pub struct Reject {
     pub at: i64,
     /// Which ledger it is in (the module table).
     pub source: String,
-    /// The line as written.
-    pub text: String,
-    /// Why it was not read.
-    pub reject: String,
+    /// The line as written: the ledger's data, which comms-lint grades as it stands.
+    #[serde(rename = "text")]
+    pub written: String,
+    /// Why it was not read, sent as a plain string: comms-lint counts it as a `shape` finding.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub reject: Shown,
 }
 
 impl Reject {
@@ -160,8 +178,8 @@ impl Reject {
         Reject {
             at,
             source: source.into(),
-            text: line.into(),
-            reject: why.into(),
+            written: line.into(),
+            reject: Shown::note(why),
         }
     }
 }
@@ -203,7 +221,7 @@ pub struct Gathered {
     /// Every action in the window, not only the ones sent.
     pub counts: Counts,
     /// A ledger that could not be read. A missing one is just empty.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Lines in a readable ledger that its parser could not read, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rejects: Vec<Reject>,
@@ -224,7 +242,7 @@ pub fn queue_items() -> (Vec<Item>, Option<String>) {
 pub fn read(since: i64, reds: Option<Result<Vec<Red>, String>>) -> Gathered {
     let (items, err) = queue_items();
     let mut g = gather(&Paths::from_env(), since, &items);
-    g.errors.extend(err);
+    g.errors.extend(err.map(|e| Shown::note(&e)));
     triaged(&mut g, reds, &items);
     g
 }
@@ -247,12 +265,12 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     }
     let runner = &crate::session_actions::System;
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
-    let routes = crate::reds::routes(runner, keys);
+    let routes = crate::reds::routes(keys);
     if let Err(e) = &reds {
-        g.errors.push(e.clone());
+        g.errors.note(e);
     }
     if let Err(e) = &routes {
-        g.errors.push(format!("triage routes: {e}"));
+        g.errors.note(format!("triage routes: {e}"));
     }
     triage(
         &mut g.actions,
@@ -297,7 +315,7 @@ pub fn triage(
                 t.pr_url = fix.pr_url.clone();
             }
         }
-        t.word = parts.join(", ");
+        t.word = Shown::note(&parts.join(", "));
     }
 }
 
@@ -378,7 +396,7 @@ pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
     Gathered {
         actions: all,
         counts,
-        errors,
+        errors: Shown::notes(errors),
         rejects,
     }
 }
@@ -613,9 +631,9 @@ pub fn parse_audit(text: &str) -> (Vec<Action>, Vec<Reject>) {
             text = format!("{text}: {change}");
         }
         if !e.ok() {
-            text = format!("{text} ({})", e.outcome);
+            text = format!("{text} ({})", e.result);
         }
-        let mut a = Action::new(e.at, &e.actor, &e.action, &text, "audit");
+        let mut a = Action::new(e.at, &e.actor, &e.verb, &text, "audit");
         a.failed = !e.ok();
         Some(a)
     })
@@ -691,25 +709,6 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     out
 }
 
-/// The chain event log's intake steps Log lists: a capture, a split, a move, a filing or the
-/// reason a line stayed, a repeat joined to its waiting twin, and a sweep's summary. Row and queue
-/// writes have their own sources.
-const INTAKE: [&str; 13] = [
-    "added",
-    "joined",
-    "split",
-    "moved",
-    "filed",
-    "dup",
-    "planned",
-    "left",
-    "asked",
-    "refused",
-    "answered",
-    "sweep",
-    "sweep-stopped",
-];
-
 /// An ingest event with its stage and queue item, which Daily's [`crate::outbox::Step`] does not need.
 #[derive(serde::Deserialize)]
 struct Staged {
@@ -741,8 +740,10 @@ pub fn parse_ingest(text: &str) -> Vec<Action> {
 /// An intake step, its writer as the actor (`inbox-triage`, a session, `human`) and its `why` (how
 /// the sweep decided, or why a line stayed) in the text.
 fn intake_action(e: crate::outbox::Step) -> Option<Action> {
-    // A row put on the outbox is a capture; one added anywhere else is a row write.
-    if !INTAKE.contains(&e.action.as_str()) || (e.action == "added" && e.from != "outbox") {
+    // Log lists the intake steps and a capture: a row put on the outbox. A row added anywhere
+    // else is a row write, and row and queue writes have their own sources.
+    let capture = e.verb == "added" && e.from == "outbox";
+    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.verb.as_str()) {
         return None;
     }
     let at = crate::fleet::ts(&e.ts)?;
@@ -753,26 +754,28 @@ fn intake_action(e: crate::outbox::Step) -> Option<Action> {
     let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
     let row = e
         .row
-        .as_deref()
-        .filter(|r| *r != e.text)
+        .as_ref()
+        .map(Shown::full)
+        .filter(|r| *r != e.text.full())
         .map(|r| format!(" => {r}"))
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" (why: {w})"))
         .unwrap_or_default();
     let actor = if e.by.is_empty() { "intake" } else { &e.by };
-    let text = format!("{place}{id}: {}{row}{why}", e.text);
-    Some(Action::new(at, actor, &e.action, &text, "ingest"))
+    let text = format!("{place}{id}: {}{row}{why}", e.text.full());
+    Some(Action::new(at, actor, &e.verb, &text, "ingest"))
 }
 
 /// A dispatch step (`fleet-dispatch`'s start, reap, requeue, rerun, park or skip) as the `dispatch`
 /// actor: `<project>: <item or row>: <text>[ on <session>][ (<why>)]`, a start's verb `start` and a reap's `reap`.
 fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action> {
     let at = crate::fleet::ts(&e.ts)?;
-    let verb = match e.action.as_str() {
+    let verb = match e.verb.as_str() {
         "started" => "start",
         "reaped" => "reap",
         a => a,
@@ -787,7 +790,8 @@ fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action>
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();
@@ -836,14 +840,15 @@ where
             .single()
             .map(|t| t.format("%H:%M").to_string())
             .unwrap_or_default();
-        let mut text: String = a.text.chars().take(DIGEST_TEXT).collect();
-        if text.len() < a.text.len() {
+        let full = a.text.full();
+        let mut text: String = full.chars().take(DIGEST_TEXT).collect();
+        if text.len() < full.len() {
             text.push_str("...");
         }
         out.push_str(&format!("- {hm} {} {}: {text}\n", a.actor, a.verb));
     }
     for e in &g.errors {
-        out.push_str(&format!("unread: {e}\n"));
+        out.push_str(&format!("unread: {}\n", e.full()));
     }
     out
 }

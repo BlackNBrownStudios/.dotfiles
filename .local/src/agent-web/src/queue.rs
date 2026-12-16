@@ -25,7 +25,7 @@ use crate::{bad, failed, ApiResult, Shared};
 const DONE_DAYS: i64 = hub_queue::DONE_DAYS;
 /// A queue change is an event, so this only bounds a read kept while the watcher is down.
 const QUEUE_SECS: u64 = 60;
-const KINDS: [&str; 1] = ["queue"];
+pub(crate) const KINDS: [&str; 1] = ["queue"];
 /// The list and the stats each took 3 to 4 s at the median on razer, and a queue write lands
 /// about every 17 s there, several events apiece: four times the read (`cache::EVENT_FLOOR`).
 // mechanism: a bound on how often a costly read reruns, no operator choice

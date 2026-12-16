@@ -62,6 +62,7 @@ function spgHead(d) {
   return `<nav class="crumb" aria-label="breadcrumb"><a href="#" id="spg-back">All sprints</a> <span class="muted">&gt;</span> <b>${esc(g.version)}</b>` +
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
+    (g.state === "open" ? `<div class="opts"><a class="btn" href="${esc(withQuery(hrefTo("project", pst.open + "/rows"), "q=" + encodeURIComponent("version:=" + g.version)))}">Compose wave</a></div>` : "") +
     `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
     errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", at.total) +

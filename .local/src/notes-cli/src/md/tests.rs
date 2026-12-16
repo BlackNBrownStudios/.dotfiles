@@ -1329,6 +1329,29 @@ fn a_brief_checklist_is_no_row_and_a_replace_keeps_the_children() {
     );
 }
 
+// A detail the row's block already holds, or one the same call sent before, is not written
+// again, so a symptom sent on every pass is one line; a multi-line detail counts only as a run.
+#[test]
+fn a_detail_the_row_holds_is_not_written_again() {
+    let c = "## Tasks\n- [ ] a #high\n  seen\n  - [ ] child\n- [ ] b\n";
+    let out = append_details(c, "Tasks", |l| l.contains(" a "), &["seen".into()]).unwrap();
+    assert_eq!(out, c);
+    let two = ["new".into(), "seen".into(), "new".into()];
+    let out = append_details(c, "Tasks", |l| l.contains(" a "), &two).unwrap();
+    assert_eq!(
+        out,
+        "## Tasks\n- [ ] a #high\n  seen\n  - [ ] child\n  new\n- [ ] b\n"
+    );
+    // a line of another row's block is no copy, and a run differs from its lines apart
+    let out = append_details(c, "Tasks", |l| l.contains("] b"), &["seen".into()]).unwrap();
+    assert!(out.ends_with("- [ ] b\n  seen\n"), "{out}");
+    let out = append_details(c, "Tasks", |l| l.contains(" a "), &["seen\nmore".into()]).unwrap();
+    assert!(
+        out.contains("  seen\n  - [ ] child\n  seen\n  more\n"),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_row_indented_one_space_is_a_sibling_not_a_child() {
     let c = "## Tasks\n- [ ] Square\n  keep\n - [ ] all game\n   - [ ] child\n- [ ] z\n";

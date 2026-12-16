@@ -23,7 +23,7 @@ WAITS_JQ='(.vocab.idle_min // null) as $idle_line
       or (.bucket == "STALLED" and .takeover_paged == true);
     def frees: waits or .open_job == "queue";'
 
-# LIVE_JQ -- over a state document: {live, needs, working, idle}. live is every session that is not parked, not in a
+# LIVE_JQ -- over a state document: {live, needs, working}. live is every session that is not parked, not in a
 # finished bucket, not the shepherd pass, not a codex or opencode one, and not freed (WAITS_JQ).
 LIVE_JQ='(.vocab.finished // []) as $done
     | '"$WAITS_JQ"'
@@ -32,9 +32,7 @@ LIVE_JQ='(.vocab.finished // []) as $done
     | (map(select(frees | not))) as $live
     | {live: ($live | length),
        needs: map(select(.open_job != "queue" and waits)) | length,
-       working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length),
-       idle: ($live | map(select(.bucket != "WORKING" and .bucket != "NEEDS")
-         | "\(.target) \(.bucket)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"))}'
+       working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length)}'
 
 # fleet_live_count <state document> -- the live count, or nothing when the document is missing or unreadable (jq's
 # error is dropped; the caller names a count it cannot read).

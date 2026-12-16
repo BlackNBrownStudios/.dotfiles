@@ -294,14 +294,14 @@ fn f_on_home_queues_the_next_bad_area_once_through_agent_queue() {
             area: hub_core::briefing::Area {
                 name: "Nightly",
                 level: hub_core::briefing::Level::Bad,
-                line: "red".into(),
+                line: hub_core::display::Shown::note("red"),
                 details: vec![],
                 link: "#infra",
             },
             fix: Some(hub_core::briefing::Fix {
                 project: "agent-runtime",
-                task: "Fix the nightly".into(),
-                queued: None,
+                item_text: "Fix the nightly".into(),
+                queue_item: None,
             }),
         }],
         ..Default::default()
@@ -465,13 +465,17 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
+    assert_eq!(a.on.settings, "bars", "the KPI bars follow Fleet");
+    assert!(strip(&mut a).contains("[Bars]"));
+    a.handle(key(KeyCode::Right));
     assert_eq!(
         a.on.settings, "switches",
         "Intake and Projects moved to Flow"
     );
     assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
-    a.handle(key(KeyCode::Left));
-    a.handle(key(KeyCode::Left));
+    for _ in 0..3 {
+        a.handle(key(KeyCode::Left));
+    }
     assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
     a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
@@ -482,6 +486,35 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Reports, None));
     a.handle(key(KeyCode::Right));
     assert_eq!(a.on.settings, "switches");
+}
+
+#[test]
+fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scrolls_to_top() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    a.runner = Arc::new(Fake::default());
+    let key = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
+    a.handle(Msg::Tab(Tab::Settings, None));
+    a.handle(key(KeyCode::Char('/')));
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "fleet",
+        "Right is the query's while one is typed"
+    );
+    a.handle(key(KeyCode::Char('x')));
+    a.scroll = 7;
+    a.handle(key(KeyCode::Enter));
+    assert_eq!(a.on.tables.fleet.view.q, "x");
+    assert_eq!(a.scroll, 0, "a new view starts at the top");
+    a.handle(key(KeyCode::Right));
+    assert_eq!(
+        a.on.settings, "bars",
+        "with no query typed, Right steps the inner tab"
+    );
+    assert!(
+        a.on.tables.bars.view.q.is_empty(),
+        "each table keeps its own view"
+    );
 }
 
 #[test]
@@ -505,8 +538,8 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
     let note = hub_core::focus::Note {
         exists: true,
         date: Some("2026-11-05".into()),
-        prev: Some("2026-11-04".into()),
-        markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
+        prev_target: Some("2026-11-04".into()),
+        body_md: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };
     a.handle(Msg::Focus(Box::new(Ok(hub_core::focus::build(note)))));
@@ -555,7 +588,7 @@ fn o_on_daily_toggles_the_outbox_and_hub_tab_outbox_opens_it() {
     assert!(a.daily_outbox);
     let doc = hub_core::outbox::Doc {
         path: "/vault/outbox.md".into(),
-        text: "- call the vet\n".into(),
+        body_md: "- call the vet\n".into(),
         waiting: 1,
         ..Default::default()
     };
@@ -723,13 +756,13 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     let mut a = app(Tab::Sessions);
     a.forecast_read.busy = true;
     a.fleet_read.busy = true;
-    a.shepherd_read.busy = true;
+    a.shepherd_pass.read.busy = true;
     assert_eq!(a.sessions_inner, "sessions");
     assert!(screen(&mut a, 160, 20).contains("[Sessions]"));
     // Negative control: on the Sessions inner tab an agentctl or ledger event reads nothing.
     a.handle(Msg::Files);
     a.handle(Msg::ShepherdFiles);
-    assert!(!a.fleet_read.again && !a.shepherd_read.again);
+    assert!(!a.fleet_read.again && !a.shepherd_pass.read.again);
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "runners");
     assert!(a.fleet_read.again, "showing Runners reads the fleet");
@@ -740,16 +773,19 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
         "an agentctl event re-reads it while shown"
     );
     a.handle(Msg::ShepherdFiles);
-    assert!(!a.shepherd_read.again, "Shepherd is not shown");
+    assert!(!a.shepherd_pass.read.again, "Shepherd is not shown");
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "shepherd");
-    assert!(a.shepherd_read.again, "showing Shepherd reads its ledger");
+    assert!(
+        a.shepherd_pass.read.again,
+        "showing Shepherd reads its ledger"
+    );
     a.fleet_read.again = false;
-    a.shepherd_read.again = false;
+    a.shepherd_pass.read.again = false;
     a.handle(Msg::Files);
     assert!(!a.fleet_read.again, "Runners is not shown");
     a.handle(Msg::ShepherdFiles);
-    assert!(a.shepherd_read.again);
+    assert!(a.shepherd_pass.read.again);
     a.handle(Msg::Shepherd(Box::default()));
     let s = screen(&mut a, 160, 20);
     assert!(
@@ -775,7 +811,7 @@ fn left_and_right_switch_inner_tabs_only_from_a_list() {
     let mut a = app(Tab::Sessions);
     a.forecast_read.busy = true;
     a.fleet_read.busy = true;
-    a.shepherd_read.busy = true;
+    a.shepherd_pass.read.busy = true;
     // A session's detail open: the arrows stay on it.
     a.controls.open = true;
     press(&mut a, KeyCode::Right);

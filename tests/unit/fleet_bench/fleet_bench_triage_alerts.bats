@@ -45,10 +45,10 @@ alert_setup() {
   alert_setup
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, alertmanager-fleet tripped since .*#high \(agent\)$'
-  assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing, '
-  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing, '
-  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, alertmanager-fleet tripped since .*#high \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing since [0-9-]+, '
+  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing since [0-9-]+, '
+  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing since [0-9-]+, '
   refute_output --partial 'check(watch): alertmanager-fleet'
   # one cause, so one item, for each of the four alerts
   run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
@@ -57,6 +57,55 @@ alert_setup() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '4 queued as red fixes'
+}
+
+# 2026-12-07: ConvergenceDrift took 23 items in 7 days, one a host a firing, most closing as it cleared.
+@test "triage: an alert that came back after two closes on any host is one loop: one owner for its name, its other hosts nothing" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  # item <slug> <queued> <host> [extra tags] [state]: a ConvergenceDrift item of that host, closed ok as it cleared
+  item() { jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): ConvergenceDrift $3 firing" --arg tags "red alert${4:+ $4}" --arg st "${5:-done}" \
+    '{slug: $slug, title: $t, tags: $tags, state: $st, status: "ok", queued: $q, finished: (if $st == "done" then $q else null end)}' >> "$ITEMS"; }
+  item ar-1 "$older" deskslim-1; item ar-2 "$old" razer-laptop
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  # both hosts came back after the family's two closes: one owner between them, on the escalation model
+  run grep -c 'ConvergenceDrift' "$PLOG"
+  assert_output 1
+  grep -q -- '--model opus --tags red alert cause:[0-9a-f]* cause retry:ar-1,ar-2 --raw ' "$PLOG"
+  # NEGATIVE CONTROL: the alerts with no earlier close get their own first item
+  grep -q 'HomelabCronJobFailed' "$PLOG"
+  grep -q 'TraderRunFailed' "$PLOG"
+  # its brief, given an alert key, lists the family's closes, every host
+  run "$SUBJECT_TRIAGE" triage --backs x $((T0 - 25200)) 'check(alert): ConvergenceDrift razer-laptop firing'
+  assert_output "$(printf 'ar-1\t-\t%s\nar-2\t-\t%s' "$older" "$old")"
+  # while that owner is open, no host of the family gets an item
+  : > "$PLOG"; item ar-3 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" deskslim-1 cause queued
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c 'ConvergenceDrift' "$PLOG"
+  assert_output 0
+  grep -q 'HomelabCronJobFailed' "$PLOG"
+}
+
+@test "triage: a loop whose first host cannot be queued gets its owner on the next host, not none" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  for a in "ar-1 $older deskslim-1" "ar-2 $old razer-laptop"; do
+    set -- $a
+    jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): ConvergenceDrift $3 firing" \
+      '{slug: $slug, title: $t, tags: "red alert", state: "done", status: "ok", queued: $q, finished: $q}' >> "$ITEMS"
+  done
+  # deskslim-1's promote fails (its row gone), razer-laptop's goes through
+  printf '#!/usr/bin/env bash\n[[ "$*" != *deskslim-1* ]] || { echo "row gone" >&2; exit 1; }\necho "$*" >> %q\n' "$PLOG" > "$SANDBOX/bin/promote-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'could not queue check(alert): ConvergenceDrift deskslim-1'
+  run grep -c 'ConvergenceDrift razer-laptop' "$PLOG"
+  assert_output 1
+  grep -q -- 'cause retry:ar-1,ar-2 --raw ' "$PLOG"
 }
 
 @test "triage: each alert's red loads its rule's system skills, else the watch's system" {
@@ -70,16 +119,16 @@ alert_setup() {
   printf 'system: telemetry\n' >> "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
   # a label naming two ids loads both systems' skills
-  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing, .*; system ci deploy: load fix-red and ci-failures, k8s-ops #high'
+  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing since [0-9-]+, .*; system ci deploy: load fix-red and ci-failures, k8s-ops #high'
   # an id that is not lowercase is dropped, so that alert falls back to the watch's own system
-  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, .*; system telemetry: load fix-red and sentinel #high'
+  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing since [0-9-]+, .*; system telemetry: load fix-red and sentinel #high'
   # negative control: no systems line and no watch system names none
   sed -i '/^systems: /d' "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"; sed -i '/^system:/d' "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, '
   refute_line --regexp '^check\(alert\): .*system'
 }
 
@@ -126,12 +175,12 @@ alert_setup() {
   printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#normal \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#normal \(agent\)$'
   refute_output --partial '#high'
   # negative control: a level word outside the four is no level, so the manifest's high stands
   printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#high \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#high \(agent\)$'
 }
 
 @test "triage: a trip's level sets the row's priority, not its patience, which stays the manifest's severity" {
@@ -149,12 +198,13 @@ alert_setup() {
 
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\nboard.md\t2\tcheck(alert): convergencedrift razer-laptop firing, x\t- [ ] check(alert): ConvergenceDrift razer-laptop firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
   refute_output --partial 'retire: check(alert): convergencedrift razer-laptop'
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, '
 }
 
 @test "triage: evidence that lists no alert leaves the aggregate watch's own row" {
@@ -168,7 +218,7 @@ alert_setup() {
 
 @test "triage: an open alert row stays when the alert watch is unreadable (ERROR or paused), and closes when it is OK" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
   run "$SUBJECT_TRIAGE" triage --dry-run

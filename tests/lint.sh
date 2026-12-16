@@ -22,13 +22,16 @@
 #   info     141
 #   style    9
 # Re-measure before each notch down:
-#   docker run --rm -v "$PWD:/work" -w /work <img> shellcheck -x $(tests/lint-files.sh)
+#   docker run --rm -v "$PWD:/work" -w /work <img> sh -c 'tests/lint-files.sh | xargs -n 25 shellcheck -x'
 #
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
 SEVERITY="${SHELLCHECK_SEVERITY:-error}"
 # The binary; a test points LINT_SHELLCHECK_BIN at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
 SHELLCHECK="${LINT_SHELLCHECK_BIN:-shellcheck}"
+# Files per shellcheck process. One process over all of them held every parse in memory and reached 3.9 GB
+# on a job pod (ar-6186, run 45703442737); batches run one after another, so the peak is one batch's.
+SHELLCHECK_BATCH=25
 
 # No `-e`: this script reports on several tools and accumulates rc, so an individual failure
 # must not abort it. That makes the explicit `|| exit` on cd load-bearing (SC2164).
@@ -186,7 +189,8 @@ ran+=("house-rules")
 
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
 # .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
-# tests/policy-defaults.baseline, which only shrinks; tests/lint-policy-defaults.py holds the rule. The
+# tests/policy-defaults.baseline, which only shrinks; on the start path a time limit is measured (measured:
+# p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
 # base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
 # (CI), else the merge base with origin/main. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
@@ -196,9 +200,13 @@ if command -v python3 >/dev/null 2>&1; then
   pd_plant=$(mktemp -d)
   printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
   printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
+  mkdir -p "$pd_plant/.local/src/fleet-dispatch"
+  printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
   if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed its planted default or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py --baseline /dev/null --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
     rc=1
@@ -256,7 +264,8 @@ ran+=("retired-names")
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
-  if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
+  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap. It stops early only on exit 255 or a signal, which shellcheck does not use; the run is still FAILED then.
+  if printf '%s\0' "${FILES[@]}" | xargs -0 -n "$SHELLCHECK_BATCH" "$SHELLCHECK" --severity="$SEVERITY" -x; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
   else

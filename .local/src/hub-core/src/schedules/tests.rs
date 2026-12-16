@@ -211,6 +211,18 @@ fn a_ci_row_joins_its_workflow_and_its_finished_runs() {
 }
 
 #[test]
+fn a_failed_run_whose_jobs_are_not_known_yet_still_reads() {
+    // schedules-sync writes `failed_jobs: null` until the job archive holds the attempt whole.
+    let state = STATE.replace(r#""failed_jobs":["PlayMode 2"]"#, r#""failed_jobs":null"#);
+    assert!(state.contains(r#""failed_jobs":null"#));
+    let (rows, _, errors) = ci_rows(&state, AT, PST).unwrap();
+    assert_eq!(errors, ["ci app: gh: 502"]);
+    let r = &rows[0];
+    assert_eq!((r.result.as_str(), r.streak), ("failure", -1));
+    assert!(r.runs[0].failed.is_empty());
+}
+
+#[test]
 fn a_state_file_that_is_not_json_is_an_error_not_a_panic() {
     assert!(ci_rows("nope", AT, PST).is_err());
 }
@@ -821,7 +833,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
         at: AT,
         summary: Shown::sub(&summary(&rows, Some(AT - 600), AT)),
         rows,
-        errors: vec!["k8s: kubectl not found".into()],
+        errors: vec![crate::display::Shown::note("k8s: kubectl not found")],
     };
     crate::assert_reads_back(&s);
 }

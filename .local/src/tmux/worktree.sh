@@ -23,7 +23,8 @@
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
 #                     the branch from that commit, not the trunk (fleet-dispatch: a phase
 #                     stacked on its dependency's open PR), refused when it is not there
-#                     after the fetch.
+#                     after the fetch. Exits 75 (EX_TEMPFAIL) when every agent-N
+#                     slot is taken or busy, here or on the --host worker.
 #                                                                               [Prefix+F]
 #   (no verb)         pick a worktree. Enter lands in its session, ctrl-n cuts a new one,
 #                     ctrl-x reaps the row under the cursor, ctrl-r reloads. Typed, NOT
@@ -44,9 +45,11 @@
 #   revive <file.bundle>
 #                     put an archived tree back at its old path from its bundle, its
 #                     uncommitted work back in the files. The bundle stays.
-#   archive <path>    save a HELD tree (nobody in it, work on no remote) to a verified bundle
-#                     under ~/.agent/archive/worktrees/<repo>/, uncommitted work included,
-#                     then remove it. Refuses a landed or claimed tree. rc 1 kept, 2 failed.
+#   archive <path|name>  save a HELD tree (nobody in it, work on no remote) to a verified bundle
+#                     under ~/.agent/archive/worktrees/<repo>/ (on this machine only: the store
+#                     does not commit bundles), uncommitted work included,
+#                     then remove it. Refuses a landed or claimed tree. A bare name is a tree
+#                     under $WT_ROOT. rc 1 kept, 2 failed.
 #   bundle-state <file.bundle>
 #                     print whether the commits an archive bundle holds have landed: `landed`,
 #                     `unlanded<TAB><what><TAB><branch>` (what: n commits, uncommitted work, or both) or `unknown<TAB><why>`, rc 0, 1, 2. The
@@ -94,18 +97,23 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # origin-repo.sh (main_checkout, is_linked_checkout), and the one Forgejo client (so_forge_remote, so_forgejo_*).
 # shellcheck source=../../lib/session-outcomes.sh
 . "${SELF%/*}/../../lib/session-outcomes.sh" || exit 1
+# shellcheck source=../../lib/exit-codes.sh
+. "${SELF%/*}/../../lib/exit-codes.sh" || exit 1             # EX_TEMPFAIL: new's exit when no slot is free (wt_next_slot)
 # shellcheck source=../../lib/agent-merge-proof.sh
 . "${SELF%/*}/../../lib/agent-merge-proof.sh" || exit 1   # merge_proof_branch, for wt_default_branch
 # shellcheck source=../../lib/agent-units.sh
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/main-state.sh
 . "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
+# shellcheck source=../../lib/crate-links.sh
+. "${SELF%/*}/../../lib/crate-links.sh" || exit 1         # crate_borrow, for wt_prepare
 # shellcheck source=../../lib/agent-store.sh
 . "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
-WT_ROOT="${WT_ROOT:-$HOME/.worktrees}"
+WT_ROOT="$(wt_root)" && [ -n "$WT_ROOT" ] || { echo "wt: no worktree root (project-name.sh has no wt_root)" >&2; exit 1; }
+
 # The command a new session's first window runs. Empty = a plain shell, which is the honest
 # default: `new` is a worktree primitive, and what you run in it is your business.
 WT_NEW_CMD="${WT_NEW_CMD:-}"

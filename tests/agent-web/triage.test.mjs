@@ -25,9 +25,9 @@ const doc = { getElementById: (id) => (id === "q-inbox" ? panel : id === "flow" 
 const NOW = Math.floor(Date.now() / 1000);
 
 const LINES = [
-  { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
+  { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: { role: "note", text: "file on dotfiles: fix(waybar): x" }, off: false },
   { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
-  { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
+  { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false },
   { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
   { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
 ];
@@ -229,6 +229,6 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); tri.render();`);
+  run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "agentctl-inbox-triage --report --json: no such command" }] }); tri.render();`);
   assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
 });

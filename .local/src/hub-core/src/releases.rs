@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{self, Run};
+use crate::display::Notes;
 use crate::pipeline::{dated, stamp};
 
 use crate::layout;
@@ -189,25 +190,30 @@ pub struct Watch {
     /// `OK`, `TRIP`, `pending`, `paused` or `missing`.
     pub state: String,
     pub since: Option<i64>,
+    /// The manifest's `severity:` (`release-state`); a trip is red only at urgent.
+    pub severity: String,
     #[serde(skip_deserializing)]
     pub level: Level,
 }
 
 impl Watch {
-    /// A watch tripped is broken and one that was never written is a gap; `pending` has simply
+    /// A watch tripped at urgent is broken, any other trip needs a look (`alerts::sev_hue`), and
+    /// one that was never written is a gap; `pending` has simply
     /// not run yet and `paused` was set aside on purpose, which `release-state check` does not
     /// count either; the telemetry cell names each paused one.
     fn judged(&self) -> Level {
         match self.state.as_str() {
-            "TRIP" => Level::Bad,
-            "missing" => Level::Warn,
+            "TRIP" if crate::alerts::sev_hue(&self.severity) == crate::home::Level::Red => {
+                Level::Bad
+            }
+            "TRIP" | "missing" => Level::Warn,
             _ => Level::Ok,
         }
     }
 }
 
 /// Where a status word sorts: worst first, one the reader does not know last.
-fn rank(status: &str) -> usize {
+pub(crate) fn rank(status: &str) -> usize {
     STATUSES
         .iter()
         .position(|(s, _)| *s == status)
@@ -409,13 +415,18 @@ pub struct AppBuild {
     pub tag: String,
     /// The workflow with its tag or run id folded out (`Release builds`, `Steam (dodginballs)`).
     pub workflow: String,
-    /// `queued 2m`, `in progress 14m`, `success`, `failed`, `cancelled`.
+    /// `queued`, `in progress`, `success`, `failed`, `cancelled`: what the state facet matches.
+    pub state: String,
+    /// The state with how long a live run has gone: `queued 2m`, `in progress 14m`.
     pub state_text: String,
     pub level: Level,
     /// Queued or in progress.
     pub live: bool,
-    /// When it started (queued: when it was created), with the date.
+    /// When it started (queued: when it was created), what the table sorts `started` by.
+    pub started: i64,
     pub started_text: String,
+    /// When it finished, none while it runs; what the table sorts `ended` by.
+    pub ended: Option<i64>,
     /// When it finished, with the date; `-` while it runs.
     pub ended_text: String,
     pub url: String,
@@ -480,7 +491,7 @@ impl Releases {
             a.checks = check_badge(read, &a.project);
         }
         if let Err(e) = read {
-            self.errors.push(format!("app checks: {e}"));
+            self.errors.note(format!("app checks: {e}"));
         }
     }
 
@@ -524,25 +535,33 @@ impl Releases {
 
 fn app_build(r: &Run, tag: &str) -> AppBuild {
     let took = crate::run_detail::took_text(r.took);
-    let state_text = match (r.state.as_str(), r.conclusion.as_deref()) {
-        ("queued", _) => format!("queued {took}"),
-        ("running", _) => format!("in progress {took}"),
+    let state = match (r.state.as_str(), r.result.as_deref()) {
+        ("queued", _) => "queued".into(),
+        ("running", _) => "in progress".into(),
         (_, Some("failure" | "startup_failure")) => "failed".into(),
         (_, Some("timed_out")) => "timed out".into(),
         (_, Some(c)) if !c.is_empty() => c.replace('_', " "),
         (s, _) => s.to_string(),
     };
     let live = matches!(r.state.as_str(), "queued" | "running");
+    let state_text = if live {
+        format!("{state} {took}")
+    } else {
+        state.clone()
+    };
     let ended = (!live)
         .then(|| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .flatten();
     AppBuild {
         tag: tag.to_string(),
         workflow: builds::timed_as(&r.workflow, &r.path),
+        state,
         state_text,
         level: r.level,
         live,
+        started: r.started,
         started_text: dated(r.started),
+        ended,
         ended_text: ended.map_or("-".into(), dated),
         url: r.url.clone(),
     }
@@ -793,7 +812,7 @@ pub struct Releases {
     /// project's Releases tab lists (`project_releases`).
     #[serde(skip)]
     pub versions: HashMap<String, release_graph::Versions>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 impl Releases {
@@ -1270,7 +1289,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 versions,
                 errors: s
                     .stages_error
-                    .map(|e| format!("release-state stages: {e}"))
+                    .map(|e| crate::display::Shown::note(&format!("release-state stages: {e}")))
                     .into_iter()
                     .collect(),
             }
@@ -1278,7 +1297,7 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
         Err(e) => Releases {
             question,
             summary: crate::display::Shown::sub(NOT_READ),
-            errors: vec![e],
+            errors: vec![crate::display::Shown::note(&e)],
             ..Default::default()
         },
     }

@@ -20,6 +20,22 @@ fn the_table_filters_by_column_and_chip_and_sorts_by_when() {
     assert_eq!(at(&View::new::<Action>("", "failed", "", "")), [1]);
     assert_eq!(at(&View::new::<Action>("", "", "when", "asc")), [1, 2, 3]);
 }
+#[test]
+fn a_search_for_an_item_id_finds_the_action_whose_shown_line_dropped_it() {
+    let rows = vec![Action::new(
+        1,
+        "dispatch",
+        "landed",
+        "(ar-1928) landed #infra",
+        "runs",
+    )];
+    assert_eq!(rows[0].text, "landed", "the page reads its words");
+    let found = View::new::<Action>("ar-1928", "", "", "")
+        .apply(&rows)
+        .len();
+    assert_eq!(found, 1, "the search reads the line as written");
+}
+
 use chrono::FixedOffset;
 
 const SHEPHERD: &str = "## 2026-10-24 (pass 4)
@@ -213,7 +229,7 @@ fn an_audit_line_names_who_changed_what_and_a_failure_is_under_the_failed_chip()
     let (a, r) = parse_audit(AUDIT);
     assert_eq!(r.len(), 1, "the line that is not an entry");
     assert_eq!(
-        (a[0].actor.as_str(), a[0].verb.as_str(), a[0].text.as_str()),
+        (a[0].actor.as_str(), a[0].verb.as_str(), a[0].text.full()),
         ("agent-4", "hold.placed", "unity: to gate running")
     );
     assert_eq!(
@@ -306,8 +322,8 @@ fn a_trip_reads_its_route_row_and_the_fix_filed_for_it() {
     );
     let reds = [
         Red {
-            pr: Some("Kblack0610/.dotfiles#7".into()),
-            pr_url: Some("https://github.com/Kblack0610/.dotfiles/pull/7".into()),
+            pr: Some("Kblack0610-lab/.dotfiles#7".into()),
+            pr_url: Some("https://github.com/Kblack0610-lab/.dotfiles/pull/7".into()),
             ..first
         },
         fix(
@@ -336,22 +352,22 @@ fn a_trip_reads_its_route_row_and_the_fix_filed_for_it() {
     triage(&mut a, Some(&reds), Some(&routes), &items);
     let words: Vec<&str> = a
         .iter()
-        .map(|a| a.triage.as_ref().unwrap().word.as_str())
+        .map(|a| a.triage.as_ref().unwrap().word.full())
         .collect();
     assert_eq!(
             words,
             [
                 "route -, no fix item",
                 "route agent nightly-fix, item ar-2 fixing",
-                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610/.dotfiles#7",
-                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610/.dotfiles#7",
+                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610-lab/.dotfiles#7",
+                "route agent nightly-fix, row agent-runtime ar-1, item ar-1 came back, PR Kblack0610-lab/.dotfiles#7",
             ],
             "a trip while a fix is open is that fix's; a fix queued after the next trip is not this one's"
         );
     let t = a[3].triage.as_ref().unwrap();
     assert_eq!(
         t.pr_url.as_deref(),
-        Some("https://github.com/Kblack0610/.dotfiles/pull/7")
+        Some("https://github.com/Kblack0610-lab/.dotfiles/pull/7")
     );
     assert_eq!(
         t.item.as_ref().map(Link::href).as_deref(),
@@ -481,7 +497,7 @@ not json"#;
             got,
             [
                 "inbox-triage moved outbox -> apo: bigger text (why: model: names the dialog)",
-                "inbox-triage filed apo apo-128: bigger text => feat(ui): larger text (why: model: names the dialog)",
+                "inbox-triage filed apo apo-128: bigger text => larger text (why: model: names the dialog)",
                 "intake left outbox: a thought (why: not a task)",
                 "dd2bc7aa added outbox: a capture",
                 "inbox-triage sweep outbox: inbox sweep (why: moved 1 from the outbox, filed 1)",
@@ -508,7 +524,7 @@ fn a_missing_ledger_is_empty_and_an_unreadable_one_is_an_error() {
     let g = gather(&p, 0, &[]);
     assert!(g.actions.is_empty());
     assert_eq!(g.errors.len(), 1, "{:?}", g.errors);
-    assert!(g.errors[0].contains("notify"));
+    assert!(g.errors[0].full().contains("notify"));
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -547,7 +563,7 @@ fn the_digest_counts_per_actor_and_lists_the_headlines_oldest_first() {
     let g = Gathered {
         counts: counts(&actions),
         actions,
-        errors: vec!["runs.jsonl: denied".into()],
+        errors: vec![Shown::note("runs.jsonl: denied")],
         ..Gathered::default()
     };
     let text = digest_in(&g, &pst());
@@ -633,7 +649,7 @@ fn each_parser_keeps_the_lines_it_cannot_read_as_rejects() {
     let (_, r) = parse_shepherd(SHEPHERD);
     let got: Vec<(&str, &str)> = r
         .iter()
-        .map(|r| (r.source.as_str(), r.text.as_str()))
+        .map(|r| (r.source.as_str(), r.written.as_str()))
         .collect();
     assert_eq!(got, [("shepherd-log", "- buckets: STALLED 1, WORKING 11")]);
     assert_eq!(r[0].at, utc("2026-10-24T00:00:00Z"), "dated by its heading");
@@ -644,13 +660,13 @@ fn each_parser_keeps_the_lines_it_cannot_read_as_rejects() {
 
     let (_, r) = parse_notify(NOTIFY);
     assert_eq!(r.len(), 1);
-    assert_eq!(r[0].text, "a continuation line of the message above");
+    assert_eq!(r[0].written, "a continuation line of the message above");
     assert_eq!(
         r[0].at,
         utc("2026-11-04T08:37:00-08:00"),
         "dated by the page above it"
     );
-    assert!(r[0].reject.contains("raw newline"));
+    assert!(r[0].reject.full().contains("raw newline"));
 }
 
 #[test]

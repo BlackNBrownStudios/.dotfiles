@@ -83,7 +83,8 @@ filter() {
   # one local ISO form, off by the hour only across a DST change.
   # A process substitution, not a pipe, so a --batch loop that ends can kill jq: a pipeline would
   # wait on jq, which waits on a quiet tail -F forever.
-  events() { jq --unbuffered -rR --argjson ids "$tracked" --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
+  # bounded: a fixed list of event names; one entry per writer, a handful
+  events() { jq --unbuffered -rR --slurpfile ids <(printf '%s\n' "$tracked") --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
     --argjson writers "$(printf '%s\n' "${writers[@]}" | jq -R 'select(. != "")' | jq -sc .)" '
     def s: if . == null then "" else tostring end;
     fromjson? // empty
@@ -92,7 +93,7 @@ filter() {
     | select($since == "" or $ts > $since)
     | (.text | s) as $text | (.why | s) as $why | (.pr | s) as $pr
     | (.action | s) as $a | (.id | s) as $id | (.item | s) as $item
-    | def tracked: . as $k | $k != "" and ($ids | index([$k]) != null);
+    | def tracked: . as $k | $k != "" and ($ids[0] | index([$k]) != null);
       ([$id] + [$pr | splits("[ ]+")] | any(.[]; tracked)
        or any($writers[]; . as $w | $text | test("#from/" + $w + "([^A-Za-z0-9_.-]|$)"))) as $own
     | ($item | tracked) as $via_item
@@ -143,16 +144,16 @@ case "${1:-}" in
     if [ "$1" = --until ]; then until=1; shift; [ -n "${1:-}" ] || usage; fi
     plan="$1"; shift
     # A ledger with every line ticked tracks nothing, so a watch on it is a 30 minute timer that only wakes
-    # the session: 2026-11-22 a coordinator re-armed one 58 times over 29h waiting on its validation ask.
-    # The validation wait is coordinate step 6 (the ask with reopen-on-answer), not a watch.
+    # the session: 2026-11-22 a coordinator re-armed one 58 times over 29h. A ticked ledger is coordinate
+    # step 6: report and close.
     open="$(ids "$plan")" || exit $?
     mkdir -p "$COORD_WATCH_STATE"
     # The session's plan, kept past the watch's exit (the mark below goes with it), so the Stop check
-    # can tell a ticked ledger from a missing watch. Coordinate step 7 removes it.
+    # can tell a ticked ledger from a missing watch. Coordinate step 6 removes it.
     [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] ||
       printf '%s\n' "$(cd "$(dirname "$plan")" && pwd)/$(basename "$plan")" > "$COORD_WATCH_STATE/session-$CLAUDE_CODE_SESSION_ID.plan"
     [ -n "$open" ] || {
-      echo "coord-watch: no open line under '## Follow-through' in $plan, so there is nothing to watch; the validation wait is coordinate step 6" >&2
+      echo "coord-watch: no open line under '## Follow-through' in $plan, so there is nothing to watch; coordinate step 6: report and close" >&2
       exit 3; }
     # A row id or slug (lowercase words joined by '-', one with a digit) that no event ever carried, no
     # board row has and no queue item is named can never match: 2026-11-23 a ledger named a phase by a

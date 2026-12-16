@@ -178,7 +178,8 @@ fn a_legacy_drift_is_grey_and_calm_and_one_off_the_flow_is_at_least_amber() {
     );
     // A tripped watch on a legacy channel is a fault in what runs: it still shows.
     let mut tripped = marked("old", "drift", "legacy");
-    tripped["telemetry"] = serde_json::json!([{"watch": "w", "state": "TRIP", "since": 3}]);
+    tripped["telemetry"] =
+        serde_json::json!([{"watch": "w", "state": "TRIP", "since": 3, "severity": "urgent"}]);
     let r = read(&snapshot(vec![tripped]));
     assert_eq!(r.rows[0].level, Level::Bad);
 }
@@ -187,11 +188,15 @@ fn a_legacy_drift_is_grey_and_calm_and_one_off_the_flow_is_at_least_amber() {
 fn a_watch_raises_a_green_channel_and_pending_does_not() {
     let tel = |state: &str| {
         let mut v = row("a", "a", "ok");
-        v["telemetry"] = serde_json::json!([{"watch": "w", "state": state, "since": 3}]);
+        v["telemetry"] =
+            serde_json::json!([{"watch": "w", "state": state, "since": 3, "severity": "urgent"}]);
         v
     };
     let level = |state: &str| read(&snapshot(vec![tel(state)])).rows[0].level;
     assert_eq!(level("TRIP"), Level::Bad);
+    let mut normal = tel("TRIP");
+    normal["telemetry"][0]["severity"] = "normal".into();
+    assert_eq!(read(&snapshot(vec![normal])).rows[0].level, Level::Warn);
     assert_eq!(level("missing"), Level::Warn);
     assert_eq!(level("pending"), Level::Ok);
     assert_eq!(level("paused"), Level::Ok);
@@ -463,7 +468,7 @@ fn an_unread_channels_pin_does_not_speak_for_what_is_live() {
 #[test]
 fn a_tripped_watch_on_an_app_with_nothing_read_is_red_not_amber() {
     let mut c = chan("game", "game-steam-default", "prod", None, "unknown");
-    c["telemetry"] = serde_json::json!([{"watch": "game-probe", "state": "TRIP", "since": 1}]);
+    c["telemetry"] = serde_json::json!([{"watch": "game-probe", "state": "TRIP", "since": 1, "severity": "urgent"}]);
     let a = &read(&snapshot(vec![c])).apps[0];
     assert_eq!((a.status_text.as_str(), a.level), ("not read", Level::Bad));
 }
@@ -566,7 +571,7 @@ fn the_real_row_shape_reads() {
           "live": {"value": null, "source": "none"}, "status": "unreleased", "drift_since": null,
           "telemetry": [], "deps": [], "probed_at": 9}]}"#;
     let r = read(&Fake(Ok(raw.into())));
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     assert_eq!(r.rows[0].pinned_text, "not recorded");
     assert_eq!(r.rows[0].live_text, "none declared");
     assert_eq!(
@@ -590,7 +595,7 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
     };
     let released = |ahead: &str| {
         let r = read(&Fake(Ok(snap(ahead))));
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert!(r.errors.is_empty());
         (
             r.apps[0].released_text.clone(),
             r.apps[0].waiting_text.clone(),
@@ -768,7 +773,7 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     let b = builds::read(&paths, Some(join()), now.timestamp());
     let mut r = read(&fake);
     r.with_builds(&b.rows);
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     let a = &r.apps[0];
     let got: Vec<(&str, &str, &str)> = a
         .builds

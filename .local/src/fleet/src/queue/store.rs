@@ -5,8 +5,8 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-/// The active states, in the order a lookup reads them.
-const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+/// The active states, in the order a lookup and a listing read them.
+pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
 
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
@@ -59,12 +59,17 @@ pub fn slug_files(slug: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
                 continue;
             };
             let f = d.join(&n);
-            if stem.contains(slug) && header(&f, "slug").as_deref() == Some(slug) {
+            if stem.contains(slug) && is_slug(&f, slug) {
                 out.push(f);
             }
         }
     }
     out
+}
+
+/// Whether item file `f`'s `slug:` header is exactly `slug`.
+pub fn is_slug(f: &Path, slug: &str) -> bool {
+    header(f, "slug").as_deref() == Some(slug)
 }
 
 /// Of `files`, the one finished last: by `finished:`, then mtime (`finished` is whole seconds),
@@ -82,7 +87,7 @@ pub fn newest_done(files: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> 
 }
 
 /// The day dirs under `<dir>/done`.
-fn done_days(dir: &Path) -> Vec<PathBuf> {
+pub fn done_days(dir: &Path) -> Vec<PathBuf> {
     let done = dir.join("done");
     names(&done)
         .into_iter()

@@ -1,8 +1,10 @@
 //! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
-//! runs `settings --json` and words every registry key; the writers (`set`, `end`) go through
+//! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
+//! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
+//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. The writers (`set`, `end`) go through
 //! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
 //! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes). The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
 //! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
@@ -10,26 +12,29 @@
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
 use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::layout;
 use hub_core::projects;
+use hub_core::release_lists;
 use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{End, Set};
 use hub_core::settings_live::{
     self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
 };
 use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
-use hub_core::settings_rows::{DispatchSwitches, IntakeSwitches};
-use hub_core::table::{self, Keys, Row};
+use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
+use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
+use crate::infra::ViewQuery;
 use crate::queue::{act, act_as};
 use crate::{bad, ApiResult};
 
@@ -78,11 +83,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/apps/set", routing::post(flip))
 }
 
-/// The overrides file changed, or a write was made: the next read is afresh.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// The page, unless it is the error page: that is answered and tried again on the next request.
 pub async fn read() -> Result<Arc<Page>, String> {
     let read = off(|| settings_page::read_fleet(&System));
@@ -95,13 +95,17 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
     PROJECTS.get_if((), read, |g| g.error.is_none()).await
 }
 
-/// The view keys' prefixes of the four switch tables, the same in each page's URL and here:
-/// Flow's intake link (flow-intake.js) and dispatch link (flow-dispatch.js), Settings' Holds and
-/// Watches (settings-live.js).
+/// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
+/// and here: Settings' Fleet and Bars (settings.js), Flow's intake link (flow-intake.js) and dispatch
+/// link (flow-dispatch.js), Settings' Holds and Watches (settings-live.js) and Recent changes
+/// (settings.js).
+const FLEET_PRE: &str = "f";
+const BARS_PRE: &str = "k";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
 const WATCHES_PRE: &str = "w";
+const RECENT_PRE: &str = "ch";
 
 /// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
 /// it keeps and the controls that drew it.
@@ -111,10 +115,7 @@ fn cut<R: Row + Serialize>(
     pre: &str,
     section: &str,
 ) -> Value {
-    let k = Keys::of(q, pre);
-    let (mut rows, mut t) = k.view::<R>().summary(rows);
-    table::page(&mut rows, &mut t, k.page(), layout::page_rows(section));
-    json!({ "rows": rows, "table": t })
+    Keys::of(q, pre).page_json(rows, layout::page_rows(section))
 }
 
 /// The projects group as Flow draws it: its rows twice, once per link panel's table, each with its
@@ -125,22 +126,35 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     json!({
         "error": g.error,
         "focus_hours": g.focus_hours,
+        "dispatch_words": projects::dispatch_words(),
         "intake": cut(&intake, q, INTAKE_PRE, "flow/gates"),
         "dispatch": cut(&dispatch, q, DISPATCH_PRE, "flow/controls"),
     })
 }
 
-/// The registry page. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
-pub async fn get() -> ApiResult<Json<Value>> {
+/// The registry page as Settings and Flow draw it: Fleet's and Bars' keys each one table cut to its
+/// view (`f` and `k` keys), and `groups` only the sections Flow's link panels draw, so no key rides
+/// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
+fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
+    let flow: Vec<_> = p
+        .groups
+        .iter()
+        .filter(|g| matches!(&*g.inner, "intake" | "dispatch"))
+        .collect();
+    json!({
+        "error": p.error,
+        "tally": p.tally,
+        "groups": flow,
+        "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
+        "bars": cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars"),
+    })
+}
+
+pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let p = read()
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let mut v = serde_json::to_value(&*p)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if let Some(o) = v.as_object_mut() {
-        o.remove("projects");
-    }
-    Ok(Json(v))
+    Ok(Json(page_shown(&p, &q)))
 }
 
 /// Flow's intake and dispatch tables, each cut to the view the query's keys ask for.
@@ -151,18 +165,20 @@ pub async fn projects_get(Query(q): Query<HashMap<String, String>>) -> ApiResult
     Ok(Json(projects_shown(&g, &q)))
 }
 
-#[derive(Deserialize)]
-pub struct HistoryQuery {
-    pub key: Option<String>,
-}
-
-/// Every set and end of one key, newest first; with no key, the newest of every key.
-pub async fn history(Query(q): Query<HistoryQuery>) -> ApiResult<Json<Vec<Event>>> {
-    off(move || settings_page::history(&System, q.key.as_deref()))
+/// Every set and end of one key (`key`), newest first; with no key, the newest of every key. Cut to
+/// the view the `ch` keys ask for: `{ rows, table }`, as the other tables answer.
+pub async fn history(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    let key = q.get("key").cloned();
+    let events = off(move || settings_page::history(&System, key.as_deref()))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(history_shown(&events, &q)))
+}
+
+/// The history cut to the view the `ch` keys ask for.
+fn history_shown(events: &[Event], q: &HashMap<String, String>) -> Value {
+    cut(events, q, RECENT_PRE, "settings/recent")
 }
 
 /// A standing override or a window for a registry key: answers with the key's item as the store now holds it.
@@ -299,29 +315,42 @@ async fn releases() -> ApiResult<hub_core::releases::Releases> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct AppsQuery {
-    /// A Releases app (`#releases/apps/<app>`): only its flags.
-    app: String,
-}
-
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
 /// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
-/// did not read.
-pub async fn apps(Query(q): Query<AppsQuery>) -> ApiResult<Json<app_flags::Page>> {
-    if q.app.is_empty() {
-        return Ok(Json((*flags().await?).clone()));
+/// did not read. The flags ride once, as one table of every app's (`release_lists::flags`) under the view the
+/// page's `rf` keys ask for, so each app keeps its rollout and commit and no `items`.
+pub async fn apps(Query(q): Query<ViewQuery>) -> ApiResult<Response> {
+    let app = q.get("app").map_or("", String::as_str);
+    if app.is_empty() {
+        return Ok(with_flags(&*flags().await?, &q));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
-    match app_flags::of_app(&p, &rel, &q.app) {
-        Ok(Some(page)) => Ok(Json(page)),
+    match app_flags::of_app(&p, &rel, app) {
+        Ok(Some(page)) => Ok(with_flags(&page, &q)),
         Ok(None) => Err(bad(
             StatusCode::NOT_FOUND,
-            format!("Releases has no app {}", q.app),
+            format!("Releases has no app {app}"),
         )),
         Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e)),
     }
+}
+
+/// A flags read with its flags as the `flags` table in place of each app's `items`.
+fn with_flags(p: &app_flags::Page, q: &ViewQuery) -> Response {
+    let table = crate::releases::table_of(&release_lists::flags(p), q, "flags");
+    let json = crate::infra::with_tables(p, [("flags", table)], |o| {
+        for a in o
+            .get_mut("apps")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(a) = a.as_object_mut() {
+                a.remove("items");
+            }
+        }
+    });
+    ([(header::CONTENT_TYPE, "application/json")], json).into_response()
 }
 
 #[derive(Deserialize)]
@@ -430,8 +459,86 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
+        assert_eq!(
+            g["dispatch_words"],
+            serde_json::json!(["on", "core", "backfill", "off"])
+        );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
         assert_eq!(g["intake"]["table"]["total"], 2);
+    }
+
+    #[test]
+    fn fleet_and_bars_are_tables_with_their_own_views_and_groups_keep_flows_sections() {
+        use hub_core::settings_page::Group;
+        let item = |key: &str| Item {
+            key: key.into(),
+            label: key.into(),
+            ..Item::default()
+        };
+        let group = |id: &str, title: &str, inner: &'static str, keys: &[&str]| Group {
+            id: id.into(),
+            title: Shown::name(title),
+            inner: inner.into(),
+            items: keys.iter().map(|k| item(k)).collect(),
+        };
+        let p = Page {
+            groups: vec![
+                group("capacity", "Capacity", "fleet", &["pace.A"]),
+                group("hooks", "Hooks", "fleet", &["hook.B", "hook.C"]),
+                group("kpi", "KPI bars", "bars", &["kpi.D"]),
+                group("queue", "Queue", "intake", &["queue.E"]),
+                group("dispatch", "Dispatch", "dispatch", &["dispatch.F"]),
+            ],
+            ..Page::default()
+        };
+        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
+        assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
+        assert_eq!(v["fleet"]["table"]["total"], 3);
+        assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
+        assert_eq!(
+            v["bars"]["table"]["state"], "changed",
+            "the k keys are Bars' own"
+        );
+        assert_eq!(v["bars"]["table"]["total"], 1);
+        let ids: Vec<_> = v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["queue", "dispatch"],
+            "only Flow's sections stay groups"
+        );
+        assert!(v.get("projects").is_none());
+        assert!(v.get("tally").is_some());
+    }
+
+    #[test]
+    fn the_history_is_a_table_cut_to_the_ch_view() {
+        let ev = |at: i64, key: &str, op: &str| Event {
+            when: at,
+            at: format!("t{at}"),
+            key: key.into(),
+            op: op.into(),
+            by: "agent-web".into(),
+            what: Shown::note(op),
+        };
+        let events = vec![
+            ev(3, "pace.A", "set"),
+            ev(2, "pace.B", "end"),
+            ev(1, "pace.A", "refused"),
+        ];
+        let all = history_shown(&events, &q(&[]));
+        assert_eq!(names(&all, "key"), ["pace.A", "pace.B", "pace.A"]);
+        assert_eq!(all["table"]["total"], 3);
+        let cut = history_shown(&events, &q(&[("chs", "refused"), ("hq", "ignored")]));
+        assert_eq!(
+            names(&cut, "key"),
+            ["pace.A"],
+            "the ch keys cut it, another table's keys do not"
+        );
     }
 }

@@ -175,6 +175,59 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   export BUNDLE HEAD_OID
 }
 
+@test "archive keeps a tree when the git repo it would write the bundle into does not ignore bundles" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/store/archive/worktrees"
+  git init --quiet "$SANDBOX/store"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b work origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_failure 2
+  assert_output --partial "does not ignore"
+  [ -d "$wt" ]
+  [ -z "$(ls "$WT_ARCHIVE_DIR"/repo/ 2>/dev/null)" ]
+  printf 'archive/worktrees/**/*.bundle\n' > "$SANDBOX/store/.gitignore"
+  run cmd_archive "$wt"
+  assert_success
+  [ ! -d "$wt" ]
+  ls "$WT_ARCHIVE_DIR"/repo/repo-agent-1@*.bundle
+  [ -z "$(git -C "$SANDBOX/store" status --porcelain --untracked-files=all -- archive)" ]
+}
+
+@test "archive keeps a tree whose history shares no commit with any remote" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b foreign origin/main
+  git -C "$wt" checkout --quiet --orphan rooted
+  git -C "$wt" commit --quiet -m "another repo's root"
+  run cmd_archive "$wt"
+  assert_failure 1
+  assert_output --partial "shares no history with any remote"
+  [ -d "$wt" ]
+  [ -z "$(ls "$SANDBOX"/archive/repo/ 2>/dev/null)" ]
+}
+
+@test "archive of a repo with no remote ref bundles its whole history" {
+  make_repo
+  # No remote at all, so wt's fetch cannot put a remote ref back before the guard looks.
+  git -C "$MAIN" remote remove origin
+  [ -z "$(git -C "$MAIN" for-each-ref refs/remotes/)" ]
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --no-track "$wt" -b local main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  run cmd_archive "$wt"
+  assert_success
+  [ -n "$(ls "$SANDBOX"/archive/repo/repo-agent-1@*.bundle)" ]
+}
+
 @test "gc ends an orphan daemon and reaps the tree it pinned" {
   orphan_tree
   run cmd_gc
@@ -643,6 +696,18 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   assert_failure
 }
 
+@test "archive takes a bare slot name as the tree of that name under WT_ROOT, as fleet-dispatch reap passes it" {
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b feat origin/main
+  printf 'edited\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  cd "$SANDBOX"
+  run cmd_archive repo-agent-1
+  assert_success
+  assert_output --regexp "archived repo-agent-1 to $SANDBOX/archive/repo/repo-agent-1@[0-9T]+Z\.bundle$"
+  [ ! -e "$WT_ROOT/repo-agent-1" ]
+}
+
 @test "archive of a tree whose only work is uncommitted on a pushed HEAD revives it, past a stale ref" {
   # Its HEAD is on origin, so --not --remotes would drop a ref at HEAD; the archive commit is on no remote.
   make_repo
@@ -760,6 +825,42 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   run cmd_bundle_state "$BUNDLE"
   assert_failure 1
   git -C "$MAIN" push --quiet origin "$HEAD_OID:refs/heads/feat/x"
+  run cmd_bundle_state "$BUNDLE"
+  assert_success
+  assert_output 'landed'
+}
+
+@test "bundle-state reads a detached bundle landed when any repo's merged PR has its head, and unlanded before" {
+  # 2026-12-08: two detached review trees archived as `unlanded 5186 commits detached`, never prunable.
+  make_repo
+  export WT_ARCHIVE_DIR="$SANDBOX/archive"
+  printf '{"paths":{"%s":"repo"}}\n' "$MAIN" > "$WT_PROJECT_MAP"
+  local wt="$WT_ROOT/repo-agent-1"
+  git -C "$MAIN" worktree add --quiet --detach "$wt" origin/main
+  printf 'work\n' > "$wt/file.txt"
+  git -C "$wt" commit --quiet -am work
+  HEAD_OID=$(git -C "$wt" rev-parse HEAD)
+  run cmd_archive "$wt"
+  assert_success
+  BUNDLE=$(ls "$SANDBOX"/archive/repo/repo-agent-1@*.bundle)
+  # NEGATIVE CONTROL: a merged PR at another head does not land it
+  ss_answer prs.all.out '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"0000000000000000000000000000000000000000"}]'
+  run cmd_bundle_state "$BUNDLE"
+  assert_failure 1
+  assert_output $'unlanded\t1 commits\tdetached'
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$HEAD_OID")"
+  run cmd_bundle_state "$BUNDLE"
+  assert_success
+  assert_output 'landed'
+  # a merged PR whose head went on past the archived commit lands it too (ar-9558), a sibling does not
+  local later sibling
+  later=$(git -C "$MAIN" commit-tree -p "$HEAD_OID" -m 'pr goes on' "$HEAD_OID^{tree}")
+  sibling=$(git -C "$MAIN" commit-tree -p "$HEAD_OID^" -m 'another pr' "$HEAD_OID^{tree}")
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$sibling")"
+  run cmd_bundle_state "$BUNDLE"
+  assert_failure 1
+  assert_output $'unlanded\t1 commits\tdetached'
+  ss_answer prs.all.out "$(printf '[{"number":9,"repo":"me/other","state":"MERGED","head_sha":"%s"}]' "$later")"
   run cmd_bundle_state "$BUNDLE"
   assert_success
   assert_output 'landed'

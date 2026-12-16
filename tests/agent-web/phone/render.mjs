@@ -33,6 +33,8 @@
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
+// The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
+// --control the items shrink in one row again and it fails unless that is reported.
 // The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -76,7 +78,7 @@ const TABS = [
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
   { tab: "projects", name: "projects-ladder", inner: "ladder", row: `#p-lstages tr.jr` },
   { tab: "projects", name: "projects-requirements", inner: "ladder", row: `#p-lreqs ${DATA_ROW}` },
-  { tab: "sessions", row: `#ov-sessions tr.click` },
+  { tab: "sessions", row: `#ov-sessions tr.click, #ov-sessions .srow` },
   { tab: "sessions", inner: "runners", name: "sessions-runners", row: `#ov-runners tr.wr` },
   { tab: "alerts", row: `#alerts tr.jr` },
   { tab: "infra", inner: "jobs", row: `#jobs tr.jr` },
@@ -90,6 +92,8 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
+  { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
+  { tab: "settings", inner: "bars", name: "settings-bars", row: `#settings [data-in="bars"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
@@ -230,7 +234,7 @@ function measure({ width, row: selector }) {
   let widest = null;
   for (const t of document.querySelectorAll("table")) if (shown(t) && (!widest || t.scrollWidth > widest.scrollWidth)) widest = t;
   const row = [...document.querySelectorAll(selector)].find(shown) || null;
-  const marked = row && row.querySelector('td[data-role="lead"]');
+  const marked = row && row.querySelector('[data-role="lead"]');
   const lead = marked || (row && [...row.children].sort((a, b) => b.textContent.trim().length - a.textContent.trim().length)[0]);
   const box = lead && lead.getBoundingClientRect();
   // Every box holding a table, and every .kb-scroll, that is cut sideways must carry web-kit's cue:
@@ -244,7 +248,8 @@ function measure({ width, row: selector }) {
     pageOverflowX: document.documentElement.scrollWidth - width,
     firstRowTop: row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null,
     tableOverflowX: widest ? widest.scrollWidth - scrollBox(widest).clientWidth : null,
-    leadVisible: box ? box.left >= 0 && box.right <= width : null,
+    // A lead drawn zero wide (a desktop max-width: 0 left on in the phone layout) is hidden, not visible.
+    leadVisible: box ? box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= width : null,
     leadMethod: marked ? "data-role" : lead ? "widest-text" : null,
     badText: document.body.innerText.match(/.{0,50}(\b(undefined|NaN)\b|\[object ).{0,20}/)?.[0] ?? null,
   };
@@ -322,10 +327,11 @@ async function heightOf(browser, spec, page0) {
 }
 
 // One row, one height (ui.md rule 9): at 1280px a data row of Home, Sessions and Releases is at most two
-// lines of text, however long its cells are, so 50 rows still fit a screen. ROW_MAX_PX is two 13px lines at 1.5
-// plus the cell padding and the hairline, with a little room. `css` is the --control breakage: the clamp of a
-// long cell taken off, which must be reported.
-const ROW_MAX_PX = 58;
+// lines of text, however long its cells are, so 50 rows still fit a screen. A row's cap is read from its first
+// cell's computed style, so it follows the kit's spacing scale: two lines at the cell's line-height, plus its
+// padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
+// which must be reported.
+const ROW_ROOM_PX = 1;
 const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
@@ -338,11 +344,15 @@ async function panelCheck(browser, page0, css) {
     await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-    const v = await page.evaluate((box) => {
+    const v = await page.evaluate(async (box) => {
+      document.querySelector(box).scrollTop = 1e9;
+      // The head is read in the frame the scroll draws, not in the task that set it: read there, it once
+      // measured at its unscrolled 13px on unchanged code (ar-9443). A live repaint in that frame keeps the
+      // place (ui.js paint), so the panel is looked up again.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const p = document.querySelector(box), head = p.querySelector("th[data-role]");
-      p.scrollTop = p.scrollHeight;
       const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
-      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap, top: p.scrollTop };
       // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
       p.scrollTop = 200;
       const body = p.parentNode;
@@ -351,13 +361,53 @@ async function panelCheck(browser, page0, css) {
     }, box);
     if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
     if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
-    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled to ${v.top}px, not pinned`);
     if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
   }
   errors.push(...seen.errors);
   await context.close();
+  return errors;
+}
+
+// The rail check (app.css .rail, max-width 640px): at 420px and 360px every entry of Flow's rail is one line
+// for its count and its name, side by side, with its sublines under them (ar-8424: they were squeezed beside
+// them, a character per line); the page never runs sideways. --control lets the items shrink in one row again.
+const RAIL_WIDTHS = [420, 360];
+const RAIL_CONTROL_CSS = ".rnode { flex-wrap: nowrap !important; } .rcount, .rlabel { white-space: normal !important; flex: 1 1 0 !important; min-width: 0 !important; } .rnode > .rsub { flex: 1 1 0 !important; }";
+async function railCheck(browser, page0, css) {
+  const errors = [];
+  for (const width of RAIL_WIDTHS) {
+    const { context, page, seen } = await openPage(browser, page0, { width, height: 900 }, true);
+    const tag = `${width}px`;
+    try {
+      await page.goto(`${ORIGIN}/#flow`, { waitUntil: "load" });
+      await page.waitForSelector("#flow .rail .rnode", { state: "attached", timeout: WAIT_MS });
+      if (css) await page.addStyleTag({ content: css });
+      await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+      const v = await page.evaluate((w) => {
+        const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size; };
+        const nodes = [...document.querySelectorAll("#flow .rail .rnode")].map((n) => {
+          const c = n.querySelector(".rcount"), l = n.querySelector(".rlabel");
+          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(c.getBoundingClientRect().top - e.getBoundingClientRect().top) > 8),
+            subs: [...n.querySelectorAll(".rsub")].filter((e) => lines(e) > 2).map((e) => e.textContent.trim().slice(0, 24)) };
+        });
+        return { nodes, pageOverflowX: document.documentElement.scrollWidth - w };
+      }, width);
+      if (!v.nodes.length) errors.push(`${tag}: Flow's rail draws no entries`);
+      for (const n of v.nodes) {
+        if (n.cut.length) errors.push(`${tag}: "${n.name}" wraps its ${n.cut.join(" and ")} onto more than one line`);
+        if (n.apart) errors.push(`${tag}: "${n.name}" has its count, name and switch on different lines`);
+        if (n.subs.length) errors.push(`${tag}: "${n.name}" squeezes a subline past two lines: ${n.subs.join("; ")}`);
+      }
+      if (v.pageOverflowX > 0) errors.push(`${tag}: Flow's rail widens the page by ${v.pageOverflowX}px`);
+    } catch (e) {
+      errors.push(`${tag}: ${e.message.split("\n")[0]}`);
+    }
+    errors.push(...seen.errors);
+    await context.close();
+  }
   return errors;
 }
 
@@ -371,10 +421,14 @@ async function rowsCheck(browser, page0, css) {
       await page.waitForSelector(row, { state: "visible", timeout: WAIT_MS });
       if (css) await page.addStyleTag({ content: css });
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-      const tall = await page.evaluate(({ row, max }) => [...document.querySelectorAll(row)]
-        .map((tr) => ({ px: Math.round(tr.getBoundingClientRect().height), what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) }))
-        .filter((r) => r.px > max), { row, max: ROW_MAX_PX });
-      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than ${ROW_MAX_PX}px at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
+      const tall = await page.evaluate(({ row, room }) => [...document.querySelectorAll(row)]
+        .map((tr) => {
+          const c = getComputedStyle(tr.cells[0]), px = (k) => parseFloat(c[k]);
+          const max = Math.round(2 * px("lineHeight") + px("paddingTop") + px("paddingBottom") + px("borderBottomWidth") + room);
+          return { px: Math.round(tr.getBoundingClientRect().height), max, what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) };
+        })
+        .filter((r) => !(r.px <= r.max)), { row, room: ROW_ROOM_PX });
+      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than two lines (${tall[0].max}px) at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
     } catch (e) {
       errors.push(`${tab}: ${e.message.split("\n")[0]}`);
     }
@@ -795,7 +849,7 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, panelErrors, phoneFlowErrors, deskFlowErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, panelErrors, phoneFlowErrors, deskFlowErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
@@ -805,6 +859,7 @@ async function main() {
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
     wide || noKit ? [] : slot(() => flowCheck(browser, page, WIDE, false, "stack-flow-open-wide.png")),
+    wide || noKit ? [] : slot(() => railCheck(browser, page, control ? RAIL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
@@ -819,10 +874,12 @@ async function main() {
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
   for (const e of panelErrors) console.log(`PANEL ${e}`);
   for (const e of [...phoneFlowErrors, ...deskFlowErrors]) console.log(`FLOW ${e}`);
+  for (const e of railErrors) console.log(`RAIL ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
   if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
+  if (control && !railErrors.some((e) => e.includes("onto more than one line"))) { console.log("FAIL: --control: the rail check did not report a count or name cut onto several lines"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
   const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
   if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
@@ -853,8 +910,10 @@ async function main() {
   const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
   if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
+  if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
+  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay within two lines at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);
   else if (!control && !wide) console.log(`dialog ok: ${DLGS.map((d) => d.name).join(", ")} each open a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
   writeFileSync(join(out, "numbers.json"), JSON.stringify(results, null, 2) + "\n");

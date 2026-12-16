@@ -169,7 +169,10 @@ fn registry() -> Registry {
 #[test]
 fn refs_and_repos_read_one_key_whatever_the_form() {
     assert_eq!(repo_key("git.example.com/acme/infra"), "acme/infra");
-    assert_eq!(repo_key("Kblack0610/.dotfiles"), "kblack0610/.dotfiles");
+    assert_eq!(
+        repo_key("Kblack0610-lab/.dotfiles"),
+        "kblack0610-lab/.dotfiles"
+    );
     assert_eq!(pr_ref("Acme/app#12"), Some((Some("acme/app".into()), 12)));
     assert_eq!(
         pr_ref("https://git.example.com/acme/infra/pulls/7"),
@@ -914,7 +917,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     );
     let deploy_run = |id, conclusion: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
-        conclusion: Some(conclusion.into()),
+        result: Some(conclusion.into()),
         ..run("Acme/app", id, "main", "s", &ts(since + 20))
     };
     let runs = vec![deploy_run(70, "success"), deploy_run(71, "failure")];
@@ -1219,7 +1222,7 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
     );
     let deploy_run = |id, branch: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
-        conclusion: Some("success".into()),
+        result: Some("success".into()),
         ..run("Acme/app", id, branch, "s", &ts)
     };
     let runs = vec![deploy_run(70, "main"), deploy_run(72, "v0.0.0-test")];

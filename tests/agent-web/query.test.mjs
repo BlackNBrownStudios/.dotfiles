@@ -326,6 +326,20 @@ test("events stale only the keys their kind names, resync all of them, and a cac
   await st;
   assert.deepEqual(p.val(`queryReady("inbox")`), ["/api/tasks/running"]);
   assert.deepEqual(p.val(`queryReady("projects")`), ["/api/projects"]);
+  // The Flow rail's counts are those lists' totals (ar-8226): a list's cache landing stales the rail
+  // too, so the rail, its section head and the table never show different totals.
+  const rl = p.q("/api/flow");
+  await p.answer("/api/flow", {});
+  await rl;
+  const tk = p.q("/api/tasks");
+  await p.answer("/api/tasks", {});
+  await tk;
+  for (const cache of ["queue", "inbox", "queue-candidates", "board"]) {
+    const stale = p.val(`queryReady("${cache}")`);
+    assert.ok(stale.includes("/api/flow") && stale.includes("/api/tasks"), `${cache} stales the rail and the list`);
+  }
+  assert.ok(p.val(`queryReady("queue-verdict")`).includes("/api/flow"), "the verdict lines under the rail's nodes");
+  assert.ok(!p.val(`queryReady("briefing")`).includes("/api/flow"), "an unrelated cache leaves the rail");
 });
 
 test("a failed read hands the tab the error with the last answer, and the next show retries it", async () => {

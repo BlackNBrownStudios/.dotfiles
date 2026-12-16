@@ -1,6 +1,39 @@
-//! The subject of an intake line: its words, folded. The notes CLI's step replay (`notes log
-//! --steps`) and the hub's intake trace both follow one line through the record by this key, so
-//! they cannot disagree on which events are one line.
+//! Line facts the notes CLI and the hub share. The subject of an intake line: its words, folded.
+//! The notes CLI's step replay (`notes log --steps`) and the hub's intake trace both follow one
+//! line through the record by this key, so they cannot disagree on which events are one line.
+//! Also the daily note's rollup sentinel and the one whitespace collapse both apply to a line.
+
+/// The chain event log's intake steps, the actions an intake line takes after its capture: a
+/// split, a move, a filing or the reason a line stayed, a repeat joined to its waiting twin, an ask
+/// and its answer, and a sweep's summary. The hub's Log lists them and the daily page tells them
+/// apart from sheet writes. An `added` is a capture only when put on the outbox, so each reader
+/// checks its `from` itself. A `dropped` is left to each reader too: the daily page's sheet
+/// actions count it as intake (an inbox line dropped is not a sheet action), while the hub's
+/// intake trace leaves it out.
+pub const INTAKE_STEPS: [&str; 12] = [
+    "joined",
+    "split",
+    "moved",
+    "filed",
+    "dup",
+    "planned",
+    "left",
+    "asked",
+    "refused",
+    "answered",
+    "sweep",
+    "sweep-stopped",
+];
+
+/// What `notes rollup` writes ahead of the mirrored block in a daily note: the authored part of a
+/// section (its Focus) ends here, so no reader moves or counts another profile's mirrored rows.
+pub const ROLLUP_START: &str = "<!-- rollup:start -->";
+
+/// `text` on one line: every whitespace run, newlines included, collapsed to one space and the
+/// ends trimmed, so a pasted newline cannot add a second line.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// An intake line's words without any `#tag`, case, spacing and punctuation folded, so the outbox
 /// line, the inbox line it moved to and the line the sweep filed are one subject. Triage tags a

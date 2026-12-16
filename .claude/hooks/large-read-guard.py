@@ -14,7 +14,6 @@ dumpers (`sed p`, `tail -n +1`, `echo "$(cat f)"`) and a cwd changed by anything
 `cd <dir>` earlier in the command. Fail-open on any error.
 """
 import os
-import re
 import shlex
 
 import hooklib
@@ -25,7 +24,6 @@ BINARY_EXT = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb", ".zip", ".gz",
     ".tar", ".so", ".o", ".bin", ".wasm", ".mp3", ".mp4", ".wav", ".ttf", ".otf", ".woff", ".woff2",
 }
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 SEGMENT_END = {";", ";;", "&&", "||", "&", "(", ")", "{", "}"}
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}
 # Operators that send stdout to a file; stderr (2>) and dups (2>&1, >&2) still reach the context.
@@ -75,7 +73,7 @@ def strip_heredocs(cmd):
             if line.strip() == end:
                 end = None
             continue
-        m = HEREDOC.search(line)
+        m = hooklib.HEREDOC.search(line)
         if m:
             end = m.group(2)
         out.append(line)

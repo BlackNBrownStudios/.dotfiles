@@ -23,6 +23,13 @@ fn infra(extra: Vec<(&'static str, Vec<Value>)>) -> Infra {
         "cc",
         series(vec![metric("cc:overall_status", json!({}), "0")]),
     );
+    // GitHub's reads answered (`Infra::github_gap`), so no CI figure is unread unless a test says so.
+    for k in ["exporter_up", "api"] {
+        inf.instant
+            .insert(k, series(vec![metric("x", json!({}), "1")]));
+    }
+    inf.instant
+        .insert("rate_left", series(vec![metric("x", json!({}), "4000")]));
     for (k, rows) in extra {
         inf.instant.insert(k, series(rows));
     }
@@ -237,7 +244,7 @@ fn texts(p: &Phone, head: &str) -> Vec<String> {
     p.rows
         .iter()
         .filter(|r| r.head == head)
-        .map(|r| r.text.clone())
+        .map(|r| r.text.full().to_string())
         .collect()
 }
 
@@ -450,8 +457,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         &[],
     );
     let costs = read_costs();
-    let releases = crate::releases::Releases::default();
-    let schedules = crate::schedules::Schedules::default();
     let mut cards = vec![crate::cards::needs(&home), crate::cards::main_red(&home)];
     // A day-log record is read: a card with a source unread carries an error and publishes
     // no figures, so the Done card's would not be in the check.
@@ -466,11 +471,12 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         alerts: Some(Ok(&alerts)),
         infra: Some(Ok(&inf)),
         costs: Some(Ok(&costs)),
-        releases: Some(Ok(&releases)),
-        schedules: Some(Ok(&schedules)),
+        releases: Some(Ok(&Default::default())),
+        schedules: Some(Ok(&Default::default())),
         projects: Some(Ok(&projects)),
         ..Default::default()
     }));
+    let cards = crate::cards::with_bar(cards);
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),
         crate::cards::ORDER,
@@ -518,7 +524,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let done = ph.rows.iter_mut().find(|r| r.head == "done").unwrap();
     // The old Projects card's count: shipped over the lab projects only.
-    done.text = "Done today: 1 shipped, 1 check".into();
+    done.text = crate::display::Shown::note("Done today: 1 shipped, 1 check");
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -527,7 +533,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let proj = ph.rows.iter_mut().find(|r| r.head == "projects").unwrap();
     let of = format!("of {}", projects.cards.len());
-    proj.text = proj.text.replacen(&of, &format!("{of}0"), 1);
+    proj.text = crate::display::Shown::note(&proj.text.full().replacen(&of, &format!("{of}0"), 1));
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -714,7 +720,8 @@ fn a_failed_queue_list_is_not_a_zero_and_a_missing_status_counts_in_neither() {
         "Done today: 0 shipped, 0 checks, 85 PRs merged"
     );
     q.items.clear();
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let p = phone(&state(), Some(&q), None);
     assert_eq!(texts(&p, "done")[0], "Done today: 85 PRs merged");
 }
@@ -775,6 +782,28 @@ fn ci_sums_the_sites_and_names_only_what_is_down() {
 }
 
 #[test]
+fn the_ci_row_says_github_is_unread_never_zero_running() {
+    let mut inf = infra(vec![]);
+    inf.ci.glance.busy = 0;
+    inf.ci.glance.queued = 0;
+    inf.ci.glance.unread = Some("GitHub rate-limited until 16:35".into());
+    let p = phone(&state(), None, Some(&inf));
+    let row = p.rows.iter().find(|r| r.head == "ci").unwrap();
+    assert_eq!(
+        texts(&p, "ci"),
+        ["CI: GitHub rate-limited until 16:35, -/- up"]
+    );
+    assert_eq!(row.level, Level::Warn);
+    // A runner already down stays red: the unread words never lower it.
+    inf.ci.glance.alert = Level::Red;
+    let p = phone(&state(), None, Some(&inf));
+    assert_eq!(
+        p.rows.iter().find(|r| r.head == "ci").unwrap().level,
+        Level::Red
+    );
+}
+
+#[test]
 fn an_all_green_fleet_is_one_line_a_section() {
     let s = json!({"generated_epoch": NOW, "counts": {"WORKING": 2}, "asks": [], "main": [], "sessions": []});
     let q = queue_of(vec![(State::Running, "r1")]);
@@ -787,7 +816,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
     let p = phone(&s, Some(&q), Some(&inf));
     assert_eq!(p.state, "ok");
     assert_eq!(
-        p.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        p.rows.iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         [
             "Needs you: nothing",
             "Done today: 0 shipped, 0 checks, 85 PRs merged",
@@ -877,7 +906,10 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         [Level::Ok, Level::Warn, Level::Ok],
         "a row wears its state's hue"
     );
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -923,7 +955,10 @@ fn projects_with_nothing_in_flight_is_one_line_and_no_cards_is_none() {
         cards: vec![card("idle", None, 0, 0)],
         ..Projects::default()
     };
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(rows, vec!["Projects: nothing in flight of 1"]);
     assert!(projects(&Projects::default()).is_empty());
 }
@@ -980,7 +1015,7 @@ fn the_rows_pass_the_phone_channel() {
     let rows: Vec<String> = phone(&s, Some(&q), Some(&inf))
         .rows
         .into_iter()
-        .map(|r| r.text)
+        .map(|r| r.text.full().to_string())
         .collect();
     assert!(lint(&rows), "{rows:#?}");
     // Negative control: a line past the budget fails, so the pass above means something.
@@ -1060,7 +1095,8 @@ fn the_done_card_and_the_done_section_are_one_count() {
 #[test]
 fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let mut q = queue_of(vec![]);
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let m = merged(3);
     let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
     // The headline is the items shipped, which were not read: the PRs merged are detail.
