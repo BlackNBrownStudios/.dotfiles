@@ -524,7 +524,7 @@ moved_copy() {
 # project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
 # profiles: apo-181 waits on ucp-2631, ar-4768; personal ar-1298 on bnb ucp-1443, ar-3172). The gate
 # becomes #after/<that row's id>, so the row waits on the work, not on a closed copy. The dead row's
-# drop names its copy ("on the <sheet> sheet as <id>", file_row), and both are read by id (`notes board
+# drop names its copy ("on the <sheet> sheet as <id>", as the retired file_row wrote it), and both are read by id (`notes board
 # --json --id`), which finds a row in any version: the open board lists only the open release's rows,
 # so a copy aimed past it (its body kept a #vX tag) was never found and the gate stayed dead (ar-4825).
 # A drop that moved the work by hand names where it went in a list after "moved:" ("dropped: moved:
@@ -670,7 +670,7 @@ regate_human_holds() {
 }
 
 repose_ask() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate err rc
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 f q kind ap opts='' n ctx new gate
   local -A A=()
   for f in question kind project options option_notes context recommend recommend_why; do
     A[$f]=$(sed -n "/^$f: */{s///p;q;}" <<<"$ask")
@@ -697,24 +697,13 @@ repose_ask() {
       for n in "${!os[@]}"; do opts+="${opts:+|}${os[n]}=${ns[n]:-as the asker offered it}"; done
     fi
     ctx="$REPOSED_MARK ask $aid was cancelled (${rsn:-no reason given}) before anyone answered it, and board row $id ($p) waits on this answer.${ctx:+ $ctx}"
-    err=$(mktemp) || { say "settle_answered_gates: no temp file to pose cancelled ask $aid again ($p row $id)"; return 0; }
-    rc=0
-    new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
+    # An action posted again goes to a human-sheet row, or joins one (ask_post): the row waits on the ask standing for it.
+    if ! new=$(ask_post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
-        --context "$ctx" -- "$q" </dev/null 2>"$err") || rc=$?
-    new=$(tail -n 1 <<<"$new")
-    # An action is no decision: post routes it to a human-sheet row (route_physical), or joins one already
-    # routed (joined_reply), exit 2 with no id on stdout; both name the ask standing for the act as "ask <id>
-    # stands for it" (pinned in agent_ask_post.bats). The row waits on that ask until the human closes the sheet row.
-    # Why: read as a failed post, it was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747).
-    if [ "$rc" = 2 ] && [[ $(<"$err") =~ [Aa]sk\ ([A-Za-z0-9_-]+)\ stands\ for\ it ]]; then
-      new=${BASH_REMATCH[1]}
-    elif ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
-      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($(tr -cd ' -~' <"$err" | cut -c1-200))"
-      rm -f "$err"; return 0
+        --context "$ctx" -- "$q"); then
+      say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id ($new)"; return 0
     fi
     gate="ask/$new${g#ask/$aid}"
-    rm -f "$err"
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record $new as the re-post of $aid"
   fi
@@ -741,7 +730,7 @@ reconcile_plans() {
   [ -n "$unheld" ] || return 0
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
-  orphans=$(plans_orphaned <(printf '%s\n' "$unheld")) || orphans=""
+  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi
   reconcile_loose "$unheld"
   [ -n "$orphans" ] || return 0
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
@@ -824,9 +813,40 @@ plan_file_loose() {
   fi
 }
 
+# plan_cause <plan> -> its fix(plan) row's cause: plan:<file name, .md off, each byte notes takes no cause
+# of as ->, a run of - as one>
+plan_cause() {
+  local b=${1##*/}
+  printf 'plan:%s\n' "$(printf '%s' "${b%.md}" | tr -c 'A-Za-z0-9._' '-' | tr -s '-' | cut -c1-120)"
+}
+
+# plan_fix_retire <plans_unheld lines> <plans_orphaned lines> -- on each board of a project with an unheld plan,
+# closes the fix(plan) rows whose plan this pass judged and found no orphan: fixed and filed (an item names it) or
+# finished. A row whose plan the pass did not judge (a live session holds it, or it left the ledger window) stays:
+# a dry run lists the open causes, and only an unheld plan's leaves the keep list. Called only on a complete
+# orphan read: a blind one would close every row.
+plan_fix_retire() {
+  local project board keep open cleared c
+  while IFS= read -r project; do
+    board=$(project_board "$project")
+    [ -n "$board" ] || continue
+    mapfile -t keep < <(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$2" | while IFS= read -r plan; do plan_cause "$plan"; done)
+    open=$(notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" --dry-run 2>/dev/null </dev/null) ||
+      { say "could not read the fix(plan) rows on $board"; continue; }
+    open=$(sed -n 's/^would retire .* (cause \(.*\))$/\1/p' <<<"$open")
+    cleared=$(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$1" | while IFS= read -r plan; do plan_cause "$plan"; done)
+    c=$(grep -vxF -f <(printf '%s\n' "$cleared") <<<"$open") || true
+    [ "$c" != "$open" ] || continue
+    [ -z "$c" ] || mapfile -t -O "${#keep[@]}" keep <<<"$c"
+    notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" >/dev/null 2>&1 </dev/null ||
+      say "could not retire the cleared fix(plan) rows on $board"
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u)
+}
+
 # plan_fix_row <plan> <project> <agent-queue output> -- when agent-queue refused the plan's Phases
-# checklist, file one fix(plan) row on the project's board, so the plan is fixed once rather than
-# retried every pass; fails when the refusal is anything else or the row could not be filed.
+# checklist, file one fix(plan) row on the project's board with the plan's cause (plan_fix_retire closes it once
+# the plan is no orphan), so the plan is fixed once rather than retried every pass; fails when the refusal is
+# anything else or the row could not be filed.
 plan_fix_row() {
   local why board rc=0
   why="${3##*$'\n'}"; why="${why#agent-queue: }"; why="${why#--plan *: }"
@@ -835,8 +855,8 @@ plan_fix_row() {
   board=$(project_board "$2")
   [ -n "$board" ] || return 1
   notes ptask "$board" --agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
-    >/dev/null 2>&1 || rc=$?
-  # 3: an open twin; 4: the outbox took it, where inbox-triage joins a later twin.
+    --origin fleet-dispatch --cause "$(plan_cause "$1")" >/dev/null 2>&1 || rc=$?
+  # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
 

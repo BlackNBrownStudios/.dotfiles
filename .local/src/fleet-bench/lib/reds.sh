@@ -56,10 +56,10 @@ triage_rows() {
 # log_lines -> each readable run of the last TRIAGE_LOG_HOURS, oldest first, as "<name> TAB <err
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
-# away and is no run. An error line is one TRIAGE_ERR_RE matches, case folded, and its normalized form
-# is log_norm's (the binary's triage-log-lines). rc 1 when runs.jsonl cannot be read. In a triage
-# pass (TRIAGE_LOG_READ set) it answers from the one read triage_snap kept, which triage_log_rows and
-# log_recent then share.
+# away and is no run. An error line is one TRIAGE_ERR_RE matches and TRIAGE_INFO_RE does not, case
+# folded, and its normalized form is log_norm's (the binary's triage-log-lines). rc 1 when
+# runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it answers from the one read
+# triage_snap kept, which triage_log_rows and log_recent then share.
 log_lines() {
   local sd
   if [ -n "${TRIAGE_LOG_READ:-}" ]; then
@@ -69,7 +69,7 @@ log_lines() {
   fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
-  bench_store triage-log-lines --state-dir "$sd" --since $(($(now) - TRIAGE_LOG_HOURS * 3600)) --err-re "$TRIAGE_ERR_RE"
+  bench_store triage-log-lines --state-dir "$sd" --since $(($(now) - TRIAGE_LOG_HOURS * 3600)) --err-re "$TRIAGE_ERR_RE" --info-re "$TRIAGE_INFO_RE"
 }
 
 # triage_log_rows -> one row per runner stderr error signature seen in BENCH_GUARD_RECUR or more
@@ -77,8 +77,14 @@ log_lines() {
 # runs: a cause fixed earlier in the window is not red now, and cause_tries would count its merged
 # fix as one that did not hold. That many runs outlast a dispatch pass for the fastest runner, so an
 # intermittent error is still seen. #high at twice the recurrence. The math and each row's 8-hex
-# signature are the binary's (triage-log-rows).
-triage_log_rows() { log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR"; }
+# signature are the binary's (triage-log-rows). A signature whose line names its runner's recorded
+# failure why (the runner's activity.log) is that runner's fault: its row carries the runner row's
+# key as a 4th column, and triage_route gives it the runner's cause, so the two are one board row.
+triage_log_rows() {
+  local sd=
+  proof_lib && sd=$(proof_state_dir)
+  log_lines | bench_store triage-log-rows --recur "$BENCH_GUARD_RECUR" ${sd:+--state-dir "$sd"}
+}
 
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago, the same patience a
 # watch gets, because the rule has no "since" to read.
@@ -94,10 +100,17 @@ bench_red_items() {
 # item went red (red_since), so a dropped red holds only that red (ar-9641). Only `triage_red_rows keep`,
 # a triage pass that files, rewrites that file, and not when TRIAGE_RED_CMD failed: a read that failed
 # lists no reds, and keeping it would mark each one gone. A dry run and reds_live only read the file.
+# In a triage pass (TRIAGE_RED_READ set) it answers from the one read triage_snap kept, which
+# triage_retire also reads: a check(red) row closes only on a read that says its item is not red.
 triage_red_rows() {
   local t items keep=(); t=$(now)
   [ "${1:-}" = keep ] && keep=(--keep)
-  items=$($TRIAGE_RED_CMD "$t") || keep=()
+  if [ -n "${TRIAGE_RED_READ:-}" ]; then
+    items=$TRIAGE_RED_ITEMS
+    [ "$TRIAGE_RED_READ" = 1 ] || keep=()
+  else
+    items=$($TRIAGE_RED_CMD "$t") || keep=()
+  fi
   printf '%s\n' "$items" | bench_store triage-red-rows --watch-state "$TRIAGE_WATCH_STATE" --conf-dir "$LEDGER_CONF_DIR" \
     --since-file "$TRIAGE_RED_SINCE_FILE" --now "$t" --gap "$TRIAGE_RED_GAP" "${keep[@]}"
 }
@@ -368,18 +381,31 @@ routed_titles() {
 
 # quarantined_watches <now> -> "<taken epoch> TAB <watch>" for each watch a live quarantine holds at
 # <now> (watch_quarantined: open, and covering every red line): its red waits on the owner the
-# quarantine names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts;
-# reds-json keeps only an all-digit one.
+# quarantine names. The taken epoch is when its covers were last taken (<watch>.quarantine.taken, which
+# watch-companion-loop writes with them), else its AT field, the first start a renewal keeps for the cap: a
+# fix that merged before the owner retook the covers on the red after it is the owner's, one that merged
+# after still counts (ar-9156). reds-json keeps only an all-digit one.
 quarantined_watches() {
-  local f n at
+  local f n at t
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue
     read -r _ _ at _ < "$f"
+    t=; [ -r "$f.taken" ] && read -r t _ < "$f.taken"
+    [[ "$t" =~ ^[0-9]+$ ]] && at=$t
     printf '%s\t%s\n' "$at" "$n"
   done
   return 0
+}
+
+# reds_rowed < board_key_rows -> "id TAB key" for each open or started row fleet-bench filed with a cause.
+reds_rowed() {
+  local raw cause origin key id='<!-- id:([a-z]+-[0-9]+)'
+  while IFS=$'\t' read -r _ _ _ raw cause origin; do
+    [[ $raw =~ ^-\ \[[\ /]\] ]] && [ "$origin" = fleet-bench ] && key=$(cause_key "$cause") && [[ $raw =~ $id ]] || continue
+    printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$key"
+  done
 }
 
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
@@ -407,10 +433,10 @@ reds_json() {
   quarantined=$(quarantined_watches "$t")
   holds=$(hold_reds "$t" "$items") || partial=3
   live=$(reds_live "$holds" | sort -u)
-  # each open or started row's id and key-led text (board_key_rows cuts its leading #tags), for owners; a row
-  # owns a miss only while its red is live, so with nothing live the board is not read
+  # each open or started fleet-bench row's id and key, read off its cause (cause_key) whatever its title says,
+  # for owners; a row owns a miss only while its red is live, so with nothing live the board is not read
   [ -z "$live" ] || board=$(bench_read board_key_rows "$KPI_BOARD") || { say "reds: cannot read the $KPI_BOARD board"; partial=3; }
-  rowed=$(awk -F'\t' -v OFS='\t' '$4 ~ /^- \[[ \/]\]/ && match($4, /<!-- id:[a-z]+-[0-9]+/) { print substr($4, RSTART + 8, RLENGTH - 8), $3 }' <<<"$board")
+  rowed=$(reds_rowed <<<"$board")
   # the math is the binary's (src/bench/reds.rs), and it reads each watch's last trip from
   # Sentinel's state dir; each input grows with the queue or the watches, past the 128 KB one
   # argument can carry, so they go in as files

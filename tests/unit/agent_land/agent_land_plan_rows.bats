@@ -277,6 +277,23 @@ EOF2
   assert_output 'dotfiles:ar-1'
 }
 
+@test "a row linked to the item while it lands closes at the board step (ar-9890)" {
+  item shape-grow
+  # inbox-triage links the outbox row of an `add --running` item whenever its line lands: here during the merge.
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" != "pr merge" ] || agent-queue link shape-grow agent-runtime:ar-9867 lane=agent >/dev/null
+PATH=${PATH#*:}; exec gh "$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH" run "$LAND" 42 --item shape-grow
+  assert_success
+  assert_line 'board: closed "ar-9867" with pr:o/r#42 commit:fedcba987654'
+  run board_calls
+  assert_output --partial 'notes ptask agent-runtime --agent done ar-9867 --proof pr:o/r#42 commit:fedcba987654'
+}
+
 @test "an item with no row links the row on another project named by Task: in its PR body" {
   item foamy-nyg-p16
   printf 'The change.\nTask: ar-4306\n' >"$NOTES_FIXTURE/body"

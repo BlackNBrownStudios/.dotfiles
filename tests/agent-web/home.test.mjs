@@ -72,7 +72,7 @@ const WHAT = { stopped: "dispatch", red: "nightly failed" };
 const ranked = (needs) => needs.map((n, i) => {
   const holds = (n.score && n.score.holds) || (n.score && n.score.priority ? `#${n.score.priority}` : "");
   return { rank: i + 1, label: LABELS[n.need], holds, holds_line: n.score && n.score.holds ? `holds ${n.score.holds}` : holds, what: WHAT[n.need] || "",
-    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: n.text } } : {}), ...n };
+    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: { role: "note", text: n.text } } } : {}), ...n };
 });
 // The one row per stream the server sends (hub_core::proposals::by_stream), from the fixture's rows.
 const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => {
@@ -88,7 +88,7 @@ const home = (o = {}) => {
   return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
-const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
+const shipIt = { id: "a1", project: "p", kind: "question", question: { role: "note", text: "Ship it?" }, title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: { role: "note", text: "" }, created: now() - 120 };
 const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: "said twice", evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
 
@@ -545,7 +545,7 @@ test("a failed proposals read does not say nothing is proposed", () => {
   assert.doesNotMatch(html, /Nothing proposed/);
 });
 
-const night = (o) => ({ at: now(), since: now() - 3600, since_label: "Thu 18:00", rows: [], ok_line: "all 6 areas ok", errors: [], ...o });
+const night = (o) => ({ at: now(), since: now() - 3600, since_label: { epoch: now() - 3600, text: "Thu 18:00" }, rows: [], ok_line: { role: "note", text: "all 6 areas ok" }, errors: [], ...o });
 // An area's line and details are display::Shown notes, as hub_core::briefing sends them.
 const note = (text, full) => ({ role: "note", text, ...(full ? { full } : {}) });
 const area = (name, level, o) => ({ name, level, line: note(`${name} line`), details: [], link: "#fleet?s=failed", fix: null, ...o });
@@ -562,7 +562,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
       area("Workers overnight", "bad", { details: [note("wave-roll failed 02:10")], fix: { project: "agent-runtime", task: "Fix it" } }),
       area("Sessions", "warn", { link: "#sessions" }),
     ],
-    ok_line: "Infra, Nightly, Delivery, Costs ok",
+    ok_line: note("Infra, Nightly, Delivery, Costs ok"),
     errors: ["watches: no such dir"],
   }));
   assert.match(html, /<h2 class="sec bad" id="sec-night">Since last night<\/h2><div class="cline warn">watches: no such dir<\/div>/, "a bad area hues the title");

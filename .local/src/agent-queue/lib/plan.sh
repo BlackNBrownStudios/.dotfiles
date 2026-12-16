@@ -461,7 +461,8 @@ add_plan_start() {
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend at ptags pprio pwhy f
-  local -A rowof rowph landed key landed_as holder unpicked
+  # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
+  local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
   add_plan_load
   add_plan_scan

@@ -93,9 +93,9 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        batched: at(4) != Some("approval")
-            && or(32).is_empty()
-            && ["self", "repo", "fleet"].contains(&or(33)),
+        // The daily batch's own test: an approval the judge levelled is listed there and answered
+        // in that sitting, so it is no one-at-a-time touch.
+        batched: crate::ask::list::batched(line),
     })
 }
 
@@ -313,6 +313,39 @@ mod tests {
             Value::Obj(asks("", t)).at("ask_wait_p90_min").to_json(),
             r#"{"7d":null,"28d":null}"#
         );
+    }
+
+    #[test]
+    fn asks_leave_a_levelled_approval_to_the_batch() {
+        // ar-9620: the daily batch lists an approval the judge levelled below critical and the
+        // human answers it there by name, so it is no touch; unlevelled or an audit, it is one.
+        let t = 1_796_741_527;
+        let row = |kind: &str, level: &str, audit: &str| {
+            let mut f = vec![""; 34];
+            (f[3], f[11], f[8], f[17], f[4]) = (
+                "answered",
+                "2026-12-08T13:52:07Z",
+                "2026-12-08T14:22:07Z",
+                "human",
+                kind,
+            );
+            (f[32], f[33]) = (audit, level);
+            f.join("\t")
+        };
+        let touches = |rows: &[String]| {
+            Value::Obj(asks(&rows.join("\n"), t))
+                .at("human_answered_per_day")
+                .to_json()
+        };
+        let none = r#"{"7d":0,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "repo", "")]), none);
+        assert_eq!(touches(&[row("approval", "fleet", "")]), none);
+        assert_eq!(touches(&[row("question", "self", "")]), none);
+        // negative controls: the same answer is a touch when the batch does not carry its ask
+        let one = r#"{"7d":0.1,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "", "")]), one);
+        assert_eq!(touches(&[row("approval", "critical", "")]), one);
+        assert_eq!(touches(&[row("approval", "repo", "j1")]), one);
     }
 
     #[test]

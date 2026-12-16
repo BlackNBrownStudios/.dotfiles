@@ -34,7 +34,9 @@ else
   [ -d "$dir" ] || die "$arg is neither a directory nor a project in $map"
 fi
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || die "$dir is not a git checkout"
-forge_marked "$top" || die "$top does not commit .forgejo/workflows/mirror-to-github.yaml: it is not Forgejo-canonical, so there is nothing to fail over"
+rc=0; forge_marked "$top" || rc=$?
+[ "$rc" != 1 ] || die "$top does not commit .forgejo/workflows/mirror-to-github.yaml: it is not Forgejo-canonical, so there is nothing to fail over"
+[ "$rc" = 0 ] || die "reading $top's mirror marker failed (forge_marked rc $rc)"
 
 # rurl <remote>: the URL as configured, not as url.<base>.insteadOf rewrites it (the drill maps both to local paths).
 rurl() { git -C "$top" config --get "remote.$1.pushurl" || git -C "$top" config --get "remote.$1.url"; }
@@ -50,7 +52,7 @@ done
 [ -n "$ghr" ] || die "$top has no remote on github.com"
 [ -n "$fjr" ] || die "$top has no Forgejo remote"
 slug=$(url_repo "$(rurl "$ghr")")
-state=$(forge_failover_file "$top")
+state=$(forge_failover_file "$top") || die "reading $top's failover state path failed"
 
 case "$verb" in
   status)

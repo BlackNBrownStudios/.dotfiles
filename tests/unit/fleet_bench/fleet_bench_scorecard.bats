@@ -187,6 +187,20 @@ esac"
   assert_output ''
 }
 
+@test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
+  stub_pools "github-hosted 561.2 11724" "personal 154.5 7085"
+  printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check pools
+  assert_failure 1
+  assert_output --partial 'github-hosted 561.2h (11724 jobs'
+  assert_output --partial 'personal 154.5h (7085 jobs'
+  # every pool query, hours, jobs and top workflow, moves hosted="true" series to that pool
+  run grep -c 'queue_seconds' "$SANDBOX/curl.log"
+  assert_output 3
+  run grep -c 'label_replace(.*"pool", "github-hosted", "hosted", "true")' "$SANDBOX/curl.log"
+  assert_output 3
+}
+
 @test "bottleneck --check pools: no bound or an unreadable Prometheus exits 2, never a quiet pass (ar-5153)" {
   stub_pools "unity 30.5 61"
   : > "$KPI_THRESHOLDS"

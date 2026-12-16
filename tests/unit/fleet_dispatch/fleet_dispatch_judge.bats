@@ -200,6 +200,21 @@ EOF
   grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
 }
 
+@test "judge: queue titles past the 128 KB argument limit still show the row its twin, and log nothing (ar-9637)" {
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
+  agent-queue add --project game --slug twin-open "fix(game): the menu crashes on resume" >/dev/null
+  # two titles of 70 KB: jq --arg took every title as one argument, past MAX_ARG_STRLEN (128 KB)
+  local long; long=$(printf 'x%.0s' $(seq 1 70000))
+  agent-queue add --project game --slug long-a "feat(game): $long" >/dev/null
+  agent-queue add --project game --slug long-b "feat(game): $long" >/dev/null
+  r() { jq -cn --arg k "$1" --arg t "$2" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($t) #size/s <!-- id:\($k) -->", tier: 1, line: $k}'; }
+  run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
+  refute_output --partial 'Argument list too long'
+  refute_output --partial 'could not match the rows to the queue'
+  run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
+  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n\n## Answer'
+}
+
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
   DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'

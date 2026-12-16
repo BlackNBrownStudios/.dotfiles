@@ -5,7 +5,8 @@
 # pull URL, or its pr: does: the rule the queue admits it by (fleet src/queue/admit.rs land_step, which also wants each
 # PR OPEN; the readers ask only about an open PR). A bare #<n> names no repo, so a headline with one is no step. It
 # rarely carries the PR in pr: (agent-queue check_pr_claim takes only a PR whose body names the item). Readers: fleet-sessions pr_owner (the close verdict reads the PR handed to it) and
-# fleet-dispatch pr_twin_owner (reap starts no second lander). Why: agent-33 sat keep on #5733 behind hold:forgejo
+# fleet-dispatch pr_twin_owner (reap starts no second lander); fleet-bench prs reads its Rust twin (admit.rs land_step_refs), so a
+# land step owns its PR there too. Why: agent-33 sat keep on #5733 behind hold:forgejo
 # while land-ar-9360-once-git-kblab-me-answers owned its landing (ar-9523). A def only: callers prepend the file's text.
 def land_step_refs:
   ((.title // "" | tostring | select(test("\\S")))

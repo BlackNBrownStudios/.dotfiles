@@ -3,7 +3,7 @@
 # whose row notes reports as like one (`overlaps <slug>`) records `overlaps: <slug>`, a fact and never an after: hold;
 # a --running one also marks or tells the other. fleet-dispatch's skip on it is fleet_dispatch_overlap.bats. How notes scores two rows is its own unit test (notes-cli project_tasks/overlap.rs); here the notes stub
 # reports an overlap from a fixture. Everything lives in the sandbox HOME; the setup is in common.bash beside it.
-# shard-seconds: 9 (measured locally, 4 cases)
+# shard-seconds: 11 (measured locally, 5 cases)
 
 load 'common'
 
@@ -53,6 +53,39 @@ STUB
   assert_output ""
   run "$AQ" overlaps
   assert_failure
+}
+
+# ar-9810: `owner-check` is what the board door (notes `ptask add`, project_tasks/owner.rs) asks before it files a
+# row with a --cause or --pr: exit 3 and the first owner when a live item owns one, exit 0 when none does.
+@test "owner-check exits 3 naming the live item that owns a cause, PR or row; the asker, a closed owner and a free one exit 0" {
+  story_notes
+  "$AQ" add --project game --slug fix --running --tags "red cause:abc12345" "fix the red" >/dev/null
+  "$AQ" set fix row=agent-runtime:ar-7 pr=o/game#7 >/dev/null
+  run "$AQ" owner-check --cause abc12345
+  [ "$status" -eq 3 ]
+  assert_output --regexp '^cause:abc12345	fix	running	'
+  run "$AQ" owner-check --pr o/game#7
+  [ "$status" -eq 3 ]
+  assert_output --regexp '^o/game#7	fix	running	'
+  run "$AQ" owner-check --cause free --row agent-runtime:ar-7
+  [ "$status" -eq 3 ]
+  assert_output --regexp '^agent-runtime:ar-7	fix	running	'
+  # NEGATIVE CONTROLS: another cause, PR or row; the asker itself; a closed owner; a malformed ask.
+  run "$AQ" owner-check --cause abc1 --pr o/game#8 --row agent-runtime:ar-8
+  assert_success
+  assert_output ""
+  run "$AQ" owner-check --self fix --cause abc12345 --pr o/game#7
+  assert_success
+  run "$AQ" owner-check --pr 7
+  assert_failure
+  [ "$status" -ne 3 ]
+  run "$AQ" owner-check
+  assert_failure
+  [ "$status" -ne 3 ]
+  "$AQ" move fix done --status cancelled >/dev/null
+  run "$AQ" owner-check --cause abc12345 --pr o/game#7
+  assert_success
+  assert_output ""
 }
 
 @test "a --running add like a queued plan phase's row records overlaps:, and so does the phase, with no after:; unrelated text records nothing" {
