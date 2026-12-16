@@ -111,9 +111,9 @@ const dQ = tblReads(dst, { tab: "projects-deliv", kinds: ["watch", "queue"] });
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
   `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
-  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(r.brief_says)}</td>` +
-  `<td class="n" title="plan phases ticked of all">${pDash(r.plan_says)}</td>` +
-  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
+  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(shownFull(r.brief_says))}</td>` +
+  `<td class="n" title="plan phases ticked of all">${pDash(shownFull(r.plan_says))}</td>` +
+  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(shownFull(r.done_says))}</td>` +
   `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
@@ -123,7 +123,7 @@ function dBody(d) {
   return (d.rows.length
     ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
-    `<div class="muted qstats">${esc(d.coverage_says)}; ${esc(d.legend)}</div>`;
+    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}; ${esc(d.legend)}</div>`;
 }
 
 // With something open, or a deep link on its way, the URL's view is the rows', so every card is

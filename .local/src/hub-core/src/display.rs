@@ -545,7 +545,15 @@ pub const FIELD_ROLES: &[(&str, Role)] = &[
 pub struct Text {
     pub path: String,
     pub role: Role,
-    pub text: String,
+    /// The words as the page sent them, uncut, for the lint to grade: a [`Shown`] would clean and
+    /// cut them again, so a raw string over its caps would pass. Only [`walk`] makes one.
+    text: String,
+}
+
+impl Text {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Every text in `page`: a [`Shown`] by its own role, else a string in a [`FIELD_ROLES`] field

@@ -13,7 +13,7 @@ pub struct FixOwner<'a> {
     pub owner: String,
     /// The tmux session (else the slug) working a fix in hand that is not waiting and is due
     /// no later than now; empty otherwise.
-    pub fixing_by: String,
+    pub fixer: String,
     /// `fixing` (a fix in hand or one that needs merging), `queued`, `unfixed` (a fix row whose
     /// fix did not hold: it has an owner to ask), or `no owner` (no fix row at all).
     pub state: &'static str,
@@ -21,7 +21,7 @@ pub struct FixOwner<'a> {
 
 /// The owner of a red from the open fix rows `filed` picks out: the one in hand (queued or
 /// fixing), else the first (open rows are worst first). A fix in hand that is not waiting and has
-/// a `due` not past at `now` sets `fixing_by`; no `due` (too few merged fixes to judge by) is not
+/// a `due` not past at `now` sets `fixer`; no `due` (too few merged fixes to judge by) is not
 /// on time. A `needs merge` fix is not in hand: its session ended with the PR open, so someone
 /// has to land it.
 pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -> FixOwner<'a> {
@@ -44,7 +44,7 @@ pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -
     FixOwner {
         fix,
         owner: format!("{} {}", r.slug, r.outcome),
-        fixing_by: if on_time {
+        fixer: if on_time {
             r.session
                 .as_deref()
                 .map_or(r.slug.as_str(), crate::home::tmux_name)
@@ -95,7 +95,7 @@ mod tests {
         let mut r = red("s", "k", "fixing");
         r.due = Some(100);
         r.session = Some("lab:dotfiles-agent-9".into());
-        let by = |r: &Red, now| fix_owner(std::slice::from_ref(r), |_| true, now).fixing_by;
+        let by = |r: &Red, now| fix_owner(std::slice::from_ref(r), |_| true, now).fixer;
         assert_eq!(by(&r, 100), crate::home::tmux_name("lab:dotfiles-agent-9"));
         assert_eq!(by(&r, 101), "");
         r.state = "waiting".into();

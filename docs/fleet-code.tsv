@@ -691,7 +691,10 @@ fleet-dispatch	reap_stuck	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_unstuck	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	watch_wait	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_close_ok	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	file_row	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	ask_post	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	item_cause	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	ask_stuck	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	park_on_ask	.local/src/fleet-dispatch/lib/asks.sh
 fleet-dispatch	host_lost	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	restoring	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_row_tries	.local/src/fleet-dispatch/lib/settle.sh

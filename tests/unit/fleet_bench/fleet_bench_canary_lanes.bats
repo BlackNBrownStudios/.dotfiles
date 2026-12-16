@@ -25,6 +25,8 @@ STUB
   assert_line 'canary'
   assert_line "canary-greet-$week"
   assert_line --partial 'Run `fleet-bench canary start greet` here'
+  # a failed start closes the item cancelled for the week's re-queue; the run asked the human instead (2026-12-15)
+  assert_line --partial "If it fails, run \`fleet-dispatch canary-close canary-greet-$week --no-start"
   assert_line --partial "fleet-dispatch canary-close canary-greet-$week"
   # ar-5878: a score that recorded no row is not the one score, so the brief allows its re-run
   assert_line --partial 'a run that ends without recording one did not score, so run it again'

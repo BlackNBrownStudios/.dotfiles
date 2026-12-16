@@ -616,7 +616,7 @@ triage_promote() {
     model=(); [ "$tries" -lt "$TRIAGE_FIX_TRIES" ] || { more=" escalate$more"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$backs" ] || { more=" cause retry:$(cut -f1 <<<"$backs" | awk '!s[$0]++' | paste -sd,)"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
     [ -z "$final" ] || { more=" final retry:$(cause_slugs "$citems" "$cause" "$trip")"; model=(--model "$TRIAGE_ESCALATE_MODEL"); }
-    raw=$(cause_row "$board" "$1" "$cause" "$key")
+    raw=$(group_line "$board" "$1" "$cause" "$key")
     # A row its own fix item (slug = its id) left started when it closed, with no live item behind it, is
     # queued again with --restart, as a todo one is (ar-4654): it waited 72h for the orphan pass. A row
     # started by hand has no such item and stays.
@@ -637,11 +637,11 @@ triage_promote() {
   echo "$n"
 }
 
-# cause_row <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed
+# group_line <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed
 # on: board_upsert files a group (triage_group) under whichever member's key held a row (upsert_lead), so each
 # routed row of <cause> is tried in pass order; a key of no cause ("-") is its own group. Prints nothing when
 # no member has a row.
-cause_row() {
+group_line() {
   local k c
   while IFS= read -r k; do
     c=$(key_cause "$k") || continue
