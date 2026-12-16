@@ -698,8 +698,7 @@ pick_item() {
     if host=$(place_ahead "$it"); then :
     elif ! oom_here "$it" && [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
-    elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
-    elif oom_here "$it"; then why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it" cause='oom-killed here' kind=oom
+    elif host=$(place_host "$it" last) || oom_here "$it"; then [ -n "$host" ] || why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom   # the workstation, a worker while another peer holds the lease, goes last; with none, an item OOM-killed here waits
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit kept or reserved for it frees
     elif cwhy=$(lease_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine

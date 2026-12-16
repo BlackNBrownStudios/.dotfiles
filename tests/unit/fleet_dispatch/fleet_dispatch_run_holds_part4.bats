@@ -277,6 +277,9 @@ load 'fleet_dispatch_run_holds'
   run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a"}'
   assert_success
   assert_output hp-victus
+  # oom: is a list (one host each OOM kill): a run killed on both workers is placed on neither
+  run place_host '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
+  assert_failure
   host_takers() { echo hp-victus; }
   run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
   assert_failure
@@ -294,7 +297,7 @@ load 'fleet_dispatch_run_holds'
   TARGET=4 DRY=0 UNITS_FREE=4
   unset SHARE_LET_GO
   pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
-  assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it), no item waits on run units or machine pace"
+  assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it (agent-queue set fix-crash oom= clears it)), no item waits on run units or machine pace"
   assert_equal "$PICK_FULL" 0
   # A worker with room takes it.
   place_host() { [ -z "${2:-}" ] && echo razer-laptop; }
@@ -303,6 +306,10 @@ load 'fleet_dispatch_run_holds'
   # Negative control: a run OOM-killed on another worker starts here as any other.
   place_host() { return 1; }
   pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop"}' || fail "an item OOM-killed elsewhere waited: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
+  # oom: is a list: this machine anywhere in it holds the start here.
+  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}' && fail "it started here, second in its oom: list"
+  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus-2"}' || fail "a host whose name starts with this one's held it: $PICK_WHY"
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }
 

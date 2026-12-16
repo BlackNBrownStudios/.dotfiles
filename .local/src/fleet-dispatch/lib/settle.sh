@@ -902,9 +902,9 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). An OOM kill also sets `oom:`, the host place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR.
+    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR.
     if [ -n "${3:-}" ] && { [ "$st" = running ] || [ "$st" = waiting ]; }; then
-      local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$3
+      local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
