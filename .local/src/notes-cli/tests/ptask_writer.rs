@@ -1021,6 +1021,12 @@ fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
     let good = "goal: the menu holds still\ncheck: the flicker test passes";
     ok(&agent(&h, &["edit", "dm-1", "--brief", good]));
     assert_eq!(board_details(&h, "dm-1").join("\n"), good, "{}", h.board());
+    // A writer copying another record's text (agent-queue retask, project-stage-check) names it.
+    ok(&agent(
+        &h,
+        &["edit", "dm-1", "--allow-unbriefed", "--brief", "new words"],
+    ));
+    assert_eq!(board_details(&h, "dm-1"), ["new words"], "{}", h.board());
 }
 
 /// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.

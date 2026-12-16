@@ -279,7 +279,7 @@ clear_shaping_row() {
   IFS=$'\x1f' read -r had_tag had_para <<<"$flags"
   if [ "$had_para" = true ]; then
     kept="$(jq -r --arg p "$p" --arg k "$k" 'first(.rows[]? | select(.project == $p and .id == $k)) | [(.details // [])[] | select(startswith("Shape agent row ") | not)] | join("\n")' <<<"$feed")"
-    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" edit "$k" "--brief=$kept" >/dev/null 2>&1 ||
+    notes ${prof:+--profile "$prof"} ptask "$p" "${flag[@]}" edit "$k" --allow-unbriefed "--brief=$kept" >/dev/null 2>&1 ||
       { echo "agent-queue: row $k on $p kept its \"Shape agent row\" paragraph: notes ${prof:+--profile $prof }ptask $p ${flag[*]} edit $k --brief <its details without it>" >&2; rc=1; }
   fi
   if [ "$had_tag" = true ]; then

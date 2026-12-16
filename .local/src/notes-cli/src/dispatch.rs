@@ -409,6 +409,7 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         append,
         detail,
         brief,
+        allow_unbriefed,
         was,
         link,
         cause,
@@ -432,6 +433,7 @@ fn cmd_ptask_edit(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ctx.name,
             &(ctx.pick)(&query)?,
             &b,
+            allow_unbriefed,
             ctx.lane,
         ),
         None => project_tasks::retext(

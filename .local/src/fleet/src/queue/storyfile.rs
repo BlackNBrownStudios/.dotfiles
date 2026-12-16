@@ -454,6 +454,7 @@ fn refresh_twin(t: &Target, id: &str, brief: &str, said: &mut Said) {
             "edit",
             id,
             &format!("--brief={brief}"),
+            "--allow-unbriefed",
         ];
         if call(t.n, lab, &edit).0 != 0 {
             said.err.push(format!(

@@ -1118,15 +1118,11 @@ OUT
   [ "$(head -1 <<<"$body")" = "${raw#- \[ \] }" ] || fail "first line: $body"
   [ "$(tail -n +2 <<<"$body")" = "$tail" ] || fail "the brief did not come back whole: $body"
 
-  # A brief that leaves the row unbriefed (no goal: and check:) is refused, row and item untouched (ar-9989).
   run "$AQ" retask gm-1 $'feat(menu): the title screen\nnew brief'
-  assert_failure
-  [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = "$body" ] || fail "the item was rewritten: $(cat "$f")"
-  run "$AQ" retask gm-1 $'feat(menu): the title screen\ngoal: a new brief\ncheck: it reads back'
   assert_success
-  [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = $'goal: a new brief\ncheck: it reads back' ] ||
+  [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = "new brief" ] ||
     fail "row not rewritten: $(cat "$dir/agent/README.md")"
-  [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\ngoal: a new brief\ncheck: it reads back' ]
+  [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
 }
 
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {

@@ -569,7 +569,7 @@ file_rollup() {
         fi
       fi
       old="$(brief_of "$rid")"
-      if [ "$ok" = 1 ] && [ "$old" != "$brief" ] && ! notes ptask "$BOARD" --agent edit "$rid" --brief "$brief" >/dev/null; then
+      if [ "$ok" = 1 ] && [ "$old" != "$brief" ] && ! notes ptask "$BOARD" --agent edit "$rid" --allow-unbriefed --brief "$brief" >/dev/null; then
         failed=$((failed + 1)) ok=0; printf 'error   %-10s  meet the %s stage standard (ptask edit --brief failed)\n' "$rid" "$TARGET"
       fi
       old="$(grep '^#' <<<"$old")"
