@@ -9,7 +9,17 @@
 # question, not a reason to send it again. A NEEDS fact is what the human owes, so it drops the
 # branch and head: a session holding an ask that switched branch or pushed paged again (ar-233). A
 # LANDED fact is the same: its "next phase: queued:<slugs>" tail shrinks as the items start (ar-1576).
-fact_key() { case "$1" in DONE\ *) echo DONE ;; LANDED\ *) echo LANDED ;; NEEDS\ *) printf '%s\n' "${1%% @*}" ;; *) printf '%s\n' "$1" ;; esac; }
+# A NIGHTLY fact drops pr_stuck's newest run id, which every new PR the workflow fails to start on moves
+# (ar-9632): the red is one fact until it clears.
+fact_key() {
+  case "$1" in
+    DONE\ *) echo DONE ;;
+    LANDED\ *) echo LANDED ;;
+    NEEDS\ *) printf '%s\n' "${1%% @*}" ;;
+    NIGHTLY\ *) sed -E 's/(\([0-9]+ branches), newest run [0-9]+\)/\1)/g' <<<"$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
 nudged() { [ "$(fact_key "$(sed -n 's/^fact: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
@@ -64,6 +74,7 @@ mark() {
     ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
     return
   fi
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
   case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
   mkdir -p "$LEDGER"
   (
@@ -86,7 +97,10 @@ release_left() {
   done <<<"$1"
 }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
+escalate() {
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
+  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
+}
 
 # finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
 # the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
@@ -524,9 +538,7 @@ close_report() {
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
 on_worker() {
-  local rc=0
-  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || return 1
+  ! fleet_lease_here || return 1
   jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }

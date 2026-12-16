@@ -575,7 +575,7 @@ SH
   [ "$(verdict '{bucket: "PARKED", idle_min: 100, labels: ["stay"]}')" = "keep: stay: kept open as the human asked, quiet 100m of 24h" ]
   # An open plan phase holds nothing, as for a live row; only the item to close is left: after, for the shepherd to close.
   [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["next phase: 3"]}')" = "now: quiet 9000m, nothing to land" ]
-  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   [ "$(verdict '{bucket: "PARKED", blockers: ["its item s is running here"]}')" = "keep: parked: its claude is gone, work is left here" ]
   # A headless run's replay: the shepherd never types into its opencode TUI; fleet-dispatch reap closes it.
   [ "$(verdict '{activity: "done", bucket: "DONE", idle_min: 600}')" = "keep: headless run: fleet-dispatch reap closes its replay once its item leaves review" ]
@@ -623,7 +623,7 @@ SH
   [ "$(verdict '{bucket: "LANDED", finished: false, next_phase: "3", item: {slug: "s", is: "own"}, blockers: ["next phase: 3"]}')" = "now: quiet 90m, nothing to land" ]
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]

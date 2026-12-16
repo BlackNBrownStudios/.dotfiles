@@ -25,6 +25,11 @@ pub fn no_data_from(source: &str) -> String {
     format!("{NO_DATA} from {source}")
 }
 
+/// `nothing read: <why>`: a block whose file could not be read says so in these words on both surfaces.
+pub fn nothing_read(why: &str) -> String {
+    format!("nothing read: {why}")
+}
+
 /// `s` with its first letter capitalised: `not read` as a heading, `Not read`.
 pub fn upper_first(s: &str) -> String {
     let mut c = s.chars();
@@ -265,6 +270,11 @@ pub fn hm(t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_with_no_file_says_nothing_read_and_why() {
+        assert_eq!(nothing_read("no such file"), "nothing read: no such file");
+    }
 
     #[test]
     fn absence_is_never_a_verdict() {

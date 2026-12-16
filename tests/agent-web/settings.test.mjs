@@ -54,6 +54,8 @@ const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application
 const refuse = (words) => ({ ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => words });
 
 const shown = (text) => ({ role: "note", text });
+const chip = (text) => ({ role: "chip", text });
+const lname = (text) => ({ role: "name", text });
 // A shared table's summary as settings.rs sends it with no view keys: every row, the chips the rows
 // fill (a chip with none hides, as HoldRow's do), the columns of the hub_core::settings_rows row.
 const summary = (n, cols, chips = {}) => ({
@@ -436,12 +438,12 @@ const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each limit with the binding one marked, the counts, and the projects not taken", () => {
   const now0 = Math.floor(Date.now() / 1000) - 600;
   Object.assign(run("dnow"), { err: null, data: {
-    last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: "load 5.1 over the 4.0 cap", gate: "headroom", started: 0 },
-    pass_error: null, held: "load 5.1 over the 4.0 cap",
+    last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: shown("load 5.1 over the 4.0 cap"), gate: "headroom", started: 0 },
+    pass_error: null, held: shown("load 5.1 over the 4.0 cap"),
     limits: [
-      { key: "pace", label: "pace", now: "3", cap: "5", room: "2", binding: false, note: shown("under") },
-      { key: "load", label: "load", now: "5.1", cap: "4.0", room: "-1.1", binding: true, note: shown("") },
-      { key: "share:personal/demo", label: "share personal/demo", now: "2", cap: "3", room: "1", binding: false, note: shown("33% of starts") },
+      { key: "pace", label: lname("pace"), now: chip("3"), cap: chip("5"), room: chip("2"), binding: false, note: shown("under") },
+      { key: "load", label: lname("load"), now: chip("5.1"), cap: chip("4.0"), room: chip("-1.1"), binding: true, note: shown("") },
+      { key: "share:personal/demo", label: lname("share personal/demo"), now: chip("2/3"), cap: chip("3"), room: chip("1"), binding: false, note: shown("33% of starts") },
     ], limits_error: null,
     counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
     waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
@@ -457,12 +459,12 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
   assert.match(h, /<span class="muted" title="taken once no other board has a row">backfill<\/span>/);
   // Each source fails on its own: a failed pass read leaves the limits and the counts drawn.
-  Object.assign(run("dnow").data, { pass_error: "passes.jsonl: unreadable", last_pass: null, counts: null, counts_error: "queue: no stats" });
+  Object.assign(run("dnow").data, { pass_error: shown("passes.jsonl: unreadable"), last_pass: null, counts: null, counts_error: shown("queue: no stats") });
   const part = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
   assert.match(part, /passes\.jsonl: unreadable/);
   assert.match(part, /queue: no stats/);
   assert.match(part, /<td class="n">load<\/td>/, "the limits still draw");
-  Object.assign(run("dnow").data, { waiting_error: "projects: stats failed" });
+  Object.assign(run("dnow").data, { waiting_error: shown("projects: stats failed") });
   assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /projects: stats failed/, "an unread project list is said, not an empty list");
   Object.assign(run("dnow").data, { waiting_error: null });
   Object.assign(run("dnow").data, { pass_error: null, last_pass: null, counts: { ready: null, held: null, asks: 0 }, counts_error: null });

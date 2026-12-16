@@ -29,7 +29,8 @@
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch row-state --dry-run [--json]  each open agent row with its Board contract state and the owner that moves it (QUEUE.md),
 #                                    unowned rows first, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails;
-#                                    off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists
+#                                    off the lease holder it runs on the holder, whose checkouts decide which projects dispatch lists;
+#                                    a hop that cannot reach it adds the last pass's count from the synced KPI log (unowned_last), still rc 2
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land)
@@ -59,7 +60,7 @@
 #   fleet-dispatch trainee-patch SLUG   the base, one line, then the patch a trainee run left here (a dispatcher fetches it from the worker)
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
-#   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason the one its harness's record says
+#   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason, or the default stopped, the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
@@ -97,6 +98,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/launch.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pace.sh"
 # shellcheck source=/dev/null
@@ -284,7 +287,7 @@ LEVEL=$(machine_level)
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
-: "${DISPATCH_ROOM_KEEP:=60000}"   # the lines room.jsonl keeps (room_record), 28 days of kick rounds and passes at up to 2000 a day # mechanism: a bound on an append-only log, not an operator choice
+: "${DISPATCH_ROOM_KEEP:=60000}"   # the lines room.jsonl keeps (room_flush), 28 days of kick rounds and passes at up to 2000 a day # mechanism: a bound on an append-only log, not an operator choice
 : "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)

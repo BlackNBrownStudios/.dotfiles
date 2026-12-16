@@ -198,6 +198,7 @@ validate_gate() {
     vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
+    [ "$st" != failure ] || fail_holds "$vslug" "$vhead" || { st='' cov=0; }
   fi
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
@@ -351,6 +352,28 @@ covers() {
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
 }
 
+# fail_holds <vslug> <sha>: a fail <vslug> posted on <sha> holds on HEAD only across git's own merges of <base>: a
+# merge that resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new
+# validate item reviews.
+fail_holds() {
+  clean_merges "$2" && return 0
+  echo "validate: $1 failed ${2:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+  return 1
+}
+
+# clean_merges <sha>: every merge HEAD adds to <sha> outside <base> is git's own merge of its two parents (the
+# tree `git merge-tree --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit.
+# A history it cannot read, or an octopus merge, is not clean.
+clean_merges() {
+  local out m p1 p2 more t
+  out=$(git rev-list --merges --parents HEAD "^$1" "^$remote/$base" 2>/dev/null) || return 1
+  while read -r m p1 p2 more; do
+    [ -n "$m" ] || continue
+    [ -z "$more" ] && t=$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$(git rev-parse "$m^{tree}")" ] || return 1
+  done <<<"$out"
+}
+
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
 # it would take back the submodule commits the base landed (submodule_pins_back, which says why: #4432).
 # gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so nothing else reads
@@ -370,6 +393,58 @@ pin_gate() {
     esac
   done <<<"$out"
   fail pin "${why}merged, the PR would undo submodule work $base landed. Nothing merged: pin each one at or past $base's commit (git -C <path> checkout <commit>; git add <path>), push and re-run; to undo submodule work on purpose, revert it inside the submodule and pin that commit"
+}
+
+# The repo's quarantine reader and list (unity-core-playground), as schedules-sync's QUARANTINE_FILES names them.
+QUARANTINE_READER=scripts/test/quarantine.py QUARANTINE_LIST=config/ci/quarantine.txt
+
+# quarantine_files: rc 0 when HEAD holds both the reader and the list, from the repo root wherever agent-land runs.
+quarantine_files() {
+  local have
+  have=$(git ls-tree --full-tree --name-only HEAD -- "$QUARANTINE_READER" "$QUARANTINE_LIST") ||
+    fail quarantine "git ls-tree HEAD could not list $QUARANTINE_LIST. Nothing merged: re-run"
+  [ "$(grep -c . <<<"$have")" -eq 2 ]
+}
+
+# quarantine_rows: the ids of the rows this landing closes, lowercased, one a line: the item's own row and the rows it
+# takes, less a row another open item still works, which the board step and close_rows leave open (row_worker). A
+# queue that cannot be read leaves every row in, so the check is never skipped for it.
+quarantine_rows() {
+  local r
+  read_open || :
+  jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
+    while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
+}
+
+# quarantine_gate: a full landing whose head's quarantine list still names a row it closes stops, since a closed
+# owner row trips quarantine-expiry (5 trips; ucp-4132 closed on #3782 with 7 entries left for ucp-4542, ar-8975).
+# The PR re-points each line's owner to the open row that carries the work, or deletes the line (a lift), and re-runs.
+# The repo's own reader runs on HEAD's copy of its folder and the list's (git archive: the reader imports its
+# siblings and reads config/ci), report --json as schedules-sync reads it, so the line format has one parser and it
+# is the head's. A --partial landing or another PR of a done item closes no row, so is not checked, nor a repo
+# without both files. A list it cannot read stops too. Before the checks and on the head that merges.
+# gate: al-quarantine-gate
+quarantine_gate() {
+  [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ] || return 0
+  quarantine_files || return 0
+  local rows tmp out err hits
+  rows=$(quarantine_rows)
+  [ -n "$rows" ] || return 0
+  tmp=$(mktemp -d)
+  mkdir "$tmp/head"
+  { git -C "$(git rev-parse --show-toplevel)" archive HEAD "${QUARANTINE_READER%/*}" "${QUARANTINE_LIST%/*}" | tar -x -C "$tmp/head"; } 2>"$tmp/err" &&
+    out=$(cd "$tmp/head" && python3 -E -s "$QUARANTINE_READER" report --json --file "$QUARANTINE_LIST" 2>"$tmp/err") &&
+    jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
+    err=$(cat "$tmp/err"); rm -rf "$tmp"
+    fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${err:-the reader printed no report}")). Nothing merged: fix the list, push and re-run"
+  }
+  rm -rf "$tmp"
+  # shellcheck disable=SC2086  # one row a word
+  out=$(jq -r '.tests[] | select(.row | ascii_downcase as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
+  [ -n "$out" ] || return 0
+  hits=$(awk -F'\t' '{ n[$1]++; if (n[$1] <= 3) t[$1] = t[$1] (n[$1] > 1 ? ", " : "") $2 }
+    END { for (r in n) printf "%s owns %d (%s%s); ", r, n[r], t[r], (n[r] > 3 ? ", ..." : "") }' <<<"$out")
+  fail quarantine "$QUARANTINE_LIST still names row(s) this landing closes: ${hits}closed, they trip quarantine-expiry. Nothing merged: in this PR re-point each line's owner to the open row that carries the work, or delete the line to lift it, then push and re-run"
 }
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
@@ -456,6 +531,7 @@ dups_gate() {
 watch_gate() {
   local w out verb route
   w=$(json_watch "$1")
+  watch_gate_taken "$1" "$w"
   [ -n "$w" ] || return 0
   if route=$(watch_route_owned "$w"); then
     # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
@@ -469,9 +545,48 @@ watch_gate() {
   echo "$out"
 }
 
+# watch_gate_taken <item json> <its own watch>: a red item that took over another red's cause (fix-red section 6
+# tags the owner with its cause:) resolves that red's watch with this PR too, as watch_gate does its own, so a watch
+# probed daily reads the fix now and not at its next pass. Why: free-routes kept its pre-fix TRIP after ar-9887's PR
+# removed the route, and once TRIAGE_WATCH_AFTER passed triage read the merged fix as one that did not hold (ar-9891).
+# Never refuses: the item's own red decides its close, and a taken watch that still trips is triage's to retry.
+# The owner can be any item (fix-red names another project's work), red or not, so every cause: counts; the red causes
+# (fleet-triage triage --causes) are read only for an item with a cause: that is not just its own watch's one.
+watch_gate_taken() {
+  local tags hashes causes h key w out verb
+  tags=$(jq -r '.tags // ""' <<<"$1")
+  hashes=$(tr ' ' '\n' <<<"$tags" | sed -n 's/^cause://p')
+  [ -n "$hashes" ] || return 0
+  [ -z "$2" ] || [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
+  causes=$(red_causes) || { echo "agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)" >&2; return 0; }
+  while IFS= read -r h; do
+    key=$(awk -F'\t' -v c="cause:$h" '{ n = split($1, t, " "); for (i = 1; i <= n; i++) if (t[i] == c) { print $2; exit } }' <<<"$causes")
+    w=$(key_watch "$key") && [ "$w" != "$2" ] || continue
+    verb=(recheck "$w")
+    [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
+    if out=$(watch_probe "${verb[@]}"); then echo "$out (a red this item took over)"; else echo "agent-land: $out (a red this item took over, left to triage)" >&2; fi
+  done <<<"$hashes"
+}
+
+# ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause
+# alphabet lacks as `_` and a `--` as `-_`; the `:unlisted` end keeps one repo's cause from prefixing another's.
+ledger_cause() {
+  local c=${1//[^A-Za-z0-9._\/@-]/_}
+  printf 'ledger:%s:unlisted\n' "${c//--/-_}"
+}
+
+# listed_repo <store key>: sync-prs read the merged PR's repo, so a fix(ledger) row agent-land filed for it
+# is done: retire it (notes keeps a row in hand). Never fails the landing.
+listed_repo() {
+  local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out
+  out=$(notes ptask "$board" --agent retire --origin agent-land --within "$(ledger_cause "$1")" --keep 2>&1 </dev/null) ||
+    echo "prs: the $board fix(ledger) row for $1 was not retired ($(lastline "$out"))" >&2
+}
+
 # unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
-# 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
-# second landing there files nothing new). Never fails the landing: the merge stands.
+# 3). Says so with the fix, and files it on the outbox with its cause (notes exits 3 while that cause's
+# row is open, so a second landing there files nothing new; listed_repo closes it once the store reads
+# the repo). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
   # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
@@ -484,10 +599,10 @@ unlisted_repo() {
   fi
   echo "prs: $1 is in no schedules-sync repos list, so the run ledger never reads it and fleet-bench's cleanup hold reads it as unread: add it to the exporter's FEED_REPOS or FORGEJO_REPOS (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else to a prsOnly tracker in project-map.json" >&2
   local row="fix(ledger): $1 is in no schedules-sync repos list, so nothing guards its main after a cleanup merge: add it to the exporter's repo list (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else a prsOnly tracker in project-map.json #high #size/s"
-  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" 2>&1 </dev/null) || rc=$?
+  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" --origin agent-land --cause "$(ledger_cause "$1")" 2>&1 </dev/null) || rc=$?
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
-    3) echo "prs: a like row is already open on $board" >&2 ;;
+    3) echo "prs: its row is already open on $board, or the item that owns it holds it" >&2 ;;
     *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
   esac
 }

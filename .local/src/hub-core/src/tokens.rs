@@ -25,7 +25,7 @@ pub struct Tokens {
     /// The newest snapshot's day, and when it was written.
     pub date: String,
     pub generated_at: Option<i64>,
-    /// Older than `costs::STALE_SECS` or undated: both surfaces turn the head amber.
+    /// Older than `STALE_SECS` or undated: both surfaces turn the head amber.
     pub stale: bool,
     pub week: Split,
     /// The newest snapshot alone: yesterday, unless the nightly run stopped.

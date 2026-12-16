@@ -928,3 +928,25 @@ _disp_repo() {
   run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
   assert_success
 }
+
+# ar-9359: the pick's file walk is forks, and the per-character awk of uncomment was 40% of it.
+@test "uncomment: a line with no # passes through, one with a trailing comment is cut, a quoted # stays" {
+  . "$REPO_ROOT/.local/lib/uncomment.sh"
+  run uncomment <<<$'# whole line\nrun a "b # c" d\nrun e # tail\nplain\\ text\n  # indented'
+  assert_success
+  assert_output $'run a "b # c" d\nrun e \nplain\\ text'
+}
+
+# The hop's reading of a script is kept for one change list; a new list reads the file again.
+@test "picker: the one-level hop keeps a script's text for one change list and reads it again for the next" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local repo="$BATS_TEST_TMPDIR/repo" t='run "$REPO_ROOT/scripts/tool.sh"'
+  mkdir -p "$repo/scripts"
+  printf 'x .local/src/tmux/worktree.sh\n' >"$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  printf 'x .local/src/tmux/other.sh\n' >"$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
+  # The same list again reads the kept text, not the file: with the script gone it still picks.
+  rm "$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
+}

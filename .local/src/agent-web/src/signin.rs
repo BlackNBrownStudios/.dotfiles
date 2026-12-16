@@ -278,8 +278,7 @@ fn login_html(site: &str, error: &str, with_key: bool, next: &str) -> String {
     } else {
         String::new()
     };
-    LOGIN
-        .replace("{{card_css}}", assets::CARD_CSS)
+    assets::card_page(LOGIN)
         .replace("{{site}}", site)
         .replace("{{login}}", &link)
         .replace("{{key_form}}", &form)

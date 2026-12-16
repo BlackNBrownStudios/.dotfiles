@@ -625,7 +625,7 @@ fn run_row(r: &Run, p: Palette, now: i64) -> Vec<Cell> {
         clock(r.started, now).into(),
         state,
         r.repo.clone().into(),
-        r.name.clone().into(),
+        r.timed_as.clone().into(),
         r.class_label().to_string().into(),
         r.branch.clone().into(),
         took.into(),
@@ -659,7 +659,7 @@ pub mod tests {
             id,
             attempt: 1,
             workflow: "Tests".into(),
-            name: "Tests".into(),
+            timed_as: "Tests".into(),
             branch: format!("{owner}/work"),
             state: state.into(),
             level: match state {
@@ -875,7 +875,9 @@ pub mod tests {
         assert_eq!(all[6], "  1 more on agent-web, Infra, Tests", "{all:?}");
         assert!(quarantine(&fixture(), p, 140, 2).is_empty());
         let bad = Builds {
-            quarantine_error: Some("quarantine.json: expected value".into()),
+            quarantine_error: Some(hub_core::display::Shown::note(
+                "quarantine.json: expected value",
+            )),
             ..fixture()
         };
         let out: Vec<String> = quarantine(&bad, p, 140, 2).iter().map(plain).collect();

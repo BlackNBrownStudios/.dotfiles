@@ -214,20 +214,25 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {
-  local h1=1111111111111111111111111111111111111111
+@test "reap: a spent PR whose ask agent-ask refuses keeps its old stamp, so the next pass asks (ar-9811)" {
+  local h1=1111111111111111111111111111111111111111 real id
   pr_item OPEN
   run cmd_reap
-  touch "$NOTES_FIXTURE/refuse.game"
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.refuse"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, not filed: the game board did not take the row (notes exit 1))'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" ""
-  rm "$NOTES_FIXTURE/refuse.game"
+  assert_output --partial 'fleet-dispatch: ask_stuck: agent-ask post took no ask about queue item fix-crash (exit 1: asks dir not writable)'
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "review|"
+  rm "$NOTES_FIXTURE/ask.refuse"
   fix_ended "$h1" FAIL; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
-  fix_ended "$h1" FAIL; run cmd_reap
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  run cmd_reap
   refute_output --partial 'fix-crash'
+  assert_not_called 'ptask game --agent add'
 }
 
 # ar-9102 (2026-12-15): in 7 days 21 lander sessions on 15 items (47 USD) only ran agent-land on a PR already green.

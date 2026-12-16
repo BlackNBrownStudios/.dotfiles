@@ -216,22 +216,23 @@ EOF2
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
   assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows waits on a second agent'
   assert_line --index 4 --partial 'pin: git diff --raw origin/<base>...HEAD'
-  assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
-  assert_line --index 6 --partial 'dups: skill-drift --dups --json --file <each doc the PR adds a line to>, on a .dotfiles .dotfiles-private PR'
-  assert_line --index 7 --partial 'checks: gh pr checks 42, every 60s while one is pending'
-  assert_line --index 8 --partial 'fetch: git fetch origin'
-  assert_line --index 9 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
-  assert_line --index 10 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 11 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 12 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 13 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 14 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 15 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 16 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
-  assert_line --index 17 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 18 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 19 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
-  assert_line --index 20 --partial 'plan: tick'
+  assert_line --index 5 --partial 'quarantine: python3 scripts/test/quarantine.py report --json'
+  assert_line --index 6 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
+  assert_line --index 7 --partial 'dups: skill-drift --dups --json --file <each doc the PR adds a line to>, on a .dotfiles .dotfiles-private PR'
+  assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
+  assert_line --index 9 --partial 'fetch: git fetch origin'
+  assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
+  assert_line --index 12 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 13 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 14 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 15 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 16 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 17 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 18 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 19 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 20 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
+  assert_line --index 21 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -274,6 +275,23 @@ EOF2
   assert_output --partial 'notes --profile personal ptask dotfiles --agent run ar-1'
   run jq -r .row <<<"$(agent-queue show tidy-loader --json)"
   assert_output 'dotfiles:ar-1'
+}
+
+@test "a row linked to the item while it lands closes at the board step (ar-9890)" {
+  item shape-grow
+  # inbox-triage links the outbox row of an `add --running` item whenever its line lands: here during the merge.
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" != "pr merge" ] || agent-queue link shape-grow agent-runtime:ar-9867 lane=agent >/dev/null
+PATH=${PATH#*:}; exec gh "$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH" run "$LAND" 42 --item shape-grow
+  assert_success
+  assert_line 'board: closed "ar-9867" with pr:o/r#42 commit:fedcba987654'
+  run board_calls
+  assert_output --partial 'notes ptask agent-runtime --agent done ar-9867 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "an item with no row links the row on another project named by Task: in its PR body" {

@@ -71,7 +71,7 @@ live_merges() {
   jq -n '{status: "success", data: {result: [["unity", "0.9", "2400"], ["unity", "0.5", "0"], ["unity-gate", "0.9", "600"],
     ["unity-gate", "0.5", "0"], ["unity-full", "0.9", "6000"], ["unity-full", "0.5", "420"], ["lone", "0.9", "60"]]
     | map({metric: {pool: .[0], quantile: .[1]}, value: [1, .[2]]})}}' > "$SANDBOX/queue.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/slots.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/slots.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool unity: now 0 waiting, 0 running; finished jobs waited p50 0m, p90 40m (24h)'
@@ -80,7 +80,7 @@ live_merges() {
   refute_line --partial 'wait unity:'
   refute_line --partial 'wait lone'   # a wait missing a quantile is skipped, never a jq error that loses the report
   # the waits are their own query, so an unreadable snapshot still prints them
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool and hosts: prometheus unreadable'
@@ -96,7 +96,7 @@ live_merges() {
   jq -n '{status: "success", data: {result: [["github-hosted", "0.5", "2"], ["github-hosted", "0.9", "147"], ["unity", "0.5", "0"],
     ["unity", "0.9", "2400"], ["unity-gate", "0.5", "0"], ["unity-gate", "0.9", "600"]]
     | map({metric: {pool: .[0], quantile: .[1]}, value: [1, .[2]]})}}' > "$SANDBOX/queue.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/snap.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/snap.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   # live waiting first, labelled now; the quantile over finished jobs after it, labelled 24h. No running
@@ -111,12 +111,12 @@ live_merges() {
   assert_line --regexp '^pool github-hosted: at [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} 5 waiting, oldest 12m; finished jobs waited p50 0m, p90 2m \(24h\)$'
   # idle, the hosted pool keeps its line from the jobs it ran in 24h, and reads 0 waiting rather than vanishing
   jq '.data.result |= map(select(.metric.__name__ | test("waiting|oldest") | not))' "$SANDBOX/snap.json" > "$SANDBOX/idle.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/idle.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/idle.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool github-hosted: now 0 waiting; finished jobs waited p50 0m, p90 2m (24h)'
   # Prometheus snapshot unreadable: still exit 0, and the exporter wait prints on its own line
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool and hosts: prometheus unreadable'
@@ -714,7 +714,7 @@ epics_fixture() {
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tunknown\nb.md\tunknown'
-  printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/notes"   # --json with no event: an empty stream
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tnone\nb.md\tnone'
   # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)

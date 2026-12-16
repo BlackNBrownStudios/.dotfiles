@@ -138,10 +138,13 @@ pub fn since_green(near: &[Value], streak: &Value) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// The hold of a fleet-liveness trip `since` on `watch`, over the merges it reaches.
+/// The hold of a fleet-liveness trip `since` on `watch`, over the merges it reaches. `watch` names
+/// the watch, so fleet-triage files the hold's row as a symptom of the watch's own red: one fault,
+/// one row.
 pub fn trip_record(since: i64, watch: &str, hits: Vec<Value>) -> Value {
     Value::Obj(vec![
         ("name".into(), s(&format!("liveness-{since}"))),
+        ("watch".into(), s(watch)),
         (
             "what".into(),
             s(&format!(
@@ -245,7 +248,7 @@ mod tests {
         );
         assert_eq!(
             trip_record(100, "fleet-liveness", near).to_json(),
-            r#"{"name":"liveness-100","what":"fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness","merges":[{"slug":"in","at":100},{"slug":"edge","at":40}]}"#
+            r#"{"name":"liveness-100","watch":"fleet-liveness","what":"fleet-liveness tripped, evidence: watch-companion-loop list --long fleet-liveness","merges":[{"slug":"in","at":100},{"slug":"edge","at":40}]}"#
         );
         assert!(near_trip(&[v(r#"{"at":"x"}"#)], 1.0, 1.0).is_err());
     }
