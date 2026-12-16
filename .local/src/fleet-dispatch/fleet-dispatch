@@ -907,6 +907,11 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 # item in review, and the next pass's close is the recheck; once one close found it busy, the rest of
 # the reap's closes take it only if it is free.
 REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
+# The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
+# (pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
+# dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.
+# measured: kick lock hold, 1013 kicks on razer, 7 days to 2026-12-15, p50 43s max 2920s p99 1266s
+DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 
