@@ -630,3 +630,38 @@ PY
   # agent-web's first read after the bump is its kept copy, the row's old line, which Save tags refuses
   assert_line "probes: ['ar-7', 'normal'] ['ar-7', 'low'] ['ar-7', None] ['ar-7', None]"
 }
+
+@test "agent-web-shot --walk's action-load clears the kept rows on the walk's own host, after the step before left the browser on another site's (ar-10021)" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys, types
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+# A browser with localStorage per host: tag ends on the Board, the work site's, and both hosts keep
+# /api/action's rows. The item's bar says not read only when its host keeps no rows and the read is refused.
+class M:
+    def __init__(self):
+        self.host, self.ctx, self.refused = "work", "content", False
+        self.kept = {"agents": True, "work": True}
+    def cmd(self, name, script=None, args=None, value=None, **_):
+        if name == "Marionette:SetContext":
+            self.ctx = value
+        elif self.ctx == "chrome":
+            self.refused = script == w.BREAK
+        elif script == w.DROP_KEPT:
+            self.kept[self.host] = False
+        elif script == w.NOT_READ:
+            ok = self.refused and not self.kept[self.host]
+            return {"value": {"seen": "Actions not read"} if ok else {"fail": "the bar reads Start now"}}
+        return {"value": {"ok": ""}}
+m = M()
+def ready(h):
+    m.host = "agents"  # the walk's base: every hash it loads opens there
+    return True
+rec = types.SimpleNamespace(slug="aw-walk-t", row="agent-runtime:ar-7")
+print(w.Walk(m, rec, ready, lambda n: f"/out/walk-{n}.png").action_load())
+print("refused after:", m.refused)
+PY
+  assert_success
+  assert_line "({'ok': ''}, '/out/walk-action-load.png')"
+  assert_line "refused after: False"
+}

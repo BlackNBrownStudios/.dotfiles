@@ -44,6 +44,9 @@ write has no line naming the item or row in actions.jsonl of agent-web's audit s
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
 path at the network layer of its own Firefox, from Marionette's chrome context, before the load.
+The kept rows are cleared from a page on the walk's base, since localStorage is per host: the
+step before may end on another site's host (tag ends on the Board, the work site's), and a clear
+there leaves the base's rows to draw the bar's buttons (ar-10021).
 """
 import json
 import os
@@ -454,7 +457,8 @@ const [, , rid, tag] = arguments;
 """
 
 # The kept reads go (query.js keeps /api/action's rows in localStorage), so the next load reads
-# /api/action, and that read is the one refused. The profile is a scratch one: nothing else is lost.
+# /api/action, and that read is the one refused. It runs on a page of the walk's base, whose
+# origin holds the rows. The profile is a scratch one: nothing else is lost.
 DROP_KEPT = "localStorage.clear();"
 
 # Chrome context: every request this browser makes for /api/action is refused, until UNBREAK.
@@ -605,9 +609,12 @@ class Walk:
         return r, self.shoot("tag")
 
     def action_load(self):
-        self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
+        # Refused first, so no read of /api/action can keep its rows again after the clear; the
+        # item loads on the base before the clear, so the clear empties the base's own storage.
         self.chrome(BREAK)
         try:
+            self.load(f"flow/{self.rec.slug}")
+            self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
             self.load(f"flow/{self.rec.slug}")
             seen = self.js(NOT_READ)
             png = self.shoot("action-load")
