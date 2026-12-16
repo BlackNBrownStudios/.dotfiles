@@ -255,17 +255,12 @@ outside_mark() {
 }
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# the one read of them a step took (ACTIVE_SNAP, active_snap) while it runs. item_sessions, live_where and
-# area_holders read through it.
+# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and area_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi
 }
-
-# active_snap -- one read of the active queue into the caller's local ACTIVE_SNAP, for a step that moves no item
-# while it reads it many times: each agent-queue start costs about 50 ms (ar-9956). A failed read leaves it
-# unset, so each read in the step runs its own.
-active_snap() { local q; q=$(agent-queue list --json --state active 2>/dev/null) && ACTIVE_SNAP=$q; }
 
 # room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc
 # session_live's answer. pass_room keeps them in SESSION_SNAP for every count of one room (ar-7539). One ssh a

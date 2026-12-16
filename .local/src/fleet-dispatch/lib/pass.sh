@@ -240,9 +240,9 @@ pass_reset() {
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
   local ACTIVE_SNAP runs key rc remote; local -A SESSION_SNAP=()
-  if active_snap; then
+  if ACTIVE_SNAP=$(active_items); then
     while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$ACTIVE_SNAP")
-  fi
+  else unset ACTIVE_SNAP; fi
   runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   probe_hosts
