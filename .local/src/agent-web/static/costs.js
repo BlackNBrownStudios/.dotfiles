@@ -169,7 +169,7 @@ const SESS_COLS = {
   cost: ["cost", "n"], share: ["of day", "n"], est: ["est.", "n"], days: ["days", "n"],
 };
 const spendBars = (bars, every) => bars.map((b, i) => ({
-  key: b.key, tip: b.tip, label: i % every === every - 1 || i === bars.length - 1 ? b.label : "",
+  key: b.key, tip: shownFull(b.tip), label: i % every === every - 1 || i === bars.length - 1 ? b.label : "",
   segs: [{ v: b.measured, color: "var(--c1)" }, { v: b.estimated, color: "var(--c-other)" }],
 }));
 const SPEND_KEY = legend([["billed", "var(--c1)"], ["estimated from tokens", "var(--c-other)"]]);
@@ -209,7 +209,7 @@ function dayRows(dv) {
 
 // The day's groups under their own view (gr): the total row on top, then the groups it keeps.
 function groupRows(dv) {
-  const t = dv.group_table, outside = dv.outside ? `<div class="muted">${esc(dv.outside)}</div>` : "";
+  const t = dv.group_table, outside = shownFull(dv.outside) ? `<div class="muted">${esc(shownFull(dv.outside))}</div>` : "";
   const total = totRow(dv.total, null, "allrow");
   const none = dv.groups.length ? "" : tblEmpty(t, "no group", "muted");
   return tblPanel(tblHead(t, GRP_COLS), total + dv.groups.map((g) => totRow(g, g.name)).join(""), "", { id: "spend-groups", tail: none + outside });
@@ -220,10 +220,10 @@ function groupRows(dv) {
 // total row on top and the group's beside it. Its sessions have no search, chips or dropdowns; the
 // block's data-tbl routes a header sort to its own keys (dsort, ddir).
 function dayTable(dv) {
-  if (dv.why) return `<div class="panel muted">${esc(dv.why)}</div>`;
+  if (dv.why) return `<div class="panel muted">${esc(shownFull(dv.why))}</div>`;
   if (!dv.group_table) return `<div class="panel muted">no session on this day</div>`;
   if (!dv.table) return tblBlock("gr", "costs-grp", dv.group_table, "search, or a name", () => groupRows(dv));
-  const outside = dv.outside ? `<div class="muted">${esc(dv.outside)}</div>` : "";
+  const outside = shownFull(dv.outside) ? `<div class="muted">${esc(shownFull(dv.outside))}</div>` : "";
   const rows = totRow(dv.total, dv.in_group ? "" : null, "allrow") + (dv.in_group ? totRow(dv.open, null, "sel") : "");
   const head = tblPanel(tblHead(dv.group_table, GRP_COLS, true), rows, "", { id: "spend-groups", tail: outside });
   return head + `<div data-tbl="d"><div id="costs-day-body">${tblBodyFirst(dv.table, () => dayRows(dv))}</div></div>`;
@@ -243,7 +243,7 @@ function spendTable(d) {
   const live = f && dv.live ? `<div class="muted">${esc(shownFull(f.coverage))}</div>` + f.unpriced.map((u) => `<div class="warn">${esc(shownFull(u))}</div>`).join("") : "";
   const notes = f ? live + `<div class="muted">${esc(shownFull(f.foot))}</div>` : "";
   return fold("csec", secHead("", "Spend table", n),
-    (dv.head ? `<div class="panel"><div><span class="muted">Day</span> ${esc(dv.head)}</div></div>` : "") +
+    (shownFull(dv.head) ? `<div class="panel"><div><span class="muted">Day</span> ${esc(shownFull(dv.head))}</div></div>` : "") +
     `<div>${days}${cuts}</div>` + dayTable(dv) + `<div class="panel">${notes}</div>`,
     { k: "spend-table", id: "sec-sessions", open: secOpen(cost.open, "spend-table") });
 }
@@ -256,14 +256,14 @@ function periodRows(h) {
   const t = h.table;
   if (!h.rows.length) return tblEmpty(t, "no period", "panel muted");
   const keys = shownKeys(t, PERIOD_COLS);
-  const cell = (r, k) => (k === "period" ? `<td>${esc(r.period)}</td>` : `<td class="n">${k === "days" ? r.days : esc(r[k])}</td>`);
+  const cell = (r, k) => (k === "period" ? `<td>${esc(r.period)}</td>` : `<td class="n">${k === "days" ? r.days : esc(k === "total" ? r.total : shownFull(r[k]))}</td>`);
   return tblPanel(tblHead(t, PERIOD_COLS), h.rows.map((r) => `<tr class="${r.kind === "day" ? "" : "allrow"}">${keys.map((k) => cell(r, k)).join("")}</tr>`));
 }
 
 function historySection(d) {
   const h = d.history;
   if (!h) return "";
-  if (h.why) return `<div id="sec-spend">${secHead("", "Spend")}<div class="panel muted">${esc(h.why)}</div></div>`;
+  if (h.why) return `<div id="sec-spend">${secHead("", "Spend")}<div class="panel muted">${esc(shownFull(h.why))}</div></div>`;
   const stale = h.stale ? `<div class="cline warn">stale: no snapshot for yesterday</div>` : "";
   const pace = (h.month ? `<div><span class="muted">Month</span> ${esc(h.month)}</div>` : "") + (h.last_day ? `<div><span class="muted">Last day</span> ${esc(h.last_day)}</div>` : "");
   const dv = d.day || {};

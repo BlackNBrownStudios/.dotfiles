@@ -574,11 +574,13 @@ test("a sprint page's deep link splits off its version, and its By area rows nar
   const sp = JSON.parse(vm.runInContext(`JSON.stringify(pSplit("bnb/demo/sprint/v0.3.0"))`, ctx));
   assert.deepEqual(sp, { key: "bnb/demo", inner: "sprint", dept: "", sprint: "v0.3.0" });
   const area_heads = { group: "AREA", rows: "ROWS", delivered: "DELIVERED", pending: "OPEN", dropped: "DROPPED", pts: "PTS" };
-  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: ["11-19 to 11-20", "delivered 2 of 3"], errors: [] },
-    areas: [{ group: "Engine", rows: 2 }, { group: "Look and UI", rows: 1 }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
+  const d = { page: { version: "v0.3.0", prev: "#projects/bnb%2Fdemo/sprint/v0.2.0", next: null, head: [{ role: "note", text: "11-19 to 11-20" }, { role: "note", text: "delivered 2 of 3", full: "delivered  2 of 3" }], errors: [] },
+    areas: [{ group: "Engine", rows: 2, pts: { role: "chip", text: "5/8" } }, { group: "Look and UI", rows: 1, pts: { role: "chip", text: "0/2" } }], area_table: sprSum(Object.keys(area_heads), 2, "group"), area_heads, table: { total: 3 }, rows: [] };
   const html = vm.runInContext(`spgHead(${JSON.stringify(d)})`, ctx);
   assert.match(html, /<a class="tl" href="#projects\/bnb%2Fdemo\/sprint\/v0\.2\.0">previous<\/a> <span class="muted">next<\/span>/, "prev and next are links where there is a neighbour");
   assert.match(html, /<tr class="jr" data-spgroup="group:Engine"/);
+  assert.match(html, /<div class="cline">delivered  2 of 3<\/div>/, "a head line draws in full, its columns kept");
+  assert.match(html, /<td class="n">5\/8<\/td>/, "an area's points draw as their chip");
   assert.match(html, /data-spgroup="group:&quot;Look and UI&quot;"/, "a group with spaces is quoted into the query");
   assert.match(html, /<div data-tbl="sb">.*id="spg-area-q"/s, "the rollup is its own shared table, under its own prefix");
 });

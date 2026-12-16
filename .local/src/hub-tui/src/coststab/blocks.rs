@@ -402,7 +402,7 @@ pub(super) fn history(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line
     if let Some(why) = &h.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.dim())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.dim())]),
                 w,
             ),
             Line::raw(""),
@@ -436,13 +436,13 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
         .iter()
         .map(|r| {
             [
-                &r.period,
-                &r.total,
+                r.when.as_str(),
+                r.total.as_str(),
                 &r.days.to_string(),
-                &r.per_day,
-                &r.per_session,
-                &r.vs_prev,
-                &r.est,
+                r.per_day.text(),
+                r.per_session.text(),
+                r.vs_prev.text(),
+                r.est.text(),
             ]
             .iter()
             .map(|c| cell(c.to_string(), Style::new()))

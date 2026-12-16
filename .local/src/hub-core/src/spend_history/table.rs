@@ -34,13 +34,13 @@ impl Row for Period {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "period" => Val::word(&self.period),
+            "period" => Val::word(&self.when),
             "total" => Val::word(&self.total),
             "days" => Val::Num(self.days as f64),
-            "per_day" => Val::word(&self.per_day),
-            "per_session" => Val::word(&self.per_session),
-            "vs_prev" => Val::word(&self.vs_prev),
-            "est" => Val::word(&self.est),
+            "per_day" => Val::word(self.per_day.text()),
+            "per_session" => Val::word(self.per_session.text()),
+            "vs_prev" => Val::word(self.vs_prev.text()),
+            "est" => Val::word(self.est.text()),
             _ => Val::None,
         }
     }
@@ -68,7 +68,7 @@ impl Row for Tot {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "name" => Val::word(&self.name),
+            "name" => Val::word(&self.cut_value),
             "sessions" => Val::Num(self.sessions as f64),
             "cost" => Val::Num(self.cost),
             "share" => Val::Num(self.share),
@@ -109,7 +109,7 @@ mod tests {
             let mut h = build(&d, "2026-11-04");
             h.view(k, 50);
             assert!(h.table.is_some());
-            h.rows.into_iter().map(|r| r.period).collect::<Vec<_>>()
+            h.rows.into_iter().map(|r| r.when).collect::<Vec<_>>()
         };
         assert_eq!(
             periods(Keys {
@@ -154,7 +154,7 @@ mod tests {
         );
         let t = v.group_table.as_ref().unwrap();
         assert_eq!((t.total, t.shown), (2, 1));
-        assert_eq!(v.groups[0].name, "playground");
+        assert_eq!(v.groups[0].cut_value, "playground");
         let mut s = day_view(
             &all,
             None,

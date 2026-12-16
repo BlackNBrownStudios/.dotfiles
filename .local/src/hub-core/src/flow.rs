@@ -567,7 +567,7 @@ fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
 fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
         .then(|| "no state in flow.json has a chip".to_string());
-    (stages.error.clone().or(no_chip).or(unseated)).map(|e| Shown::note(&e))
+    (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
 /// A state's count and the views it opens, by its registry id: (count, click, table).
@@ -1254,7 +1254,7 @@ impl Ctx<'_> {
             false => r.from.clone(),
         };
         let switch = match (&self.stages.error, &r.held, state) {
-            _ if r.hold.is_empty() => Toggle::None,
+            _ if r.resource.is_empty() => Toggle::None,
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
@@ -1269,15 +1269,15 @@ impl Ctx<'_> {
             to: self.at(&r.to).unwrap_or_else(|| r.to.clone()),
             path: r.path.clone(),
             owner: r.owner.clone(),
-            passes: r.passes.as_deref().map(Shown::note),
+            passes: r.passes.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
-            resource: r.hold.clone(),
+            resource: r.resource.clone(),
             switch,
             stop: hold.or(paused).map(|s| Shown::note(&s)),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
-            question: r.question.as_deref().map(Shown::note),
+            question: r.question.clone(),
             facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,

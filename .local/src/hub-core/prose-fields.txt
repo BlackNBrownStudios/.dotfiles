@@ -23,6 +23,7 @@ key app
 key app_href
 key applies
 key area
+key area_group # an area group a sprint row files under, a facet value (sprint_page.rs)
 key argv
 key arm_key
 key artifact
@@ -37,6 +38,7 @@ key at
 key attach
 key audit_of
 key author
+key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
 key body_md
@@ -88,6 +90,9 @@ key created
 key created_at
 key crons # a workflow file's cron lines, verbatim (schedules.rs)
 key currency
+key cut_at # when a sprint window was cut (sprint_page.rs)
+key cut_id # the spend table's cut, as who or project (spend_history.rs)
+key cut_value # a spend cut's value, the group a row adds up and opening it sends back (spend_history.rs)
 key cut_workflow
 key date
 key day
@@ -132,6 +137,7 @@ key finished
 key firing
 key fixer
 key flag
+key flow_id # a Flows table row's name, which the flow and picture routes find it by (stack.rs)
 key focus_until
 key fold_keys
 key forecast
@@ -454,43 +460,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open spend_history.rs est 1
-open spend_history.rs group 1
-open spend_history.rs head 1
-open spend_history.rs in_group 1
-open spend_history.rs item 1
-open spend_history.rs label 1
-open spend_history.rs name 1
-open spend_history.rs outside 1
-open spend_history.rs per_day 1
-open spend_history.rs per_session 1
-open spend_history.rs period 1
-open spend_history.rs shown_usd 1
-open spend_history.rs tip 1
-open spend_history.rs vs_prev 1
-open spend_history.rs why 2
-open sprint_page.rs cut 1
-open sprint_page.rs group 3
-open sprint_page.rs head 1
-open sprint_page.rs name 1
-open sprint_page.rs outcome 1
-open sprint_page.rs pts 1
-open sprint_page.rs timing 1
-open stack.rs confidence 1
-open stack.rs description 2
-open stack.rs detail 1
-open stack.rs flow 1
-open stack.rs item 1
-open stack.rs name 3
-open stack.rs question 1
-open stack.rs revisit 1
-open stack.rs rule 1
-open stack.rs today 1
-open stack.rs why 2
-open stage_switch.rs error 1
-open stage_switch.rs hold 1
-open stage_switch.rs passes 1
-open stage_switch.rs question 1
 open stages.rs check 1
 open stages.rs error 1
 open stages.rs filed_says 1

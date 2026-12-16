@@ -961,7 +961,7 @@ fn top_session(k: &crate::costs::Costs) -> Option<First> {
         .filter(|s| s.usd > 0.0)
         .max_by(|a, b| a.usd.total_cmp(&b.usd))?;
     let title = s.title.as_ref().map(|t| t.full());
-    let name = [title, s.item.as_deref(), s.project.as_deref()]
+    let name = [title, s.queue_item.as_deref(), s.project.as_deref()]
         .into_iter()
         .flatten()
         .find(|t| !t.is_empty())

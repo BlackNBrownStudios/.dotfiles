@@ -8,6 +8,8 @@
 use agent_core::stages::{Registry, StateDef};
 use serde::Serialize;
 
+use crate::display::Shown;
+
 use crate::settings_live::{HoldRow, Holds};
 
 /// Why a stage is stopped while `human.in_loop` is on and no hold of its own stands; the words
@@ -25,13 +27,15 @@ pub struct Switch {
     /// The same in the states' words: `agent backlog -> up next`.
     pub path: String,
     /// The agent-hold resource Hold and Release write; empty for a stage with no switch (intake).
-    pub hold: String,
+    /// Sent as `hold`.
+    #[serde(rename = "hold")]
+    pub resource: String,
     /// Who moves work along it, in the registry's words: what its hold stops.
     pub owner: String,
     /// What goes through while it is held (`ArrowDef::passes`).
-    pub passes: Option<String>,
+    pub passes: Option<Shown>,
     /// What the stage is for, in a sentence (`ArrowDef::question`).
-    pub question: Option<String>,
+    pub question: Option<Shown>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -39,7 +43,7 @@ pub struct Switch {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Stages {
     /// Why the registry or the holds could not be read.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// The states in flow order, with their words.
     pub states: Vec<StateDef>,
     /// One row per stage, in registry order.
@@ -60,7 +64,7 @@ impl Stages {
             Ok(r) => r,
             Err(e) => {
                 return Stages {
-                    error: Some(e),
+                    error: Some(Shown::note(&e)),
                     ..Stages::default()
                 }
             }
@@ -73,15 +77,18 @@ impl Stages {
                 from: s.from.clone(),
                 to: s.to.clone(),
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
-                hold: s.hold.clone(),
+                resource: s.hold.clone(),
                 owner: s.owner.clone(),
-                passes: s.passes.clone(),
-                question: s.question.clone(),
+                passes: s.passes.as_deref().map(Shown::note_kept),
+                question: s.question.as_deref().map(Shown::note_kept),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
         Stages {
-            error: holds.error.as_ref().map(|e| format!("holds: {}", e.full())),
+            error: holds
+                .error
+                .as_ref()
+                .map(|e| Shown::note(&format!("holds: {}", e.full()))),
             states: reg.states,
             rows,
             loops: reg.loops,
@@ -102,11 +109,11 @@ impl Stages {
     /// it has no switch to read.
     pub fn stop(&self, id: &str) -> Option<String> {
         let row = self.rows.iter().find(|r| r.stage == id)?;
-        if row.hold.is_empty() {
+        if row.resource.is_empty() {
             return None;
         }
         if let Some(e) = &self.error {
-            return Some(format!("its switch cannot be read ({e})"));
+            return Some(format!("its switch cannot be read ({})", e.full()));
         }
         let hold = row.held.as_ref().map(|h| {
             let why = h.reason.full();
@@ -146,7 +153,6 @@ pub fn registry() -> Result<Registry, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::Shown;
 
     fn hold(resource: &str) -> HoldRow {
         HoldRow {
@@ -210,14 +216,14 @@ mod tests {
             &Holds::default(),
         );
         assert!(s.rows.is_empty() && s.states.is_empty());
-        assert!(s.error.as_deref().unwrap().contains("unreadable"));
+        assert!(s.error.as_ref().unwrap().full().contains("unreadable"));
         let holds = Holds {
             error: Some(crate::display::Shown::note("permission denied")),
             ..Holds::default()
         };
         let s = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         assert!(!s.rows.is_empty());
-        for r in s.rows.iter().filter(|r| !r.hold.is_empty()) {
+        for r in s.rows.iter().filter(|r| !r.resource.is_empty()) {
             let stop = s.stop(&r.stage).unwrap();
             assert!(stop.contains("permission denied"), "{stop}");
         }
@@ -234,7 +240,7 @@ mod tests {
             "off stops none"
         );
         s.human_in_loop = true;
-        for r in s.rows.iter().filter(|r| !r.hold.is_empty()) {
+        for r in s.rows.iter().filter(|r| !r.resource.is_empty()) {
             assert_eq!(
                 s.stop(&r.stage).as_deref(),
                 Some("human in loop"),

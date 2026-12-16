@@ -50,7 +50,7 @@ const spa = tblTab({
 
 function spgAreas(d) {
   const t = d.area_table, labels = sprLabels(d.area_heads, ["rows", "delivered", "pending", "dropped", "pts"]), cols = tblCols(t, labels);
-  const row = (a) => `<tr class="jr" data-spgroup="${esc("group:" + sprQuote(a.group))}" title="rows of ${esc(a.group)}">${cols.map((c) => `<td${c.key === "group" ? "" : ` class="n"`}>${esc(a[c.key])}</td>`).join("")}</tr>`;
+  const row = (a) => `<tr class="jr" data-spgroup="${esc("group:" + sprQuote(a.group))}" title="rows of ${esc(a.group)}">${cols.map((c) => `<td${c.key === "group" ? "" : ` class="n"`}>${esc(c.key === "pts" ? shownFull(a.pts) : a[c.key])}</td>`).join("")}</tr>`;
   return d.areas.length ? tblPanel(tblHead(t, labels), d.areas.map(row)) : tblEmpty(t, "No row in this window.");
 }
 
@@ -63,7 +63,7 @@ function spgHead(d) {
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
     (g.state === "open" ? `<div class="opts"><a class="btn" href="${esc(withQuery(hrefTo("project", pst.open + "/rows"), "q=" + encodeURIComponent("version:=" + g.version)))}">Compose wave</a></div>` : "") +
-    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
+    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(shownFull(l))}</div>`).join("")}</div>` +
     errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", at.total) +
     tblBlock("sb", "spg-area", at, "search, or group:Engine", () => spgAreas(d)) +
@@ -75,7 +75,7 @@ function spgRows(d) {
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
-    if (k === "title") return `<td class="wrap">${esc(r.title)}</td>`;
+    if (k === "title") return `<td class="wrap">${esc(shownFull(r.title))}</td>`;
     if (k === "outcome") return `<td${r.outcome === "dropped" ? ` class="warn"` : ""}>${pDash(r.outcome)}</td>`;
     const v = r[SPG_CELL[k] || k];
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;
