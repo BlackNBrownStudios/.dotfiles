@@ -450,6 +450,18 @@ start_wt_failed() {
   say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
 }
 
+# start_wt_new -- start_fresh's wt new, run in a subshell (its cd and pipefail stay there); prints the session wt
+# printed. It runs under its measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's unset
+# (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
+# DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
+# outlives it; ar-9900). Reads start_fresh's host, cwd, cmd, base and server.
+start_wt_new() {
+  local -a lim=(timeout --kill-after=5 "$DISPATCH_START_WT_S")
+  [ -z "$host" ] || lim=(env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S")
+  set -o pipefail
+  { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
+}
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -483,13 +495,8 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  # A start's wt new runs under its measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's
-  # unset (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
-  # DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
-  # outlives it; ar-9900).
-  local wrc=0; local -a wlim=(timeout --kill-after=5 "$DISPATCH_START_WT_S")
-  [ -z "$host" ] || wlim=(env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S")
-  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${wlim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
+  local wrc=0
+  session=$(start_wt_new) || wrc=$?
   [ -n "$session" ] || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
