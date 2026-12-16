@@ -784,9 +784,8 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
   (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
-# The watch whose probe lists the stranded PRs (fleet-bench prs --check stranded), and where Sentinel
-# keeps its state: cmd_adopt_prs runs once for each probe while it reads TRIP (adopt_due).
-: "${ADOPT_WATCH:=pr-stranded}"
+# Where Sentinel keeps the state of ADOPT_WATCH (lib/watch-item.sh): cmd_adopt_prs runs once for each probe
+# while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 
 # FLOOR_SHUT: the rc a floor or side start (trainee, sprint, the other-source pass) returns when it is

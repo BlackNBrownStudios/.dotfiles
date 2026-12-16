@@ -165,6 +165,51 @@ EOF
   grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
 }
 
+@test "an item adopt-prs filed rechecks the stranded-PR watch once its PR merges; one still tripping lands with a line (ar-9842)" {
+  cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != quarantined ] || exit 0
+printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+rc=$(cat "$NOTES_FIXTURE/watch.rc" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] || echo "RED o/r#7 idle 30h, no item: other"
+exit "$rc"
+EOF
+  chmod +x "$SANDBOX/bin/watch-companion-loop"
+
+  for s in pr-o-r-42 pr-o-r-43; do
+    cat >"$AGENT_QUEUE_DIR/running/20261103-100000-$s.md" <<EOF
+slug: $s
+project: dotfiles
+mode: oneshot
+priority: high
+from: auto:adopt
+agent: claude
+tags: adopt
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+chore(review): land or close stranded PR o/r#42
+EOF
+  done
+
+  run "$LAND" 42 --item pr-o-r-42
+  assert_success
+  assert_line "watch: pr-stranded OK (this adopted PR's watch)"
+  assert_line 'landed #42'
+  # A recheck, never a resolve: the merge is no fix of the watch.
+  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 1 ]
+  grep -q '^watch-companion-loop recheck pr-stranded$' "$LOG"
+
+  # Another stranded PR keeps the watch red: the adopted item still closes ok.
+  printf '1\n' >"$NOTES_FIXTURE/watch.rc"
+  run "$LAND" 42 --item pr-o-r-43
+  assert_success
+  assert_line --partial "watch pr-stranded did not read OK on recheck (exit 1): RED o/r#7 idle 30h, no item: other (this adopted PR's watch, left to triage)"
+  assert_line 'landed #42'
+  run agent-queue show pr-o-r-43 --json
+  assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
+}
+
 @test "a red watch item lands while its watch trips under a quarantine with an owner, and records it; with none it still refuses (ar-5973)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
