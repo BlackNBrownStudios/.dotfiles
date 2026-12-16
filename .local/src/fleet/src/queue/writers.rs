@@ -221,7 +221,9 @@ pub(crate) fn row_shaped(s: &str) -> bool {
 /// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
 /// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
 /// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
-/// held on its red's fix waits there, never started into review (ar-9763). Refuses a hold that never
+/// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
+/// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
+/// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
 /// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
 pub fn add_gates(
     w: &World,
