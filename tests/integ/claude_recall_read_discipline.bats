@@ -103,7 +103,7 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
 @test "the text report says what share of reads were located or repeated" {
   run "$RECALL" tool-calls --since 2026-10-01 --top 0
   assert_success
-  assert_output --partial '13 file reads: 15.4% read lines near a numbered hit an earlier grep printed (one rg -C could do both), 23.1% read lines already read with no write between'
+  assert_output --partial '13 file reads: 15.4% read lines near a numbered hit an earlier grep printed (one rgs call could do both), 23.1% read lines already read with no write between'
 }
 
 @test "negative control: a redirect target and a piped sed script are no file read" {
