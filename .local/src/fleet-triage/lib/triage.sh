@@ -151,7 +151,8 @@ board_upsert() {
 }
 
 # upsert_lead <board> <closed> <key> <text> <members> -> a cause group's members (triage_group), one "key TAB
-# text" a line, its lead first: the first member whose cause has an open fleet-bench row, else the first with a
+# text" a line, its lead first: the first member whose cause has an open fleet-bench row, else the first an open
+# row records as a member (key_rows: its lead recovered, ar-9866), else the first with a
 # closed one upsert_closed lists, else <key>, the fault. The member that holds the row leads, so the group stays
 # on that row when a pass's first member changes (a unit that failed before its runner did).
 upsert_lead() {
@@ -162,6 +163,9 @@ upsert_lead() {
   for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
     awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { f = 1 } END { exit !f }' <<<"$1" && { pick=$m; break; }
+  done
+  [ -n "$pick" ] || for m in "${members[@]}"; do
+    [ -z "$(key_rows "$1" "${m%%$'\t'*}")" ] || { pick=$m; break; }
   done
   [ -n "$pick" ] || for m in "${members[@]}"; do
     c=$(key_cause "${m%%$'\t'*}") || continue
@@ -176,12 +180,39 @@ upsert_lead() {
 # text", board order within a cause: the lead's (the first key) first, then each other member's, its cause's
 # rows from before the group was one row. A row is listed once, so the lead's row is never its own twin.
 upsert_twins() {
-  local k c
+  local k
   for k in "${@:2}"; do
-    c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w && match($4, /<!-- id:[^ ]+/) {
-      print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }' <<<"$1"
+    key_rows "$1" "$k" | awk -F'\t' 'match($4, /<!-- id:[^ ]+/) {
+      print substr($4, RSTART + 8, RLENGTH - 8) "\t" ($4 ~ /^[ \t]*- \[\/\]/ ? "doing" : "") "\t" $3 }'
   done | awk '!s[$0]++'
+}
+
+# key_rows <board> <key> -> the open fleet-bench rows of <board> (board_key_rows lines) that are <key>'s, board
+# order: the row its cause marks, or a row that records it as a member of the cause group it holds
+# (member_ids). Why: a group's row is marked by the member that led it when filed; once that lead recovers,
+# the members still live find the row by its detail lines, not by a marker of their own (ar-9866).
+key_rows() {
+  local c
+  c=$(key_cause "$2") || return 0
+  awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" -v ids="$(member_ids "$2")" '$6 == w && ($5 == c ||
+    (match($4, /<!-- id:[^ ]+/) && index(ids, " " substr($4, RSTART + 8, RLENGTH - 8) " ")))' <<<"$1"
+}
+
+# member_ids <key> -> " <id> ... ", the rows board_members read <key> off as a group member ("  " when none).
+member_ids() {
+  awk -F'\t' -v k="${1,,}" 'BEGIN { printf " " } $2 == k { printf "%s ", $1 } END { printf " " }' <<<"${TRIAGE_MEMBERS:-}"
+}
+
+# board_members <board rows> -> "id TAB key" for each detail line of an open fleet-bench row that opens with a
+# key (BOARD_KEY_ERE, lowercased, its trailing space cut as the pass's keys have none): the other members of
+# the cause group the row holds, which board_upsert writes on it as detail lines. One `notes board --json --id`
+# read; fails when it does, so a caller keeps what it cannot read.
+board_members() {
+  local -a ids=()
+  mapfile -t ids < <(awk -F'\t' -v w="$TRIAGE_WRITER" '$6 == w && match($4, /<!-- id:[^ ]+/) { print "--id"; print substr($4, RSTART + 8, RLENGTH - 8) }' <<<"$1")
+  [ "${#ids[@]}" -gt 0 ] || return 0
+  $BENCH_NOTES_CMD board --json "${ids[@]}" 2>/dev/null </dev/null | jq -r --arg re "$BOARD_KEY_ERE" --arg tags "$BOARD_TAGS_ERE" \
+    '.rows[] | .id as $id | (.details // [])[] | ascii_downcase | sub($tags; "") | match($re) | [$id, (.captures[0].string | sub(" +$"; ""))] | @tsv'
 }
 
 # upsert_edit <id> <key> <edit arg>... -> rc 0 when notes edited row <id>, 2 when it wrote nothing (it writes
@@ -639,13 +670,13 @@ triage_promote() {
 
 # group_line <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed
 # on: board_upsert files a group (triage_group) under whichever member's key held a row (upsert_lead), so each
-# routed row of <cause> is tried in pass order; a key of no cause ("-") is its own group. Prints nothing when
+# routed row of <cause> is tried in pass order, by its marker or as a member the row records (key_rows); a key of no cause ("-") is its own group. Prints nothing when
 # no member has a row.
 group_line() {
-  local k c
+  local k l
   while IFS= read -r k; do
-    c=$(key_cause "$k") || continue
-    awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$5 == c && $6 == w { print $4; f = 1; exit } END { exit !f }' <<<"$1" && break
+    l=$(key_rows "$1" "$k" | awk -F'\t' 'NR == 1 { print $4 }')
+    [ -z "$l" ] || { printf '%s\n' "$l"; break; }
   done < <(if [ "$3" = - ]; then printf '%s\n' "$4"; else awk -F'\t' -v c="$3" '$5 == c { print $1 }' <<<"$2"; fi)
   return 0
 }
@@ -736,7 +767,8 @@ triage_backfill() {
 # reading them twice cost about 12s a pass), which triage_hold_rows, triage_retire and log_lines read
 # through bash's dynamic scope while triage_act runs: TRIAGE_BOARD (the agent board rows prefixed
 # "--agent", each with its cause and origin columns, triage_backfill's stamps among them, then the sheet's
-# prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable),
+# prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable), TRIAGE_MEMBERS (board_members of those rows,
+# which key_rows and group_live read; TRIAGE_MEMBERS_READ 0 when the feed is unreadable),
 # TRIAGE_T, TRIAGE_ITEMS (TRIAGE_ITEMS_READ 0 when the queue is unreadable), TRIAGE_HOLDS
 # (TRIAGE_HOLDS_READ 0 on a partial read) and TRIAGE_LOG_LINES, which log_lines then answers from
 # (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable) and TRIAGE_RED_ITEMS, which triage_red_rows answers
@@ -745,7 +777,7 @@ triage_backfill() {
 # row_in_hand never reads a just-started row as one no item holds.
 triage_snap() {
   local TRIAGE_BOARD TRIAGE_BOARD_READ TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ TRIAGE_HOLDS TRIAGE_HOLDS_READ TRIAGE_LOG_LINES TRIAGE_LOG_READ sheet
-  local TRIAGE_RED_ITEMS TRIAGE_RED_READ
+  local TRIAGE_RED_ITEMS TRIAGE_RED_READ TRIAGE_MEMBERS='' TRIAGE_MEMBERS_READ=1
   TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1 TRIAGE_RED_READ=1
   TRIAGE_GONE=$(triage_reset_gone "$1")
   if [ -z "$2" ] && [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
@@ -755,6 +787,7 @@ triage_snap() {
     # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
     sheet=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
     TRIAGE_BOARD=$(triage_backfill "$1" <<<"$TRIAGE_BOARD")
+    TRIAGE_MEMBERS=$(board_members "$(cut -f2- <<<"$TRIAGE_BOARD")") || TRIAGE_MEMBERS_READ=0
   fi
   TRIAGE_T=$(now)
   TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
@@ -821,8 +854,16 @@ runner_cleared() {
   awk -F'\t' -v n="$1" '$1 == n && $2 != "" && $2 != "FAILED" && $2 != "STALLED" { ok = 1 } END { exit !ok }' <<<"$2"
 }
 
+# group_live <id> <live keys> -> rc 0 when a member board_members read off row <id> is live, or when the members
+# could not be read (unknown is not cleared). Why: a cause group's row is marked by its lead's key, so a lead
+# that recovered closed the row while its runner member was still red, and the next pass filed it again (ar-9866).
+group_live() {
+  [ "$TRIAGE_MEMBERS_READ" = 1 ] || return 0
+  awk -F'\t' -v id="$1" 'NR == FNR { live[$0]; next } $1 == id && ($2 in live) { f = 1 } END { exit !f }' <(printf '%s\n' "$2") - <<<"$TRIAGE_MEMBERS"
+}
+
 # triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs), fix(unit), fix(runner) or check(red) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
-# key left reds_live, so a recovered fault stops reading as a red; if it comes back, triage files it
+# key left reds_live and whose cause group has no member left in it (group_live), so a recovered fault stops reading as a red; if it comes back, triage files it
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
 # board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
@@ -863,6 +904,7 @@ triage_retire() {
     runner=; [[ $key =~ ^fix\(logs\):\ ([^ ]+) ]] && runner=${BASH_REMATCH[1]}
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
+    ! group_live "$row" "$live" || continue
     # a row: watch still red with no readable since has no key to keep its row by: it stays
     if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
       case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
