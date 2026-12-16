@@ -20,10 +20,12 @@
 # unreachable too, with its line number on stderr.
 # Exit (both forms): 0 all clear, 1 a relevant incident is open, 2 a feed or the roster could
 # not be read.
+# Impact is always Statuspage's word (minor, major, critical: degraded, partial outage, major
+# outage); every other kind maps its feed onto it, so the hub and this page level read one scale.
 # Page level: on a nonzero exit the text form ends with one `page: <level>` line, which Sentinel
-# pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident's
-# impact is major, critical or full_outage, high for any other incident, normal when a feed or the
-# roster could not be read and nothing is open.
+# pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is
+# critical, high for any other incident, normal when a feed or the roster could not be read and
+# nothing is open.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
@@ -59,29 +61,37 @@ verdict() {
 # ({name, impact, components: [{name}], shortlink}); nonzero when it cannot be read.
 incidents() {
   if [ "$1" = forgejo ]; then
-    # Our Forgejo, so no answer is the outage itself, never an unreadable feed: the health endpoint
-    # (IETF health+json) at the feed's path on each host in $forge_hosts. pass is clear, warn is
-    # minor, and anything else (fail, an error status, no answer, not JSON) is major.
-    local h st
+    # Our Forgejo, so no answer is an outage, never an unreadable feed: the health endpoint (IETF
+    # health+json) at the feed's path on each host in $forge_hosts, read at once so two dead hosts
+    # cost one timeout. An answered fail (or an error status) is critical; no answer or no status is
+    # major, since it may be this machine's path (one name is tailnet-only); warn is minor.
+    local h i=0
     for h in $forge_hosts; do
-      st="no answer"
-      if curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 "https://$h$2" > "$tmp/raw"; then
-        st="$(jq -er '.status | strings' "$tmp/raw" 2>/dev/null)" || st="no health status"
-      fi
-      [ "$st" = pass ] || jq -nc --arg name "$h health: $st" --arg impact "$([ "$st" = warn ] && echo minor || echo major)" \
-        --arg url "https://$h$2" '{$name, $impact, components: [], shortlink: $url}'
-    done | jq -cs .
+      i=$((i + 1))
+      ( st="no answer" impact=major
+        if curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 2 "https://$h$2" > "$tmp/forge$i"; then
+          st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)" || st="no health status"
+          case "$st" in pass) exit 0 ;; warn) impact=minor ;; "no health status") ;; *) impact=critical ;; esac
+        fi
+        jq -nc --arg name "$h health: $st" --arg impact "$impact" --arg url "https://$h$2" \
+          '{$name, $impact, components: [], shortlink: $url}' > "$tmp/forge$i.hit" ) &
+    done
+    wait
+    cat "$tmp"/forge*.hit 2>/dev/null | jq -cs .
+    rm -f "$tmp"/forge*
     return 0
   fi
   curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 "$2" > "$tmp/raw" || return 1
   case "$1" in
     statuspage) jq -ce '.incidents | arrays' "$tmp/raw" 2>/dev/null ;;
     incidentio)
-      jq -ce '.ongoing_incidents | arrays | map({name, impact: (.current_worst_impact // "unknown"),
+      jq -ce '.ongoing_incidents | arrays | map({name, impact: ({full_outage: "critical", partial_outage: "major"}[.current_worst_impact // ""] // "minor"),
           components: [.affected_components[]? | {name}], shortlink: (.url // null)})' "$tmp/raw" 2>/dev/null ;;
     hetzner)
       # The page's Next.js data: open incidents (every list, by id) whose components are the
-      # system they name and its parents, so a datacenter incident also names its location.
+      # system they name and its parents, so a datacenter incident also names its location. An
+      # outage counts in any state but closed ones; a notice only while in_progress, since
+      # advisories sit open for months as `update` or `identified`.
       sed -n '/__NEXT_DATA__/{s/.*<script id="__NEXT_DATA__"[^>]*>//;s/<\/script>.*//;p;}' "$tmp/raw" \
         | jq -ce '.props.pageProps as $p
           | if ($p.systems | type) != "array" or ($p.incidents | type) != "object" then error("not the status page") else . end
@@ -89,7 +99,8 @@ incidents() {
           | def chain($id; $n): if $id == null or $n == 0 or $sys[$id] == null then []
               else [$sys[$id].titleEn] + chain($sys[$id].parent; $n - 1) end;
           [$p.incidents[] | arrays | .[]] | unique_by(.id)
-          | map(select((.incidentState | IN("resolved","planned","scheduled") | not) and .incidentType != "maintenance")
+          | map(select(if .incidentType == "outage" then (.incidentState | IN("resolved","planned","scheduled") | not)
+              else .incidentType != "maintenance" and .incidentState == "in_progress" end)
             | {name: .titleEn, impact: (if .incidentType == "outage" then "major" else "minor" end),
                components: [chain(.system; 8)[] | {name: .}], shortlink: "https://status.hetzner.com/incident/\(.uuid)"})' 2>/dev/null ;;
     aws-health)
@@ -152,7 +163,7 @@ else
     else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
   [ "$rc" = 0 ] || jq -rs 'map(if .state == "unreachable" then 1
       elif .state != "incident" then 0
-      elif any(.incidents[]; .impact | IN("major","critical","full_outage")) then 3 else 2 end)
+      elif any(.incidents[]; .impact == "critical") then 3 else 2 end)
     | max | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows"
 fi
 exit "$rc"

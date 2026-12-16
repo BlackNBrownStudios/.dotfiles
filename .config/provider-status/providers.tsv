@@ -9,16 +9,17 @@
 #               an incident whose components are the service keys it names (ec2-us-east-2,
 #               multipleservices-us-east-2, iam), and status 1/2/3 the impact minor/major/critical.
 #   incidentio  an incident.io status page's api/v1/summary: each ongoing incident with its
-#               affected components, its impact the page's own word (degraded_performance,
-#               partial_outage, full_outage).
+#               affected components, its impact full_outage critical, partial_outage major, and
+#               degraded_performance minor.
 #   hetzner     the status.hetzner.com page itself, which has no JSON feed (read 2026-12-15: no
 #               api/v2, the atom feed has no state); its embedded Next.js data lists incidents.
-#               An open outage is major, an open notice minor, a maintenance never counts. The
+#               An outage open in any state is major, a notice minor only while in_progress (an
+#               advisory sits open for months as update or identified), a maintenance never. The
 #               components are the system it names and that system's parents (HEL1-DC2, HEL1).
 #   forgejo     our Forgejo: the feed is a path, its health endpoint (IETF health+json), read on
 #               each host `fleet-forge hosts` lists, since this public file cannot name them. pass is
-#               clear, warn minor, and fail or no answer major: for our own service no answer is the
-#               outage. No host listed is unreachable.
+#               clear, warn minor, an answered fail critical, and no answer major (the reader's own
+#               path may be the fault). No host listed is unreachable.
 # A feed that cannot be read, or a kind the script does not know, reads unreachable, never ok.
 #
 # GitHub: the components CI, pushes and landing go through; its feed is mostly Copilot.

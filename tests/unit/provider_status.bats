@@ -265,14 +265,19 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   refute_line --partial 'UNREACHABLE GitHub'
 }
 
-@test "the page line ranks a trip: urgent for a major outage, high for less, normal for a dead page" {
+@test "the page line ranks a trip: urgent for a critical incident, high for less, normal for a dead page" {
   feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'page: high'
   refute_line 'page: urgent'
 
-  feed status.claude.com "[$(inc 'API down' major '{"name":"Claude API (api.anthropic.com)"}')]"
+  # a partial outage (Statuspage's major) pages high, a major outage (critical) urgent
+  feed status.claude.com "[$(inc 'API errors' major '{"name":"Claude API (api.anthropic.com)"}')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'page: high'
+  feed status.claude.com "[$(inc 'API down' critical '{"name":"Claude API (api.anthropic.com)"}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'page: urgent'
@@ -297,7 +302,7 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
 
 @test "Hetzner trips on an open outage on our Cloud server or HEL1, not a notice elsewhere or a maintenance" {
   hz "[$(hi 1 'Fault of vSwitch coupling' in_progress outage 44),$(hi 2 'UPS tests in HEL1-DC2' in_progress maintenance 73),$(hi 3 'Power outage FSN1-DC8' in_progress outage 64),$(hi 4 'Cloud Server API errors' resolved outage 3),$(hi 5 'Cloud Server reboots' planned outage 3)]" \
-    "[$(hi 6 'Object Storage HEL: new buckets unavailable' in_progress other 91)]"
+    "[$(hi 6 'Object Storage HEL: new buckets unavailable' in_progress other 91),$(hi 9 'Image archive migration' update other 3),$(hi 10 'Firmware advisory' identified other 73)]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_success
   assert_output ''
@@ -309,7 +314,7 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   assert_line 'Hetzner: Network outage in HEL1-DC2 (major)'
   assert_line 'Hetzner: Cloud Server degraded (minor)'
   assert_equal "$(grep -c 'Network outage' <<<"$output")" 1
-  assert_line 'page: urgent'
+  assert_line 'page: high'
   run "$REPO_ROOT/.local/bin/provider-status" --json Hetzner
   jq -e '.[0].incidents[0] | .url == "https://status.hetzner.com/incident/u7" and .components == ["HEL1-DC2","HEL1","Locations"]' <<<"$output"
 
@@ -320,7 +325,7 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   assert_line 'UNREACHABLE Hetzner: status.hetzner.com'
 }
 
-@test "Forgejo is our own: warn is minor, fail or no answer a major outage, and no host listed unreachable" {
+@test "Forgejo is our own: warn is minor, fail critical, no answer major, and no host listed unreachable" {
   fj forge.test warn
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
@@ -330,7 +335,7 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   fj forge.test fail
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
-  assert_line 'Forgejo: forge.test health: fail (major)'
+  assert_line 'Forgejo: forge.test health: fail (critical)'
   assert_line 'page: urgent'
 
   # every listed host is read, and a host that does not answer is down, never unreachable
@@ -338,6 +343,7 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Forgejo: alt.test health: no answer (major)'
+  assert_line 'page: high'
   refute_line --partial 'forge.test health'
   refute_line --partial 'UNREACHABLE'
   FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status" --json Forgejo
@@ -356,12 +362,12 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   ts "[$(ti 'Coordination errors' partial_outage '{"name":"Coordination service","group_name":null}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
-  assert_line 'Tailscale: Coordination errors (partial_outage)'
+  assert_line 'Tailscale: Coordination errors (major)'
   assert_line 'page: high'
 
   ts "[$(ti 'Tailnets unreachable' full_outage '')]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
-  assert_line 'Tailscale: Tailnets unreachable (full_outage)'
+  assert_line 'Tailscale: Tailnets unreachable (critical)'
   assert_line 'page: urgent'
 }
