@@ -350,8 +350,9 @@ pr_snap_live() {
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one ask (ask_stuck, keyed by the
 # item's cause, else the PR, so a second item on that cause joins it) parks the item in waiting/ until the human
-# answers, and the answer requeues it with the decision (an answer the judge gave at post at once: park_on_ask); dispatch files no row about its own item (ar-9811). The
-# item is stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
+# answers, and the answer requeues it with the decision (an answer the judge gave at post at once: park_on_ask); dispatch files no row about its own item (ar-9811).
+# A second ask at one head is an approval: the judge answers a gate with its recommend (retry) inside the post, so a
+# head that retry did not fix would loop with nobody deciding (ar-9893). The item is stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that ask (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci tries were spent and that later reads green still gets a lander,
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
@@ -390,9 +391,7 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again,
-  # as an approval: the judge answers a gate with its recommend (retry) inside the post, so a head the retry did not fix
-  # would get a session and a judged retry every pass with nobody deciding (ar-9893).
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again, as an approval.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
     [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { [ -n "$(jq -r '.ask // ""' <<<"$it")" ] && open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}") && kind=approval; } || return 0
