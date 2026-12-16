@@ -323,7 +323,9 @@ fn app_release(
         state,
         level,
         tag: p.tag.clone(),
-        reached_text: shown.map(|s| s.reached_text.clone()).unwrap_or_default(),
+        reached_text: shown
+            .map(|s| s.reached_text.full().to_string())
+            .unwrap_or_default(),
         fixing: fixing.join(", "),
         href: release_page::link(&a.project, &p.version).href(),
         page: Some(p),
@@ -393,7 +395,7 @@ pub fn verdict(mark: Option<&str>, cuts: &[&Shipment], lined: bool, overdue: boo
 pub fn cut_text(cuts: &[&Shipment]) -> String {
     cuts.iter().max_by_key(|s| s.at).map_or_else(
         || "no cut".into(),
-        |s| format!("{} {}", s.tag, s.at_text).trim().to_string(),
+        |s| format!("{} {}", s.tag, s.at_text.full()).trim().to_string(),
     )
 }
 
@@ -601,11 +603,11 @@ mod tests {
             tag: tag.into(),
             version: version.into(),
             at: Some(at),
-            at_text: format!("t{at}"),
+            at_text: Shown::note(&format!("t{at}")),
             reached: if reached {
                 vec![Reached {
                     id: "steam".into(),
-                    how: "deploy".into(),
+                    kind: "deploy".into(),
                     at: None,
                     ..Default::default()
                 }]

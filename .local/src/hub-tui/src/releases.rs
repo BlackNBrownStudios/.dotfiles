@@ -673,7 +673,12 @@ pub fn detail(
         for h in a.history.iter().take(HISTORY_LINES) {
             let line = format!(
                 "    {}  {}  prev {}  reached {}  prs {}  rows {}",
-                h.tag, h.at_text, h.prev_text, h.reached_text, h.prs_text, h.rows_text
+                h.tag,
+                h.at_text.full(),
+                h.prev_text.full(),
+                h.reached_text.full(),
+                h.prs_text.full(),
+                h.rows_text.full()
             );
             let style = if h.reached.is_empty() { p.dim() } else { plain };
             out.push(clip_line(Line::styled(line, style), w));

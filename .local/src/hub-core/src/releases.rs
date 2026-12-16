@@ -752,10 +752,10 @@ impl Coverage {
             deployed: declared.iter().filter(|r| r.deploys.last.is_some()).count(),
             reached: history.iter().filter(|h| !h.reached.is_empty()).count(),
             merged: merged.len(),
-            rows: merged.iter().filter(|h| !h.rows.is_empty()).count(),
+            rows: merged.iter().filter(|h| !h.row_ids.is_empty()).count(),
             before: merged
                 .iter()
-                .filter(|h| h.rows.is_empty() && h.at.is_some_and(|a| a < since))
+                .filter(|h| h.row_ids.is_empty() && h.at.is_some_and(|a| a < since))
                 .count(),
         }
     }
@@ -982,7 +982,7 @@ fn settle(mut rows: Vec<Release>) -> Vec<Release> {
 fn no_release(line: Option<&Line>) -> &'static str {
     match line {
         Some(l) if l.error.is_some() => NOT_READ,
-        Some(l) if l.glob.is_some() || l.line != "none" => "not recorded",
+        Some(l) if l.glob.is_some() || l.kind != "none" => "not recorded",
         _ => "none declared",
     }
 }
@@ -1111,7 +1111,7 @@ fn app(
     let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
     let waiting_text = line.map(Line::waiting_text).unwrap_or_default();
-    let kind = line.map(|l| l.line.as_str());
+    let kind = line.map(|l| l.kind.as_str());
     App {
         project: project.to_string(),
         status_text: Shown::chip(shown(&status)),
@@ -1126,7 +1126,7 @@ fn app(
         lead,
         released_text: released_text(kind, &history, &[], no_release, &waiting_text),
         waiting_text: Shown::note(&waiting_text),
-        tag_line: line.map_or("none".into(), |l| l.line.clone()),
+        tag_line: line.map_or("none".into(), |l| l.kind.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),
         release_from: line.and_then(|l| l.from.clone()).unwrap_or_default(),
         no_release,

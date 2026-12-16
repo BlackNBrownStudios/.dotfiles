@@ -676,7 +676,7 @@ fn an_app_reads_its_tag_history_joined_to_its_channels() {
     );
     assert_eq!(a.history[0].prev.as_deref(), Some("pmp-v1.18.0"));
     // The prod pin names v1.19.0, so the newest release reached it; the older one did not.
-    assert_eq!(a.history[0].reached[0].how, "pin");
+    assert_eq!(a.history[0].reached[0].kind, "pin");
     assert_eq!(a.history[1].reached_text, "not recorded");
     assert_eq!(r.rows[0].pinned.prev.as_deref(), Some("v1.18.0"));
     // Each column counted, the undeployed channel with its cause; a tag that merged no PR

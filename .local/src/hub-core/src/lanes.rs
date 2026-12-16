@@ -350,7 +350,7 @@ fn app_lanes(
             .filter(|(_, x)| x.id == ch.id)
             .filter_map(|(s, x)| Some((s, x, x.at.filter(|&at| at >= t0 && at <= t1)?)))
             .map(|(s, x, at)| {
-                let how = if x.how == "pin" { " (pin)" } else { "" };
+                let how = if x.kind == "pin" { " (pin)" } else { "" };
                 mark(
                     at,
                     "reached",
@@ -555,7 +555,7 @@ mod tests {
                     id: "dodginballs-steam-development".into(),
                     channel: "alpha".into(),
                     at: Some(NOW - 3600),
-                    how: "deploy".into(),
+                    kind: "deploy".into(),
                     run: None,
                 }],
                 ..Default::default()

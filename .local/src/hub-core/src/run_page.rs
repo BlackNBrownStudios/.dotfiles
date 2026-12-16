@@ -1115,7 +1115,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                             let when =
                                 x.at.map(|a| format!(" {}", crate::pipeline::dated(a)))
                                     .unwrap_or_default();
-                            let how = match x.how.as_str() {
+                            let how = match x.kind.as_str() {
                                 "pin" => " (pin)",
                                 "live" => " (live)",
                                 _ => "",

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::builds::{self, Run};
+use crate::display::Shown;
 use crate::pipeline::dated;
 use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
@@ -74,11 +75,14 @@ pub(crate) fn legacy(provenance: &str) -> bool {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Line {
-    pub line: String,
+    /// `release`, `build` or `none`.
+    #[serde(rename = "line")]
+    pub kind: String,
     pub glob: Option<String>,
     /// The checkout's origin as the PR store keys it: `owner/repo`, `host/owner/repo` off GitHub.
     pub repo: Option<String>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub tags: Vec<Tag>,
     /// The registry's `releaseFrom` as the collector read it: where the line starts. None: the
     /// project has no line, and all of its history is legacy.
@@ -94,13 +98,16 @@ pub struct Line {
 pub struct Ahead {
     /// The remote ref read, `origin/develop`.
     pub r#ref: Option<String>,
-    pub head: Option<String>,
+    /// The ref's commit.
+    #[serde(rename = "head")]
+    pub sha: Option<String>,
     pub commits: u64,
     /// The release-cut lane's workflow for the project; None when no lane cuts it.
     pub cut_workflow: Option<String>,
     /// The lab's open version, the one the next cut tags (`v1.1.2`).
     pub version: Option<String>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
 }
 
 impl Line {
@@ -119,7 +126,7 @@ impl Ahead {
     /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
     /// bare version: an open version that equals it (the roll has not run yet) is not named.
     pub fn text(&self, newest: &str) -> String {
-        if self.error.is_some() || self.head.is_none() || self.commits == 0 {
+        if self.error.is_some() || self.sha.is_none() || self.commits == 0 {
             return String::new();
         }
         let commits = agent_core::fmt::counted(self.commits as usize, "commit");
@@ -145,7 +152,8 @@ pub struct Reached {
     pub at: Option<i64>,
     /// `deploy` (a GitHub Deployment), `pin` (the file a gitops target reads) or `live` (what the
     /// channel's probe reads, a store branch set by hand).
-    pub how: String,
+    #[serde(rename = "how")]
+    pub kind: String,
     /// The run that made the Deployment, its page; None for a pin or a Deployment with no URL.
     pub run: Option<String>,
 }
@@ -161,19 +169,20 @@ pub struct Shipment {
     pub reached: Vec<Reached>,
     pub prs: Vec<u64>,
     /// The board rows its PRs' items worked (`agent-runtime:ar-1655`).
-    pub rows: Vec<String>,
+    #[serde(rename = "rows")]
+    pub row_ids: Vec<String>,
     /// The RELEASED cell: `11-10 22:07`, dated even today, `not read` when git gave no date.
-    pub at_text: String,
+    pub at_text: Shown,
     /// The PREV cell: the release before it, `first tag` for the line's first.
-    pub prev_text: String,
+    pub prev_text: Shown,
     /// The REACHED cell: `beta 11-10 22:07, flux 11-09 10:00 (pin), steam-default (live)`;
     /// `not recorded` when no channel says so, `none declared` when the app declares no channel.
-    pub reached_text: String,
+    pub reached_text: Shown,
     /// The PRS cell: `#12, #13`, `none merged` with none.
-    pub prs_text: String,
+    pub prs_text: Shown,
     /// The ROWS cell: `ar-1655, ar-1660`; `none merged` with no PRs, `before 2026-11-11` for a
     /// release before the links were held, `not recorded` after.
-    pub rows_text: String,
+    pub rows_text: Shown,
     /// Its release page (`release_page::link`), set where the app is known.
     pub href: String,
     /// Its tag's [`Tag::provenance`]: `flow`, `legacy`, `outside`, or empty before provenance.
@@ -227,7 +236,8 @@ pub struct Pr {
     /// The forge login that opened it; a bot's PR has no board row to name.
     pub author: Option<String>,
     /// The queue items its body's `Item: <slug>` lines name.
-    pub items: Vec<String>,
+    #[serde(rename = "items")]
+    pub item_ids: Vec<String>,
 }
 
 impl Pr {
@@ -251,7 +261,8 @@ impl Pr {
 #[serde(default)]
 pub struct Synced {
     pub synced_at: Option<String>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
 }
 
 /// The PR store's sync record, by repo as the store keys it.
@@ -289,7 +300,8 @@ pub struct Links {
 pub struct Envs {
     pub slug: String,
     pub names: Vec<String>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
 }
 
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
@@ -297,7 +309,8 @@ pub struct Envs {
 pub struct Workflows {
     pub branch: String,
     pub files: Vec<Workflow>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
 }
 
 /// One workflow file, and whether its name or a step says it ships something (`DEPLOY_NAMES`,
@@ -313,7 +326,8 @@ pub struct Workflow {
 #[serde(default)]
 pub struct Versions {
     pub list: Vec<LabVersion>,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
 }
 
 /// One lab version note: `v1.18.1`, when the roll froze it, the PRs its frozen rows name.
@@ -667,7 +681,7 @@ impl<'a> Graph<'a> {
                 .map(|(n, it)| (it.slug.as_str(), n))
                 .collect();
         for p in g.i.prs {
-            if let Some(&n) = p.items.iter().find_map(|s| slug_at.get(s.as_str())) {
+            if let Some(&n) = p.item_ids.iter().find_map(|s| slug_at.get(s.as_str())) {
                 g.item_of.entry((repo_key(&p.repo), p.number)).or_insert(n);
             }
         }
@@ -806,7 +820,7 @@ impl<'a> Graph<'a> {
     /// The project of `repo`'s one `release` line, the line its cuts tag; none with several.
     fn cut_line(&self, repo: &str) -> Option<String> {
         let mut of = self.i.lines.iter().filter(|(_, l)| {
-            l.line == "release" && l.repo.as_deref().map(repo_key).as_deref() == Some(repo)
+            l.kind == "release" && l.repo.as_deref().map(repo_key).as_deref() == Some(repo)
         });
         let (project, _) = of.next()?;
         of.next().is_none().then(|| project.clone())
@@ -862,9 +876,9 @@ impl<'a> Graph<'a> {
         };
         let mut h = history(line, channels);
         for s in &mut h {
-            s.rows = self.rows(line.repo.as_deref(), &s.prs);
-            s.rows_text = if !s.rows.is_empty() {
-                cell(s.rows.iter().map(|r| {
+            s.row_ids = self.rows(line.repo.as_deref(), &s.prs);
+            s.rows_text = Shown::note_kept(&if !s.row_ids.is_empty() {
+                cell(s.row_ids.iter().map(|r| {
                     r.split_once(':')
                         .map_or(r.as_str(), |(_, id)| id)
                         .to_string()
@@ -875,7 +889,7 @@ impl<'a> Graph<'a> {
                 format!("before {}", since_day(self.i.since))
             } else {
                 "not recorded".into()
-            };
+            });
         }
         h
     }
@@ -1039,7 +1053,7 @@ impl<'a> Graph<'a> {
                     .map(|t| now - t);
                 match (&s.error, age) {
                     (Some(e), _) if !e.is_empty() => {
-                        out.push(format!("PR store: {repo} did not sync: {e}"))
+                        out.push(format!("PR store: {repo} did not sync: {}", e.full()))
                     }
                     (_, None) => out.push(format!("PR store: {repo} has never synced")),
                     (_, Some(a)) if a > builds::STALE_SECS => out.push(format!(
@@ -1085,23 +1099,20 @@ pub fn link_errors(links: &Links) -> Vec<String> {
     if links.since == 0 {
         return vec!["the snapshot has no link facts (run release-state refresh)".into()];
     }
-    let mut out: Vec<String> = links
-        .environments
-        .iter()
-        .filter_map(|(k, e)| Some(format!("{k} environments: {}", e.error.as_ref()?)))
-        .chain(
-            links
-                .workflows
-                .iter()
-                .filter_map(|(k, w)| Some(format!("{k} workflows: {}", w.error.as_ref()?))),
-        )
-        .chain(
-            links
-                .versions
-                .iter()
-                .filter_map(|(k, v)| Some(format!("{k} lab versions: {}", v.error.as_ref()?))),
-        )
-        .collect();
+    let mut out: Vec<String> =
+        links
+            .environments
+            .iter()
+            .filter_map(|(k, e)| Some(format!("{k} environments: {}", e.error.as_ref()?.full())))
+            .chain(
+                links.workflows.iter().filter_map(|(k, w)| {
+                    Some(format!("{k} workflows: {}", w.error.as_ref()?.full()))
+                }),
+            )
+            .chain(links.versions.iter().filter_map(|(k, v)| {
+                Some(format!("{k} lab versions: {}", v.error.as_ref()?.full()))
+            }))
+            .collect();
     out.sort();
     out
 }
@@ -1309,7 +1320,7 @@ pub fn reached(t: &Tag, line: &[Tag], channels: &[Release]) -> Vec<Reached> {
                 id: r.id.clone(),
                 channel: r.channel.clone(),
                 at,
-                how: how.into(),
+                kind: how.into(),
                 run,
             });
         }
@@ -1325,7 +1336,7 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
         .iter()
         .map(|t| {
             let reached = reached(t, &line.tags, channels);
-            let reached_text = if channels.iter().all(|r| r.implicit) {
+            let reached_text = Shown::note_kept(&if channels.iter().all(|r| r.implicit) {
                 "none declared".into()
             } else if reached.is_empty() {
                 "not recorded".into()
@@ -1334,7 +1345,7 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                     .iter()
                     .map(|x| {
                         let when = x.at.map(|a| format!(" {}", dated(a))).unwrap_or_default();
-                        let how = match x.how.as_str() {
+                        let how = match x.kind.as_str() {
                             "pin" => " (pin)",
                             "live" => " (live)",
                             _ => "",
@@ -1343,25 +1354,25 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
                     })
                     .collect::<Vec<_>>()
                     .join(", ")
-            };
+            });
             Shipment {
                 tag: t.tag.clone(),
                 version: t.version.clone(),
                 sha: t.sha.clone(),
                 at: t.at,
                 prev: t.prev.clone(),
-                at_text: t.at.map_or(crate::reading::NOT_READ.into(), dated),
-                prev_text: t.prev.clone().unwrap_or_else(|| "first tag".into()),
+                at_text: Shown::note(&t.at.map_or(crate::reading::NOT_READ.into(), dated)),
+                prev_text: Shown::sub(t.prev.as_deref().unwrap_or("first tag")),
                 reached,
                 reached_text,
                 prs: t.prs.clone(),
-                prs_text: if t.prs.is_empty() {
+                prs_text: Shown::note_kept(&if t.prs.is_empty() {
                     "none merged".into()
                 } else {
                     cell(t.prs.iter().map(|n| format!("#{n}")))
-                },
-                rows: vec![],
-                rows_text: "not recorded".into(),
+                }),
+                row_ids: vec![],
+                rows_text: Shown::note_kept("not recorded"),
                 href: String::new(),
                 provenance: t.provenance.clone(),
             }

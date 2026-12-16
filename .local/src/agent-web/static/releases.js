@@ -199,11 +199,11 @@ const LINE_SAYS = { release: "release tags", build: "build tags (no release tag 
 // channels it reached, its PRs and their board rows (hub_core::release_graph). A click shows that tag's changelog below.
 const REL_HIST_CELLS = {
   tag: (s) => td("", `<a href="${esc(s.href)}" title="this release as a pipeline">${esc(s.tag)}</a>`),
-  at: (s) => td("n", esc(s.at_text)),
-  prev: (s) => td("muted", esc(s.prev_text)),
-  reached: (s) => td(`wrap${s.reached.length ? "" : " muted"}`, esc(s.reached_text)),
-  prs: (s) => td(`wrap${s.prs.length ? "" : " muted"}`, esc(s.prs_text)),
-  rows: (s) => td(`wrap${s.rows.length ? "" : " muted"}`, esc(s.rows_text)),
+  at: (s) => td("n", esc(shownFull(s.at_text))),
+  prev: (s) => td("muted", esc(shownFull(s.prev_text))),
+  reached: (s) => td(`wrap${s.reached.length ? "" : " muted"}`, esc(shownFull(s.reached_text))),
+  prs: (s) => td(`wrap${s.prs.length ? "" : " muted"}`, esc(shownFull(s.prs_text))),
+  rows: (s) => td(`wrap${s.rows.length ? "" : " muted"}`, esc(shownFull(s.rows_text))),
 };
 function historyRow(s, cells) {
   const shown = relcl.project === relApp() ? relcl.data?.tag : null;
@@ -553,29 +553,31 @@ const rlst = { page: "", data: null, err: null };
 const runLevel = (s) => (s === "red" ? "bad" : s === "green" ? "ok" : "neutral");
 // One run of a stage: its workflow (to its run page), state and time, its jobs' runner waits, then each job not green.
 function relAction(a) {
+  const wait = shownFull(a.wait_text), why = shownFull(a.jobs_note);
   const jobs = a.jobs.filter((j) => j.state !== "green");
   const green = a.jobs.length - jobs.length;
   const job = (j) => `<div>${esc(j.name)} ${statePill(j.state, runLevel(j.state))}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
   return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> ${statePill(a.state, runLevel(a.state))}` +
-    `<div class="muted">${esc(a.started_text)}, took ${esc(a.took_text)}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
-    (a.wait_text ? `<div class="muted">${esc(a.wait_text)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
-    (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
+    `<div class="muted">${esc(shownFull(a.started_text))}, took ${esc(shownFull(a.took_text))}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
+    (wait ? `<div class="muted">${esc(wait)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
+    (why ? `<div class="muted">${esc(why)}</div>` : "") + `</div>`;
 }
 // One release_page::Page's pipeline (the cut on show: its cut run, tag, runs by what started them,
 // channels), under a heading at `tag` (h2 on a release's page, h3 inside a version's).
 function relPipeline(p, tag = "h2") {
-  const box = `<div class="rcol"><div class="muted">Tag</div><div class="rjob"><b>${esc(p.tag)}</b><div class="muted">tagged ${esc(p.at_text)}</div>` +
+  const box = `<div class="rcol"><div class="muted">Tag</div><div class="rjob"><b>${esc(p.tag)}</b><div class="muted">tagged ${esc(shownFull(p.at_text))}</div>` +
     `${p.sha ? `<div class="muted">${esc(p.sha.slice(0, 9))}</div>` : ""}</div></div>`;
-  const col = (s) => `<div class="rcol"><div class="muted">${esc(s.label)}</div>${s.actions.map(relAction).join("")}</div>`;
+  const col = (s) => `<div class="rcol"><div class="muted">${esc(shownFull(s.label))}</div>${s.actions.map(relAction).join("")}</div>`;
   // The cut run that made the tag is drawn before it.
   const cut = p.cut ? col(p.cut) : "";
   const stages = p.stages.map(col).join("") ||
     `<div class="rcol"><div class="muted">Runs</div><div class="rjob muted">no run of this cut in the ledger</div></div>`;
-  const chans = `<div class="rcol"><div class="muted">Channels</div>` + (p.channels_note ? `<div class="rjob muted">${esc(p.channels_note)}</div>` : "") +
-    p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(c.text)}</div></div>`).join("") + `</div>`;
+  const none = shownFull(p.channels_note);
+  const chans = `<div class="rcol"><div class="muted">Channels</div>` + (none ? `<div class="rjob muted">${esc(none)}</div>` : "") +
+    p.channels.map((c) => `<div class="rjob${c.reached ? " green" : ""}"><b>${esc(c.id)}</b><div class="${c.reached ? "" : "muted"}">${esc(shownFull(c.text))}</div></div>`).join("") + `</div>`;
   const note = shownFull(p.note);
   return secHead("", "Pipeline", undefined, undefined, tag) + `<div class="panel"><div class="rgraph">${cut}${box}${stages}${chans}</div>` +
-    `<div class="cline"><b>PRs</b> ${esc(p.prs_text)} <b>Rows</b> ${esc(p.rows_text)}</div>${note ? `<div class="cline muted">${esc(note)}</div>` : ""}</div>`;
+    `<div class="cline"><b>PRs</b> ${esc(shownFull(p.prs_text))} <b>Rows</b> ${esc(shownFull(p.rows_text))}</div>${note ? `<div class="cline muted">${esc(note)}</div>` : ""}</div>`;
 }
 
 // The Cuts table: every cut of the version (a release's page: its app's; a version's: every
@@ -591,20 +593,20 @@ function relRuns(c) {
   const wf = relCutPage(c)?.workflows || [];
   return c.results.map((r, i) => {
     const t = (c.times || [])[i] || {};
-    return `<div>${esc(wf[i] || "")} ${r === "-" ? `<span class="muted">-</span>` : statePill(r, runLevel(r))} <span class="n">${esc(t.took_text || "-")}</span>` +
-      `${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${relVs(t.vs_text)}</div>`;
+    return `<div>${esc(wf[i] || "")} ${r === "-" ? `<span class="muted">-</span>` : statePill(r, runLevel(r))} <span class="n">${esc(shownFull(t.took_text) || "-")}</span>` +
+      `${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${relVs(shownFull(t.vs_text) || "-")}</div>`;
   }).join("") || `<span class="muted">-</span>`;
 }
 const REL_CUT_CELLS = {
   app: (c) => td("", esc(c.app)),
   tag: (c) => td("", `<a href="${esc(c.href)}">${esc(c.tag)}</a>`),
-  at: (c) => td("n", esc(c.at_text)),
+  at: (c) => td("n", esc(shownFull(c.at_text))),
   state: (c) => td("", statePill(c.state, c.level)),
   runs: (c) => td("wrap", relRuns(c)),
-  wall: (c) => td("n", esc(c.wall_text || "-") + relVs(c.wall_vs_text || "-")),
-  wait: (c) => td("n", esc(c.wait_text || "-")),
-  reached: (c) => td("wrap muted", esc(c.reached_text)),
-  prs: (c) => td("wrap muted", esc(c.prs_text)),
+  wall: (c) => td("n", esc(shownFull(c.wall_text) || "-") + relVs(shownFull(c.wall_vs_text) || "-")),
+  wait: (c) => td("n", esc(shownFull(c.wait_text) || "-")),
+  reached: (c) => td("wrap muted", esc(shownFull(c.reached_text))),
+  prs: (c) => td("wrap muted", esc(shownFull(c.prs_text))),
 };
 const cutRow = (c, cells) => `<tr class="${c.tag === relCutPage(c)?.tag ? "sel" : ""}">${cells}</tr>`;
 const relCuts = (tag = "h2", before = "") => secHead("", "Cuts" + (before ? `, the first timed against ${before}` : ""), relN("cuts"), undefined, tag) + relList("cuts", "No cut of this version.");
