@@ -924,15 +924,10 @@ pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
         key.push(Span::styled(format!(" {says}  "), p.dim()));
     }
     out.push(clip_line(Line::from(key), w));
-    if !f.clipped.is_empty() {
-        out.push(clip_line(
-            Line::styled(f.clipped.full().to_string(), p.warn()),
-            w,
-        ));
-    }
-    for e in &f.errors {
-        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
-    }
+    let warn =
+        |s: &hub_core::display::Shown| clip_line(Line::styled(s.full().to_string(), p.warn()), w);
+    let clipped = (!f.clipped.is_empty()).then_some(&f.clipped);
+    out.extend(clipped.into_iter().chain(&f.errors).map(warn));
     let axis = {
         // A day pair that ended before now ends the axis on its own clock.
         let b = if f.t1 + 60 >= now {

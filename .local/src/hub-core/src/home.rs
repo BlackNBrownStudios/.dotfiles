@@ -1256,10 +1256,7 @@ pub fn build(
         None => h.errors.note("Prometheus: reading"),
         Some(i) if !i.ok => h.errors.note(format!(
             "Prometheus: {}",
-            i.error
-                .as_ref()
-                .map(Shown::full)
-                .unwrap_or("did not answer")
+            i.error_text().unwrap_or("did not answer")
         )),
         Some(i) => {
             h.health = i.health();

@@ -298,14 +298,12 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
     } else {
         let lane = l.lane.as_deref().unwrap_or_default();
-        out.extend(row(
-            "inbox-drop",
-            &[
-                ("target", &l.raw_line),
-                ("project", &l.from),
-                ("lane", lane),
-            ],
-        ));
+        let at = [
+            ("target", l.raw_line.as_str()),
+            ("project", &l.from),
+            ("lane", lane),
+        ];
+        out.extend(row("inbox-drop", &at));
     }
     out
 }

@@ -543,12 +543,7 @@ pub fn build(
             Session {
                 cpu: scpu.get(&scope).copied(),
                 mem: smem.get(&scope).copied(),
-                tests: Shown::note(
-                    &t.iter()
-                        .map(|(c, v)| format!("{c} {v:.2}"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                ),
+                tests: tests_line(&t),
                 project,
                 queue_item: item,
             }
@@ -583,6 +578,12 @@ pub fn bytes(b: f64) -> String {
     } else {
         format!("{v:.0}{}", UNITS[u])
     }
+}
+
+/// A session's tests, heaviest first, as one note: "bats 1.20, Unity 0.40".
+fn tests_line(t: &[(String, f64)]) -> Shown {
+    let parts: Vec<_> = t.iter().map(|(c, v)| format!("{c} {v:.2}")).collect();
+    Shown::note(&parts.join(", "))
 }
 
 #[cfg(test)]

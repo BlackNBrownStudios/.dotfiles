@@ -149,6 +149,27 @@ pub struct Kpi {
 }
 
 impl Kpi {
+    /// A tile: its sub is the detail with the rollup that gave the hue, each when it says something.
+    fn tile(
+        name: &'static str,
+        value: String,
+        detail: String,
+        rollup: String,
+        level: Option<Level>,
+    ) -> Self {
+        let sub = [detail.as_str(), rollup.as_str()]
+            .into_iter()
+            .filter(|x| !x.is_empty());
+        Kpi {
+            name,
+            value: Shown::note(&value),
+            sub: Shown::sub(&sub.collect::<Vec<_>>().join("; ")),
+            detail: Shown::note(&detail),
+            level,
+            href: None,
+        }
+    }
+
     fn linked(mut self, href: &'static str) -> Self {
         self.href = Some(href);
         self
@@ -349,6 +370,11 @@ impl Infra {
     /// (`cc:component_status{component="watches"}`). No series is no data, never a guess.
     /// Sessions is a count with no verdict: working of total from `sessions`, the one count of
     /// state.json both surfaces read; `?/?` when the document cannot be read.
+    /// The error as a person reads it, when Prometheus did not answer.
+    pub fn error_text(&self) -> Option<&str> {
+        self.error.as_ref().map(Shown::full)
+    }
+
     pub fn kpis(&self) -> Vec<Kpi> {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
@@ -357,20 +383,7 @@ impl Infra {
         let (sessions_value, sessions_detail) =
             crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
-        let tile = |name: &'static str, value: String, detail: String, rollup: String, level| Kpi {
-            name,
-            value: Shown::note(&value),
-            sub: Shown::sub(
-                &[detail.as_str(), rollup.as_str()]
-                    .into_iter()
-                    .filter(|x| !x.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            ),
-            detail: Shown::note(&detail),
-            level,
-            href: None,
-        };
+        let tile = Kpi::tile;
         let roll = |d: &str| {
             let l = domain(d);
             (Some(l), format!("{d} rollup {}", word(l)))

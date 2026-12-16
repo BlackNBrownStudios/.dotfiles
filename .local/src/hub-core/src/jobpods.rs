@@ -1086,11 +1086,8 @@ pub(crate) mod tests {
         assert!((sum - u.total).abs() < 0.05, "{sum}");
         // No real reading on every node is no data, never 0.
         let blind = units(&b, &pods, None).unwrap();
-        assert!(
-            blind.line.full().ends_with("real use no data"),
-            "{}",
-            blind.line
-        );
+        let line = blind.line.full();
+        assert!(line.ends_with("real use no data"), "{line}");
         // No CI node read is no pool.
         assert!(units(&BTreeMap::new(), &pods, None).is_none());
     }
