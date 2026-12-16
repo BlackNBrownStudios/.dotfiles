@@ -368,7 +368,10 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(Line::raw(""));
         out.push(sec_head("CHANGELOG", &r.repo, "", p, w));
         for l in r.changelog_head.iter().take(KNOWLEDGE_SHOWN) {
-            out.push(clip_line(Line::styled(format!("  {l}"), p.dim()), w));
+            out.push(clip_line(
+                Line::styled(format!("  {}", l.full()), p.dim()),
+                w,
+            ));
         }
     }
     let a = &s.agent;
@@ -404,7 +407,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             Line::styled(
                 format!(
                     "  {:<11} {}  {}",
-                    n.why,
+                    n.via,
                     n.path,
                     n.title.as_ref().map_or("", Shown::full)
                 ),

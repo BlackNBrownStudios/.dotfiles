@@ -43,8 +43,8 @@ const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
 function dirHead() {
   const d = dirT.data;
   const err = dirT.err ? errPanel(dirT.err + (d ? ", showing the last read" : "")) : "";
-  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>` : "";
-  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.join(", "))}</div>` : "";
+  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.map(shownFull).join(", "))}</div>` : "";
+  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.map(shownFull).join(", "))}</div>` : "";
   return secHead("directory", "Directory", d ? d.table.total : null, left || unlisted ? "warn" : "") + err + left + unlisted;
 }
 
@@ -53,7 +53,7 @@ function dirBody() {
   const d = dirT.data, t = d.table;
   if (!d.rows.length) return t.total ? tblEmpty(t, NO_DATA) : `<div class="empty">${esc(NO_DATA)}</div>`;
   return tblPanel(tblHead(t, DIR_COLS), d.rows.map((h, i) =>
-    `<tr><td>${tblLink(tblLinks(t, i).system, h.name)}</td><td class="muted">${esc(h.section)}</td><td class="muted">${esc(h.host)}</td></tr>`));
+    `<tr><td>${tblLink(tblLinks(t, i).system, shownFull(h.name))}</td><td class="muted">${esc(shownFull(h.section))}</td><td class="muted">${esc(h.host)}</td></tr>`));
 }
 
 // The Directory's view and its repaint around a search or a dropdown in use.

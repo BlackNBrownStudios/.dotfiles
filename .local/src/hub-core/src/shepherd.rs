@@ -6,6 +6,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::session_actions::{argv, Runner};
 use agent_core::fmt::dur_secs;
 
@@ -30,17 +31,17 @@ fn parse(out: &str) -> Result<Value, String> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Card {
     /// The flags that need a look, amber: `stuck`, `2 unhandled, 3 checks in a row`.
-    pub flags: Vec<String>,
+    pub flags: Vec<Shown>,
     /// Why it is stuck, when it is.
-    pub why: String,
+    pub why: Shown,
     /// The pass running now, or the last one, and what attaches to it.
-    pub now: String,
+    pub now: Shown,
     pub attach: String,
     /// The last verdict.
-    pub last: String,
+    pub last: Shown,
     /// The last day's counts and the ledger's skipped and paged lines. Not its due count: the
     /// Due list under the card heads with that (web Shepherd, hub-tui fleettab).
-    pub totals: String,
+    pub totals: Shown,
 }
 
 fn short(id: Option<&str>) -> String {
@@ -59,14 +60,14 @@ impl Card {
     pub fn of(x: &Value) -> Card {
         let mut flags = vec![];
         if x["stuck"] == true {
-            flags.push("stuck".to_string());
+            flags.push(Shown::note("stuck"));
         }
         if n(x, "unhandled") > 0 {
-            flags.push(format!(
+            flags.push(Shown::note(&format!(
                 "{} unhandled, {} checks in a row",
                 n(x, "unhandled"),
                 n(x, "unhandled_checks")
-            ));
+            )));
         }
         let id = short(x["pass_id"].as_str());
         let status = s(x, "pass_status");
@@ -94,15 +95,15 @@ impl Card {
         };
         Card {
             flags,
-            why: s(x, "stuck_why").to_string(),
+            why: Shown::note(s(x, "stuck_why")),
             attach: if has_pass {
                 s(x, "attach").to_string()
             } else {
                 String::new()
             },
-            now,
-            last,
-            totals: format!(
+            now: Shown::note(&now),
+            last: Shown::note(&last),
+            totals: Shown::note(&format!(
                 "last 24h: {} passes, {} nudges, {} escalations, {} skips; {} skipped, {} paged",
                 n(x, "passes_24h"),
                 n(x, "nudges_24h"),
@@ -110,7 +111,7 @@ impl Card {
                 n(x, "skips_24h"),
                 n(x, "skipped"),
                 n(x, "paged")
-            ),
+            )),
         }
     }
 }

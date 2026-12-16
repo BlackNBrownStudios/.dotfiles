@@ -44,7 +44,9 @@ pub struct Note {
     pub path: String,
     #[serde(deserialize_with = "name")]
     pub title: Option<Shown>,
-    pub why: String,
+    /// How it names the project: `path`, `frontmatter` or `body`.
+    #[serde(rename = "why")]
+    pub via: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -77,7 +79,8 @@ pub struct WaveProgress {
 pub struct Wave {
     pub version: String,
     pub state: String,
-    pub goal: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub goal: Shown,
     pub progress: WaveProgress,
 }
 
@@ -102,7 +105,9 @@ pub struct Registry {
     pub path: Option<String>,
     pub branch: Option<String>,
     pub tag_glob: Option<String>,
-    pub code: Option<String>,
+    /// The prefix of the project's row ids: `ar` in `ar-123`.
+    #[serde(rename = "code")]
+    pub id_prefix: Option<String>,
     pub has_repo: bool,
 }
 
@@ -128,11 +133,15 @@ pub struct Lab {
 #[serde(default)]
 pub struct Repo {
     pub repo: String,
-    pub root: String,
+    /// The clone's path.
+    #[serde(rename = "root")]
+    pub dir: String,
     pub readme: bool,
     pub docs: Vec<Doc>,
     pub adrs: Vec<Doc>,
-    pub changelog_head: Vec<String>,
+    /// The CHANGELOG's first lines, kept as written.
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
+    pub changelog_head: Vec<Shown>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -159,7 +168,8 @@ pub struct Space {
     pub profile: String,
     pub stage: String,
     pub version: String,
-    pub goal: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub goal: Shown,
     pub counts: Counts,
     pub status: Status,
     pub waves: Vec<Wave>,
@@ -287,7 +297,7 @@ mod tests {
             s.lab.core[0].title.as_ref().map(Shown::text),
             Some("Garden")
         );
-        assert_eq!(s.knowledge[0].why, "path");
+        assert_eq!(s.knowledge[0].via, "path");
         assert!(s.repo.is_none());
         assert_eq!(
             s.queue.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),

@@ -55,7 +55,7 @@ const settingsDraft = (it) => sset.draft[it.key] || { value: it.kind === "bool" 
 
 function settingsTally(d) {
   const t = d.tally, bits = [`${t.total} settings`, `${t.overridden} changed from the default`];
-  if (t.windows) bits.push(`${t.windows} window${t.windows === 1 ? "" : "s"}${t.next_end_text ? `, next ends ${esc(t.next_end_text)}` : ""}`);
+  if (t.windows) bits.push(`${t.windows} window${t.windows === 1 ? "" : "s"}${shownFull(t.next_end_text) ? `, next ends ${esc(shownFull(t.next_end_text))}` : ""}`);
   const warn = [];
   if (t.stale) warn.push(`<span class="warn">${t.stale} standing override${t.stale === 1 ? "" : "s"} older than ${t.stale_days} days: promote or end ${t.stale === 1 ? "it" : "each"}</span>`);
   if (t.unreadable) warn.push(`<span class="bad">${t.unreadable} unreadable: a bad row stops its readers</span>`);
@@ -141,7 +141,7 @@ function settingsRender() {
   if (!el || st.tab !== "settings" || [fleetT, barsT, liveHoldT, liveWatchT, recentT].some((t) => t.repaint())) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
-    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
     bars: () => innerWrap("settings", "bars", reg(settingsBars)),

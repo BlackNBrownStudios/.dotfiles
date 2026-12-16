@@ -52,16 +52,18 @@ const sections = () => [
 // /api/directory as hub_core::sites::DirHost rows under hub_core::table's summary (one `all` chip,
 // the section facet, each system's link).
 const dirAnswer = (rows, o = {}) => {
-  const counts = [...new Set(rows.map((r) => r.section))].map((v) => ({ value: v, n: rows.filter((r) => r.section === v).length, pct: 0, on: false, q: `section:${v}` }));
+  const counts = [...new Set(rows.map((r) => r.section.text))].map((v) => ({ value: v, n: rows.filter((r) => r.section.text === v).length, pct: 0, on: false, q: `section:${v}` }));
   const col = (key, role = "") => ({ key, sort: null, next_sort: key, next_dir: "desc", role });
   return { rows, skipped: [], unlisted: [], table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length,
     states: [{ name: "all", n: rows.length }], columns: [col("system", "lead"), col("section", "glance"), col("host")],
     facets: [{ key: "section", on: [], clear: "", values: counts }], links: rows.map((r) => ({ system: r.url })) }, ...o };
 };
+// A display::Shown name, as DirHost's name and section and the skipped and unlisted lists send one.
+const nm = (text) => ({ role: "title", text });
 const directory = () => dirAnswer([
-  { name: "Jellyfin", section: "Media", host: "jf.example", url: "https://jf.example" },
-  { name: "Photos", section: "Media", host: "ph.example", url: "https://ph.example" },
-  { name: "Grafana", section: "Ops", host: "g.example", url: "https://g.example" },
+  { name: nm("Jellyfin"), section: nm("Media"), host: "jf.example", url: "https://jf.example" },
+  { name: nm("Photos"), section: nm("Media"), host: "ph.example", url: "https://ph.example" },
+  { name: nm("Grafana"), section: nm("Ops"), host: "g.example", url: "https://g.example" },
 ]);
 const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
@@ -202,14 +204,14 @@ test("the Directory reads under the URL's view, so a section pick is a link", as
 });
 
 test("a host left out of the Directory is named, and an empty list says no data", async () => {
-  const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: ["Status"] });
+  const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: [nm("Status")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /Left out, no URL to open: Status/);
   assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><\/div>.*<div class="empty">no data<\/div>/);
 });
 
 test("a hub-core site with no host in the list is named as not read", async () => {
-  const h = await draw(answer(vitals()), sections(), { ...directory(), unlisted: ["Ops"] });
+  const h = await draw(answer(vitals()), sections(), { ...directory(), unlisted: [nm("Ops")] });
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /No host in the site list, [^:]+: Ops/);
 });

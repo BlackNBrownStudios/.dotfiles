@@ -427,6 +427,11 @@ pub mod read {
         with(d, Role::Note, Shown::note_kept)
     }
 
+    /// [`Shown::note_lines`] read from a snapshot.
+    pub fn note_lines<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_lines)
+    }
+
     /// [`note_kept`] for a list of them.
     pub fn notes_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
         list(d, Role::Note, Shown::note_kept)

@@ -65,11 +65,11 @@ impl Row for SettingRow {
     fn val(&self, col: &str) -> Val {
         let it = &self.item;
         match col {
-            "setting" => cell(&it.label),
+            "setting" => cell(it.label.full()),
             "section" => cell(self.section.full()),
             // a locked row has no value to show, only the PR that changes it
             "value" if it.kind == "locked" => Val::None,
-            "value" => cell(&it.value_text),
+            "value" => cell(&it.value_str),
             "source" => cell(&it.source),
             "by" => cell(&it.by),
             "since" => cell(&it.since),
@@ -103,12 +103,12 @@ impl Row for SettingRow {
     fn text(&self) -> String {
         let it = &self.item;
         [
-            it.label.as_str(),
+            it.label.full(),
             &it.key,
-            &it.description,
+            it.description.full(),
             it.detail.full(),
             self.section.full(),
-            &it.value_text,
+            &it.value_str,
             &it.by,
         ]
         .join("\n")

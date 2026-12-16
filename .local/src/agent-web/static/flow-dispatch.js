@@ -43,7 +43,7 @@ function controlsFocus(r, hours) {
 
 function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
-  if (g.error) return errPanel(g.error, { card: true });
+  if (g.error) return errPanel(errText(g.error), { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
     `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
@@ -117,7 +117,7 @@ function dispatchControls(d) {
 // lets dispatchPaint repaint it alone.
 function dispatchInner() {
   return `<div id="q-dnow">${dispatchNow()}</div>` + (!sset.data ? readPanel(sset.err, "Reading the settings...")
-    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : dispatchControls(sset.data)));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : dispatchControls(sset.data)));
 }
 
 // settings.js's render calls this while Flow shows: the panel repaints in place, and the field in

@@ -39,6 +39,7 @@ const state = (target, bucket, o) => ({ target, session_id: target + "-id", buck
 // st, wst and shst are top-level consts of the page's scripts: the vm sees them, ctx does not.
 // The vm's arrays are another realm's: compare their JSON.
 const plain = (v) => JSON.parse(JSON.stringify(v));
+const note = (text) => ({ role: "note", text });
 const run = (code, d) => { ctx.__d = d; return vm.runInContext(code, ctx); };
 run(`var __api = api`);
 // A write goes out through mutate's reach, never api: the tests' api stub answers it as the server
@@ -79,7 +80,7 @@ function setup() {
     agents: [agent("hub/a:1"), agent("hub/b:1", { parked: true }), agent("hub/shep:1"), agent("hub/c:1")],
     watch: { state: { sessions: [state("hub/a:1", "WORKING", { pr: "12", ci: "PASS", eta: "14:05" }), state("hub/b:1", "NEEDS"), state("lab/x:1", "STALLED")] }, transitions: [],
       lanes: { t0: 0, until: 86400000, lanes: [{ target: "a:1", gone: false, segs: [{ a: 0, b: 86400000, key: "WORKING", span: "00:00-00:00" }] }, { target: "old:2", gone: true, segs: [] }] } },
-    shep: { target: "hub/shep:1", status: "idle", pass: { flags: [], why: "", now: "pass 0123abcd running, 4m:", attach: "tmux attach -t sh", last: "no verdict on record", totals: "last 24h: 1 passes, 0 nudges, 0 escalations, 0 skips; 2 due, 0 skipped, 0 paged" }, ledger: { due: [{}, {}] }, rundowns: [] },
+    shep: { target: "hub/shep:1", status: "idle", pass: { flags: [], why: note(""), now: note("pass 0123abcd running, 4m:"), attach: "tmux attach -t sh", last: note("no verdict on record"), totals: note("last 24h: 1 passes, 0 nudges, 0 escalations, 0 skips; 2 due, 0 skipped, 0 paged") }, ledger: { due: [{}, {}] }, rundowns: [] },
   });
   // The page already holds these answers (query.js), so a show reads only what is stale or missing.
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
@@ -558,7 +559,7 @@ test("the Shepherd inner tab draws its chat, pass and due lines only while it sh
   assert.match(html, /<div class="rd-body muted">last 24h: 1 passes/);
   run(`shst.data = Object.assign({}, shst.data, { pass: null, pass_error: "exit 1" }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /fleet-shepherd stats gave nothing: exit 1\./, "a failed read is named, never a page of zeros");
-  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: ["stuck", "2 unhandled, 3 checks in a row"], why: "no pass for 3h", now: "no pass on record", attach: "", last: "no verdict on record", totals: "t" }, pass_error: null }); renderShepherd()`);
+  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: [{ role: "note", text: "stuck" }, { role: "note", text: "2 unhandled, 3 checks in a row" }], why: { role: "note", text: "no pass for 3h" }, now: { role: "note", text: "no pass on record" }, attach: "", last: { role: "note", text: "no verdict on record" }, totals: { role: "note", text: "t" } }, pass_error: null }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /<div class="pills"><span class="pill ask">stuck<\/span><span class="pill ask">2 unhandled, 3 checks in a row<\/span><\/div><div class="rd-body">no pass for 3h<\/div>/);
 });
 

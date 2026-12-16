@@ -592,10 +592,10 @@ const costs = {
 
 // Settings: hub_core::settings_page::Page, what /api/settings answers (agent-web src/settings.rs).
 const setItem = (key, label, kind, value, def, source, extra = {}) => ({
-  key, label, kind, value, value_text: String(value), default: def, default_text: String(def), source,
-  source_text: source === "override" ? "override since Mon 09:00" : source === "window" ? "window to Tue 22:00" : "default",
-  until: null, by: source === "default" ? "" : "agent-web", since: source === "default" ? "" : "Mon 09:00", min: null, max: null, values: [], range: "",
-  description: "How far past the line a session may start.", reader: "claude-acct room", scope: "fleet", level: "ok", note: shown("note", ""), overridden: source !== "default", stale: false,
+  key, label: shown("name", label), kind, value, value_text: String(value), default: def, default_text: String(def), source,
+  source_text: shown("sub", source === "override" ? "override since Mon 09:00" : source === "window" ? "window to Tue 22:00" : "default"),
+  until: null, by: source === "default" ? "" : "agent-web", since: source === "default" ? "" : "Mon 09:00", min: null, max: null, values: [], range: shown("sub", ""),
+  description: shown("note", "How far past the line a session may start."), reader: "claude-acct room", scope: "fleet", level: "ok", note: shown("note", ""), overridden: source !== "default", stale: false,
   schedule: [{ value: String(value), from: "-", until: "-", by: "agent-web", state: "In force", start: null, can_end: source !== "default" }, { value: String(def), from: "-", until: "-", by: "config file", state: "Default", start: null, can_end: false }],
   ...extra,
 });
@@ -608,16 +608,16 @@ const PROJECT_SWITCHES = [
 const SETTING_COLS = ["setting", "section", "value", "source", "by", "since"];
 const SETTING_STATES = ["all", "changed", "window", "stale", "human", "locked"];
 const FLEET_SETTINGS = [
-  setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: "0 to 50", stale: true, section: { role: "title", text: "Pace" } }),
-  setItem("pace.BURN_OVER_PCT", "Burn allowance", "int", 400, 200, "window", { min: 100, max: 1000, range: "100 to 1000", section: { role: "title", text: "Pace" } }),
+  setItem("pace.PACE_SLACK_PCT", "Pace slack", "int", 9, 5, "override", { min: 0, max: 50, range: shown("sub", "0 to 50"), stale: true, section: { role: "title", text: "Pace" } }),
+  setItem("pace.BURN_OVER_PCT", "Burn allowance", "int", 400, 200, "window", { min: 100, max: 1000, range: shown("sub", "100 to 1000"), section: { role: "title", text: "Pace" } }),
   ...rows(10, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
-  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: "A pushed tag cannot be taken back.", file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
+  setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
 const BARS_SETTINGS = [setItem("kpi.judge_precision_min", "Judge precision", "int", 90, 90, "default", { section: { role: "title", text: "KPI bars" } })];
 const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
 const settings = {
   error: null,
-  tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: "Tue 22:00", stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: shown("sub", "Tue 22:00"), stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
   fleet: settingTable(FLEET_SETTINGS),
   bars: settingTable(BARS_SETTINGS),
   // Only Flow's sections ride as groups: Fleet's and Bars' keys are the two tables above.

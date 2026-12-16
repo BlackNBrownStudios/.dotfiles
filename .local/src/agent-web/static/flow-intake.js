@@ -53,7 +53,7 @@ function gatesBody(t) {
 function intakeProjects() {
   const g = sset.projects;
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
-  if (g.error) return errPanel(g.error, { card: true });
+  if (g.error) return errPanel(errText(g.error), { card: true });
   return errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }) + gatesT.html() +
     `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes projects --switches</code> lists them.</div>`;
 }
@@ -68,7 +68,7 @@ function intakeGates(d) {
 
 function intakeInner() {
   const gates = !sset.data ? readPanel(sset.err, "Reading the settings...")
-    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : intakeGates(sset.data));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : intakeGates(sset.data));
   return intakeHours() + gates;
 }
 
