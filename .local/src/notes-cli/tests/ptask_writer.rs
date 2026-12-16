@@ -979,25 +979,48 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
         h.board()
     );
     // A brief that opens with a dash is a value, not a flag.
-    ok(&agent(
-        &h,
-        &["edit", "dm-1", "--brief", "- step one\n- step two"],
-    ));
+    let dashed = format!("- step one\n- step two\n{GOAL}\n{CHECK}");
+    ok(&agent(&h, &["edit", "dm-1", "--brief", &dashed]));
     assert_eq!(
         board_details(&h, "dm-1").join("\n"),
-        "- step one\n- step two",
+        dashed,
         "{}",
         h.board()
     );
-    // An empty brief clears it: agent-queue retask to a one-line task leaves the row its words alone.
-    ok(&agent(&h, &["edit", "dm-1", "--brief", ""]));
-    assert!(board_details(&h, "dm-1").is_empty(), "{}", h.board());
 
     let out = agent(
         &h,
         &["edit", "dm-1", "--brief", "x", "--text", "feat(board): y"],
     );
     assert!(!out.status.success(), "--brief with --text is refused");
+}
+
+/// ar-9989: `edit --brief` asks the ready check's brief test (`needs_brief`) before it writes, as
+/// `split` does: a brief with no `goal:` (ar-9902 was shaped with ctx/approach/test/check alone),
+/// or none at all, would leave the open agent row unbriefed and dispatch would shape it again.
+#[test]
+fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
+    let h = Home::new("brief-refused");
+    ok(&agent(&h, &["add", "fix(menu): it flickers #size/s"]));
+    let before = h.board();
+    for brief in [
+        "ctx: seen in the nightly\napproach: debounce\ncheck: the menu test passes",
+        "goal: the menu holds still",
+        "",
+    ] {
+        let out = agent(&h, &["edit", "dm-1", "--brief", brief]);
+        assert!(!out.status.success(), "{brief:?} was taken: {}", h.board());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unbriefed"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(h.board(), before, "{brief:?} wrote the sheet");
+    }
+    // NEGATIVE CONTROL: a goal plus a check is a brief, and it is written.
+    let good = "goal: the menu holds still\ncheck: the flicker test passes";
+    ok(&agent(&h, &["edit", "dm-1", "--brief", good]));
+    assert_eq!(board_details(&h, "dm-1").join("\n"), good, "{}", h.board());
 }
 
 /// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
