@@ -31,14 +31,13 @@ STDOUT_OPS = {">", ">>", ">|", "&>", "&>>"}
 
 READ_MSG = (
     "large-read-guard: {path} has {lines}+ lines, past Read's 2,000-line page, and the session "
-    "re-sends whatever it reads on every later request. Find the part you need first "
-    "(`rg -n -C 8 <symbol> {path}`), then Read it with offset and limit. To read the first page "
-    "anyway, call Read again with limit set."
+    "re-sends whatever it reads on every later request. Print the part you need with its lines in "
+    "one call: `rgs <pattern> {path}`. To read the first page anyway, call Read again with limit set."
 )
 CAT_MSG = (
     "large-read-guard: `cat` prints all of {path} ({lines}+ lines) into the context, and the "
-    "session re-sends it on every later request. Print only the part you need: "
-    "`rg -n -C 8 <symbol> {path}`, `sed -n '<a>,<b>p' {path}` or `head -n <N> {path}`."
+    "session re-sends it on every later request. Print only the part you need, with its lines in "
+    "one call: `rgs <pattern> {path}`, or `head -n <N> {path}` for the first page."
 )
 
 
