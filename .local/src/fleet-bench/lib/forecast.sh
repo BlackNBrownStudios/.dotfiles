@@ -379,7 +379,7 @@ epics_read_forecast() {
 # and no ".md" in its task names none and is left out
 EPICS_JQ='
 def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
-def by_epic: map(select(.epic != null)) | group_by(.epic) | map({key: .[0].epic, value: .}) | from_entries;
+def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
 def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
 def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
   | select(($PB[.plan | split("/") | last] | not) and all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique;
