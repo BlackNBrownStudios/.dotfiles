@@ -133,33 +133,108 @@ dependents() {
 # directory line of fleet is a bash tool tree its build only hashes (its one include_str! of one sits
 # in a #[test], the rust tier's), whose own tests the picker finds by verb (ar-8506). Why: a test names
 # agent-queue, never src/queue/hold.rs, so #5705's hold.rs change picked no agent_queue file and
-# went green while two agent_queue_holds.bats tests failed (ar-9382).
+# went green while two agent_queue_holds.bats tests failed (ar-9382). A change only to a crate's own
+# files rebuilds only the binaries whose code reaches it (crate_bins): a binary is affected only when
+# it runs changed code, and a bin that names no path into a module runs none of it (ci-queue-run-pick P4).
 fronts() {
-  local name t c l links crates seed
+  local name t c b l links all crates seed own files rest
+  local -A reach=()
   # shellcheck source=../.local/lib/crate-links.sh
   . "$ROOT/.local/lib/crate-links.sh"
   links=$(
     crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
       t=${t#"$ROOT/"}
-      printf '%s .local/bin/%s\n' "${t%%/target/*}" "$name"
+      printf '%s %s .local/bin/%s\n' "${t%%/target/*}" "${t##*/}" "$name"
     done
   )
   [ -n "$links" ] || return 0
-  crates=$("$DIR/rust-crates.sh")
-  seed=$(
-    for c in $crates; do
+  all=$("$DIR/rust-crates.sh")
+  own=$(
+    for c in $all; do
       awk -v p="$c/" 'index($0, p) == 1 { f = 1 } END { exit !f }' <<<"$1" && echo "$c"
     done
-    # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
-    awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
-      ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n'
   )
+  # A file line of any crate: agent-core embeds priorities.json, and the fronts build from agent-core.
+  files=$(awk 'NR == FNR { if ($1 !~ /^#/ && $2 != "" && $2 !~ /\/$/) in_[$2] = in_[$2] " " $1; next }
+    ($0 in in_) { print substr(in_[$0], 2) }' "$DIR/rust-inputs.txt" - <<<"$1" | tr ' ' '\n' | grep . | sort -u || true)
+  seed=$(printf '%s\n%s\n' "$own" "$files" | grep . | sort -u || true)
   [ -n "$seed" ] || return 0
-  crates=$(dependents "$crates" "$(sort -u <<<"$seed")")
-  while read -r c l; do
-    grep -qxF "$c" <<<"$crates" && echo "$l"
+  crates=$(dependents "$all" "$seed")
+  while read -r c b l; do
+    grep -qxF "$c" <<<"$crates" || continue
+    # Every binary of a crate a dependency or an embedded file rebuilt; of a crate whose own files
+    # are all that changed in its build, only those that reach the change.
+    if [ -z "${reach[$c]+x}" ]; then
+      rest=$(grep -vxF "$c" <<<"$seed" || true)
+      if ! grep -qxF "$c" <<<"$own" || grep -qxF "$c" <<<"$files" ||
+        { [ -n "$rest" ] && grep -qxF "$c" <<<"$(dependents "$all" "$rest")"; }; then
+        reach[$c]='*'
+      else
+        reach[$c]=$(crate_bins "$c" "$(awk -v p="$c/" 'index($0, p) == 1' <<<"$1")")
+      fi
+    fi
+    { [ "${reach[$c]}" = '*' ] || grep -qxF "$b" <<<"${reach[$c]}"; } && echo "$l"
   done <<<"$links"
   return 0
+}
+
+# crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
+# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
+# every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
+# module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
+# depth. A change to src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
+# that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
+# macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
+# word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
+# of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
+# src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
+crate_bins() {
+  local c=$1 src=$ROOT/$1/src p rel m mods bins f
+  local -A refs=() changed=() bfile=()
+  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
+  mods=$(sed -nE 's/^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;.*/\3/p' "$src/lib.rs" | sort -u)
+  # name<TAB>path of each [[bin]], from Cargo.toml.
+  bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
+    s && /^name[[:space:]]*=/ { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n) }
+    s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
+    s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
+  [ -n "$bins" ] || { echo '*'; return 0; }
+  while IFS=$'\t' read -r b f; do bfile[$b]=$f; done <<<"$bins"
+  while read -r p; do
+    [ -n "$p" ] || continue
+    rel=${p#"$c"/}
+    m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
+    if awk -F'\t' -v r="$rel" '$2 == r { f = 1 } END { exit !f }' <<<"$bins"; then changed[$rel]=1
+    elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
+    else echo '*'; return 0
+    fi
+  done <<<"$2"
+  # refs <files...>: the top modules the files name as a path or in a use statement.
+  _refs() {
+    local text uses w out=""
+    text=$(cat "$@" 2>/dev/null)
+    uses=$(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' || true)
+    for w in $mods; do
+      grep -qE "(^|[^A-Za-z0-9_])$w::" <<<"$text" || grep -qE "(^|[^A-Za-z0-9_])$w([^A-Za-z0-9_]|$)" <<<"$uses" || continue
+      out+=$w$'\n'
+    done
+    printf '%s' "$out"
+  }
+  refs[@root]=$(grep -vE '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;' "$src/lib.rs" | _refs /dev/stdin)
+  for m in $mods; do
+    refs[$m]=$(_refs $( { [ -f "$src/$m.rs" ] && echo "$src/$m.rs"; [ -d "$src/$m" ] && find "$src/$m" -name '*.rs'; } | sort))
+  done
+  local seen new k
+  for b in "${!bfile[@]}"; do
+    [ -n "${changed[${bfile[$b]}]+x}" ] && { echo "$b"; continue; }
+    seen=$(printf '%s\n%s' "$(_refs "$ROOT/$c/${bfile[$b]}")" "${refs[@root]}" | grep . | sort -u || true)
+    new=$seen
+    while [ -n "$new" ]; do
+      new=$(for k in $new; do printf '%s' "${refs[$k]-}"; done | grep . | sort -u | grep -vxFf <(printf '%s\n' "$seen") || true)
+      seen=$(printf '%s\n%s\n' "$seen" "$new" | grep . | sort -u)
+    done
+    for k in $seen; do [ -n "${changed[$k]+x}" ] && { echo "$b"; break; }; done
+  done | sort -u
 }
 
 [ -n "$base" ] || full "not a pull request"

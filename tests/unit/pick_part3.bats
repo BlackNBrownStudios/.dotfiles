@@ -157,7 +157,7 @@ load 'pick'
   local f
   PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"rebuilds .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench,"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
   # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
@@ -170,6 +170,25 @@ load 'pick'
   PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   [[ "$stderr" != *rebuilds* ]] || fail "stderr: $stderr"
+}
+
+@test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
+  local c want
+  # module -> the fronts that name it, directly or through another module; lib.rs, build.rs and
+  # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
+  while IFS='|' read -r c want; do
+    PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
+    assert_success
+    [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
+  done <<'EOF2'
+.local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
+.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
+.local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
+.local/src/fleet/src/forge.rs|.local/bin/fleet-forge
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge
+EOF2
 }
 
 
