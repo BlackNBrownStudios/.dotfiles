@@ -5,7 +5,7 @@
 #
 # A trace dir is what tests/helpers/fn-trace/hook.bash wrote in one fast shard of a run with
 # FN_TRACE=1 (tests.yml's fn-trace-<tier>-<index> artifacts): a file a test file run, named by its path
-# under tests/ with `/` as `%`, one `<path>\t<function>` line a repo function that file's run called.
+# under tests/ with `/` as `%` and `.trace` added, one `<path>\t<function>` line a repo function that file's run called.
 # The map is for HEAD of the checkout this script sits in, which must be the commit the run tested:
 #   # fn-trace <sha>
 #   T\t<test>\t<blobs>            each .bats file of the fast tiers (test-pick.sh _test_pick_trace_tests);
@@ -29,9 +29,9 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Every trace line as `<test>\t<path>\t<function>`, and every traced test.
 # A test that ran has a file, empty when it called no repo function.
-find "$@" -maxdepth 1 -type f -printf '%f\n' | tr % / | sort -u >"$tmp/ran"
-find "$@" -maxdepth 1 -type f -size +0 -print0 | xargs -0 -r awk -F'\t' '
-  FNR == 1 { t = FILENAME; sub(/.*\//, "", t); gsub(/%/, "/", t) }
+find "$@" -maxdepth 1 -type f -name '*.trace' -printf '%f\n' | sed 's/\.trace$//' | tr % / | sort -u >"$tmp/ran"
+find "$@" -maxdepth 1 -type f -name '*.trace' -size +0 -print0 | xargs -0 -r awk -F'\t' '
+  FNR == 1 { t = FILENAME; sub(/.*\//, "", t); sub(/\.trace$/, "", t); gsub(/%/, "/", t) }
   NF == 2 { print t "\t" $0 }' | sort -u >"$tmp/raw"
 # Each path as the file it is: a link (.local/bin) or a `..` inside the repo resolved.
 cut -f2 "$tmp/raw" | sort -u >"$tmp/paths"

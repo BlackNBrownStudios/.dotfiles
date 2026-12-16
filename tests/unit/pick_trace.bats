@@ -53,13 +53,13 @@ EOF
 
 @test "the hook records each repo function a test's run called, and a file for a test that called none" {
   fix_init
-  run cat "$TRACE/unit%fleet_dispatch%run_land.bats"
+  run cat "$TRACE/unit%fleet_dispatch%run_land.bats.trace"
   assert_line -p ".local/src/fleet-dispatch/lib/start.sh"$'\t'"land_brief"
   assert_line -p ".local/src/fleet-dispatch/fleet-dispatch"$'\t'"cmd_run"
-  run cat "$TRACE/unit%fleet_dispatch%run_plain.bats"
+  run cat "$TRACE/unit%fleet_dispatch%run_plain.bats.trace"
   assert_line -p ".local/src/fleet-dispatch/fleet-dispatch"$'\t'"cmd_run"
   refute_output -p land_brief
-  [ -f "$TRACE/unit%other.bats" ] && [ ! -s "$TRACE/unit%other.bats" ]
+  [ -f "$TRACE/unit%other.bats.trace" ] && [ ! -s "$TRACE/unit%other.bats.trace" ]
   # A test outside the repo's tests/ is never written.
   BATS_TEST_FILENAME=/elsewhere/x.bats PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" \
     bash "$FIX/.local/src/fleet-dispatch/fleet-dispatch" status
@@ -71,7 +71,7 @@ EOF
   fix_init
   printf '@test "e" {\n  env -i fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/blind.bats"
   git -C "$FIX" add -A && fix_commit blind
-  : >"$TRACE/unit%fleet_dispatch%blind.bats"
+  : >"$TRACE/unit%fleet_dispatch%blind.bats.trace"
   run --separate-stderr "$FIX/tests/fn-trace.sh" "$TRACE"
   assert_success
   assert_line "# fn-trace $(git -C "$FIX" rev-parse HEAD)"

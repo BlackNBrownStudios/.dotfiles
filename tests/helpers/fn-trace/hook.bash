@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # hook.bash - the BASH_ENV of a traced run (tests/run-bats.sh with FN_TRACE=1): every bash process the
 # run starts, bats and each script a test runs, sources it, and it records the repo functions each
-# test file reaches, `<path>\t<function>` a line, into $PICK_TRACE_DIR/<the file under tests/, / as %>.
+# test file reaches, `<path>\t<function>` a line, into $PICK_TRACE_DIR/<the file under tests/, / as %>.trace
+# (not .bats: a scan of tests/ for test files would take the trace directory for a test directory).
 # tests/fn-trace.sh builds the function-to-test map pick.sh reads from those files
 # (.local/lib/test-pick.sh, test_pick_trace).
 #
@@ -42,7 +43,7 @@ _pick_trace() {
     esac
   done
   # At exit the file is made even when empty: tests/fn-trace.sh reads a test with no file as not run.
-  [ -z "$_pt_out" ] && [ -n "${2-}" ] || printf '%s' "$_pt_out" >>"$PICK_TRACE_DIR/${_pt_t//\//%}" 2>/dev/null || :
+  [ -z "$_pt_out" ] && [ -n "${2-}" ] || printf '%s' "$_pt_out" >>"$PICK_TRACE_DIR/${_pt_t//\//%}.trace" 2>/dev/null || :
 }
 set -T
 # The trap's own text passes over a function this process has seen return, so each one costs a call
