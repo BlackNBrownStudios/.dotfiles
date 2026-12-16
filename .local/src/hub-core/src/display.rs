@@ -173,6 +173,13 @@ impl Shown {
         Shown::note_led("", raw)
     }
 
+    /// A registry's text as its author wrote it (a setting's conf comment block, drawn with its
+    /// line breaks): `text` is its one-line cut, `full` keeps the words and lines uncleaned.
+    pub fn note_lines(raw: &str) -> Shown {
+        let raw = raw.trim();
+        Shown::fit(Role::Note, &one_line(raw), raw)
+    }
+
     /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
     /// leave the tail room under the caps, so a long text never cuts the count off.
     pub fn note_ending(raw: &str, tail: &str) -> Shown {
@@ -446,6 +453,11 @@ pub mod read {
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Note, Shown::note)
+    }
+
+    /// [`Shown::note_lines`] for an optional field, read as `note_opt` is.
+    pub fn note_lines_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_lines)
     }
 
     /// [`name`] for an optional field, read as `note_opt` is.
@@ -797,6 +809,21 @@ mod tests {
         assert_eq!(plain.t, cut);
         // Neither shape: an error, not an empty title.
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
+    }
+
+    /// A setting's `why` is its conf's comment block, drawn with its line breaks
+    /// (`.sdet .why { white-space: pre-line }`): its whole words keep their lines, ticks and ids.
+    #[test]
+    fn a_registry_text_keeps_its_lines_whole() {
+        let why = "2026-11-02: cut to 3 (`pace.conf`, ar-1234)\n2026-11-09: back to 4";
+        let s = Shown::note_lines(why);
+        assert_eq!(s.full(), why);
+        assert!(!s.text().contains('\n'), "{}", s.text());
+        let one = Shown::note_lines("a short `line`");
+        assert_eq!(
+            (one.text(), one.full()),
+            ("a short `line`", "a short `line`")
+        );
     }
 
     /// A name cleaned of its `type(area):` head can lead with a slash word (`/book passes ...`,

@@ -701,8 +701,8 @@ pub(crate) fn page_field(part: &PagePart, p: Palette, w: usize) -> Line<'static>
         _ => None,
     };
     let text = match url {
-        Some(u) => format!("{}  {u}", part.text),
-        None => part.text.text().to_string(),
+        Some(u) => format!("{}  {u}", part.text.full()),
+        None => part.text.full().to_string(),
     };
     let style = if part.warn {
         p.warn()

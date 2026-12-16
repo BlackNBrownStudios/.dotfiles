@@ -81,7 +81,7 @@ impl Stages {
             })
             .collect();
         Stages {
-            error: holds.error.as_ref().map(|e| format!("holds: {e}")),
+            error: holds.error.as_ref().map(|e| format!("holds: {}", e.full())),
             states: reg.states,
             rows,
             loops: reg.loops,

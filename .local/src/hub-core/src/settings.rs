@@ -65,13 +65,13 @@ pub struct Setting {
     pub values: Option<Vec<String>>,
     pub scope: Option<String>,
     pub reader: Option<String>,
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
     pub description: Option<Shown>,
     /// The longer text behind the one-line `description`, shown on hover and in the opened row.
     #[serde(deserialize_with = "crate::display::read::note_opt")]
     pub detail: Option<Shown>,
     /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
     pub why: Option<Shown>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
@@ -81,7 +81,7 @@ pub struct Setting {
     /// A locked row's code, the file a PR changes to change it.
     pub file: Option<String>,
     /// Why a locked row is locked.
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
     pub reason: Option<Shown>,
 }
 
