@@ -153,6 +153,63 @@ STUB
   assert_output --partial 'usage'
 }
 
+# 2026-12-12 (ar-9452): Sessions waiting on you read 483.7 session-hours over 24h with no bound, check or watch.
+# waiting_fixture: seven samples 10 minutes apart: t/w waits on the human (NEEDS) in all of them, t/x only in
+# the last two, t/h (held open by the human) throughout, and t/s is STALLED throughout, which is no wait.
+waiting_fixture() {
+  local i
+  for ((i = 0; i <= 6; i++)); do
+    { rowj 'session_id: "w", target: "t/w", bucket: "NEEDS"'
+      rowj "session_id: \"x\", target: \"t/x\", bucket: \"$([ "$i" -ge 5 ] && echo NEEDS || echo WORKING)\""
+      rowj 'session_id: "h", target: "t/h", labels: ["manual"], bucket: "NEEDS"'
+      rowj 'session_id: "s", target: "t/s", bucket: "STALLED"'
+    } > "$SNAP"
+    sample_at $((i * 600))
+  done
+}
+
+@test "bottleneck --check waiting: a session waiting on you now past waiting_session_hours_max trips it, naming each; a held session and a stall do not; an answered wait clears it (ar-9452)" {
+  waiting_fixture
+  printf '%s\n' waiting_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_failure 1
+  assert_output '1 session waiting on you now, unanswered past 0.5h: t/w 1h'
+  printf '%s\n' waiting_session_hours_max=0.1 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_failure 1
+  assert_output '2 sessions waiting on you now, unanswered past 0.1h: t/w 1h, t/x 0.2h'
+  # NEGATIVE CONTROL: the same wait inside the bound passes quietly
+  printf '%s\n' waiting_session_hours_max=1 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_success
+  assert_output ''
+  # the human answers t/w: it works again, and the next pass is clear while the window's sum keeps the row
+  printf '%s\n' waiting_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  rowj 'session_id: "w", target: "t/w", bucket: "WORKING"' > "$SNAP"
+  sample_at 4200
+  BENCH_NOW=$((T0 + 4200 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_success
+  assert_output ''
+  BENCH_NOW=$((T0 + 4200 + 60)) run "$SUBJECT" bottleneck --json
+  assert_equal "$(jq -r '.rows[] | select(.key == "waiting") | .top[0].target' <<<"$output")" t/w
+}
+
+@test "bottleneck --check waiting: no bound, a bound the window can never reach or a stale sampler exits 2, never a quiet pass (ar-9452)" {
+  waiting_fixture
+  : > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check waiting
+  assert_failure 2
+  assert_output --partial 'no waiting_session_hours_max'
+  printf '%s\n' waiting_session_hours_max=24 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 60)) BENCH_WINDOW_H=24 run "$SUBJECT" bottleneck --check waiting
+  assert_failure 2
+  assert_output --partial 'can never trip'
+  printf '%s\n' waiting_session_hours_max=0.5 > "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3600 + 1500)) run "$SUBJECT" bottleneck --check waiting
+  assert_failure 2
+  assert_output --partial 'older than 20 minutes'
+}
+
 # stub_pools <name hours jobs>...: Prometheus answers the finished-job wait queries with those pools'
 # job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool;
 # the low-water query gets the result rows in \$low_rows (none by default: an unreadable low-water row)
@@ -278,10 +335,10 @@ stub_low() {
   assert_output --partial 'no dispatch series'
 }
 
-@test "bottleneck --check with no name runs the stall, pool and low-water checks, each its line, the worst exit code (ar-5153, ar-9453)" {
+@test "bottleneck --check with no name runs the stall, wait, pool and low-water checks, each its line, the worst exit code (ar-5153, ar-9452, ar-9453)" {
   standing_fixture
   low_rows='{"metric":{"topic":"agents_a_summary_dispatch"},"value":[1,"2"]}' stub_pools "unity 30.5 61"
-  printf '%s\n' stalled_session_hours_max=0.5 pool_wait_hours_max=24 low_water_hours_max=24 > "$KPI_THRESHOLDS"
+  printf '%s\n' stalled_session_hours_max=0.5 waiting_session_hours_max=0.5 pool_wait_hours_max=24 low_water_hours_max=24 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 1
   assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
