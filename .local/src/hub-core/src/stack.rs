@@ -105,7 +105,7 @@ pub struct Skill {
     #[serde(rename = "name")]
     pub skill: String,
     pub category: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub description: Shown,
     /// `public` or `private`: the repo its SKILL.md lives in.
     pub repo: String,
@@ -167,7 +167,7 @@ pub struct Finding {
     /// What it names: a path, or `30d` for an unused skill. Sent as `item`.
     #[serde(rename = "item")]
     pub target: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub detail: Shown,
 }
 
@@ -269,7 +269,7 @@ pub struct Agent {
     pub model: String,
     pub tools: String,
     pub repo: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub description: Shown,
 }
 
@@ -382,7 +382,7 @@ impl Row for Hook {
 /// One rule of `rules.jsonl`, as `fleet-bench rules --json` states it today.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub rule: Shown,
     /// `invariant` or `provisional`.
     pub kind: String,
@@ -401,11 +401,11 @@ pub struct Rule {
     pub state: String,
     /// The hue of `state`, judged once here (`Row::TONES`) for both surfaces.
     pub level: Level,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub today: Shown,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub revisit: Shown,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub why: Shown,
 }
 
@@ -535,7 +535,7 @@ pub struct Flow {
     /// The row's Flow cell, the name the flow and picture routes find it by. Sent as `flow`.
     #[serde(rename = "flow")]
     pub flow_id: String,
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub question: Shown,
     /// As the table writes it, `~/<path>#<anchor>`.
     pub source: String,
@@ -549,7 +549,7 @@ pub struct Flow {
     /// The hue of `state`, judged once here (`Row::TONES`) for both surfaces.
     pub level: Level,
     /// What is broken, one line each.
-    #[serde(deserialize_with = "crate::display::read::notes")]
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
     pub why: Vec<Shown>,
     /// The doc, anchor and picture files the flow and picture routes read; written with the rest
     /// so a kept read (agent-web's, across a restart) still opens them.
@@ -773,13 +773,13 @@ fn read_flows(paths: &Paths, errors: &mut Vec<String>) -> Vec<Flow> {
             };
             Flow {
                 flow_id: c[fi].clone(),
-                question: Shown::note(&c[qi]),
+                question: Shown::note_kept(&c[qi]),
                 source: c[di].clone(),
                 picture,
                 checked,
                 state: state.to_string(),
                 level: Flow::level_of(state),
-                why: Shown::notes(why),
+                why: why.iter().map(|w| Shown::note_kept(w)).collect(),
                 doc,
                 anchor: anchor.to_string(),
                 svg,
@@ -994,7 +994,7 @@ fn read_skills(paths: &Paths, errors: &mut Vec<String>) -> Vec<Skill> {
             Some(Skill {
                 skill: fm.get("name").cloned().unwrap_or(dir_name),
                 category: fm.get("metadata.category").cloned().unwrap_or_default(),
-                description: Shown::note(fm.get("description").map_or("", String::as_str)),
+                description: Shown::note_kept(fm.get("description").map_or("", String::as_str)),
                 repo: repo_of(&file, &paths.private),
                 paths: fm.get("paths").map(|p| list(p)).unwrap_or_default(),
                 ..Default::default()
@@ -1054,7 +1054,7 @@ fn read_agents(paths: &Paths, errors: &mut Vec<String>) -> Vec<Agent> {
                     .map(|t| list(t).join(", "))
                     .unwrap_or_default(),
                 repo: repo_of(&p, &paths.private),
-                description: Shown::note(fm.get("description").map_or("", String::as_str)),
+                description: Shown::note_kept(fm.get("description").map_or("", String::as_str)),
             })
         })
         .collect();
@@ -1095,7 +1095,7 @@ fn read_drift(dir: &Path, errors: &mut Vec<String>) -> (String, BTreeMap<String,
         by.entry(skill.to_string()).or_default().push(Finding {
             kind: f["type"].as_str().unwrap_or_default().to_lowercase(),
             target: f["item"].as_str().unwrap_or_default().to_string(),
-            detail: Shown::note(f["detail"].as_str().unwrap_or_default()),
+            detail: Shown::note_kept(f["detail"].as_str().unwrap_or_default()),
         });
     }
     let day = format!("{}-{}-{}", &day[..4], &day[4..6], &day[6..]);
@@ -1266,7 +1266,7 @@ fn read_rules(runner: &dyn Runner, errors: &mut Vec<String>) -> Vec<Rule> {
         .map(|r| {
             let state = s(&r["state"]);
             Rule {
-                rule: Shown::note(&s(&r["rule"])),
+                rule: Shown::note_kept(&s(&r["rule"])),
                 kind: s(&r["kind"]),
                 source: s(&r["source"]),
                 form: s(&r["form"]),
@@ -1280,9 +1280,9 @@ fn read_rules(runner: &dyn Runner, errors: &mut Vec<String>) -> Vec<Rule> {
                 // fleet-bench decides the state, the one verdict `rules --check` fails on too.
                 state: state.clone(),
                 level: Rule::level_of(&state),
-                today: Shown::note(&s(&r["today"])),
-                revisit: Shown::note(&s(&r["revisit"])),
-                why: Shown::note(&s(&r["why"])),
+                today: Shown::note_kept(&s(&r["today"])),
+                revisit: Shown::note_kept(&s(&r["revisit"])),
+                why: Shown::note_kept(&s(&r["why"])),
             }
         })
         .collect()

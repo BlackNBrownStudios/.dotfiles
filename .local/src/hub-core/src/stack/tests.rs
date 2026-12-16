@@ -110,7 +110,7 @@ const ARCH: &str = "# map\n\n## Flows\n\n| Flow | Question | Defined in | Pictur
 
 const STATES_MD: &str = "# states\n\n## Close verdict\n\n![close](close.svg)\n\nOne chain.\n\n```sh\n# not a heading\n```\n\n### Changing it\n\nRun the diff.\n\n## The chain: `a` -> b\n\nA then B.\n";
 
-const RULES: &str = r#"[{"rule":"cap at 50","kind":"provisional","number":"50","confidence":"high","state":"moved"},{"rule":"never force push","kind":"invariant","state":"ok"},{"rule":"old","kind":"provisional","state":"stale"},{"rule":"cap read from config","kind":"provisional","number":"max_live in sources","confidence":"low","value":2,"state":"ok"},{"rule":"copied cap","kind":"provisional","number":"3","confidence":"low","value":3,"state":"restates"},{"rule":"elsewhere","kind":"invariant","state":"absent"},{"rule":"asks are filed","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a namesake elsewhere","kind":"invariant","source":"/x/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a broken enforcer","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"stale"}]"#;
+const RULES: &str = r#"[{"rule":"cap at 50","kind":"provisional","number":"50","confidence":"high","state":"moved"},{"rule":"never force push","kind":"invariant","state":"ok","why":"restates `git push -f` (ar-4846) #high"},{"rule":"old","kind":"provisional","state":"stale"},{"rule":"cap read from config","kind":"provisional","number":"max_live in sources","confidence":"low","value":2,"state":"ok"},{"rule":"copied cap","kind":"provisional","number":"3","confidence":"low","value":3,"state":"restates"},{"rule":"elsewhere","kind":"invariant","state":"absent"},{"rule":"asks are filed","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a namesake elsewhere","kind":"invariant","source":"/x/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a broken enforcer","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"stale"}]"#;
 
 #[test]
 fn each_part_is_read_from_its_own_store() {
@@ -128,6 +128,16 @@ fn each_part_is_read_from_its_own_store() {
     assert_eq!(sh.category, "monitoring");
     assert_eq!(sh.calls, Some(5), "spans summed across the day snapshots");
     assert_eq!(sh.runners, ["fleet-shepherd"]);
+    let push = s
+        .rules
+        .iter()
+        .find(|r| r.rule == "never force push")
+        .unwrap();
+    assert_eq!(
+        push.why.full(),
+        "restates `git push -f` (ar-4846) #high",
+        "kept as written"
+    );
     assert_eq!(
         sh.drift_words(),
         ["deadpath"],

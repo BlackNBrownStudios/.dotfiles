@@ -79,8 +79,8 @@ impl Stages {
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
                 resource: s.hold.clone(),
                 owner: s.owner.clone(),
-                passes: s.passes.as_deref().map(Shown::note),
-                question: s.question.as_deref().map(Shown::note),
+                passes: s.passes.as_deref().map(Shown::note_kept),
+                question: s.question.as_deref().map(Shown::note_kept),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
