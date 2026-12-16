@@ -375,6 +375,6 @@ fn open(a: &App) -> Option<(Kind, &str)> {
 
 fn schedule(kind: &str, name: &str, page: &str) -> Schedule {
     let mut r = Schedule::default();
-    (r.kind, r.name, r.page) = (kind.into(), name.into(), page.into());
+    (r.kind, r.id, r.page) = (kind.into(), name.into(), page.into());
     r
 }

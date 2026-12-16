@@ -1058,7 +1058,7 @@ fn a_refresh_keeps_the_selected_schedule_and_a_query_takes_every_key() {
         schedule("ci", "a", ""),
         schedule("ci", "b", ""),
     ]));
-    assert_eq!(a.selected_schedule().map(|r| r.name.as_str()), Some("b"));
+    assert_eq!(a.selected_schedule().map(|r| r.id.as_str()), Some("b"));
     a.handle(key('/'));
     a.handle(key('q'));
     a.handle(key('2'));

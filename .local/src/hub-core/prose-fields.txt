@@ -16,6 +16,7 @@ key actor
 key agent
 key alertname
 key alias
+key all_cells # the Sections table All PRs row, cell by cell (sections.rs)
 key anchor
 key answered_by
 key app
@@ -80,8 +81,10 @@ key completed_at
 key consumer
 key context_md
 key count
+key coverage_state
 key created
 key created_at
+key cron_specs # a workflow file's cron lines, verbatim (schedules.rs)
 key currency
 key cut_workflow
 key date
@@ -331,6 +334,7 @@ key state
 key states
 key status
 key status_date
+key step
 key stream
 key stuck
 key suite
@@ -435,44 +439,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open run_detail.rs conclusion 4
-open run_detail.rs cost_text 2
-open run_detail.rs coverage 1
-open run_detail.rs coverage_text 1
-open run_detail.rs header 1
-open run_detail.rs name 4
-open run_detail.rs steps_text 1
-open run_detail.rs took_text 1
-open run_detail.rs wait_text 1
-open run_page.rs compared 1
-open run_page.rs failing 1
-open run_page.rs label 1
-open run_page.rs message 1
-open run_page.rs name 4
-open run_page.rs notes 1
-open run_page.rs place 1
-open run_page.rs reached 1
-open run_page.rs size_text 1
-open run_page.rs subject 1
-open run_page.rs text 1
-open run_page.rs took_text 1
-open run_page.rs trigger 1
-open schedules.rs after 1
-open schedules.rs before 1
-open schedules.rs conclusion 1
-open schedules.rs crons 1
-open schedules.rs error 2
-open schedules.rs inside 1
-open schedules.rs name 4
-open schedules.rs open 1
-open schedules.rs purpose 2
-open schedules.rs state_why 1
-open schedules.rs streak_word 1
-open schedules.rs triage 1
-open sections.rs all 1
-open sections.rs head 1
-open sections.rs notes 1
-open sections.rs section 1
 open session_actions.rs items 1
 open session_actions.rs words 1
 open session_page.rs fact 1

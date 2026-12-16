@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{Run, RunKey};
+use crate::display::Shown;
 use crate::table::{Row, Val};
 
 /// A run that finished this recently may still get its jobs from the next 10-minute import.
@@ -54,10 +55,14 @@ impl Record {
 #[serde(default)]
 pub struct Job {
     pub id: u64,
-    pub name: String,
+    /// The job's name in its workflow, the key its row and log are found by.
+    #[serde(rename = "name")]
+    pub job: String,
     /// `queued`, `in_progress` or `completed`: the job API's; the archive may not carry it.
     pub status: Option<String>,
-    pub conclusion: Option<String>,
+    /// The job API's `conclusion` (`success`, `failure`, ...); none while it runs.
+    #[serde(rename = "conclusion")]
+    pub result: Option<String>,
     pub runner_name: Option<String>,
     pub labels: Vec<String>,
     pub created_at: Option<String>,
@@ -78,8 +83,11 @@ pub struct Job {
 #[serde(default)]
 pub struct Step {
     pub number: u32,
-    pub name: String,
-    pub conclusion: Option<String>,
+    /// The step's name in its job, the key a failing step is named by.
+    #[serde(rename = "name")]
+    pub step: String,
+    #[serde(rename = "conclusion")]
+    pub result: Option<String>,
     pub started_at: Option<String>,
     pub completed_at: Option<String>,
 }
@@ -128,35 +136,40 @@ pub fn took_text(secs: Option<i64>) -> String {
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct StepRow {
-    pub name: String,
-    pub conclusion: String,
+    #[serde(rename = "name")]
+    pub step: String,
+    #[serde(rename = "conclusion")]
+    pub result: String,
     pub took: Option<i64>,
 }
 
 /// One job of the opened run, with the words its row draws.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct JobRow {
-    pub name: String,
-    pub conclusion: String,
+    #[serde(rename = "name")]
+    pub job: String,
+    /// The job's conclusion, empty while it runs; the JSON keeps `conclusion`.
+    #[serde(rename = "conclusion")]
+    pub result: String,
     /// The kind of slot it asked for (`pool`, `light`, `forgejo`), `hosted`, or `-` unrun.
     pub class: String,
     /// Created to started.
     pub wait: Option<i64>,
     /// Started to completed.
     pub took: Option<i64>,
-    pub wait_text: String,
-    pub took_text: String,
+    pub wait_text: Shown,
+    pub took_text: Shown,
     /// The runner's name, or `github-hosted`.
     pub runner: String,
     /// Minutes billed and their price (`cost_text`), as `schedules-sync` wrote them.
     pub billed_min: Option<f64>,
     pub cost_usd: Option<f64>,
     /// `$0.02`, `12m no rate` (minutes with no price), or `-` (not known).
-    pub cost_text: String,
+    pub cost_text: Shown,
     pub url: String,
     pub steps: Vec<StepRow>,
     /// `checkout 2s, submodules 11s, PlayMode 43m10`.
-    pub steps_text: String,
+    pub steps_text: Shown,
 }
 
 /// A conclusion the Jobs and Last runs tables' `failed` chip holds: a failure, a time-out, a
@@ -170,11 +183,11 @@ pub fn failed(conclusion: &str) -> bool {
 
 impl JobRow {
     /// Its conclusion, or `running` while it has none, as the page words it.
-    fn result(&self) -> &str {
-        if self.conclusion.is_empty() {
+    fn result_word(&self) -> &str {
+        if self.result.is_empty() {
             "running"
         } else {
-            &self.conclusion
+            &self.result
         }
     }
 }
@@ -194,8 +207,8 @@ impl Row for JobRow {
     fn val(&self, col: &str) -> Val {
         let secs = |s: Option<i64>| Val::from(s.map(|s| s as f64));
         match col {
-            "job" => Val::word(&self.name),
-            "result" => Val::word(self.result()),
+            "job" => Val::word(&self.job),
+            "result" => Val::word(self.result_word()),
             "class" => Val::word(&self.class),
             "wait" => secs(self.wait),
             "took" => secs(self.took),
@@ -207,9 +220,9 @@ impl Row for JobRow {
 
     fn in_state(&self, state: &str) -> bool {
         match state {
-            "failed" => failed(&self.conclusion),
-            "running" => self.conclusion.is_empty(),
-            "passed" => self.conclusion == "success",
+            "failed" => failed(&self.result),
+            "running" => self.result.is_empty(),
+            "passed" => self.result == "success",
             _ => true,
         }
     }
@@ -217,13 +230,12 @@ impl Row for JobRow {
     /// A bare word finds a job by its steps too (`PlayMode`).
     fn text(&self) -> String {
         [
-            &self.name,
-            &self.conclusion,
+            self.job.as_str(),
+            &self.result,
             &self.class,
             &self.runner,
-            &self.steps_text,
+            self.steps_text.full(),
         ]
-        .map(String::as_str)
         .join("\n")
         .to_lowercase()
     }
@@ -251,17 +263,18 @@ pub struct RunDetail {
     /// Billed minutes of the jobs with minutes and no price.
     pub unpriced_min: f64,
     /// `$0.03`, `$0.03 + 12m no rate`, `12m no rate` or `-`: never $0 for a run nothing priced.
-    pub cost_text: String,
-    /// `complete`, `partial`, `pending` or `unavailable`.
-    pub coverage: String,
-    pub coverage_text: String,
+    pub cost_text: Shown,
+    /// `live`, `complete`, `partial`, `pending` or `unavailable`; the JSON keeps `coverage`.
+    #[serde(rename = "coverage")]
+    pub coverage_state: String,
+    pub coverage_text: Shown,
     pub jobs: Vec<JobRow>,
     /// Every attempt of this run in the ledger, this one included.
     pub attempts: Vec<u32>,
     /// `#42871773354 Tests (affected)  red  46m`.
-    pub title: crate::display::Shown,
+    pub title: Shown,
     /// `end to end 46m | before first job 2m | runner time 1h42 | class gate | cost $0.82 | tested a1b2c3 | complete`.
-    pub header: String,
+    pub header: Shown,
     /// The run page's sections, filled when the run is opened (`builds::detail`).
     pub page: Option<crate::run_page::Page>,
 }
@@ -345,25 +358,25 @@ fn job_row(j: &Job) -> JobRow {
         .steps
         .iter()
         .map(|s| StepRow {
-            name: s.name.clone(),
-            conclusion: s.conclusion.clone().unwrap_or_default(),
+            step: s.step.clone(),
+            result: s.result.clone().unwrap_or_default(),
             took: span(ts(&s.started_at), ts(&s.completed_at)),
         })
         .collect();
     let steps_text = steps
         .iter()
-        .map(|s| format!("{} {}", s.name, took_text(s.took)))
+        .map(|s| format!("{} {}", s.step, took_text(s.took)))
         .collect::<Vec<_>>()
         .join(", ");
     let wait = span(created, started);
     JobRow {
-        name: j.name.clone(),
-        conclusion: j.conclusion.clone().unwrap_or_default(),
+        job: j.job.clone(),
+        result: j.result.clone().unwrap_or_default(),
         class,
         wait,
         took,
-        wait_text: took_text(wait),
-        took_text: took_text(took),
+        wait_text: Shown::note(&took_text(wait)),
+        took_text: Shown::note(&took_text(took)),
         runner: if is_hosted {
             "github-hosted".into()
         } else {
@@ -371,10 +384,10 @@ fn job_row(j: &Job) -> JobRow {
         },
         billed_min: j.billed_min,
         cost_usd: j.cost_usd,
-        cost_text: cost_text(j.billed_min, j.cost_usd),
+        cost_text: Shown::note(&cost_text(j.billed_min, j.cost_usd)),
         url: j.url.clone().unwrap_or_default(),
         steps,
-        steps_text,
+        steps_text: Shown::note(&steps_text),
     }
 }
 
@@ -446,6 +459,7 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         coverage.to_string(),
     ]
     .join(" | ");
+    let header = Shown::sub(&header);
     let title = format!(
         "#{} {}  {}  {}",
         run.id,
@@ -465,12 +479,12 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         billed_min,
         cost_usd,
         unpriced_min,
-        cost_text: cost_line,
-        coverage: coverage.into(),
-        coverage_text,
+        cost_text: Shown::note(&cost_line),
+        coverage_state: coverage.into(),
+        coverage_text: Shown::note(&coverage_text),
         jobs: rows,
         attempts,
-        title: crate::display::Shown::name(&title),
+        title: Shown::name(&title),
         header,
         page: Default::default(),
     }
@@ -569,10 +583,10 @@ mod tests {
     fn the_jobs_table_filters_by_facet_chip_and_a_step_word() {
         use crate::table::View;
         let job = |name: &str, conclusion: &str, class: &str, steps: &str| JobRow {
-            name: name.into(),
-            conclusion: conclusion.into(),
+            job: name.into(),
+            result: conclusion.into(),
             class: class.into(),
-            steps_text: steps.into(),
+            steps_text: Shown::note(steps),
             ..JobRow::default()
         };
         let jobs = [
@@ -580,9 +594,8 @@ mod tests {
             job("unit", "failure", "pool", "PlayMode 43m10"),
             job("e2e", "", "pool", ""),
         ];
-        let names = |v: View| -> Vec<String> {
-            v.summary(&jobs).0.iter().map(|j| j.name.clone()).collect()
-        };
+        let names =
+            |v: View| -> Vec<String> { v.summary(&jobs).0.iter().map(|j| j.job.clone()).collect() };
         assert_eq!(
             names(View::new::<JobRow>("class:pool", "", "", "")),
             ["unit", "e2e"]

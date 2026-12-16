@@ -808,7 +808,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
 fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
     let s = |name: &str, streak: i32, purpose: &str| {
         let mut r = crate::schedules::Schedule::default();
-        r.name = name.into();
+        r.id = name.into();
         r.kind = "timer".into();
         r.streak = streak;
         r.state = if streak < 0 {
@@ -816,7 +816,7 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
         } else {
             crate::reading::JobState::Ok
         };
-        r.purpose = purpose.into();
+        r.purpose = crate::display::Shown::note(purpose);
         r
     };
     let sch = crate::schedules::Schedules {

@@ -518,7 +518,7 @@ function costsSections(d) {
   if (!b || !b.table) return "";
   return fold("csec", secHead("", "Sections", tblCount(b.table)),
     tblBlock("s", "costs-sec", b.table, "search, or section:agent-web", () => sectionRows(b)) +
-    `<div class="muted fold">${b.notes.map(esc).join(" ")}</div>`,
+    `<div class="muted fold">${b.notes.map((n) => esc(shownFull(n))).join(" ")}</div>`,
     { k: "sections", id: "sec-sections", open: secOpen(cost.open, "sections") });
 }
 

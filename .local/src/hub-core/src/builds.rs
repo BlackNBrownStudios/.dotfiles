@@ -950,7 +950,7 @@ pub fn pass_by_runner(
         else {
             continue;
         };
-        let Some(green) = verdict(j.conclusion.as_deref()) else {
+        let Some(green) = verdict(j.result.as_deref()) else {
             continue;
         };
         let Some(done) = run_detail::ts(&j.completed_at).filter(|&t| t < until) else {
@@ -1231,10 +1231,10 @@ pub fn job_log(
         run_page::record_of(o, run, rec.as_ref()).map_err(Upstream)?
     };
     let job = run_page::job_in(held, run, id).map_err(Refused)?;
-    if job.conclusion.is_none() {
+    if job.result.is_none() {
         return Err(Refused(format!(
             "job {} has not ended: its forge serves the log once it does",
-            job.name
+            job.job
         )));
     }
     let url = job.url.ok_or_else(|| {

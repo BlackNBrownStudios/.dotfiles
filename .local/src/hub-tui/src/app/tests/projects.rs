@@ -948,8 +948,8 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let opened = |title: &str| hub_core::run_detail::RunDetail {
         title: hub_core::display::Shown::name(title),
-        header: "end to end 46m | complete".into(),
-        coverage: "complete".into(),
+        header: hub_core::display::Shown::sub("end to end 46m | complete"),
+        coverage_state: "complete".into(),
         ..Default::default()
     };
     a.handle(Msg::BuildDetail(gen + 9, Box::new(Ok(opened("#9 stale")))));

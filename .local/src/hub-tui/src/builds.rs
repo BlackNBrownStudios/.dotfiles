@@ -6,6 +6,7 @@
 //! quarantine rides the same read and is drawn in Infra's Tests section (`quarantine`).
 
 use hub_core::builds::{self, Builds, Run, RunKey, Scope, KEEP_DAYS};
+use hub_core::display::Shown;
 use hub_core::quarantine;
 use hub_core::releases::Level;
 use hub_core::run_detail::{JobRow, RunDetail};
@@ -218,7 +219,7 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![Line::styled(d.title.text().to_string(), p.head())];
     // The header breaks between its parts rather than run past the pane.
     let mut line = String::new();
-    for part in d.header.split(" | ") {
+    for part in d.header.full().split(" | ") {
         if !line.is_empty() && 2 + line.len() + 3 + part.len() > w {
             out.push(Line::styled(format!("  {line}"), p.dim()));
             line.clear();
@@ -229,8 +230,11 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         line.push_str(part);
     }
     out.push(Line::styled(format!("  {line}"), p.dim()));
-    if d.coverage != "complete" {
-        out.push(Line::styled(format!("  {}", d.coverage_text), p.warn()));
+    if d.coverage_state != "complete" {
+        out.push(Line::styled(
+            format!("  {}", d.coverage_text.full()),
+            p.warn(),
+        ));
     }
     if let Some(page) = &d.page {
         page_head(&mut out, page, p, w);
@@ -254,10 +258,10 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
     }
     for (j, line) in d.jobs.iter().zip(it) {
         out.push(indent(line));
-        let failed = !matches!(j.conclusion.as_str(), "" | "success" | "skipped");
+        let failed = !matches!(j.result.as_str(), "" | "success" | "skipped");
         if !j.steps_text.is_empty() && (failed || (j.took.is_some() && j.took == longest)) {
             out.push(Line::styled(
-                format!("    > steps: {}", j.steps_text),
+                format!("    > steps: {}", j.steps_text.full()),
                 p.dim(),
             ));
         }
@@ -281,16 +285,16 @@ fn job_table(jobs: &[JobRow], p: Palette, w: usize) -> Vec<Line<'static>> {
     let rows: Vec<Vec<Cell>> = jobs
         .iter()
         .map(|j| {
-            let name = match j.conclusion.as_str() {
-                "" | "success" | "skipped" => j.name.clone().into(),
-                _ => cell(j.name.clone(), p.bad()),
+            let name = match j.result.as_str() {
+                "" | "success" | "skipped" => j.job.clone().into(),
+                _ => cell(j.job.clone(), p.bad()),
             };
             vec![
                 name,
                 j.class.clone().into(),
-                j.wait_text.clone().into(),
-                j.took_text.clone().into(),
-                j.cost_text.clone().into(),
+                j.wait_text.full().to_string().into(),
+                j.took_text.full().to_string().into(),
+                j.cost_text.full().to_string().into(),
                 j.runner.clone().into(),
             ]
         })
@@ -353,7 +357,7 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         let pr = k.pr.map(|n| format!(" (#{n})")).unwrap_or_default();
         row(
             out,
-            format!("{}{pr} {}", k.sha, k.subject),
+            format!("{}{pr} {}", k.sha, k.subject.full()),
             Style::default(),
             w,
         );
@@ -387,19 +391,19 @@ fn page_head(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
         };
         row(
             out,
-            format!("{tag}{} {} {}", f.tier, f.suite, f.name),
+            format!("{tag}{} {} {}", f.tier, f.suite, f.test),
             p.bad(),
             w,
         );
         if !f.message.is_empty() {
-            row(out, format!("  {}", f.message), p.dim(), w);
+            row(out, format!("  {}", f.message.full()), p.dim(), w);
         }
     }
     if t.more > 0 {
         row(out, format!("and {} more failed", t.more), p.dim(), w);
     }
     if !t.compared.is_empty() {
-        row(out, t.compared.clone(), p.dim(), w);
+        row(out, t.compared.full().to_string(), p.dim(), w);
     }
     for e in &t.errors {
         row(out, e.full().to_string(), p.warn(), w);
@@ -417,18 +421,18 @@ fn page_stages(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) 
             .jobs
             .iter()
             .map(|j| {
-                let step = if j.failing.is_empty() {
+                let step = if j.step.is_empty() {
                     String::new()
                 } else {
-                    format!(" at {}", j.failing)
+                    format!(" at {}", j.step)
                 };
-                format!("{} {} {}{step}", j.name, j.state, j.took_text)
+                format!("{} {} {}{step}", j.job, j.state, j.took_text.full())
             })
             .collect();
         let bad = col.jobs.iter().any(|j| j.state == "red");
         row(
             out,
-            format!("{}: {}", col.label, jobs.join(", ")),
+            format!("{}: {}", col.label.full(), jobs.join(", ")),
             if bad { p.bad() } else { Style::default() },
             w,
         );
@@ -456,7 +460,7 @@ fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usiz
         };
         row(
             out,
-            format!("{} {} {}{when}", x.name, x.size_text, x.place),
+            format!("{} {} {}{when}", x.artifact, x.size_text.full(), x.source),
             if x.expired { p.dim() } else { Style::default() },
             w,
         );
@@ -470,30 +474,30 @@ fn page_artifacts(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usiz
 fn page_chain(out: &mut Vec<Line<'static>>, page: &Page, p: Palette, w: usize) {
     let c = &page.chain;
     out.push(Line::styled("Chain", p.head()));
-    row(
-        out,
-        format!("started by {}", c.trigger),
-        Style::default(),
-        w,
-    );
+    row(out, format!("started by {}", c.event), Style::default(), w);
     if let Some(u) = &c.upstream {
-        row(out, format!("after {}", u.text), Style::default(), w);
+        row(out, format!("after {}", u.text.full()), Style::default(), w);
     }
     if let Some(r) = &c.release {
-        row(out, format!("release {}", r.text), Style::default(), w);
+        row(
+            out,
+            format!("release {}", r.text.full()),
+            Style::default(),
+            w,
+        );
         if !c.reached.is_empty() {
             row(
                 out,
-                format!("reached {}", c.reached.join(", ")),
+                format!("reached {}", Shown::joined(&c.reached, ", ")),
                 Style::default(),
                 w,
             );
         }
     }
     for n in &c.notes {
-        row(out, n.clone(), p.dim(), w);
+        row(out, n.full().to_string(), p.dim(), w);
     }
-    row(out, c.flow.text.clone(), p.dim(), w);
+    row(out, c.flow.text.full().to_string(), p.dim(), w);
 }
 
 fn indent(mut l: Line<'static>) -> Line<'static> {
@@ -749,7 +753,7 @@ pub mod tests {
     #[test]
     fn a_job_shows_its_cost() {
         let mut j = job(1, "cachyos-x8664-main-pool-1", 2590);
-        j.cost_text = "33m no rate".into();
+        j.cost_text = Shown::note("33m no rate");
         let out: Vec<String> = detail_lines(&opened(vec![j]), Palette { no_color: true }, 100)
             .iter()
             .map(plain)
@@ -930,14 +934,14 @@ pub mod tests {
 
     fn job(i: usize, runner: &str, took: i64) -> hub_core::run_detail::JobRow {
         hub_core::run_detail::JobRow {
-            name: format!("shard {i}"),
-            conclusion: "success".into(),
+            job: format!("shard {i}"),
+            result: "success".into(),
             class: "aws/on-demand".into(),
             took: Some(took),
-            wait_text: "21m".into(),
-            took_text: hub_core::run_detail::took_text(Some(took)),
+            wait_text: Shown::note("21m"),
+            took_text: Shown::note(&hub_core::run_detail::took_text(Some(took))),
             runner: runner.into(),
-            steps_text: "checkout 2s, PlayMode 43m10".into(),
+            steps_text: Shown::note("checkout 2s, PlayMode 43m10"),
             ..Default::default()
         }
     }
@@ -945,10 +949,10 @@ pub mod tests {
     fn opened(jobs: Vec<hub_core::run_detail::JobRow>) -> RunDetail {
         RunDetail {
             title: hub_core::display::Shown::name("#42871773354 Tests (affected)  red  46m"),
-            header:
-                "end to end 46m | before first job 2m | runner time 1h42 | tested a1b2c3 | complete"
-                    .into(),
-            coverage: "complete".into(),
+            header: hub_core::display::Shown::sub(
+                "end to end 46m | before first job 2m | runner time 1h42 | tested a1b2c3 | complete",
+            ),
+            coverage_state: "complete".into(),
             jobs,
             ..Default::default()
         }
@@ -989,8 +993,8 @@ pub mod tests {
     #[test]
     fn every_one_of_130_jobs_draws_and_a_partial_read_says_so() {
         let mut d = opened((0..130).map(|i| job(i, "hp-victus-light-1", 60)).collect());
-        d.coverage = "partial".into();
-        d.coverage_text = "partial: 130 jobs so far".into();
+        d.coverage_state = "partial".into();
+        d.coverage_text = Shown::note("partial: 130 jobs so far");
         let p = Palette { no_color: true };
         let out: Vec<String> = detail_lines(&d, p, 80).iter().map(plain).collect();
         assert_eq!(
@@ -1026,9 +1030,9 @@ pub mod tests {
                 since: "#41 (a1b2c3d, green)".into(),
                 commits: vec![Commit {
                     sha: "d4e5f6a".into(),
-                    subject:
-                        "fix(x): a subject long enough to be clipped at the pane edge, not wrapped"
-                            .into(),
+                    subject: Shown::note_kept(
+                        "fix(x): a subject long enough to be clipped at the pane edge, not wrapped",
+                    ),
                     pr: Some(7),
                 }],
                 more: 2,
@@ -1039,23 +1043,23 @@ pub mod tests {
                 failed: vec![FailedTest {
                     tier: "playmode".into(),
                     suite: "S".into(),
-                    name: "T".into(),
-                    message: "Expected 1 but was 2".into(),
+                    test: "T".into(),
+                    message: Shown::note("Expected 1 but was 2"),
                     new: true,
                     quarantined: false,
                 }],
-                compared: "against #40 on main (1 new)".into(),
+                compared: Shown::note("against #40 on main (1 new)"),
                 ..Default::default()
             },
             stages: Stages {
                 source: "archive".into(),
                 columns: vec![Stage {
-                    label: "Stage 1".into(),
+                    label: Shown::sub("Stage 1"),
                     jobs: vec![StageJob {
-                        name: "shard 1".into(),
+                        job: "shard 1".into(),
                         state: "red".into(),
-                        took_text: "1m".into(),
-                        failing: "PlayMode".into(),
+                        took_text: Shown::note("1m"),
+                        step: "PlayMode".into(),
                         ..Default::default()
                     }],
                 }],
@@ -1065,26 +1069,26 @@ pub mod tests {
                 says: Shown::note("2 artifacts, 88M live"),
                 items: vec![
                     Artifact {
-                        name: "release-binks-mac".into(),
-                        size_text: "88M".into(),
+                        artifact: "release-binks-mac".into(),
+                        size_text: Shown::note("88M"),
                         expires: "2026-12-01T00:00:00Z".into(),
-                        place: "store".into(),
+                        source: "store".into(),
                         ..Default::default()
                     },
                     Artifact {
-                        name: "release-binks-old".into(),
-                        size_text: "10B".into(),
+                        artifact: "release-binks-old".into(),
+                        size_text: Shown::note("10B"),
                         expired: true,
-                        place: "github".into(),
+                        source: "github".into(),
                         ..Default::default()
                     },
                 ],
                 ..Default::default()
             },
             chain: Chain {
-                trigger: "pull_request".into(),
+                event: "pull_request".into(),
                 flow: Hop {
-                    text: "Flow: binks".into(),
+                    text: Shown::name("Flow: binks"),
                     href: String::new(),
                 },
                 ..Default::default()
@@ -1134,7 +1138,7 @@ pub mod tests {
             },
             chain: Chain {
                 flow: Hop {
-                    text: "Flow: binks".into(),
+                    text: Shown::name("Flow: binks"),
                     href: String::new(),
                 },
                 ..Default::default()

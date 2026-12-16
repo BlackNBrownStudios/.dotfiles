@@ -1082,7 +1082,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
             }
             _ => return None,
         };
-        Some(row(r.name.clone(), sub, level, None))
+        Some(row(r.id.clone(), sub, level, None))
     }))
 }
 

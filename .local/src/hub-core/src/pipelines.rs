@@ -399,8 +399,8 @@ fn base_of(repo: &CiRepo) -> &str {
 fn built<'a>(s: &'a Sources, runs: &'a [Run], errors: &mut Vec<String>) -> Vec<Built<'a>> {
     let mut out = vec![];
     for repo in &s.ci.repos {
-        if let Some(e) = repo.error.as_deref().filter(|e| !e.is_empty()) {
-            errors.push(format!("{}: {e}", repo.repo));
+        if let Some(e) = repo.error.as_ref().filter(|e| !e.is_empty()) {
+            errors.push(format!("{}: {}", repo.repo, e.full()));
         }
         let mine: Vec<&Run> = runs
             .iter()
@@ -481,7 +481,7 @@ fn step_end(s: &Sources, slug: &str, base: &str, files: &[(File, Vec<&Run>)]) ->
     let fired = s
         .runners
         .get(slug)
-        .and_then(|n| s.starts.iter().find(|st| &st.name == n))
+        .and_then(|n| s.starts.iter().find(|st| &st.runner == n))
         .and_then(|st| st.fired)?;
     let step: Vec<&Run> = files
         .iter()
@@ -512,7 +512,7 @@ fn one<'a>(
     step_end: Option<i64>,
 ) -> Built<'a> {
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.attempt.cmp(&a.attempt)));
-    let crons: &[String] = f.wf.map_or(&[], |w| &w.crons);
+    let crons: &[String] = f.wf.map_or(&[], |w| &w.cron_specs);
     let short = slug.rsplit('/').next().unwrap_or(slug);
     let mut row = Pipeline {
         forge: "github".into(),
@@ -524,7 +524,7 @@ fn one<'a>(
     };
     row.pipeline = Shown::name(&match (f.night, f.wf) {
         (Some((_, t)), _) => t.to_string(),
-        (None, Some(w)) if !w.name.is_empty() => w.name.clone(),
+        (None, Some(w)) if !w.workflow.is_empty() => w.workflow.clone(),
         _ => one_title(&runs).unwrap_or_else(|| {
             base_name(f.path)
                 .trim_end_matches(".yml")
@@ -552,7 +552,7 @@ fn one<'a>(
     let start = on
         .then(|| s.runners.get(slug))
         .flatten()
-        .and_then(|n| s.starts.iter().find(|st| &st.name == n));
+        .and_then(|n| s.starts.iter().find(|st| &st.runner == n));
     if on {
         row.runner = s.runners.get(slug).cloned();
     }
@@ -564,7 +564,7 @@ fn one<'a>(
         meets = "workflow_dispatch";
         row.schedule = st.schedule.clone();
         row.next = st.next;
-        row.next_row = st.name.clone();
+        row.next_row = st.runner.clone();
         // A `wide` member is due `LATE_SECS` after the night step finished, not after the start.
         let from = if wide { step_end } else { st.fired };
         due = st
@@ -580,7 +580,7 @@ fn one<'a>(
             .iter()
             .filter_map(|c| schedules::cron_next(c, s.at))
             .min();
-        row.next_row = format!("{short} / {}", f.wf.map_or("", |w| w.name.as_str()));
+        row.next_row = format!("{short} / {}", f.wf.map_or("", |w| w.workflow.as_str()));
         due = crons
             .iter()
             .filter_map(|c| schedules::cron_prev(c, s.at - LATE_SECS))
@@ -757,10 +757,10 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
     })?;
     let wf = b.wf;
     Some(Detail {
-        purpose: wf.and_then(|w| w.purpose.as_deref()).map(Shown::note),
+        purpose: wf.and_then(|w| w.purpose.clone()),
         crons: wf.map_or(vec![], |w| {
             Shown::notes(
-                (w.crons.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
+                (w.cron_specs.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
             )
         }),
         jobs: Shown::note(&wf.map_or(String::new(), |w| schedules::layers(&w.jobs))),
@@ -844,7 +844,7 @@ mod tests {
             ci: state(),
             runners: BTreeMap::from([("Org/game".into(), "game-night".into())]),
             starts: vec![Starts {
-                name: "game-night".into(),
+                runner: "game-night".into(),
                 schedule: "22:00 daily".into(),
                 next: Some(NOW + 10 * H),
                 fired: Some(fired),
