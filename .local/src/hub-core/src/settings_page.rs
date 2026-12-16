@@ -342,6 +342,23 @@ fn source_of(k: &Setting, unreadable: bool) -> &'static str {
     }
 }
 
+/// A setting's label, else its key less the group prefix.
+fn label_of(k: &Setting) -> String {
+    k.label.as_ref().map_or_else(
+        || {
+            k.key
+                .split_once('.')
+                .map_or(k.key.clone(), |(_, n)| n.to_string())
+        },
+        |l| l.full().to_string(),
+    )
+}
+
+/// The whole words of an optional registry text, empty when the registry has none.
+fn full_or_empty(s: &Option<Shown>) -> String {
+    s.as_ref().map(|s| s.full().to_string()).unwrap_or_default()
+}
+
 fn item(s: &Settings, k: &Setting) -> Item {
     let held = holder(s, k);
     let locked = k.locked();
@@ -357,14 +374,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
     let (level, note) = health(s, k, unreadable, stale);
     Item {
         key: k.key.clone(),
-        label: k.label.as_ref().map_or_else(
-            || {
-                k.key
-                    .split_once('.')
-                    .map_or(k.key.clone(), |(_, n)| n.to_string())
-            },
-            |l| l.full().to_string(),
-        ),
+        label: label_of(k),
         kind: k.kind.clone(),
         value: k.value.clone(),
         value_text: text(&k.value),
@@ -380,27 +390,15 @@ fn item(s: &Settings, k: &Setting) -> Item {
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
-        description: k
-            .description
-            .as_ref()
-            .map(|d| d.full().to_string())
-            .unwrap_or_default(),
+        description: full_or_empty(&k.description),
         detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
-        why: k
-            .why
-            .as_ref()
-            .map(|w| w.full().to_string())
-            .unwrap_or_default(),
+        why: full_or_empty(&k.why),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
         rule: k.rule_id.clone().unwrap_or_default(),
         file: k.file.clone().unwrap_or_default(),
-        reason: k
-            .reason
-            .as_ref()
-            .map(|r| r.full().to_string())
-            .unwrap_or_default(),
+        reason: full_or_empty(&k.reason),
         level: level.into(),
         note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),
