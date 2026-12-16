@@ -746,19 +746,15 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=ok; echo "res=$x"'
   assert_success
   assert_output 'res=ok'
-  refute_output --partial 'WORKER_SECRET'
-  refute_output --partial 'top-secret-token'
 
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'echo a=b'
   assert_success
   assert_output 'a=b'
-  refute_output --partial 'WORKER_SECRET'
 
   # Same on this machine (_fh_here).
   FLEET_HOST=hp-victus WORKER_SECRET=top-secret-token run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=here; echo "res=$x"'
   assert_success
   assert_output 'res=here'
-  refute_output --partial 'WORKER_SECRET'
 
   # Calls with only NAME=VALUE args or an env flag are refused instead of printing env.
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1 B=2
