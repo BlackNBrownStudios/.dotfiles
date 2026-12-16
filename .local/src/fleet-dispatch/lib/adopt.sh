@@ -350,7 +350,7 @@ pr_snap_live() {
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one ask (ask_stuck, keyed by the
 # item's cause, else the PR, so a second item on that cause joins it) parks the item in waiting/ until the human
-# answers, and the answer requeues it with the decision; dispatch files no row about its own item (ar-9811). The
+# answers, and the answer requeues it with the decision (an answer the judge gave at post at once: park_on_ask); dispatch files no row about its own item (ar-9811). The
 # item is stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that ask (a push) starts the count again. The stamp quiets only the owners it
 # names, so a head whose fix-ci tries were spent and that later reads green still gets a lander,

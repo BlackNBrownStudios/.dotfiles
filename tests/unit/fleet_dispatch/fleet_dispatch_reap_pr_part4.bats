@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 200 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 220 (main run 48349454627's per-test JUnit times for these tests, plus 20 for the ar-9893 test; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
@@ -233,4 +233,32 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --agent add'
+}
+
+
+# 2026-12-15: agent-ask post ran the judge inline, which answered retry seconds after each ask; the answer went to the
+# asker's stderr only and no delivery ran, so ar-8863 sat in review, asked every pass, and was never requeued (ar-9893).
+@test "reap: a spent PR whose ask the judge answers at post goes back queued with its answer, once (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111 real id
+  pr_item OPEN
+  run cmd_reap
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "if [ \"\$1\" = post ] && [ -e '$NOTES_FIXTURE/ask.judge' ]; then id=\$('$real' \"\$@\" | tail -n 1) || exit; '$real' answer --by judge \"\$id\" retry >/dev/null 2>&1 || exit; echo \"\$id\"; exit 0; fi; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.judge"
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, requeued with ask $id's answer (retry))"
+  refute_output --partial 'left in review'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
+  # delivered once: a later pass neither asks again nor tags it twice
+  run cmd_reap
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.tags | split(" ")[] | select(. == $t)] | length')" 1
+  # NEGATIVE CONTROL: an ask nobody answered parks the item in waiting/ on it, untagged
+  rm "$NOTES_FIXTURE/ask.judge"
+  agent-queue set fix-crash fix_human= fix_tries= ask= "tags=" >/dev/null
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags // "" | test("ask:"))] | join("|")')" "waiting|false"
 }
