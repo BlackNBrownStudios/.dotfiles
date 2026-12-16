@@ -167,6 +167,7 @@ key intake
 key item_ids
 key item_text
 key items_from
+key janitor_topic # the janitor ntfy topic URL (signals.rs)
 key job
 key judge_call
 key judge_eval

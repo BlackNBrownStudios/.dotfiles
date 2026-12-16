@@ -182,12 +182,12 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
 #[test]
 fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
     let mut st = state();
-    st["unreadable"] = json!(["notes", "agentctl", "something-else"]);
+    st["unreadable"] = json!(["ntfy", "agentctl", "something-else"]);
     let h = build(Some(&st), None, None, None, NOW);
     assert_eq!(
         h.errors[..2],
         [
-            "notes could not be read, so no janitor lines are shown",
+            "ntfy could not be read, so no janitor lines are shown",
             "agentctl could not be read, so no budget stops are shown",
         ]
     );
