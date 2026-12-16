@@ -621,7 +621,7 @@ const BAR_CELLS: usize = 10;
 fn pace_error(v: &settings::View) -> String {
     v.error
         .as_ref()
-        .map_or("no pace config", Shown::text)
+        .map_or("no pace config", Shown::full)
         .to_string()
 }
 

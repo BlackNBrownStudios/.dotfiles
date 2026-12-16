@@ -355,8 +355,8 @@ fn label_of(k: &Setting) -> String {
 }
 
 /// The whole words of an optional registry text, empty when the registry has none.
-fn full_or_empty(s: &Option<Shown>) -> String {
-    s.as_ref().map(|s| s.full().to_string()).unwrap_or_default()
+fn full_or_empty(s: Option<&Shown>) -> String {
+    s.map_or("", Shown::full).to_string()
 }
 
 fn item(s: &Settings, k: &Setting) -> Item {
@@ -390,15 +390,15 @@ fn item(s: &Settings, k: &Setting) -> Item {
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
-        description: full_or_empty(&k.description),
+        description: full_or_empty(k.description.as_ref()),
         detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
-        why: full_or_empty(&k.why),
+        why: full_or_empty(k.why.as_ref()),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
         rule: k.rule_id.clone().unwrap_or_default(),
         file: k.file.clone().unwrap_or_default(),
-        reason: full_or_empty(&k.reason),
+        reason: full_or_empty(k.reason.as_ref()),
         level: level.into(),
         note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),

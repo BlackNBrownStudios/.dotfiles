@@ -45,10 +45,10 @@ pub struct Part {
 }
 
 impl Part {
-    pub fn new(label: &'static str, text: impl Into<String>) -> Part {
+    pub fn new(label: &'static str, text: impl AsRef<str>) -> Part {
         Part {
             label,
-            text: Shown::note_kept(&text.into()),
+            text: Shown::note_kept(text.as_ref()),
             ..Part::default()
         }
     }
