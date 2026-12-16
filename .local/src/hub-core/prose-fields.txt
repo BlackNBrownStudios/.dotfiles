@@ -41,6 +41,7 @@ key before_version
 key body_md
 key branch
 key brief_path
+key brief_target
 key bucket
 key budget_duration
 key budget_from
@@ -58,6 +59,7 @@ key category
 key cause_id
 key causes_from
 key chain_step
+key changelog_md
 key channel
 key channels
 key check_groups
@@ -91,11 +93,15 @@ key dept_tabs
 key device
 key dir
 key dispatch
+key domain
+key down_cause
 key draft_path
 key drift_day
+key driver
 key due
 key due_at
 key due_on
+key effect_mode
 key ended
 key ended_at
 key ends
@@ -108,8 +114,10 @@ key event
 key evidence_ref
 key exit
 key expires
+key extras_block
 key failed
 key failed_jobs
+key failure_log
 key fetched_at
 key fields
 key file
@@ -119,6 +127,7 @@ key firing
 key fixer
 key flag
 key focus_until
+key fold_keys
 key forecast
 key forge
 key forgejo
@@ -171,6 +180,7 @@ key ledger_line
 key level
 key lift_bound_from
 key link
+key live_rules
 key location
 key locked
 key log_line
@@ -196,9 +206,11 @@ key node
 key none
 key now_passing_tests
 key number
+key nunit_label
 key on
 key on_flow
 key op
+key open_key
 key opened
 key order
 key origin
@@ -230,10 +242,13 @@ key previews
 key prio
 key priority
 key probe_output
+key process
 key profile
 key project
 key project_href
 key projects
+key prompt_md
+key prompt_path
 key prompt_sha
 key proof
 key provenance
@@ -244,6 +259,7 @@ key queue
 key queue_item
 key r#ref
 key r#type
+key raw_line
 key read
 key reader
 key ready
@@ -261,6 +277,7 @@ key review
 key reviewer
 key role
 key rollout
+key rollup_md
 key route
 key route_key
 key route_model
@@ -317,6 +334,8 @@ key synced_at
 key system
 key tag
 key tag_glob
+key tag_line
+key tag_range
 key tags
 key takes
 key target
@@ -411,123 +430,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open fleet.rs caps 1
-open fleet.rs description 2
-open fleet.rs detail 2
-open fleet.rs effect 2
-open fleet.rs evidence 1
-open fleet.rs held_why 1
-open fleet.rs judge 1
-open fleet.rs legend 1
-open fleet.rs live 1
-open fleet.rs name 2
-open fleet.rs prompt 3
-open fleet.rs question 1
-open fleet.rs reason 2
-open fleet.rs role_desc 1
-open fleet.rs rule 2
-open fleet.rs said 1
-open fleet.rs text 2
-open fleet.rs trigger 1
-open fleet.rs unled 1
-open fleet.rs word 1
-open fleet.rs you 1
-open fleet/runner.rs action 1
-open fleet/runner.rs description 1
-open fleet/runner.rs evidence 1
-open fleet/runner.rs instructions 1
-open fleet/runner.rs name 2
-open fleet/runner.rs place 1
-open fleet/runner.rs value 1
-open fleet/who.rs doing 1
-open fleet/who.rs purpose 1
-open fleet/who.rs under 1
-open fleet_cost.rs burn 1
-open fleet_cost.rs cash 1
-open fleet_cost.rs coverage 1
-open fleet_cost.rs foot 1
-open fleet_cost.rs usd 1
-open fleet_cost.rs why 1
-open flow.rs age 1
-open flow.rs error 1
-open flow.rs hold 1
-open flow.rs item 1
-open flow.rs label 4
-open flow.rs line 1
-open flow.rs moves_note 1
-open flow.rs open 1
-open flow.rs passes 1
-open flow.rs question 2
-open flow.rs stages_error 1
-open flow.rs stop 2
-open flow.rs strip 1
-open flow.rs subject 1
-open flow.rs text 3
-open flow.rs time 1
-open flow.rs value 1
-open flow.rs why 1
-open flow/lanes.rs cols 1
-open flow/lanes.rs label 1
-open flow/lanes.rs step 1
-open focus.rs brief 1
-open focus.rs label 1
-open focus.rs markdown 3
-open focus.rs name 1
-open focus.rs rollup 1
-open focus.rs text 1
-open gateway.rs budget 1
-open gateway.rs fallback 1
-open gateway.rs head 1
-open gateway.rs name 2
-open gateway.rs routes 1
-open gateway.rs spent 1
-open gateway.rs stale 1
-open holds.rs reason 1
-open home.rs item 1
-open home.rs name 1
-open home.rs proposals_head 1
-open home.rs recommend 1
-open home.rs row 1
-open home.rs text 1
-open home/score.rs holds 1
-open host_history.rs cause 1
-open host_history.rs down_unread 1
-open host_history.rs why 1
-open host_now.rs chip 1
-open host_now.rs item 1
-open host_now.rs name 1
-open host_now.rs tests 1
-open infra.rs detail 1
-open infra.rs error 1
-open infra.rs sub 1
-open infra.rs value 1
-open intake_review.rs held 1
-open intake_review.rs raw 1
-open intake_review.rs text 1
-open intake_trace.rs line 1
-open intake_trace.rs stopped 1
-open intake_trace.rs why 1
-open intake_trace.rs word 1
-open intake_trace.rs words 1
-open item_history.rs text 1
-open jobpods.rs brief 1
-open jobpods.rs head 1
-open jobpods.rs line 1
-open jobpods.rs name 1
-open jobpods.rs trees 1
-open jobs/mod.rs detail 1
-open jobs/mod.rs name 2
-open jobs/systemd.rs name 1
-open jobs/systemd.rs outcome 1
-open junit.rs label 1
-open junit.rs message 1
-open junit.rs name 1
-open lanes.rs ci_empty 1
-open lanes.rs clipped 1
-open lanes.rs label 1
-open lanes.rs release_empty 1
-open lanes.rs sub 1
-open log_bench.rs name 1
 open pipeline.rs action 1
 open pipeline.rs clears 1
 open pipeline.rs held 1
@@ -621,37 +523,6 @@ open release_page.rs vs_text 1
 open release_page.rs wait_text 3
 open release_page.rs wall_text 1
 open release_page.rs wall_vs_text 1
-open releases.rs channels_text 1
-open releases.rs coverage 1
-open releases.rs coverage_text 1
-open releases.rs deps_text 1
-open releases.rs ended_text 1
-open releases.rs error 2
-open releases.rs gaps 1
-open releases.rs label 1
-open releases.rs last_deploy_text 2
-open releases.rs line 1
-open releases.rs live_text 2
-open releases.rs others_text 1
-open releases.rs pinned_text 1
-open releases.rs place 1
-open releases.rs prev_text 1
-open releases.rs question 1
-open releases.rs range 1
-open releases.rs reason 1
-open releases.rs released_text 1
-open releases.rs stage_text 1
-open releases.rs stages_error 1
-open releases.rs started_text 1
-open releases.rs state_text 1
-open releases.rs status_text 2
-open releases.rs telemetry_text 1
-open releases.rs text 1
-open releases.rs value 1
-open releases.rs waiting_text 1
-open reports.rs moved 1
-open reports.rs text 1
-open reports.rs today 1
 open run_detail.rs conclusion 4
 open run_detail.rs cost_text 2
 open run_detail.rs coverage 1

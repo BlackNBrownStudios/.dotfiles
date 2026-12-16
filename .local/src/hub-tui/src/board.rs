@@ -93,7 +93,7 @@ impl<'a> Board<'a> {
         let share = (u.share() * 100.0).round() as u32;
         let (on, off) = crate::fmt::bar(Some(share), None, BAR);
         let mut out = vec![
-            Line::styled(u.head.clone(), self.p.head()),
+            Line::styled(u.head.full().to_string(), self.p.head()),
             Line::raw(format!("[{on}{off}] {}", u.line)),
         ];
         let rows: Vec<&[String]> = u.rows.iter().map(Vec::as_slice).collect();
@@ -196,7 +196,7 @@ pub fn infra(
                         " {}",
                         infra
                             .error
-                            .as_deref()
+                            .as_ref().map(|e| e.full())
                             .unwrap_or("Prometheus did not answer")
                     )),
                 ]),
@@ -1403,7 +1403,9 @@ pub(crate) mod tests {
     fn a_failed_read_shows_the_error_and_no_machine_at_all() {
         let mut i = fixture();
         i.ok = false;
-        i.error = Some("cannot read http://prom.test".into());
+        i.error = Some(hub_core::display::Shown::note(
+            "cannot read http://prom.test",
+        ));
         let out = text(&i, 160);
         assert!(has(&out, "QUERY FAILED cannot read http://prom.test"));
         assert!(!out.contains("razer-laptop"));

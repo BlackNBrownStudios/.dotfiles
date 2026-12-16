@@ -99,7 +99,9 @@ const dst = tblTab({
   got: (t) => { if (!new URLSearchParams(t.q).has("scope")) pCountSet("deliverables", t.data?.table?.total); },
   draw: (html) => paint($("p-deliv"), `<div data-tbl="d">${html}</div>`),
   // An epic behind its ETA hues the head; the track counts are the table's state chips.
-  head: (t) => secHead(pst.open ? "p-build" : "deliverables", "Deliverables", tblCount(t.data.table), t.data.behind ? "warn" : null),
+  // An opened project's pane is a section of its page; the inner tab is a page of its own.
+  head: (t) => pst.open ? secHead("p-build", "Deliverables", tblCount(t.data.table), t.data.behind ? "warn" : null)
+    : pageHead("deliverables", "Deliverables", tblCount(t.data.table), null, t.data.behind ? "warn" : null),
   body: (t) => dBody(t.data),
 });
 
@@ -458,7 +460,7 @@ function pSprint() {
 }
 
 // Projects' Sprints inner tab: every project's windows, then each project's last score.
-const pSprints = (d) => stalePanel(sprst.err) + secHead("sprints", "Sprints", d.table.total) + `<div id="p-sw-all"></div>` +
+const pSprints = (d) => stalePanel(sprst.err) + pageHead("sprints", "Sprints", d.table.total) + `<div id="p-sw-all"></div>` +
   secHead("p-sprint-last", "Last score", d.last_table.total) + `<div id="p-sl"></div>`;
 
 // Departments: one chip per department the project's type gets (the count on a chip is its

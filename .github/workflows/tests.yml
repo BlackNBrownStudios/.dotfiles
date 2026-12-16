@@ -9,7 +9,7 @@ name: shell tests
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
-#          On a pull request only when tests/pick.sh ui (run by the picks job) picks a file.
+#          On a pull request only the files tests/pick.sh ui (run by the picks job) picks.
 #          The 04:17 UTC schedule run and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
@@ -400,6 +400,37 @@ jobs:
           path: .shard-weights.tsv
           key: shard-weights-${{ github.run_id }}
           restore-keys: shard-weights-
+      # The function trace map the newest full main run built (the gate job), for the pick of a fleet-dispatch
+      # or agent-queue change (tests/pick.sh PICK_FN_MAP). Unlike the table, a missing map only widens that
+      # pick to the static read, so a failed lookup or download warns and the job goes on.
+      - name: Find the run that saved main's function trace map
+        id: find-trace
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(tests/weights-run.sh fn-trace)
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - name: Download main's function trace map
+        id: trace
+        if: ${{ steps.find-trace.outputs.run != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: fn-trace
+          path: ${{ runner.temp }}/fn-trace
+          run-id: ${{ steps.find-trace.outputs.run }}
+          github-token: ${{ github.token }}
+      # The pick reads what changed from the map's commit to the base (its age, and the files outside the
+      # scope that may now call into it), so the shallow checkout fetches that one commit. Without it the
+      # pick says the commit is not in the checkout and reads the change statically.
+      - name: Fetch the function trace map's commit
+        if: ${{ steps.trace.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          sha=$(sed -n '1s/^# fn-trace \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/fn-trace/fn-trace.tsv")
+          [ -n "$sha" ] || { echo "::warning::the function trace map has no commit line"; exit 1; }
+          git fetch -q --no-tags --depth=1 origin "$sha"
       - name: Shard weights
         id: table
         env:
@@ -452,6 +483,7 @@ jobs:
           [ "$GITHUB_EVENT_NAME" != merge_group ] ||
             echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY"
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
@@ -514,6 +546,7 @@ jobs:
       fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
       fail-before-base: ${{ steps.jobs.outputs.fail-before-base }}
       ui: ${{ steps.jobs.outputs.ui }}
+      ui_files: ${{ steps.jobs.outputs.ui_files }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
       # Text only and depth 2, as weights (&text-only): the picks read path names, text and HEAD^1.
@@ -525,9 +558,9 @@ jobs:
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
       # A job with nothing picked skips, and the gate reads a job named in idle (a JSON list) as
       # passed when it skipped. The schedule and a manual run (no base) run every crate and every
-      # notes file. notes picks from the FILES of its own steps (tests/pick.sh notes). ui runs its whole tier when tests/pick.sh ui picks any
-      # file, as notes does: it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5),
-      # and the schedule runs it (no base). fail-before needs a pull request titled fix whose
+      # notes file. notes picks from the FILES of its own steps (tests/pick.sh notes). ui runs the files tests/pick.sh ui picks
+      # (ui_files): it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5), then its
+      # whole tier, 202 tests, for a pick of one file of 28 (ar-9862); the schedule runs every file (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
       # touches FRONT_INPUTS gets the base's own fleet fronts built (fail-before-base, ar-8489).
@@ -539,7 +572,7 @@ jobs:
           EVENT_TITLE: ${{ github.event.pull_request.title }}
           # What the fleet fronts are built from: queue-bin's cache key list, plus each outside path
           # tests/rust-inputs.txt lists for their crates (unit/ci_front_inputs.bats holds it to both).
-          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel/*.conf .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
+          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .local/src/fleet-sessions .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel/*.conf .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
         run: |
           base=$PICK_BASE fix= fixnotes= fixbase= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
@@ -584,6 +617,7 @@ jobs:
             echo 'crates<<EOF_CRATES'; printf '%s\n' "$crates"; echo EOF_CRATES
             echo "notes=$([ -z "$notes" ] || echo true)"
             echo "ui=$([ -z "$ui" ] || echo true)"
+            echo "ui_files=$(paste -sd' ' <<<"$ui")"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
             echo "fail-before-base=$([ -z "$fixbase" ] || echo true)"
@@ -615,7 +649,8 @@ jobs:
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       sweep: ${{ env.SWEEP }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
-    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only.
+    # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only. The same
+    # run traces its fast tier for the function trace map (fast FN_TRACE, the gate's trace steps).
     env:
       SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
@@ -816,6 +851,10 @@ jobs:
           SHARD_STOP: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}
           SHARD_GUARD: 600        # the job's timeout-minutes, in seconds
           SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
+          # The sweep run records which functions each test's run called (tests/run-bats.sh), and the gate builds
+          # the function trace map a PR's pick reads from them (tests/fn-trace.sh, tests/pick.sh PICK_FN_MAP).
+          # Once a day only: tracing slows a shard by a measured 18% of test time (run 49774759492).
+          FN_TRACE: ${{ needs.image.outputs.sweep == 'true' && '1' || '' }}
         # A shard the split gave files reads them, or fails: an empty read is not "nothing picked".
         run: |
           files=$(<"$RUNNER_TEMP/files")
@@ -848,6 +887,14 @@ jobs:
         with:
           name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
           path: tests/artifacts/junit/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the function trace
+        if: ${{ !cancelled() && needs.image.outputs.sweep == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}
+          path: tests/artifacts/fn-trace/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -901,6 +948,7 @@ jobs:
         env:
           TMUX_REF: ${{ matrix.tmux }}
           JUNIT: 1
+          UI_FILES: ${{ needs.picks.outputs.ui_files }}
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}
@@ -958,7 +1006,8 @@ jobs:
     # run only when a tier ran.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
-      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+      # A traced run (the sweep) keeps out of the shard weights table: its times run slow by the trace.
+      TABLE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' && needs.image.outputs.sweep != 'true' }}
       FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
@@ -1034,6 +1083,37 @@ jobs:
           name: shard-weights
           path: .shard-weights.tsv
           include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+      # The function trace map (tests/fn-trace.sh) from every shard's trace, only from a sweep run whose fast
+      # tier passed: a failed test's trace stops where it failed, so it would understate what the test reaches.
+      # A PR's weights job reads the newest main one (tests/weights-run.sh fn-trace), and its pick of a
+      # fleet-dispatch or agent-queue change then runs only the tests whose run called a changed function.
+      - uses: actions/download-artifact@v4
+        id: traces
+        if: ${{ env.FULL == 'true' && needs.image.outputs.sweep == 'true' && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          pattern: fn-trace-*
+          path: fn-trace
+          merge-multiple: true
+      - name: Build the function trace map
+        id: trace-map
+        if: ${{ steps.traces.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          tests/fn-trace.sh fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
+          echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.trace-map.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          name: fn-trace
+          path: ${{ runner.temp }}/fn-trace.tsv
           overwrite: true
           retention-days: 30
           if-no-files-found: error
@@ -1185,7 +1265,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask and .local/bin/fleet-bench link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1216,8 +1296,9 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
+          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.local/src/fleet-sessions/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1241,6 +1322,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
           key: ${{ steps.bin.outputs.cache-primary-key }}
       # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
@@ -1251,6 +1333,7 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
+          tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
       - uses: actions/upload-artifact@v4
         with:
@@ -1260,6 +1343,7 @@ jobs:
             .local/src/fleet/target/release/claude-acct
             .local/src/fleet/target/release/agent-ask
             .local/src/fleet/target/release/fleet-bench
+            .local/src/fleet/target/release/fleet-sessions
             .local/src/fleet/target/release/fleet-forge
           if-no-files-found: error
           # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
@@ -1306,13 +1390,15 @@ jobs:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
+      # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           mkdir -p base/.local/src/fleet/target/release
-          for b in agent-queue claude-acct agent-ask fleet-bench fleet-forge; do
+          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+            grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
           done
@@ -1325,6 +1411,7 @@ jobs:
             base/.local/src/fleet/target/release/claude-acct
             base/.local/src/fleet/target/release/agent-ask
             base/.local/src/fleet/target/release/fleet-bench
+            base/.local/src/fleet/target/release/fleet-sessions
             base/.local/src/fleet/target/release/fleet-forge
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).

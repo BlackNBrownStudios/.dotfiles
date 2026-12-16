@@ -519,7 +519,7 @@ fn history(
         clip_line(
             Line::from(vec![
                 Span::styled(format!("{when:<12}"), p.dim()),
-                Span::raw(l.text.clone()),
+                Span::raw(l.text.full().to_string()),
             ]),
             w,
         )

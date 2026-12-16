@@ -1470,7 +1470,7 @@ impl App {
             let tx = self.tx.clone();
             let paths = self.paths.clone();
             let opts = Opts {
-                name: self.jv.history.clone(),
+                job: self.jv.history.clone(),
                 ..Default::default()
             };
             std::thread::spawn(move || {

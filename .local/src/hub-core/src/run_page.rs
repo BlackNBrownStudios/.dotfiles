@@ -729,7 +729,7 @@ pub fn applied(b: &Builds, repo: &str, l: &Loaded) -> Loaded {
 
 fn identity(tier: &str, suite: &str, c: &junit::Case) -> String {
     let name = if c.fullname.is_empty() {
-        &c.name
+        &c.test
     } else {
         &c.fullname
     };
@@ -842,8 +842,8 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             failed.push(FailedTest {
                 tier: s.tier.clone(),
                 suite: s.suite.clone(),
-                name: c.name.clone(),
-                message: first_line(&c.message),
+                name: c.test.clone(),
+                message: first_line(&c.failure_log),
                 new: c.result == "failed"
                     && before
                         .as_ref()

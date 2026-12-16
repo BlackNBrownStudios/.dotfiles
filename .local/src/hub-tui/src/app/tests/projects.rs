@@ -539,7 +539,7 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
         exists: true,
         date: Some("2026-11-05".into()),
         prev_target: Some("2026-11-04".into()),
-        markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
+        body_md: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };
     a.handle(Msg::Focus(Box::new(Ok(hub_core::focus::build(note)))));
@@ -633,7 +633,7 @@ fn a_runner_picked_under_a_wrapped_legend_stays_on_screen() {
     // pick is the one the page names, so it never scrolls out of view.
     let mut f = fleettab::tests::fixture();
     f.legend = (0..8)
-        .map(|i| format!("kind{i} means a long thing"))
+        .map(|i| hub_core::display::Shown::note(&format!("kind{i} means a long thing")))
         .collect();
     let one = f.who[0].clone();
     f.who = (0..30)

@@ -77,7 +77,7 @@ function renderReports() {
   const head = pageHead("", "Reports");
   if (!d) { paint(el, innerStrip("reports") + head + readPanel(rps.err, "reading the reports"), rps.open); return; }
   if (rptToday.repaint() || rptArchive.repaint()) return;
-  const moved = d.moved ? `<div class="muted">${esc(d.moved)}</div>` : "";
+  const said = shownFull(d.moved), moved = said ? `<div class="muted">${esc(said)}</div>` : "";
   // A table not yet read says so (or why it could not be), in its own inner tab's group.
   const part = (t) => (t.data?.table ? t.html() : t.err ? errPanel(t.err, { card: true }) : `<div class="empty">Loading...</div>`);
   paint(el, innerStrip("reports") + head + (rps.err ? readPanel(rps.err) : "") +

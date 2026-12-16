@@ -153,14 +153,47 @@ impl Shown {
         Shown::fit(role, &whole, &whole)
     }
 
+    /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
+    /// leave the tail room under the caps, so a long text never cuts the count off.
+    pub fn note_ending(raw: &str, tail: &str) -> Shown {
+        let head = one_line(&text::clean(raw).shown());
+        if tail.is_empty() {
+            return Shown::fit(Role::Note, &head, &head);
+        }
+        let room = |cap: usize, used: usize| {
+            if cap == 0 {
+                0
+            } else {
+                cap.saturating_sub(used).max(1)
+            }
+        };
+        let caps = Role::Note.caps();
+        let caps = Caps {
+            chars: room(caps.chars, tail.chars().count() + 1),
+            words: room(caps.words, tail.split_whitespace().count()),
+        };
+        let cut = Shown::fit_in(Role::Note, caps, &head, &head);
+        let text = format!("{} {tail}", cut.text).trim().to_string();
+        let whole = format!("{head} {tail}").trim().to_string();
+        Shown {
+            role: Role::Note,
+            full: (text != whole).then_some(whole),
+            text,
+        }
+    }
+
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        Shown::fit_in(role, role.caps(), text, whole)
+    }
+
+    /// `text` cut to `caps`; `whole` is what it was cut from.
+    fn fit_in(role: Role, caps: Caps, text: &str, whole: &str) -> Shown {
         // No words is one value under every role, the default: a field a record leaves out reads
         // as that, so it writes and reads back the same (agent-web's kept reads).
         if text.is_empty() && whole.is_empty() {
             return Shown::default();
         }
-        let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
         let too_many = caps.words > 0 && words.len() > caps.words;
@@ -475,6 +508,13 @@ pub struct Fact {
     pub label: Shown,
     #[serde(deserialize_with = "read::note")]
     pub value: Shown,
+}
+
+/// `Age: p90 2.8d, oldest 3.8d, limit 12h00m`, for a surface that draws a fact as one line.
+impl std::fmt::Display for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label.full(), self.value.full())
+    }
 }
 
 /// What a section holds. There is no variant for a list of sentences: a record is a row of
@@ -825,6 +865,22 @@ mod tests {
     fn nothing_cut_leaves_no_full() {
         let v = serde_json::to_value(Shown::sub("Lab status")).unwrap();
         assert_eq!(v, json!({"role": "sub", "text": "Lab status"}));
+    }
+
+    #[test]
+    fn a_note_ending_keeps_its_tail_under_the_cap() {
+        let tail = "(2 failed 24h)";
+        let short = Shown::note_ending("ran ok", tail);
+        assert_eq!(
+            (short.text(), short.full()),
+            ("ran ok (2 failed 24h)", "ran ok (2 failed 24h)")
+        );
+        let long = Shown::note_ending(&"word ".repeat(80), tail);
+        assert!(long.text().ends_with("... (2 failed 24h)"), "{long:?}");
+        assert!(long.text().chars().count() <= Role::Note.caps().chars);
+        assert!(long.full().ends_with("word (2 failed 24h)"));
+        assert_eq!(Shown::note_ending("", tail).text(), tail);
+        assert_eq!(Shown::note_ending("ran ok", ""), Shown::note("ran ok"));
     }
 
     #[test]

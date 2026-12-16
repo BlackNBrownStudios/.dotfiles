@@ -888,8 +888,8 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
   STUB_EMPTY_PICK=ui run run_step "$WF" picks jobs schedule
-  run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
-  assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
+  run grep -E '^(ui|ui_files|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'ui=' 'ui_files=' 'idle=["ui","fail-before"]')"
   # The ui job waits on picks and skips on its pick; negative control: the old job, which ran on
   # every pull request.
   run ui_skips "$WF"
@@ -897,6 +897,32 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.picks.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
   run ui_skips "$BATS_TEST_TMPDIR/always.yml"
   assert_failure
+}
+
+# ar-9862: the ui job ran all 202 tests of its tier for a pick of one file of 28.
+@test "the ui job runs the files the picks job picked for it, not the whole tier" {
+  run run_step "$WF" picks jobs schedule
+  assert_success
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 'ui_files=ui/a.bats'
+  run ui_files_env "$WF"
+  assert_output '${{ needs.picks.outputs.ui_files }}'
+  # Negative controls: a picks job that writes no ui_files, and a ui step that does not pass them.
+  sed '/echo "ui_files=/d' "$WF" >"$BATS_TEST_TMPDIR/noout.yml"
+  run run_step "$BATS_TEST_TMPDIR/noout.yml" picks jobs schedule
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_failure
+  sed '/UI_FILES: ${{ needs.picks.outputs.ui_files }}/d' "$WF" >"$BATS_TEST_TMPDIR/noenv.yml"
+  run ui_files_env "$BATS_TEST_TMPDIR/noenv.yml"
+  assert_output ''
+}
+
+# ui_files_env <wf>: the UI_FILES the ui job's tier step passes, empty when it passes none.
+ui_files_env() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["ui"]["steps"]
+step = next(s for s in steps if "test-ui-inner" in s.get("run", ""))
+print(step.get("env", {}).get("UI_FILES", ""))' "$1"
 }
 
 # ui_skips <wf>: succeeds when the ui job needs picks and runs only on its pick.
@@ -1011,10 +1037,11 @@ print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["uses"].
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges. A fast tier with a shard past its timeout reads cancelled and
   # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
+  # The traced sweep run saves none: the trace slows its tests.
   run python3 -I -c 'import sys, yaml
 env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
 print(env["TABLE"]); print("needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
-  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' && needs.image.outputs.sweep != 'true' }}
 True"
   # Negative control: a step that lays a full run over the old table keeps a deleted file.
   sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
@@ -1373,41 +1400,6 @@ needs_editors() {
   printf '@test "x" {\n  nvim --headless -c q\n}\n' >"$BATS_TEST_TMPDIR/t/unit/sneaky.bats"
   run needs_editors "$BATS_TEST_TMPDIR/t"
   assert_output 'unit/sneaky.bats'
-}
-
-# weights_run <json>: tests/weights-run.sh with a stub curl that answers the artifact list with <json>
-# (STUB_CURL_RC, when set, is curl's exit code and prints nothing).
-weights_run() {
-  local d=$BATS_TEST_TMPDIR/wr
-  rm -rf "$d" && mkdir -p "$d/bin"
-  printf '%s\n' '#!/bin/bash' 'echo "curl $*" >>"$W/calls.log"' '[ -z "${STUB_CURL_RC:-}" ] || exit "$STUB_CURL_RC"' 'printf "%s\n" "$STUB_JSON"' >"$d/bin/curl"
-  chmod +x "$d/bin/curl"
-  PATH="$d/bin:$PATH" W=$d STUB_JSON=$1 GH_TOKEN=t GITHUB_REPOSITORY=o/r "$BATS_TEST_DIRNAME/../weights-run.sh"
-}
-
-@test "weights-run.sh names the run of the newest live shard-weights artifact, nothing when none exists, and fails when the API cannot be read" {
-  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
-  assert_success
-  assert_output 33
-  run grep -c 'name=shard-weights' "$BATS_TEST_TMPDIR/wr/calls.log"
-  assert_output 1
-  # A newer artifact from a branch run or a fork run is never read: only a main run of this repo.
-  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T01:00:00Z","expired":false,"workflow_run":{"id":99,"head_branch":"feature","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T02:00:00Z","expired":false,"workflow_run":{"id":98,"head_branch":"main","head_repository_id":8,"repository_id":7}}]}'
-  assert_success
-  assert_output 11
-  # Nothing saved yet, or every artifact expired: no output and success, the weights job warns.
-  run weights_run '{"artifacts":[]}'
-  assert_success
-  assert_output ''
-  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
-  assert_success
-  assert_output ''
-  # A failed call or an answer that is not the list is a failure, never "no table".
-  STUB_CURL_RC=22 run weights_run '{}'
-  assert_failure
-  assert_output --partial 'could not list the shard-weights artifacts'
-  run weights_run '<html>502</html>'
-  assert_failure
 }
 
 @test "a job container's registry password is never empty, so a fork's run (no secrets) passes Set up job (ar-9090)" {

@@ -26,7 +26,7 @@ setup() {
     {session_id: "a", target: "\($s)/one:0", bucket: "STALLED", labels: ["manual"]},
     {session_id: "b", target: "\($s)/one:1", bucket: "WORKING", labels: []}]}' > "$DOC"
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-sessions"
+  source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 teardown() {

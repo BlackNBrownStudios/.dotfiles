@@ -501,7 +501,7 @@ impl Chain {
 fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-    } else if let Some(s) = r.stop.clone().or(held) {
+    } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))

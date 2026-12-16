@@ -196,7 +196,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
             by: h.by.clone(),
             since: h.since.map_or("-".into(), at),
             until: h.until.map_or("-".into(), at),
-            reason: Shown::note(&h.reason),
+            reason: h.reason.clone(),
             can_release: h.kind != "claim",
             level: if h.standing(now) { "warn" } else { "ok" },
             since_at: h.since,
@@ -311,9 +311,9 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     let mut rows: Vec<WatchRow> = live
         .into_iter()
         .map(|w| WatchRow {
-            quarantine: quarantine_of(paths, &w.name, now),
+            quarantine: quarantine_of(paths, &w.watch, now),
             can_quarantine: matches!(w.state.as_str(), "TRIP" | "ERROR"),
-            name: w.name,
+            name: w.watch,
             state: w.state,
             level: w.level,
             severity: w.severity,

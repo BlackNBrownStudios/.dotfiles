@@ -40,10 +40,10 @@ impl Row for Release {
         match col {
             "channel" => Val::word(&self.channel),
             "id" => Val::word(&self.id),
-            "live" => Val::word(&self.live_text),
-            "pinned" => Val::word(&self.pinned_text),
-            "status" => Val::word(&self.status_text),
-            "where" => Val::word(self.place.as_deref().unwrap_or("")),
+            "live" => Val::word(self.live_text.full()),
+            "pinned" => Val::word(self.pinned_text.full()),
+            "status" => Val::word(self.status_text.full()),
+            "where" => Val::word(self.location.as_deref().unwrap_or("")),
             _ => Val::None,
         }
     }
@@ -127,8 +127,8 @@ impl Row for AppBuild {
             "tag" => Val::word(&self.tag),
             "workflow" => Val::word(&self.workflow),
             "state" => Val::word(&self.state),
-            "started" => Val::word(&self.started_text),
-            "ended" => Val::word(&self.ended_text),
+            "started" => Val::word(self.started_text.full()),
+            "ended" => Val::word(self.ended_text.full()),
             _ => Val::None,
         }
     }
@@ -354,7 +354,7 @@ mod tests {
             channel: channel.into(),
             id: format!("{channel}-1"),
             status: status.into(),
-            status_text: status.into(),
+            status_text: crate::display::Shown::chip(status),
             status_level: level,
             ..Default::default()
         }
@@ -434,14 +434,13 @@ mod tests {
         let build = |tag: &str, started: i64, took: &str| AppBuild {
             tag: tag.into(),
             state: "in progress".into(),
-            state_text: format!("in progress {took}"),
+            state_text: crate::display::Shown::note(&format!("in progress {took}")),
             started,
-            started_text: if started < 100 {
+            started_text: crate::display::Shown::note(if started < 100 {
                 "12-30 10:00"
             } else {
                 "01-02 10:00"
-            }
-            .into(),
+            }),
             live: true,
             ..Default::default()
         };

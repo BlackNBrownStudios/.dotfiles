@@ -11,7 +11,7 @@ const covst = tblTab({
   tab: "projects", id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
   got: (t) => pCountSet("coverage", t.data?.failing),
-  head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : null) +
+  head: (t) => pageHead("coverage", "Coverage", t.data.head, null, t.data.red ? "bad" : null) +
     errPanels((t.data.says || []).map(shownFull)),
   body: (t) => cBody(t.data),
 });

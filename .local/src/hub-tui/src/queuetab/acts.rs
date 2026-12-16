@@ -199,7 +199,7 @@ pub fn unkept(l: &Line) -> Option<String> {
     if l.off {
         return Some(format!(
             "{}: no sweep reads it",
-            l.held.as_deref().unwrap_or("inbox off")
+            l.held.as_ref().map_or("inbox off", |h| h.full())
         ));
     }
     l.hash
@@ -263,7 +263,7 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         })
     };
     let rows = Field {
-        value: l.text.clone(),
+        value: l.written().to_string(),
         ..Field::new("rows", "rows to file", true)
     };
     let mut out: Vec<Entry> = [
@@ -284,24 +284,26 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
     .flatten()
     .collect();
     if outbox(l) {
-        out.extend(row("outbox-move", &[("target", &l.raw)]).map(|mut e| {
+        out.extend(row("outbox-move", &[("target", &l.raw_line)]).map(|mut e| {
             e.fields = vec![Field::new(
                 "project",
                 format!("project ({})", r.projects.join(" ")),
                 true,
             )];
             if l.off {
-                e = e.off(l.held.clone().unwrap_or_else(|| "inbox off".into()));
+                e = e.off(l.held.as_ref().map_or("inbox off", |h| h.full()));
             }
             e
         }));
-        out.extend(row("outbox-drop", &[("target", &l.raw)]));
+        out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
     } else {
         let lane = l.lane.as_deref().unwrap_or_default();
-        out.extend(row(
-            "inbox-drop",
-            &[("target", &l.raw), ("project", &l.from), ("lane", lane)],
-        ));
+        let at = [
+            ("target", l.raw_line.as_str()),
+            ("project", &l.from),
+            ("lane", lane),
+        ];
+        out.extend(row("inbox-drop", &at));
     }
     out
 }
@@ -310,12 +312,13 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
 /// `HOLD_HOURS` or until released, a held one the human may lift releases. A claim's lock has no
 /// switch, and says why.
 pub fn link(l: &Link) -> Result<Menu, String> {
+    let name = l.label.full();
     let ask = |mut e: Entry, label: String| {
         e.label = label;
         e.confirm = Confirm::Once;
         e.describe = format!(
-            "hold {}: nothing moves {} until it ends or is released",
-            l.label, l.path
+            "hold {name}: nothing moves {} until it ends or is released",
+            l.path
         );
         e
     };
@@ -324,7 +327,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", HOLD_HOURS),
                     ("reason", RAIL_REASON),
                 ],
@@ -333,7 +336,7 @@ pub fn link(l: &Link) -> Result<Menu, String> {
             row(
                 "hold-set",
                 &[
-                    ("target", &l.hold),
+                    ("target", &l.resource),
                     ("hours", hub_core::settings_live::UNTIL_RELEASED),
                     ("reason", RAIL_REASON),
                 ],
@@ -343,30 +346,28 @@ pub fn link(l: &Link) -> Result<Menu, String> {
         .into_iter()
         .flatten()
         .collect(),
-        Toggle::Release => row("hold-release", &[("target", &l.hold)])
+        Toggle::Release => row("hold-release", &[("target", &l.resource)])
             .into_iter()
             .collect(),
         Toggle::Locked => {
             return Err(format!(
-                "{}: a session's claim holds it, and its holder releases it",
-                l.label
+                "{name}: a session's claim holds it, and its holder releases it"
             ))
         }
         Toggle::HumanInLoop => {
             return Err(format!(
-                "{}: human in loop, which the human sets off in Settings (human.in_loop)",
-                l.label
+                "{name}: human in loop, which the human sets off in Settings (human.in_loop)"
             ))
         }
         Toggle::None => {
-            return Err(format!(
-                "{}: no switch, {}",
-                l.label,
-                l.stop.as_deref().unwrap_or("its holds could not be read")
-            ))
+            let why = l
+                .stop
+                .as_ref()
+                .map_or("its holds could not be read", |s| s.full());
+            return Err(format!("{name}: no switch, {why}"));
         }
     };
-    Ok(Menu::new(format!("stage {}", l.label), entries))
+    Ok(Menu::new(format!("stage {name}"), entries))
 }
 
 #[cfg(test)]
@@ -478,8 +479,8 @@ mod tests {
         Line {
             from: from.into(),
             lane: lane.map(Into::into),
-            raw: "- raw".into(),
-            text: "a want".into(),
+            raw_line: "- a want".into(),
+            text: hub_core::display::Shown::note("a want"),
             source: "human".into(),
             since: None,
             held: None,
@@ -553,7 +554,7 @@ mod tests {
     fn a_running_stage_holds_a_held_one_releases_and_a_locked_one_says_why() {
         let mut l = Link {
             key: "dispatch".into(),
-            label: "dispatch".into(),
+            label: hub_core::display::Shown::name("dispatch"),
             from: "queued".into(),
             to: "running".into(),
             path: "queued -> running".into(),
@@ -561,7 +562,7 @@ mod tests {
             passes: None,
             count: None,
             state: hub_core::flow::LinkState::On,
-            hold: "dispatch".into(),
+            resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
             held: None,

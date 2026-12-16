@@ -55,24 +55,26 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 // The shape hub_core::flow::Rail serializes to: six states, four links, each link drawn before
 // the state it feeds. A state the one table lists opens it under its chip (`flow::STATE_TABLE`).
-const node = (key, label, o = {}) => ({ key, label, count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
-const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
+// A hub_core::display::Shown as it serializes; the page reads each through shownFull.
+const sh = (role, text) => ({ role, text });
+const node = (key, label, o = {}) => ({ key, label: sh("name", label), count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
+const link = (key, from, to, o = {}) => ({ key, label: sh("name", key), from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
 const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch --by human)";
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
-  node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: [{ label: "Age", value: "p90 23m, oldest 23m, limit 7h" }, { label: "Wait median", value: "12m" }], table: state("ready") }),
-  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ time: "01:16", subject: "ucp-412", kind: "failed", n: 1, why: "died", text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { time: "00:01", subject: "a line", kind: "refused", n: 1, why: "no", text: "00:01  a line  refused  no", item: null }],
-    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
-      { id: "ask", kind: "loop", label: "ask", count: 2, path: "running -> waiting", to: "waiting", switch: null, held: false }], table: state("running") }),
+  node("queued", "up next", { count: "272", hot: true, subs: [{ text: sh("note", "past bound"), to: null, hot: true }, { text: sh("note", "23 ready"), to: null, hot: false }], facts: [{ label: sh("chip", "Age"), value: sh("note", "p90 23m, oldest 23m, limit 7h") }, { label: sh("chip", "Wait median"), value: sh("note", "12m") }], table: state("ready") }),
+  node("running", "running", { count: "9", subs: [{ text: sh("note", "7 waiting"), to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ time: "01:16", subject: sh("name", "ucp-412"), kind: "failed", n: 1, why: sh("note", "died"), text: sh("note", "01:16 ucp-412 failed died"), item: "ucp-412" }, { time: "00:01", subject: sh("name", "a line"), kind: "refused", n: 1, why: sh("note", "no"), text: sh("note", "00:01 a line refused no"), item: null }],
+    moves: [{ id: "requeue", kind: "loop", label: sh("name", "requeue"), count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
+      { id: "ask", kind: "loop", label: sh("name", "ask"), count: 2, path: "running -> waiting", to: "waiting", switch: null, held: false }], table: state("running") }),
   node("review", "on a PR", { count: "22", table: state("on a PR") }),
   node("done", "done today", { count: "27", table: state("done") }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const links = (over = {}) => [
   link("intake", "want", "backlog", { count: 520 }),
   link("promote", "backlog", "queued", { count: 98 }),
-  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: HELD, held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: [{ label: "Passes, last hour", value: "14 held by slots" }] }),
+  link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: sh("note", HELD), held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: [{ label: sh("chip", "Passes, last hour"), value: sh("note", "14 held by slots") }] }),
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
 const HEADLINE = "Bottleneck: dispatch held.";
@@ -80,7 +82,7 @@ const HEADLINE = "Bottleneck: dispatch held.";
 const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
 // Each state's row actions, by state id (flow.json `actions`), waiting's too though it has no node.
 const ACTS = { backlog: ["start", "promote", "demote", "prio", "drop"], review: ["item-requeue", "hold-repo", "item-cancel"], waiting: ["item-cancel"], done: ["item-reopen"] };
-const rail = ({ nodes: n, links: l, actions: a, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
+const rail = ({ nodes: n, links: l, actions: a, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: sh("note", HEADLINE), tone: "bad", key: "dispatch" }, open: "dispatch",
   as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, actions: { ...ACTS, ...a }, ...o });
 // The page head and the rail with its panel. `picked` "" is an entry the human shut, null the
 // rail's own `open` (or the state the URL names).
@@ -118,7 +120,7 @@ test("the page head says human in loop while human.in_loop is on, and nothing wh
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
-  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: "load 26.5 is over its cap of 19.8" } } }), null, "dispatch");
+  const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: sh("note", "load 26.5 is over its cap of 19.8") } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);
   assert.match(html, /<button class="rsw" data-switch="dispatch"[^>]*aria-label="dispatch is paused: hold it">paused<\/button>/, "a gate pause keeps the hold switch");
   assert.match(html, /<h3 class="sec warn">dispatch/);
@@ -167,7 +169,7 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
 });
 
 test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
-  const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
+  const on = rail({ links: { promote: { passes: sh("note", "the human's own Start on a row") } } });
   const html = drawStrip(on, null, "promote");
   assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released" data-pending="rail:promote:until" data-lock="rail">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
   assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
@@ -215,15 +217,15 @@ test("a stage a session claimed reads held with no switch, and its panel names w
 });
 
 test("a state draws its strip lines under its sublines, and a state with none draws no extra line", () => {
-  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"] } } }));
+  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"].map((t) => sh("note", t)) } } }));
   assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
   assert.doesNotMatch(drawStrip(rail()), /24h in/);
 });
 
 test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
   const cols = ["title", "project", "step", "here", "queued", "running", "review", "waiting"].map((key) => ({ key }));
-  const lanes = { cols: ["up next", "running", "on a PR", "waiting"], as_of: null, unrecorded: 1, newer: 2, error: null,
-    rows: [{ slug: "b", title: { role: "title", text: "Fix <b>" }, project: "agent-runtime", step: "review", label: "on a PR", here_min: 240, min: [0, 0, 60, 0] }],
+  const lanes = { cols: ["up next", "running", "on a PR", "waiting"].map((text) => ({ role: "chip", text })), as_of: null, unrecorded: 1, newer: 2, error: null,
+    rows: [{ slug: "b", title: { role: "title", text: "Fix <b>" }, project: "agent-runtime", step: "review", label: { role: "chip", text: "on a PR" }, here_min: 240, min: [0, 0, 60, 0] }],
     table: { ...noRows().table, total: 1, shown: 1, columns: cols } };
   run(`lnt.data = ${JSON.stringify(lanes)}; lnt.err = null; qst.open = { lanes: true }`);
   const html = drawStrip(rail());
@@ -253,9 +255,9 @@ test("a picked state opens its moves, the subline another page owns and its prob
   assert.match(html, /<div class="rmoves"><span class="rmh">Leaves by<\/span><span class="rmh rmn">24h<\/span><span class="rmh">Path<\/span><span class="rmh">Switch<\/span><span>loop requeue<\/span><span class="rmn">64<\/span><span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/, "the moves are one aligned grid");
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
   assert.match(html, /<details class="cfold" data-k="rprob:running" open><summary[^>]*>Problems, 24h <span class="n">11<\/span><\/summary>/, "the problems are a fold that starts open");
-  assert.match(html, /<a class="rprob" href="#flow\/ucp-412" title="01:16  ucp-412  failed  died"><span class="rpt">01:16<\/span><span class="rpw"><b>failed<\/b> died<\/span><span class="rps">ucp-412<\/span><\/a>/, "time, what and why, then what it was about");
-  assert.match(html, /<div class="rprob" title="00:01  a line  refused  no"><span class="rpt">00:01<\/span>/);
-  const long = Array.from({ length: 8 }, (_, i) => ({ time: "01:00", subject: `p${i}`, kind: "failed", n: 1, why: "w", text: `p${i}`, item: null }));
+  assert.match(html, /<a class="rprob" href="#flow\/ucp-412" title="01:16 ucp-412 failed died"><span class="rpt">01:16<\/span><span class="rpw"><b>failed<\/b> died<\/span><span class="rps">ucp-412<\/span><\/a>/, "time, what and why, then what it was about");
+  assert.match(html, /<div class="rprob" title="00:01 a line refused no"><span class="rpt">00:01<\/span>/);
+  const long = Array.from({ length: 8 }, (_, i) => ({ time: "01:00", subject: sh("name", `p${i}`), kind: "failed", n: 1, why: sh("note", "w"), text: sh("note", `p${i}`), item: null }));
   const many = drawStrip(rail({ nodes: { running: { problems_n: 8, problems: long } } }), null, "running");
   assert.equal((many.match(/class="rprob"/g) || []).length, 5);
   assert.match(many, /and 3 more/);
@@ -272,22 +274,22 @@ test("negative control: no snapshot draws inbox -, never 0, and says so", () => 
 
 test("a panel says how old the snapshot its lines come from is, red when it is stale or ageless", () => {
   const note = (o) => drawStrip(rail(o), null, null).match(/<div class="(?:muted fnote|rstop) rsnap">[^<]*<\/div>/)?.[0];
-  assert.equal(note({ age: "10m" }), `<div class="muted fnote rsnap">Snapshot figures below are 10m old, as of 10:20</div>`, "a 10-minute-old snapshot shows its age over the panel");
-  const open = drawStrip(rail({ age: "10m" }), null, null);
+  assert.equal(note({ age: sh("chip", "10m") }), `<div class="muted fnote rsnap">Snapshot figures below are 10m old, as of 10:20</div>`, "a 10-minute-old snapshot shows its age over the panel");
+  const open = drawStrip(rail({ age: sh("chip", "10m") }), null, null);
   assert.ok(open.indexOf('id="sec-state"') < open.indexOf("rsnap") && open.indexOf("rsnap") < open.indexOf('class="rstop">Held'), "the note is inside the panel, under its head and over its stop and facts");
   assert.doesNotMatch(drawStrip(rail(), null, null), /rsnap/, "a rail with no age draws no note");
-  assert.equal(note({ age: "47m", stale: true }), `<div class="rstop rsnap">Snapshot figures below are 47m old (stale, as of 10:20)</div>`);
+  assert.equal(note({ age: sh("chip", "47m"), stale: true }), `<div class="rstop rsnap">Snapshot figures below are 47m old (stale, as of 10:20)</div>`);
   assert.equal(note({ age: null, stale: true, as_of: null }), `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>`);
   assert.equal(note({ age: null, as_of: null, absent: true }), undefined, "no snapshot, no note");
-  assert.equal(note({ age: null, as_of: null, error: "snapshot cannot be read" }), undefined, "a failed read is said under the rail");
+  assert.equal(note({ age: null, as_of: null, error: sh("note", "snapshot cannot be read") }), undefined, "a failed read is said under the rail");
 });
 
 test("a stale or ageless snapshot is red, a failed read says why, and no data yet says reading", () => {
   assert.match(drawStrip(rail({ stale: true })), /<span class="rstop">as of 10:20 \(stale\)<\/span>/);
   assert.match(drawStrip(rail({ stale: true, as_of: null })), /<span class="rstop">age unknown<\/span>/);
-  assert.match(drawStrip(rail({ error: "snapshot cannot be read", as_of: null })), /inbox: snapshot cannot be read/);
+  assert.match(drawStrip(rail({ error: sh("note", "snapshot cannot be read"), as_of: null })), /inbox: snapshot cannot be read/);
   // A stage registry or hold store that cannot be read is said under the line, beside a snapshot error.
-  const both = drawStrip(rail({ error: "snapshot cannot be read", stages_error: "holds: denied" }));
+  const both = drawStrip(rail({ error: sh("note", "snapshot cannot be read"), stages_error: sh("note", "holds: denied") }));
   assert.match(both, /<div class="rstop">inbox: snapshot cannot be read<\/div><div class="rstop">stages: holds: denied<\/div>/);
   assert.doesNotMatch(drawStrip(rail()), /stages:/);
   assert.match(drawStrip(null), /class="flow muted">reading</);
@@ -302,7 +304,7 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
     const open = drawStrip(rail(), null, null);
     assert.equal((open.match(/verify \(agent-hold release dispatch/g) || []).length, 1, "the hold once");
     assert.match(open, /<div class="rstop">Held by human since Dec 01 10:00/, "in the open panel");
-    const hot = drawStrip(rail({ head: { text: "Bottleneck: up next, 272 items.", tone: "warn", key: "queued" } }));
+    const hot = drawStrip(rail({ head: { text: sh("note", "Bottleneck: up next, 272 items."), tone: "warn", key: "queued" } }));
     assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
     assert.match(drawStrip(rail({ head: null })), /<div><div class="flow">/, "the control: no head, no line");
   } finally { run("qfl.data = null; qfl.node = null"); }
@@ -964,7 +966,7 @@ const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); f
 test("an opened row's History fold starts shut, reads on opening, once, and drops what it read on shutting", async () => {
   load(answer([item("w1", { state: "review" })], "on a PR"), { sel: "w1" });
   asked = [];
-  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: "started on lab:ucp-agent-10, sol on codex" }, { at: "2026-11-12T07:16:54-08:00", text: "PR tries spent, escalated" }] };
+  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: { role: "note", text: "started on lab:ucp-agent-10, sol on codex" } }, { at: "2026-11-12T07:16:54-08:00", text: { role: "note", text: "PR tries spent, escalated" } }] };
   let land;
   reply = (url) => url.startsWith("/api/queue/history") ? new Promise((r) => { land = r; }) : data;
   assert.match(draw(), /<details class="cfold" data-k="hist:w1"><summary>History<\/summary><\/details>/);
@@ -1275,16 +1277,16 @@ test("an up-next row carries its start place and priority, urgent amber; one wit
 });
 
 test("each flow verdict line is drawn under the rail named by its state or link, linked, and a runner's line carries its Run now", () => {
-  const said = [{ line: "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill.", tone: "warn", to: "#flow/state?s=ready", run: "" }];
+  const said = [{ line: sh("note", "Dispatch paused 2h00m: load 31 is over its cap of 24. See the fleet-pace skill."), tone: "warn", to: "#flow/state?s=ready", run: "" }];
   const html = drawStrip(rail({ links: { dispatch: { said } } }));
   assert.match(html, /<div class="cline qverdict warn"><b>dispatch<\/b> Dispatch paused 2h00m: load 31 is over its cap of 24\. See the fleet-pace skill\. <a class="glink" href="#flow\/state\?s=ready">open<\/a><\/div>/, "named by its node, its page linked");
   // NEGATIVE CONTROL: a node with no line, and a verdict with nothing wrong, draw none.
   assert.doesNotMatch(drawStrip(rail()), /qverdict/);
-  const nowhere = drawStrip(rail({ unplaced: [{ line: "No flow verdict: prometheus is down.", tone: "warn", to: "", run: "" }] }));
+  const nowhere = drawStrip(rail({ unplaced: [{ line: sh("note", "No flow verdict: prometheus is down."), tone: "warn", to: "", run: "" }] }));
   assert.match(nowhere, /<div class="cline qverdict warn">No flow verdict: prometheus is down\.<\/div>/, "a line that names no node says only itself");
   run(`AB.rows = [{ name: "runner-run", label: "Run now", describe: "start a pass", danger: false, confirm: "once", on: "runner", params: [] }]`);
   try {
-    const hold = [{ line: "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts.", tone: "bad", to: "", run: "fleet-dispatch" }];
+    const hold = [{ line: sh("note", "Dispatch hold 3h00m: Run agentctl start fleet-dispatch, then read its verdicts."), tone: "bad", to: "", run: "fleet-dispatch" }];
     assert.match(drawStrip(rail({ links: { dispatch: { said: hold } } })), /qverdict bad"><b>dispatch<\/b> Dispatch hold 3h00m[^<]* <span class="abar" data-abar="flow:fleet-dispatch"><button class="btn sm" data-abn="runner-run" title="start a pass" >Run fleet-dispatch now<\/button><\/span><\/div>/);
   } finally { run("AB.rows = null"); }
 });
@@ -1355,8 +1357,8 @@ test("a failed read of the projects says so in the add dialog, and Add says it t
 
 test("the rail's head says its verdict line once, with that line's links; a stage's question heads its panel", () => {
   const LINE = "An urgent item sat ready too long.";
-  const said = [{ line: LINE, tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: "22 more could start.", tone: "warn", to: "", run: "" }];
-  const r = rail({ links: { dispatch: { said, question: "What starts a session on a ready item?" } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch", said: 0 } });
+  const said = [{ line: sh("note", LINE), tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: sh("note", "22 more could start."), tone: "warn", to: "", run: "" }];
+  const r = rail({ links: { dispatch: { said, question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch", said: 0 } });
   const h = drawStrip(r, null, "dispatch");
   assert.equal(h.split(LINE).length - 1, 1, "the head's line is said once");
   assert.match(h, /Bottleneck: dispatch, An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "the head carries the line's open link");
@@ -1365,7 +1367,7 @@ test("the rail's head says its verdict line once, with that line's links; a stag
   assert.match(h, /<div class="muted fq">What starts a session on a ready item\?<\/div>/);
   // NEGATIVE CONTROL: the same head text with no said index matches nothing, so both lines show
   // and the head has no links: the match is hub-core's index, never the sentence.
-  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch" } }), null, "dispatch");
+  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch" } }), null, "dispatch");
   assert.equal(bare.split(LINE).length - 1, 2);
   // NEGATIVE CONTROL: a head built from no said line (a held link) leaves every said line in place.
   const held = drawStrip(rail({ links: { dispatch: { said } } }), null, "dispatch");

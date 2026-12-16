@@ -2,6 +2,7 @@
 //! records (its ledger, and one live file per run waiting for or holding the machine's slot).
 
 use super::{Got, Job, Paths, Source, State};
+use crate::display::Shown;
 
 /// A slots ledger: `end start result kind worktree branch repo`, tab-separated, the Unity gates'
 /// and the local tests' alike. The tests ledger adds `waited what`: seconds spent waiting for the
@@ -37,7 +38,7 @@ pub(super) fn parse_runs(text: &str, since: i64, source: Source) -> (Vec<Job>, u
         j.started = Some(start);
         j.finished = Some(end);
         j.secs = Some(end - start);
-        j.detail = detail(g(5), g(4), g(7), g(8));
+        j.detail = Shown::note(&detail(g(5), g(4), g(7), g(8)));
         jobs.push(j);
     }
     (jobs, bad)
@@ -77,7 +78,7 @@ pub(super) fn parse_live(text: &str, at: i64) -> Option<Job> {
     );
     j.started = Some(since);
     j.secs = Some(at - since);
-    j.detail = detail(g(4), g(3), "", g(6));
+    j.detail = Shown::note(&detail(g(4), g(3), "", g(6)));
     Some(j)
 }
 
@@ -149,7 +150,7 @@ mod tests {
         assert_eq!(bad, 1);
         assert_eq!(jobs.len(), 2);
         assert_eq!(
-            (jobs[0].name.as_str(), jobs[0].secs, jobs[0].ok),
+            (jobs[0].job.as_str(), jobs[0].secs, jobs[0].ok),
             ("playground PlayMode", Some(100), Some(true))
         );
         assert_eq!(jobs[0].detail, "feat/x wt-1");
@@ -164,7 +165,7 @@ mod tests {
         let (jobs, bad) = parse_runs(text, 0, Source::Tests);
         assert_eq!(bad, 0);
         assert_eq!(
-            (jobs[0].source, jobs[0].name.as_str(), jobs[0].ok),
+            (jobs[0].source, jobs[0].job.as_str(), jobs[0].ok),
             (Source::Tests, "dotfiles bats", Some(false))
         );
         assert_eq!(
@@ -188,7 +189,7 @@ mod tests {
             (w.state, w.secs, w.started),
             (State::Queued, Some(30), Some(100))
         );
-        assert_eq!(w.name, "dotfiles bats");
+        assert_eq!(w.job, "dotfiles bats");
         assert_eq!(w.detail, "feat/y wt-3 a.bats b.bats");
         let r = parse_live("120\trunning\tbats\twt-3\tfeat/y\tdotfiles\t\n", 130).unwrap();
         assert_eq!(r.state, State::Running);

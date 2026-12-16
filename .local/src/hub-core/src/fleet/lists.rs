@@ -36,8 +36,8 @@ impl Row for Outcome {
     fn val(&self, col: &str) -> Val {
         match col {
             "when" => self.at.map_or(Val::None, |t| Val::Num(t as f64)),
-            "outcome" => Val::word(&self.word),
-            "text" => Val::word(&self.text),
+            "outcome" => Val::word(&self.verdict),
+            "text" => Val::word(self.text.full()),
             _ => Val::None,
         }
     }
@@ -102,7 +102,7 @@ impl Row for Score {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "rule" => Val::word(&self.rule),
+            "rule" => Val::word(&self.judge_rule),
             "calls" => num(self.verdicts),
             "scored" => num(self.scored),
             "precision" => self.precision.into(),
@@ -167,10 +167,10 @@ mod tests {
 
     fn outcome(word: &str, ok: Option<bool>, text: &str) -> Outcome {
         Outcome {
-            word: word.into(),
+            verdict: word.into(),
             ok,
             at: Some(1),
-            text: text.into(),
+            text: crate::display::Shown::note(text),
         }
     }
 
@@ -215,7 +215,7 @@ mod tests {
 
     fn score(rule: &str, live: bool) -> Score {
         Score {
-            rule: rule.into(),
+            judge_rule: rule.into(),
             verdicts: 4,
             scored: 2,
             precision: Some(80.0),

@@ -3,6 +3,7 @@
 //! sessions --json` writes them into the record; this reads them as a table on the shared table
 //! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name.
 
+use crate::display::Shown;
 use crate::table::{Row, Val};
 use crate::vocab::Level;
 use serde::Serialize;
@@ -15,7 +16,7 @@ pub struct BenchSession {
     pub target: String,
     pub plan: Option<String>,
     /// What the session works on: its plan's heading, else the plan's file name; blank with no plan.
-    pub name: String,
+    pub name: Shown,
     pub phase: Option<String>,
     pub prs_merged: Option<f64>,
     pub working_h: Option<f64>,
@@ -30,7 +31,7 @@ impl BenchSession {
     /// The row's words: the plan's name, else the plan, else the last part of the target.
     fn what(&self) -> String {
         if !self.name.is_empty() {
-            return self.name.clone();
+            return self.name.full().to_string();
         }
         match self.plan.as_deref().filter(|p| !p.is_empty()) {
             Some(p) => p.to_string(),
@@ -47,7 +48,7 @@ impl BenchSession {
         Some(Self {
             target: text("target").unwrap_or_default(),
             plan: text("plan"),
-            name: String::new(),
+            name: Shown::default(),
             phase: text("phase"),
             prs_merged: num("prs_merged"),
             working_h: num("working_h"),
@@ -73,7 +74,7 @@ pub fn sessions(rec: &Value) -> Vec<BenchSession> {
         .unwrap_or_default();
     for s in &mut ss {
         if let Some(p) = s.plan.as_deref().filter(|p| !p.is_empty()) {
-            s.name = crate::plans::named(&crate::plans::path(p));
+            s.name = Shown::name(&crate::plans::named(&crate::plans::path(p)));
         }
     }
     ss.sort_by(|a, b| {
@@ -172,8 +173,8 @@ mod tests {
         let ss = sessions(&json!({"bench": {"sessions": [
             {"plan": "/nowhere/quiet-ocean", "cost_usd": 1.0}, {"plan": p, "cost_usd": 5.0}, {"target": "a/b:1"}]}}));
         assert_eq!(
-            ss.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-            ["ucp-145: first premium sets", "quiet-ocean", ""]
+            ss.iter().map(|s| s.name.full()).collect::<Vec<_>>(),
+            ["first premium sets", "quiet-ocean", ""]
         );
         assert_eq!(ss[2].what(), "b:1", "no plan: the target's last part");
         assert!(

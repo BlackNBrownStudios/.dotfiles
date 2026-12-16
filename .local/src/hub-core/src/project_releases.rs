@@ -107,10 +107,10 @@ fn line_from(from: &str) -> String {
 fn app_line(a: &App) -> AppLine {
     AppLine {
         app: a.project.clone(),
-        status_text: a.status_text.clone(),
+        status_text: a.status_text.full().to_string(),
         level: a.level,
-        live_text: a.live_text.clone(),
-        released_text: a.released_text.clone(),
+        live_text: a.live_text.full().to_string(),
+        released_text: a.released_text.full().to_string(),
         line_text: if a.release_from.is_empty() {
             "no line (no releaseFrom)".into()
         } else {
@@ -257,8 +257,8 @@ mod tests {
             project: name.into(),
             repo: "Org/game".into(),
             release_from: from.into(),
-            status_text: "ok".into(),
-            live_text: "v0.5.0-x3 prod".into(),
+            status_text: crate::display::Shown::chip("ok"),
+            live_text: crate::display::Shown::sub("v0.5.0-x3 prod"),
             history,
             ..Default::default()
         }

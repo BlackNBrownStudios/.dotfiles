@@ -473,7 +473,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         at(&mut by, p.node.clone()).busy += 1;
     }
@@ -606,10 +606,10 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         add(
-            kinds.get(p.name.as_str()).map_or(OTHER_POOL, |k| k),
+            kinds.get(p.pod.as_str()).map_or(OTHER_POOL, |k| k),
             &p.node,
             1,
         );
@@ -1282,7 +1282,7 @@ pub(crate) mod tests {
             ],
         );
         let pod = |name: &str, node: &str, running: bool, reserved: bool| crate::jobpods::JobPod {
-            name: name.into(),
+            pod: name.into(),
             kind: "arc-org-light".into(),
             node: node.into(),
             running,

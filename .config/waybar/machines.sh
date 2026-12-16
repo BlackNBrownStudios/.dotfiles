@@ -41,7 +41,17 @@ probe_host() {
 render() {
     local mode="${1:-min}"
     local tmp; tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' RETURN
+    # The scratch goes however render_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+    # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+    # The `||` turns set -e off inside it; this script runs without it (set -u), so nothing changes.
+    local rc=0
+    render_into || rc=$?
+    rm -rf "$tmp"
+    return "$rc"
+}
+
+# render_into -- render's work past its scratch, in render's locals.
+render_into() {
 
     # fan out probes in parallel, one result file per index
     local i=0

@@ -69,7 +69,7 @@ SS
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
   # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-sessions"
+  source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.

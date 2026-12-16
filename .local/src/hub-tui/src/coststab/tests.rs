@@ -116,16 +116,17 @@ fn burning() -> Costs {
 
 fn fleet_block() -> FleetCost {
     FleetCost {
-        usd: "$849".into(),
-        cash: "$310".into(),
-        burn: "$538".into(),
+        usd: Shown::chip("$849"),
+        cash: Shown::chip("$310"),
+        burn: Shown::chip("$538"),
         as_of: Some(1_000_000),
-        coverage: "71% of tokens estimated: 280 of 458 sessions have no cost telemetry".into(),
-        unpriced: vec![
-            "claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"
-                .into(),
-        ],
-        foot: hub_core::fleet_cost::FOOT.into(),
+        coverage: Shown::note(
+            "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
+        ),
+        unpriced: vec![Shown::note(
+            "32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions",
+        )],
+        foot: Shown::note(hub_core::fleet_cost::FOOT),
         ..FleetCost::default()
     }
 }

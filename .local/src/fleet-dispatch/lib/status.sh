@@ -137,6 +137,11 @@ cmd_starved() {
   # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
   [ -z "$dry" ] || echo "$dry"
+  # The target's spare and the gate share one room read (ACCT_ROWS), before any return: starved_side reads stalled_full on each.
+  local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
+  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
+  pace_target
   dead=$(stuck_rows) kpi=$(unowned_streak) fill=$(fill_held_streak "$cut") failing=$(starts_failing "$cut")
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
@@ -147,11 +152,6 @@ cmd_starved() {
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
-  # The target's spare and the gate share one room read (ACCT_ROWS).
-  local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
-  ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
-  local TARGET TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
-  pace_target
   [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   starved_items "$cut" "$queue" "$started" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
@@ -165,7 +165,7 @@ cmd_starved() {
   # fleet is under its target, a waiting item trips it at once.
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
-    echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
+    echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so no queued item is starved"
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
   # Held by load only when every closed gate is a load gate; an account with no room still starves,
@@ -243,7 +243,7 @@ queue_twins() {
     "${files[@]}" | sort
 }
 
-# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, failing, twin, rowstate, or row:<key>
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, failing, stalled, twin, rowstate, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
@@ -255,7 +255,7 @@ starve_record() {
   local tmp
   mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
   jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low", "fill", "failing", "twin", "rowstate") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
+    + ([("hold", "item", "unjudged", "low", "fill", "failing", "stalled", "twin", "rowstate") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
     mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
@@ -272,6 +272,7 @@ starve_reason() {
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   ! grep -qx fill "$1" || why+=("the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick")
   ! grep -qx failing "$1" || why+=("run passes failed more starts than they made over $DISPATCH_STARVED_MIN min")
+  ! grep -qx stalled "$1" || why+=("dispatch at its pace target with most of its live sessions STALLED")
   ! grep -qx twin "$1" || why+=("a queue item in two active files, which no pass can start")
   ! grep -qx rowstate "$1" || why+=("the row-state record failed to write on every pass, so no stuck row can be named")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
@@ -297,11 +298,15 @@ starved_items() {
   [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
 }
 
-# starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] -> the held fill's line, those rows
-# under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return nothing else
-# trips. Marks the fill `fill` and each of those rows `row:<key>` in the starved_run's marks file (starve_mark).
+# starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
+# stalled_full and failing lines, the held fill's line, those rows under their header, then the
+# KPI lines, and rc 1 when there is any: what trips cmd_starved on a return nothing else trips. Marks each of those
+# branches (stalled, failing, fill) and each of those rows `row:<key>` in the starved_run's marks file (starve_mark).
 starved_side() {
-  [ -n "$1${2:-}${3:-}${4:-}" ] || return 0
+  local stalled
+  stalled=$(stalled_full)
+  [ -n "$1${2:-}${3:-}${4:-}$stalled" ] || return 0
+  [ -z "$stalled" ] || { starve_mark stalled; echo "$stalled"; }
   [ -z "${4:-}" ] || { starve_mark failing; echo "$4"; }
   [ -z "${3:-}" ] || { starve_mark fill; echo "$3"; }
   [ -z "${starve_marks:-}" ] || { [ -z "$1" ] || awk '{print $1}' <<<"$1"; [ -z "${2:-}" ] || unowned_both; } | sed 's/^/row:/' >>"$starve_marks"
@@ -427,6 +432,19 @@ starts_failing() {
     | ([.[] | .started // 0] | add // 0) as $made
     | select($failed >= 2 and $failed > $made)
     | "run passes failed \($failed) start(s) and made \($made) in the last \($min) min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"' "$f" 2>/dev/null
+}
+
+# stalled_full -> one line when the fleet is at its pace target (pace_target, already run: TOTAL_LIVE, TARGET,
+# TARGET_BY) and more than half its live dispatch sessions read STALLED, live, dispatch and stalled all from one
+# live_counts read (LIVE_JQ over the fleet-sessions state); else nothing, and nothing outside a pace_target. A count of the state, no time constant: the jam lasts as long as the slots stay
+# held, and any pass at the target starts nothing, so the run-start and full-fleet returns would read it as healthy.
+# Why: on 2026-12-15 idle landers left by the forgejo outage held about 30 of 39 slots, dispatch sat at its target
+# starting nothing, and no red fired (plan plsea-look-at-all-composed-chipmunk P5).
+stalled_full() {
+  [ "${TARGET_BY:-unread}" != unread ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || return 0
+  # bounded: a count
+  live_counts | jq -r --argjson target "$TARGET" 'select(.live >= $target and .stalled * 2 > .dispatch)
+    | "dispatch is at its pace target (\(.live) live sessions, the target is \($target)) with \(.stalled) of its \(.dispatch) live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives the verdict on each)"' 2>/dev/null
 }
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
@@ -576,8 +594,11 @@ cmd_requested_stalled() {
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # shellcheck disable=SC2064
-  trap "rm -rf '$facts'" RETURN
+  scratch_run "$facts" requested_stalled_rows
+}
+
+# requested_stalled_rows -- cmd_requested_stalled's read past its scratch dir $facts, in cmd_requested_stalled's locals.
+requested_stalled_rows() {
   REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
@@ -876,8 +897,11 @@ cmd_row_state() {
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # shellcheck disable=SC2064
-  trap "rm -rf '$facts'" RETURN
+  scratch_run "$facts" row_state_report
+}
+
+# row_state_report -- cmd_row_state's read past its scratch dir $facts, in cmd_row_state's locals.
+row_state_report() {
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
   owned_started "$items" "$board" > "$facts/owned.txt" || { echo "unreadable: the started rows' owners could not be read"; return 2; }
@@ -1299,8 +1323,11 @@ kick_lag() {
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   dir=$(mktemp -d) || return 1
-  # shellcheck disable=SC2064
-  trap "rm -rf '$dir'; trap - RETURN" RETURN
+  scratch_run "$dir" kick_lag_read
+}
+
+# kick_lag_read -- kick_lag's read past its scratch dir $dir, in kick_lag's locals.
+kick_lag_read() {
   fleet_hosts >/dev/null
   mapfile -t peers < <(fleet_peers)
   bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null
@@ -1389,7 +1416,7 @@ starve_fresh() {
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill and starve_failing as 0/1
+# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing and starve_stalled as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from

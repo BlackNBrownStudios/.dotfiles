@@ -30,15 +30,15 @@ fn a_report_reads_into_suites_with_each_tests_result() {
     assert_eq!((a.tests, a.passed, a.failed, a.skipped), (4, 2, 1, 1));
     assert_eq!((a.state.as_str(), a.level), ("failed", Level::Bad));
     assert_eq!(a.time, 1.25);
-    assert_eq!(a.cases[0].name, "passes & more");
+    assert_eq!(a.cases[0].test, "passes & more");
     let f = &a.cases[1];
     assert_eq!(f.result, "failed");
     assert!(
-        f.message.contains("[ \"$x\" -gt 1 ]' failed <here>"),
+        f.failure_log.contains("[ \"$x\" -gt 1 ]' failed <here>"),
         "{}",
-        f.message
+        f.failure_log
     );
-    assert_eq!(a.cases[2].message, "not on CI");
+    assert_eq!(a.cases[2].failure_log, "not on CI");
     assert_eq!(a.cases[3].result, "passed");
     assert_eq!(s[1].state, "passed");
 }
@@ -47,7 +47,7 @@ fn a_report_reads_into_suites_with_each_tests_result() {
 fn a_message_attribute_and_cdata_are_the_failure_text() {
     let x = r#"<testsuites><testsuite name="t"><testcase name="x"><failure message="a &gt; b"><![CDATA[ <raw> & text ]]></failure></testcase></testsuite></testsuites>"#;
     let s = parse(x, "ui").unwrap();
-    assert_eq!(s[0].cases[0].message, "a > b\n <raw> & text".trim());
+    assert_eq!(s[0].cases[0].failure_log, "a > b\n <raw> & text".trim());
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn a_suite_named_by_its_ci_container_path_reads_as_its_path_in_the_repo() {
     let s = parse(x, "unit").unwrap();
     assert_eq!(s[0].suite, "tests/unit/x.bats");
     assert_eq!(
-        s[0].cases[0].message,
+        s[0].cases[0].failure_log,
         "(in test file tests/unit/x.bats, line 4)"
     );
 }
@@ -75,7 +75,7 @@ fn a_long_failure_is_clipped() {
     let x = format!(
             "<testsuite name=\"t\"><testcase name=\"x\"><failure>{big}</failure></testcase></testsuite>"
         );
-    let m = &parse(&x, "unit").unwrap()[0].cases[0].message;
+    let m = &parse(&x, "unit").unwrap()[0].cases[0].failure_log;
     assert!(m.len() < MESSAGE_BYTES + 8 && m.ends_with("..."));
 }
 
@@ -160,29 +160,29 @@ fn an_nunit_file_reads_one_suite_per_class_with_each_tests_result() {
     assert_eq!((ai.tests, ai.passed, ai.failed, ai.skipped), (2, 1, 1, 0));
     assert_eq!((ai.state.as_str(), ai.level), ("failed", Level::Bad));
     assert_eq!(ai.time, 15.75);
-    assert_eq!(ai.cases[0].message, "", "output is not a failure");
+    assert_eq!(ai.cases[0].failure_log, "", "output is not a failure");
     let f = &ai.cases[1];
     assert_eq!(f.fullname, "Playground.PlayTests.AI3DPlayTests.ABotAims");
     assert!(
-        f.message
+        f.failure_log
             .starts_with("Expected: 3\n  But was:  0\nat Playground"),
         "{}",
-        f.message
+        f.failure_log
     );
     assert!(
-        f.message.ends_with("at line eight"),
+        f.failure_log.ends_with("at line eight"),
         "the trace is cut at STACK_LINES: {}",
-        f.message
+        f.failure_log
     );
-    assert!(!f.message.contains("noise") && !f.message.contains("repeat"));
+    assert!(!f.failure_log.contains("noise") && !f.failure_log.contains("repeat"));
     let yard = &s[1];
     assert_eq!((yard.tests, yard.passed, yard.skipped), (3, 1, 2));
     assert_eq!(yard.state, "skipped");
     assert_eq!(
-        yard.cases[0].name,
+        yard.cases[0].test,
         "EachGameStandsUpInItsYard(\"shapecity.hub\")"
     );
-    assert_eq!(yard.cases[1].message, "not on CI");
+    assert_eq!(yard.cases[1].failure_log, "not on CI");
     assert_eq!(
         yard.cases[2].result, "skipped",
         "inconclusive counts as skipped"
@@ -275,7 +275,7 @@ fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {
         .iter()
         .enumerate()
         .map(|(i, r)| Case {
-            name: format!("t{i}"),
+            test: format!("t{i}"),
             result: r.to_string(),
             ..Default::default()
         })
@@ -316,7 +316,7 @@ fn a_suites_tests_come_whole_worst_first_with_tiles_counting_every_one() {
     let mut results = vec!["passed"; 5];
     results.extend(["failed"; 310]);
     let mut s = suite("unit", "big.bats", &results);
-    s.cases[8].message = "Timed out waiting".into();
+    s.cases[8].failure_log = "Timed out waiting".into();
     s.cases[312].fullname = "Ns.Big.Slow".into();
     let got = Loaded {
         suites: vec![s],
@@ -340,8 +340,8 @@ fn a_suites_tests_come_whole_worst_first_with_tiles_counting_every_one() {
             .unwrap()
             .0
     };
-    assert_eq!(by("timed out")[0].name, "t8");
-    assert_eq!(by("ns.big")[0].name, "t312");
+    assert_eq!(by("timed out")[0].test, "t8");
+    assert_eq!(by("ns.big")[0].test, "t312");
 }
 
 #[test]
@@ -722,7 +722,7 @@ fn a_repo_name_that_is_not_owner_slash_name_is_never_passed_to_gh() {
 #[test]
 fn a_tier_uploaded_twice_lists_each_file_once_with_both_runs_tests() {
     let case = |n: &str, r: &str| Case {
-        name: n.into(),
+        test: n.into(),
         result: r.into(),
         ..Default::default()
     };

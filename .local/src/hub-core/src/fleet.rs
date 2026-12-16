@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use agent_core::conf::{assignments, kv, langfuse_sessions};
 
 use crate::costs::DAY;
-use crate::display::Shown;
+use crate::display::{read, Shown};
 use crate::jobs::systemd::AGENTCTL_PREFIX;
 use crate::jobs::{self, Job, State};
 use crate::table::{Row, Summary, Val, View};
@@ -105,18 +105,20 @@ pub struct Fleet {
     pub who: Vec<who::Who>,
     /// The line over that table counting the live sessions no lead oversees (`who::unled`),
     /// empty when every one has a lead.
-    pub unled: String,
+    pub unled: Shown,
     /// The line above the table, one `kind meaning` per kind (`who::legend`).
-    pub legend: Vec<String>,
+    pub legend: Vec<Shown>,
     pub dispatch: Dispatch,
     pub judge: Judge,
 }
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Worker {
-    pub name: String,
+    /// The runner's conf name, which its page is keyed by.
+    #[serde(rename = "name")]
+    pub runner: String,
     pub lane: String,
-    pub description: String,
+    pub description: Shown,
     pub schedule: String,
     pub enabled: bool,
     /// Set while its unit runs.
@@ -138,7 +140,7 @@ pub struct Worker {
     /// The standing hold `lib/agent-proof.sh` writes in its state dir: `held_since`, its first
     /// BLOCKED pass of an unbroken run, and `held_why`, the latest one's reason. None when not held.
     pub held_since: Option<i64>,
-    pub held_why: String,
+    pub held_why: Shown,
     pub next: Option<i64>,
     /// A call's CALLER: the runner (or program) that makes it.
     pub called_by: Option<String>,
@@ -152,7 +154,8 @@ pub struct Worker {
     pub score: Option<RunnerScore>,
     /// The extras block its page draws, the conf's `DETAIL=` (`runner::DETAILS`); empty for none.
     /// The judge tiles link to the runner whose block they summarise.
-    pub detail: String,
+    #[serde(rename = "detail")]
+    pub extras_block: String,
     /// Its page carries its instructions (`Conf::instructed`): Log's Judges links it.
     pub instructed: bool,
     /// 1 for a supervisor (the conf's `TIER=1`), else 2.
@@ -166,8 +169,8 @@ pub struct Worker {
 pub fn page_for<'a>(workers: &'a [Worker], detail: &str) -> Option<&'a str> {
     workers
         .iter()
-        .find(|w| w.detail == detail)
-        .map(|w| w.name.as_str())
+        .find(|w| w.extras_block == detail)
+        .map(|w| w.runner.as_str())
 }
 
 /// Fewer finished runs than this in the week say nothing about a usual length.
@@ -182,7 +185,8 @@ const OVERDUE_FLOOR_S: i64 = 60;
 #[serde(default)]
 pub struct RunnerScore {
     /// "93% untouched", "n<30" under the bar, "-" for a lane with no counted outcome.
-    pub text: String,
+    #[serde(deserialize_with = "read::chip")]
+    pub text: Shown,
     /// "7d, 41 of 44 right, 3 pending, triage-untouched".
     #[serde(deserialize_with = "crate::display::read::note")]
     pub title: crate::display::Shown,
@@ -195,16 +199,19 @@ pub struct Registry {
     /// call, oneshot or persistent.
     pub kind: String,
     /// The words `agentctl list --md` uses: its schedule, "called by its caller", ...
-    pub trigger: String,
+    pub trigger: Shown,
     pub role: String,
     /// The role's ROLE_DESC and its capabilities ("write no, task no, bash no, mcp none").
-    pub role_desc: String,
-    pub caps: String,
+    pub role_desc: Shown,
+    pub caps: Shown,
     /// MODEL as pinned; empty when the conf pins none.
     pub model: String,
-    pub effect: String,
+    /// EFFECT: acts, draft or none.
+    #[serde(rename = "effect")]
+    pub effect_mode: String,
     /// PROMPT, the git-tracked prompt file; empty for a runner whose prompt is in its script.
-    pub prompt: String,
+    #[serde(rename = "prompt")]
+    pub prompt_path: String,
     pub calls: Calls,
     /// judge-eval's block, for a judge lane.
     pub eval: Option<Eval>,
@@ -244,8 +251,9 @@ pub struct Call {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Eval {
     pub prompt_sha: String,
-    #[serde(default)]
-    pub live: Vec<String>,
+    /// The rules judge-eval runs live for the lane.
+    #[serde(default, rename = "live")]
+    pub live_rules: Vec<String>,
     pub total: Score,
     #[serde(default)]
     pub rules: Vec<Score>,
@@ -254,8 +262,8 @@ pub struct Eval {
 /// judge-eval's numbers for one rule (or the lane's total), as it gives them.
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Score {
-    #[serde(default)]
-    pub rule: String,
+    #[serde(default, rename = "rule")]
+    pub judge_rule: String,
     #[serde(default)]
     pub verdicts: u32,
     #[serde(default)]
@@ -271,12 +279,13 @@ pub struct Score {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Outcome {
     /// WORKED, NOOP, FAILED, or systemd's word when the unit itself failed.
-    pub word: String,
+    #[serde(rename = "word")]
+    pub verdict: String,
     /// false failed, true passed, None neither (BLOCKED).
     pub ok: Option<bool>,
     pub at: Option<i64>,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub text: String,
+    #[serde(skip_serializing_if = "Shown::is_empty")]
+    pub text: Shown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
@@ -287,8 +296,8 @@ pub struct Verdict {
     pub key: String,
     #[serde(default)]
     pub verdict: String,
-    #[serde(default)]
-    pub reason: String,
+    #[serde(default, deserialize_with = "read::note")]
+    pub reason: Shown,
     /// `agent` or `human`: whose board lane the row sat in, so a held human-lane skip reads as one.
     #[serde(default)]
     pub lane: String,
@@ -333,7 +342,7 @@ impl Row for Verdict {
             "defined" => self
                 .clear
                 .map_or(Val::None, |c| Val::word(if c { "yes" } else { "no" })),
-            "reason" => Val::word(&self.reason),
+            "reason" => Val::word(self.reason.full()),
             _ => Val::None,
         }
     }
@@ -373,7 +382,8 @@ pub struct Judge {
     pub precision: Option<f64>,
     pub kappa: Option<f64>,
     /// The judge prompt the counts are under (its git blob, short).
-    pub prompt: String,
+    #[serde(rename = "prompt")]
+    pub prompt_sha: String,
     /// The last 7 days under any prompt, what a reader asks first.
     pub week: JudgeWeek,
     /// Every verdict, newest first and under any prompt, as judge-eval lists them; after
@@ -448,20 +458,27 @@ pub const ASK_FILTERS: [&str; 5] = ["all", "answered", "would answer", "passed",
 pub struct AskVerdict {
     pub id: String,
     pub project: String,
-    pub question: String,
+    #[serde(deserialize_with = "read::note")]
+    pub question: Shown,
     /// The class of the question, on verdicts that record one.
     #[serde(rename = "type")]
     pub kind: String,
-    pub rule: String,
+    #[serde(rename = "rule")]
+    pub judge_rule: String,
     /// answered, would answer, passed or error.
-    pub said: String,
+    #[serde(rename = "said")]
+    pub state: String,
     /// The option it answered or would answer.
-    pub judge: String,
-    pub reason: String,
+    #[serde(deserialize_with = "read::note")]
+    pub judge: Shown,
+    #[serde(deserialize_with = "read::note")]
+    pub reason: Shown,
     /// The quote from the ask behind the call.
-    pub evidence: String,
+    #[serde(deserialize_with = "read::note")]
+    pub evidence: Shown,
     /// What the human did: their answer, kept, or pending.
-    pub you: String,
+    #[serde(deserialize_with = "read::note")]
+    pub you: Shown,
     /// right, wrong, needless (a pass where the human took the recommendation), pending or -.
     pub score: String,
     pub at: Option<i64>,
@@ -473,7 +490,16 @@ impl AskVerdict {
         match filter {
             "all" => true,
             "wrong" => self.score == "wrong",
-            said => self.said == said,
+            said => self.state == said,
+        }
+    }
+
+    /// The Type cell: the ask's kind, else the rule the judge read it under.
+    pub fn ask_type(&self) -> &str {
+        if self.kind.is_empty() {
+            &self.judge_rule
+        } else {
+            &self.kind
         }
     }
 }
@@ -499,19 +525,18 @@ impl Row for AskVerdict {
         match col {
             "when" => self.at.map_or(Val::None, |t| Val::Num(t as f64)),
             "project" => text(&self.project),
-            "type" => text(if self.kind.is_empty() {
-                &self.rule
-            } else {
-                &self.kind
-            }),
-            "said" => text(&self.said),
-            "question" => text(&self.question),
+            "type" => text(self.ask_type()),
+            "said" => text(&self.state),
+            "question" => text(self.question.full()),
             "why" => Val::Text(
-                [&self.rule, &self.evidence, &self.reason]
-                    .map(|s| s.as_str())
-                    .join(" "),
+                [
+                    self.judge_rule.as_str(),
+                    self.evidence.full(),
+                    self.reason.full(),
+                ]
+                .join(" "),
             ),
-            "you" => text(&self.you),
+            "you" => text(self.you.full()),
             _ => Val::None,
         }
     }
@@ -575,16 +600,10 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         errors.push(format!("timers: {e}"));
         HashMap::new()
     });
-    let activity: HashMap<String, Outcome> = confs
-        .iter()
-        .filter_map(|c| {
-            let (text, _) = tail(&c.inbox.join("activity.log"), ACTIVITY_TAIL).ok()?;
-            Some((c.name.clone(), text.lines().rev().find_map(parse_activity)?))
-        })
-        .collect();
+    let activity: HashMap<String, Outcome> = confs.iter().filter_map(last_activity).collect();
     let held: HashMap<String, (i64, String)> = confs
         .iter()
-        .filter_map(|c| Some((c.name.clone(), read_held(&c.inbox)?)))
+        .filter_map(|c| Some((c.runner.clone(), read_held(&c.inbox)?)))
         .collect();
     let roles = read_roles(&paths.roles, &confs);
     let lf = langfuse_sessions(&paths.agents.join("nightly-measure.conf"));
@@ -604,7 +623,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     };
     let regs: HashMap<String, Registry> = confs
         .iter()
-        .map(|c| (c.name.clone(), registry(c, &roles, &calls, &evals)))
+        .map(|c| (c.runner.clone(), registry(c, &roles, &calls, &evals)))
         .collect();
     // The file Costs' fleet figure reads, so a runner's dollars match there.
     let spent = crate::fleet_cost::load(&paths.fleet_cost)
@@ -623,19 +642,19 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         });
     let mut workers = workers(confs, &runs, &activity, &timers, at);
     for w in &mut workers {
-        if let Some(c) = spent.get(&w.name) {
+        if let Some(c) = spent.get(&w.runner) {
             w.cost_24h = c.priced();
             w.cost_estimated = c.estimated >= 0.005;
         }
         // A runner no timer starts can name its own next try (inbox-triage's retry).
         w.next = w
             .next
-            .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.name));
-        w.registry = regs.get(&w.name).cloned().unwrap_or_default();
-        w.score = scores.get(&w.name).cloned();
-        if let Some((since, why)) = held.get(&w.name) {
+            .or_else(|| runner::status_next(&paths.jobs.agentctl, &w.runner));
+        w.registry = regs.get(&w.runner).cloned().unwrap_or_default();
+        w.score = scores.get(&w.runner).cloned();
+        if let Some((since, why)) = held.get(&w.runner) {
             w.held_since = Some(*since);
-            w.held_why = why.clone();
+            w.held_why = Shown::note(why);
         }
     }
 
@@ -652,7 +671,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
     let who = who::build(&workers, &sessions, at);
     let unled = who::unled(&workers, &sessions);
     let mut legend = who::legend(&paths.lanes);
-    legend.push(crate::fleet_cost::FLEET_LEGEND.into());
+    legend.push(Shown::note(crate::fleet_cost::FLEET_LEGEND));
     let dispatch = read_dispatch(paths, at, &mut errors);
     Fleet {
         at,
@@ -664,6 +683,15 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         dispatch,
         judge,
     }
+}
+
+/// A runner's newest outcome in its inbox's activity.log, keyed by the runner.
+fn last_activity(c: &Conf) -> Option<(String, Outcome)> {
+    let (text, _) = tail(&c.inbox.join("activity.log"), ACTIVITY_TAIL).ok()?;
+    Some((
+        c.runner.clone(),
+        text.lines().rev().find_map(parse_activity)?,
+    ))
 }
 
 /// fleet-dispatch's verdicts and its day on the chain record, for the runner page.
@@ -685,22 +713,22 @@ pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) ->
 /// One runner's config: only what the tab shows.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Conf {
-    pub name: String,
+    pub runner: String,
     pub lane: String,
-    pub description: String,
+    pub description: Shown,
     pub schedule: String,
     pub enabled: bool,
     pub inbox: PathBuf,
     pub kind: String,
     pub role: String,
     pub model: String,
-    pub prompt: String,
+    pub prompt_path: String,
     /// SCORE, the truth source judges.md scores the lane by; empty for an unscored runner.
     pub score: String,
-    pub effect: String,
+    pub effect_mode: String,
     /// A call's CALLER; empty on a runner.
     pub caller: String,
-    pub detail: String,
+    pub extras_block: String,
     pub tier: u8,
     pub oversees: String,
 }
@@ -709,7 +737,7 @@ impl Conf {
     /// A lane, as judges.md defines it and judge-eval's `prompt_lanes` lists it: a conf with a
     /// SCORE or a PROMPT.
     pub fn instructed(&self) -> bool {
-        !self.score.is_empty() || !self.prompt.is_empty()
+        !self.score.is_empty() || !self.prompt_path.is_empty()
     }
 }
 
@@ -738,9 +766,9 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
     );
     let get = |k: &str| kv.get(k).cloned().unwrap_or_default();
     Conf {
-        name: name.to_string(),
+        runner: name.to_string(),
         lane: get("LANE"),
-        description: get("DESCRIPTION"),
+        description: Shown::note(&get("DESCRIPTION")),
         schedule: get("SCHEDULE"),
         enabled: get("ENABLED") != "no",
         inbox: kv
@@ -751,11 +779,11 @@ pub fn parse_conf(name: &str, text: &str, home: &str, state: &Path) -> Conf {
         kind: get("KIND"),
         role: get("ROLE"),
         model: get("MODEL"),
-        prompt: get("PROMPT"),
+        prompt_path: get("PROMPT"),
         score: get("SCORE"),
-        effect: get("EFFECT"),
+        effect_mode: get("EFFECT"),
         caller: get("CALLER"),
-        detail: get("DETAIL"),
+        extras_block: get("DETAIL"),
         tier: get("TIER").parse().unwrap_or(2),
         oversees: get("OVERSEES"),
     }
@@ -828,15 +856,15 @@ fn registry(
     let (role_desc, caps) = roles.get(&c.role).cloned().unwrap_or_default();
     Registry {
         kind: c.kind.clone(),
-        trigger: trigger(c),
+        trigger: Shown::sub(&trigger(c)),
         role: c.role.clone(),
-        role_desc,
-        caps,
+        role_desc: Shown::note(&role_desc),
+        caps: Shown::note(&caps),
         model: c.model.clone(),
-        effect: c.effect.clone(),
-        prompt: c.prompt.clone(),
-        calls: calls.get(&c.name).cloned().unwrap_or_default(),
-        eval: evals.get(&c.name).cloned(),
+        effect_mode: c.effect_mode.clone(),
+        prompt_path: c.prompt_path.clone(),
+        calls: calls.get(&c.runner).cloned().unwrap_or_default(),
+        eval: evals.get(&c.runner).cloned(),
     }
 }
 
@@ -942,16 +970,23 @@ pub(crate) fn read_confs(dir: &Path, state: &Path) -> (Vec<Conf>, Vec<String>) {
 
 /// One activity.log line, `[<iso time>] outcome=<WORD> <detail>` (agent-proof.sh).
 pub fn parse_activity(line: &str) -> Option<Outcome> {
+    let (at, word, text) = activity_parts(line)?;
+    Some(Outcome {
+        verdict: word.to_string(),
+        ok: word_ok(word),
+        at,
+        text: Shown::note(text),
+    })
+}
+
+/// The time, word and raw detail of an activity.log line: what a reader that parses the
+/// detail reads, since [`parse_activity`]'s text is cleaned for display.
+pub fn activity_parts(line: &str) -> Option<(Option<i64>, &str, &str)> {
     let rest = line.strip_prefix('[')?;
     let (when, rest) = rest.split_once("] ")?;
     let rest = rest.strip_prefix("outcome=")?;
     let (word, text) = rest.split_once(' ').unwrap_or((rest, ""));
-    Some(Outcome {
-        word: word.to_string(),
-        ok: word_ok(word),
-        at: ts(when),
-        text: text.trim().to_string(),
-    })
+    Some((ts(when), word, text))
 }
 
 /// The lib that owns a runner's verdict words and their classes (fleet-states `agent-verdicts`).
@@ -1001,19 +1036,19 @@ pub fn workers(
     let mut out: Vec<Worker> = confs
         .into_iter()
         .map(|c| {
-            let mine: Vec<&Job> = runs.iter().filter(|j| j.name == c.name).collect();
+            let mine: Vec<&Job> = runs.iter().filter(|j| j.job == c.runner).collect();
             let mut w = Worker {
                 instructed: c.instructed(),
                 next: timers
-                    .get(&format!("{AGENTCTL_PREFIX}{}.service", c.name))
+                    .get(&format!("{AGENTCTL_PREFIX}{}.service", c.runner))
                     .copied()
                     .filter(|&n| n > 0),
-                why: activity.get(&c.name).cloned(),
+                why: activity.get(&c.runner).cloned(),
                 called_by: Some(c.caller).filter(|v| !v.is_empty()),
-                detail: c.detail,
+                extras_block: c.extras_block,
                 tier: c.tier,
                 oversees: c.oversees,
-                name: c.name,
+                runner: c.runner,
                 lane: c.lane,
                 description: c.description,
                 schedule: c.schedule,
@@ -1048,14 +1083,14 @@ pub fn workers(
             .into();
             w.last = newest
                 .map(|j| Outcome {
-                    word: j.result.clone(),
+                    verdict: j.result.clone(),
                     ok: j.ok,
                     at: j.finished,
-                    text: String::new(),
+                    text: Shown::default(),
                 })
                 .or_else(|| {
                     w.why.clone().map(|o| Outcome {
-                        text: String::new(),
+                        text: Shown::default(),
                         ..o
                     })
                 });
@@ -1071,7 +1106,7 @@ pub fn workers(
         rank(a)
             .cmp(&rank(b))
             .then(b.enabled.cmp(&a.enabled))
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.runner.cmp(&b.runner))
     });
     out
 }
@@ -1282,7 +1317,7 @@ pub fn judges(json: &str) -> Result<Judges, String> {
             a.agent.clone(),
             Eval {
                 prompt_sha: a.prompt_sha.chars().take(7).collect(),
-                live: a.live.clone(),
+                live_rules: a.live.clone(),
                 total: a.total.score.clone(),
                 rules: a.rules.clone(),
             },
@@ -1301,7 +1336,7 @@ pub fn judges(json: &str) -> Result<Judges, String> {
         unscored: t.unscorable,
         precision: t.score.precision,
         kappa: t.kappa,
-        prompt: a.prompt_sha.chars().take(7).collect(),
+        prompt_sha: a.prompt_sha.chars().take(7).collect(),
         week: a.week,
         verdicts: a.verdicts,
         cells: a.cells,

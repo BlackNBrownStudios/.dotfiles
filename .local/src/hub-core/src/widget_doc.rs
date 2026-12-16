@@ -478,9 +478,9 @@ mod tests {
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
         k.burn.level = "ok".into();
-        k.fleet_cost.usd = "$573".into();
-        k.fleet_cost.cash = "$12".into();
-        k.fleet_cost.burn = "$561".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$573");
+        k.fleet_cost.cash = crate::display::Shown::chip("$12");
+        k.fleet_cost.burn = crate::display::Shown::chip("$561");
         k.errors = vec![Shown::note(
             "fleet-bench models: invalid type: null, expected f64",
         )];
@@ -542,9 +542,9 @@ mod tests {
     #[test]
     fn the_costs_card_publishes_the_fleet_cost_and_its_named_parts_in_whole_dollars() {
         let mut k = crate::costs::Costs::default();
-        k.fleet_cost.usd = "$1,203".into();
-        k.fleet_cost.cash = "$403".into();
-        k.fleet_cost.burn = "$800".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+        k.fleet_cost.cash = crate::display::Shown::chip("$403");
+        k.fleet_cost.burn = crate::display::Shown::chip("$800");
         let figs = figures(&[crate::cards::costs(&k)]);
         let got =
             ["costs_headline", "costs_api_cash", "costs_sub_burn"].map(|n| figs.get(n).copied());
@@ -584,7 +584,7 @@ mod tests {
     fn a_cost_that_could_not_be_read_is_bad_and_keeps_the_bills() {
         let mut k = crate::costs::Costs::default();
         k.budget.spent = crate::display::Shown::chip("$1,013");
-        k.fleet_cost.why = Some("fleet-cost: file missing".into());
+        k.fleet_cost.why = Some(crate::display::Shown::note("fleet-cost: file missing"));
         let s = &document(&[crate::cards::costs(&k)], &[], 0, None).sections[0];
         assert_eq!(s.level, Level::Bad);
         assert!(
