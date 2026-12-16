@@ -47,12 +47,12 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
             (
                 "dept:legal".into(),
                 crate::display::Shown::note("Legal: 2"),
-                vec!["no privacyUrl".to_string(), "no terms".into()]
+                Shown::notes(["no privacyUrl", "no terms"])
             ),
             (
                 "dept:marketing".into(),
                 crate::display::Shown::note("Marketing: 1"),
-                vec!["post waited 9 days".to_string()]
+                Shown::notes(["post waited 9 days"])
             ),
         ],
         "red before amber, worst need first; an ok need and an empty department add no group"
@@ -86,7 +86,7 @@ fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_t
         need_groups: vec![crate::page::NeedGroup {
             kind: "verify".into(),
             says: crate::display::Shown::default(),
-            items: vec!["a".into(), "b".into(), "c".into()],
+            items: crate::display::Shown::notes(["a", "b", "c"]),
         }],
         ..Default::default()
     };

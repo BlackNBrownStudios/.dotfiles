@@ -576,6 +576,10 @@ struct ProjectsArgs {
     /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
     #[arg(long, value_name = "NAME")]
     stage: Option<String>,
+    /// Print the date of a project's STATUS line (`YYYY-MM-DD`, empty when it has none): the
+    /// `status_date` of `--stats --json`, read from that one project's summary.md
+    #[arg(long, value_name = "NAME")]
+    status_date: Option<String>,
     /// Print the maturity ladder, least to most real, on one line. Shell readers take
     /// the vocabulary from here instead of keeping a copy
     #[arg(long)]

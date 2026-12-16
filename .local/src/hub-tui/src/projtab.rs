@@ -912,7 +912,7 @@ pub fn open_lines(
     }
     if let Some(pg) = page {
         if let Some(f) = &pg.flow_line {
-            out.extend(wrapped("  flow     ", f, Default::default(), p, w));
+            out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
         }
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
@@ -944,7 +944,7 @@ pub fn open_lines(
         let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
         out.extend(wrapped(
             "  next     ",
-            &pg.next_says,
+            pg.next_says.full(),
             warn_if(failing, p),
             p,
             w,

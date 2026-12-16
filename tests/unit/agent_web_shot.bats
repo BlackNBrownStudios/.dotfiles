@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-web-shot: which tabs --every-tab shoots, read from an app.js, which Firefox it starts, and --login's key and sign-out.
+# agent-web-shot: which tabs --every-tab shoots, read from an app.js, which Firefox it starts, --login's key and sign-out, and its site-list check.
 # tab_list and firefox_bin are pure, so no Firefox and no server: the app.js below is the shape assets.rs writes.
 
 setup() {
@@ -266,6 +266,59 @@ PY
   assert_equal "$(cat "$BATS_TEST_TMPDIR/calls")" "host=ws stdin=unset argv=sh -c
 host=ws stdin=1 argv=sh -c
 host=ws stdin=unset argv=sh -c"
+}
+
+@test "agent-web-shot --login refuses a --base off agent-web's site list before it posts, naming the site hosts (ar-9818)" {
+  stub="$BATS_TEST_TMPDIR/bin"; mkdir -p "$stub" "$BATS_TEST_TMPDIR/home/.config/agent-web"
+  printf '{"sites":[{"id":"kblab","host":"kblab.example"},{"id":"agents","host":"agents.kblab.example"}]}' >"$BATS_TEST_TMPDIR/home/.config/agent-web/sites.json"
+  printf '#!/bin/sh\necho ws\n' >"$stub/fleet-lease"
+  # Records each script it runs on the "host", then runs it here.
+  printf '#!/bin/sh\nshift; printf "%%s\\n---\\n" "$3" >>"%s/calls"\nexec "$@"\n' "$BATS_TEST_TMPDIR" >"$stub/fleet-host-run"
+  chmod +x "$stub"/*
+  PATH="$stub:$PATH" HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" \
+    run python3 -I "$BIN" --login --base http://127.0.0.1:8790 --out "$BATS_TEST_TMPDIR/out" settings
+  assert_failure
+  assert_output "agent-web-shot: --login: http://127.0.0.1:8790 is not on agent-web's site list, whose Host gate answers it 404; use a site host as --base: https://kblab.example, https://agents.kblab.example"
+  # Only the site list was read: no key taken, so nothing was posted.
+  run grep -c -- --- "$BATS_TEST_TMPDIR/calls"
+  assert_output 1
+  run grep -q login.key "$BATS_TEST_TMPDIR/calls"
+  assert_failure
+  [ ! -e "$BATS_TEST_TMPDIR/home/.config/agent-web/login.key" ]
+  # A site host passes whatever its case, port or trailing dot.
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+shot.on_site_list(["https://Agents.kblab.example:443", "https://kblab.example."], ["https://kblab.example", "https://agents.kblab.example"])
+print("passed")
+# With no list to check against, a named --base goes on with a warning rather than blocking every --login run.
+print(shot.site_bases(lambda script, stdin="": "", need=False))
+PY
+  assert_success
+  # stdout is buffered behind stderr here, so the lines are matched in any order.
+  assert_line passed
+  assert_line "agent-web-shot: --login could not read agent-web's site list (agent-web's host has no sites.json copy), so the --base hosts go unchecked"
+  assert_line None
+}
+
+@test "agent-web-shot --login names the Host gate when /login/key answers its 404 \"not found\", and a missing key otherwise (ar-9818)" {
+  run python3 -I - "$BIN" <<'PY'
+import email.message, importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+for body in ["not found", "<!doctype html><p>Key sign-in is not set up.</p>"]:
+    shot.post = lambda url, origin, form=None, cookie=None: (404, email.message.Message(), body)
+    try:
+        shot.key_session("http://10.0.0.5:8790", "k" * 48, "__Host-agent_web")
+    except SystemExit as e:
+        print(e)
+PY
+  assert_success
+  assert_line --index 0 'agent-web-shot: --login: http://10.0.0.5:8790/login/key answered agent-web'"'"'s Host gate 404 "not found": its host is not on the site list; use a site host as --base, or no --base for every one'
+  assert_line --index 1 "agent-web-shot: --login: http://10.0.0.5:8790/login/key answered 404 with no session cookie (a 403 or 404 mid-run: another --login run may have deleted the key it minted)"
 }
 
 # --walk (../../.local/lib/agent_web_walk.py) with a fake queue and notes (every command it runs is

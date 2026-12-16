@@ -367,6 +367,11 @@ pub mod read {
         list(d, Role::Next, Shown::next)
     }
 
+    /// [`name`] for a list of them.
+    pub fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Title, Shown::name)
+    }
+
     fn with_opt<'de, D: Deserializer<'de>>(
         d: D,
         role: Role,

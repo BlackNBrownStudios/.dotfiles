@@ -664,15 +664,15 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   assert.match(b, /<div class="rgraph"><div class="rcol"><div class="muted">The cut<\/div><div class="rjob green"><a href="#infra\/runs\/binks%2F8"><b>Cut<\/b>.*?<\/div><\/div><\/div><div class="rcol"><div class="muted">Tag<\/div>/, "the cut run is drawn before the tag it made");
   assert.match(b, /<div class="rcol"><div class="muted">Tag<\/div><div class="rjob"><b>binks-v2<\/b><div class="muted">tagged 11-05<\/div><div class="muted">abcdef012<\/div>/);
   assert.match(b, /<div class="rjob red"><a href="#infra\/runs\/binks%2F9"><b>Release builds<\/b><\/a>/, "a stage box opens its run's page");
-  assert.match(b, /<div class="bad">Steam \/ Upload red at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
-  assert.match(b, /forge<\/a><\/div><div class="muted">jobs queued 2h06: Pool &lt;linux&gt; 2h04, Build 2m<\/div><div class="bad">Steam/, "a run box names its jobs' runner waits, escaped, above its failing jobs");
+  assert.match(b, /<div>Steam \/ Upload <span class="cchip state bad">Red<\/span> at Upload<\/div><div class="muted">1 job green<\/div>/, "the failing step shows, green jobs fold into a count");
+  assert.match(b, /forge<\/a><\/div><div class="muted">jobs queued 2h06: Pool &lt;linux&gt; 2h04, Build 2m<\/div><div>Steam/, "a run box names its jobs' runner waits, escaped, above its failing jobs");
   assert.equal((b.match(/jobs queued/g) || []).length, 1, "a run with no wait line draws none");
   assert.match(b, /<div class="muted">Started by a run<\/div><div class="rjob green">/);
   assert.match(b, /<div class="rjob"><b>binks-prod<\/b><div class="muted">not reached, live binks-v1<\/div>/, "an unreached channel says what is live");
   assert.match(b, /<div data-tbl="rk">/, "the cuts are a table with their own view keys");
   assert.doesNotMatch(b, /data-label="app"/, "a release page is one app's, so its cuts name none");
   assert.match(b, /<tr class="sel"><td><a href="#releases\/apps\/binks%2Fbinks-v2">binks-v2<\/a><\/td>/, "the cut on show is picked in the cuts table");
-  assert.match(b, /<td class="wrap"><div>Release builds <span class="bad">red<\/span> <span class="n">12m<\/span> <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/div><div>iOS release <span class="">green<\/span> <span class="n">3m<\/span><\/div><\/td>/, "each workflow's result and time against the older cut; a re-run says so");
+  assert.match(b, /<td class="wrap"><div>Release builds <span class="cchip state bad">Red<\/span> <span class="n">12m<\/span> <span class="muted">try 2<\/span> <span class="bad">\+2m<\/span><\/div><div>iOS release <span class="cchip state ok">Green<\/span> <span class="n">3m<\/span><\/div><\/td>/, "each workflow's result and time against the older cut; a re-run says so");
   assert.match(b, /<td class="n">14m <span class="bad">\+2m<\/span><\/td><td class="n">40s<\/td>/, "a slower cut shows its change in red");
   assert.match(b, /<a href="#releases\/versions\/binks%2F2">every app's cut of 2, and its rows<\/a>/, "a release page links up to its version page");
   assert.match(b, /Cuts, the first timed against 1 <span class="n">/, "the heading names the version the first cut is timed against");

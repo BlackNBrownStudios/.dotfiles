@@ -103,6 +103,7 @@ test("a row opens its detail and folds runs past the second", () => {
   assert.match(h, /<b>After<\/b> Sentinel playground-nightly \(pages urgent\); triage agent/);
   assert.match(h, /<b>Open triage<\/b> nightly-triage-1 \(queued\)/);
   assert.match(h, /PlayMode 2, PlayMode 8/);
+  assert.match(h, /<span class="cchip state bad">Failure<\/span>/, "a failed run's result is a red pill");
   assert.match(h, /<span class="muted">in 42m<\/span>/, "each run says how long it took");
   assert.match(h, /<summary class="muted">\+2 older<\/summary>/);
   assert.equal((h.match(/Open run/g) || []).length, 4);

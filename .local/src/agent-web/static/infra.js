@@ -137,15 +137,15 @@ const machLevel = (m) => (m.rebooted ? "warn" : m.state === "up" ? "ok" : m.stat
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
-  state: (m) => td("", statePill(m.rebooted ? `${m.state}, ${m.rebooted}` : m.state, machLevel(m))),
-  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
+  state: (m) => td("", statePill(m.rebooted ? `${m.state}, ${shownFull(m.rebooted)}` : m.state, machLevel(m))),
+  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.map(shownFull).join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", barPct(m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)"), m.cpu)),
   "6h": (m) => td("n", pct(m.cpu6h)),
   load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
   mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${barPct(meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)"), m.mem)}</td>`,
   temp: (m) => td(`n${lvl(m.level.temp)}`, degC(m.temp)),
   disk: diskCell,
-  running: (m) => td("wrap", esc(m.running.join(", ")) || "-"),
+  running: (m) => td("wrap", esc(m.running.map(shownFull).join(", ")) || "-"),
   next: (m) => td("wrap", m.next ? esc(nextLine(m.next)) : "-"),
   up: (m) => td("n muted", m.boot ? when(m.boot) : "-"),
 };
@@ -323,7 +323,7 @@ function infraPageHtml() {
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "infra/" + ENTITY_PAGES.infra[o.p.word]), st.views.infra)}">${o.p.back}</a>`;
   const d = pgst.data;
   if (!d) return `<div class="bhead"><span>${esc(o.name)}</span>${back}</div>${readPanel(pgst.err, "Loading...")}`;
-  let h = `<div class="bhead"><span>${esc(d.head)}</span>${back}</div>`;
+  let h = `<div class="bhead"><span>${esc(shownFull(d.head))}</span>${back}</div>`;
   return h + stalePanel(pgst.err) + errPanels(d.errors) + o.p.body(d);
 }
 // Each pool one slot colour on the history chart, by name.
@@ -383,11 +383,11 @@ const RECENT_CELLS = {
 };
 const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };
 const PAGE_ALERT_CELLS = {
-  sev: (a) => td("warn", esc(a.sev)),
+  sev: (a) => td("", statePill(a.sev, a.sev_level)),
   what: (a, l) => td("wrap", tblLink(l.what, shownFull(a.what))),
   source: (a) => td("muted", esc(a.source)),
   since: (a) => td("n", a.since ? stamp(a.since) : "-"),
-  state: (a) => td("muted", esc(a.state)),
+  state: (a) => td("", statePill(a.state, a.state_level)),
 };
 // The third-party services we depend on (hub_core::providers): the open incidents first, by
 // hub-core's verdict, then every provider with its status page. An answer that was not read is a
@@ -395,7 +395,7 @@ const PAGE_ALERT_CELLS = {
 const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incident"] };
 const PROV_CELLS = {
   provider: (r, l) => td("", tblLink(l.provider, r.name)),
-  state: (r) => td(lvl(r.level).trim(), esc(r.state)),
+  state: (r) => td("", statePill(r.state, r.level)),
   incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
 };
 const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");
@@ -517,7 +517,7 @@ function machineBody(d) {
   const hot = d.sensors_hot;
   h += secHead("", "Sensors", pageN(d, "devices"), hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageList(d, "machines", "devices"));
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
-  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageList(d, "machines", "slots");
+  h += secHead("", "Slots", shownFull(d.slots_head) || null, "", "h3") + pageList(d, "machines", "slots");
   h += secHead("", "Running", pageN(d, "running"), "", "h3") + pageList(d, "machines", "running");
   if (d.live) h += liveBody(d);
   const hist = d.history;
