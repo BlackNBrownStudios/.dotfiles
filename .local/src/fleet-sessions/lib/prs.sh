@@ -714,7 +714,7 @@ validate_hold() {
     | first($all[] | select(.slug as $x | $s | contains("," + $x + ",")) | .validate // "" | select(. != "")) as $v
     | first($all[] | select(.slug == $v)) | [$v, (.verdict // "-"), (.verdict_head // "-"), .state] | @tsv' <<<"$1" 2>/dev/null)
   [ -n "${v:-}" ] || return 0
-  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh"; then echo "failed $v"
+  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh" && merges_clean "${4:--}" "$3" "$vh"; then echo "failed $v"
   elif [[ "$st" =~ ^(queued|running|waiting|review)$ ]] && [ "$vd" != fail ] && head_covers "${4:--}" "$3" "${v##*-}"; then
     echo "$v, a second agent's review"
   fi
@@ -728,6 +728,20 @@ head_covers() {
   [[ "$2" == "$3"* ]] && return 0
   [ "$1" != - ] && git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null &&
     [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
+}
+
+# merges_clean <clone|-> <PR head oid> <sha> -> exit 0 when every merge the PR head adds to <sha> outside the base is git's own
+# merge of its two parents (the tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
+# verdict holds; a merge that resolved a conflict gets a new validate item. Change them together.
+merges_clean() {
+  local out m p1 p2 more t
+  [[ "$2" == "$3"* ]] && return 0
+  out=$(git -C "$1" rev-list --merges --parents "$2" "^$3" "^$(default_base "$1")" 2>/dev/null) || return 1
+  while read -r m p1 p2 more; do
+    [ -n "$m" ] || continue
+    [ -z "$more" ] && t=$(git -C "$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$(git -C "$1" rev-parse "$m^{tree}")" ] || return 1
+  done <<<"$out"
 }
 
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
