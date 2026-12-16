@@ -174,7 +174,11 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
     let story = Some(crate::ingest::ORIGIN_STORY);
     assert_eq!(
-        add(story, "aw-walk-261216-1200", "test(views): the walk item #size/s"),
+        add(
+            story,
+            "aw-walk-261216-1200",
+            "test(views): the walk item #size/s"
+        ),
         0
     );
     assert!(board().contains("the walk item"), "{}", board());
@@ -186,7 +190,11 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         EXIT_INBOXED
     );
     assert_eq!(
-        add(None, "aw-walk-261216-1201", "test(views): not a story #size/s"),
+        add(
+            None,
+            "aw-walk-261216-1201",
+            "test(views): not a story #size/s"
+        ),
         EXIT_INBOXED
     );
     assert!(!board().contains("another item"), "{}", board());
@@ -201,7 +209,11 @@ fn the_walk_makes_its_item_slug_from_walk_item() {
     let walk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/agent_web_walk.py");
     let src = std::fs::read_to_string(&walk).unwrap();
     let line = format!("slug = slug or \"{WALK_ITEM}\" + time.strftime(");
-    assert!(src.contains(&line), "{} makes its slug without {WALK_ITEM}", walk.display());
+    assert!(
+        src.contains(&line),
+        "{} makes its slug without {WALK_ITEM}",
+        walk.display()
+    );
 }
 
 #[test]
