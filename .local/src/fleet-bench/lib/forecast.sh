@@ -443,7 +443,8 @@ def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
 # start with the roadmaps and the plans, not after them: one project's epics took 16s in a row,
-# every Prefix+p preview move (ar-1140).
+# every Prefix+p preview move (ar-1140). The sections go to jq as the files they are: a bash read of the 3 MB
+# of them was 0.14 s (ar-10008).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
   local t="$1" PAR PAR_PIDS head= map=/dev/null
@@ -455,7 +456,6 @@ epics_json() {
   par_go fc epics_read_forecast "$t"
   par_go ac epics_read_accuracy
   par_wait
-  # the sections go to jq as the files they are: a bash read of the 3 MB of them was 0.14 s (ar-10008)
   [ -s "$PAR/pj" ] || return 1
   IFS= read -r -n 2 head <"$PAR/pj"
   if [ "$head" = "[]" ]; then
