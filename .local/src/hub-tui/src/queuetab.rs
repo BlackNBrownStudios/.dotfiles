@@ -603,16 +603,13 @@ fn detail(
         out.push(Line::raw(""));
         out.push(Line::styled("opens (l marks, Enter opens)", p.head()));
         for (n, l) in links.iter().enumerate() {
-            let on = mark == Some(n);
+            let (on, text) = (mark == Some(n), l.text.text().to_string());
             let line = Line::from(vec![
                 Span::styled(
                     format!("{} {:<9}", if on { ">" } else { " " }, l.what),
                     p.dim(),
                 ),
-                Span::styled(
-                    l.text.text().to_string(),
-                    if on { p.head() } else { p.dim() },
-                ),
+                Span::styled(text, if on { p.head() } else { p.dim() }),
             ]);
             out.push(clip_line(line, w));
         }
