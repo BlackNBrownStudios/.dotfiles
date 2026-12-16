@@ -198,6 +198,42 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
 }
 
 #[test]
+fn only_an_urgent_trip_with_no_quarantine_counts_as_red_like_sev_hue() {
+    let root = scratch("red");
+    let p = paths(&root);
+    for (n, sev, state) in [
+        ("a-urgent", "urgent", "TRIP"),
+        ("b-high", "high", "TRIP"),
+        ("c-error", "urgent", "ERROR"),
+        ("d-parked", "urgent", "TRIP"),
+    ] {
+        std::fs::write(
+            root.join(format!("watches/{n}.yaml")),
+            format!("name: {n}\nseverity: {sev}\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join(format!("state/{n}.state")), format!("{state}\n")).unwrap();
+    }
+    std::fs::write(
+        root.join("quarantine/d-parked.quarantine"),
+        format!("{} ar-9 {} waits on the vendor\n", NOW + 3600, NOW - 60),
+    )
+    .unwrap();
+    let w = watches_of(&p, NOW);
+    let sev_red = w
+        .rows
+        .iter()
+        .filter(|r| {
+            r.state == "TRIP"
+                && r.quarantine.is_none()
+                && crate::alerts::sev_hue(&r.severity) == crate::home::Level::Red
+        })
+        .count();
+    assert_eq!((w.tripped, w.red, sev_red), (4, 1, 1));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
     let root = scratch("quarantine");
     let p = paths(&root);

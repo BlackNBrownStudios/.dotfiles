@@ -220,7 +220,7 @@ function settingsWatches(d) {
   if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
   const note = `<div class="panel"><div>${w.table.total} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
     `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>). Only the machine holding the fleet lease runs Sentinel.</div></div>`;
-  return secHead("settings-watches", "Watches", w.table.total, w.tripped ? "bad" : w.paused ? "warn" : "") + note + liveWatchT.html();
+  return secHead("settings-watches", "Watches", w.table.total, w.red ? "bad" : w.tripped || w.paused ? "warn" : "") + note + liveWatchT.html();
 }
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));
