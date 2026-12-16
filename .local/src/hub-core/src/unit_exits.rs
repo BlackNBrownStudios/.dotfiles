@@ -10,7 +10,9 @@
 //! The kernel's oom_kill count comes from `memory.events` of the cgroup a `/proc/<pid>/cgroup`
 //! names. Under `OOMPolicy=continue` a child killed at `MemoryMax` leaves the unit up, so that kill
 //! is never a stop in the record; this count is its only trace. The document holds no path: its
-//! `last_stop` carries the host and the planner's reason as the record holds them.
+//! `last_stop` carries the host and the planner's reason as the record holds them. `last_unplanned`
+//! is the latest unplanned stop and `last_unrecorded` the latest missed stop's start, so a watch
+//! can date either one even after a planned restart has become `last_stop` (ar-9580).
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -92,9 +94,15 @@ fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> 
     let since = now - chrono::TimeDelta::days(WINDOW_DAYS);
     let (mut stops, mut unplanned, mut unrecorded) = (0u64, 0u64, 0u64);
     let mut before: HashMap<&str, &str> = HashMap::new();
-    for (at, l) in &lines {
+    let mut last_unrecorded: Option<&(DateTime<Utc>, Line)> = None;
+    for entry @ (at, l) in &lines {
         let host = l.host.as_deref().unwrap_or("");
         let prev = before.insert(host, l.event.as_str());
+        let missed = l.event == "start" && prev == Some("start");
+        // The latest by `at`; on a tie, the later in the file.
+        if missed && last_unrecorded.is_none_or(|(t, _)| at >= t) {
+            last_unrecorded = Some(entry);
+        }
         if *at < since {
             continue;
         }
@@ -103,19 +111,24 @@ fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> 
                 stops += 1;
                 unplanned += u64::from(!l.planned());
             }
-            _ => unrecorded += u64::from(prev == Some("start")),
+            _ => unrecorded += u64::from(missed),
         }
     }
     // The latest by `at`; on a tie, the later in the file.
-    let last_stop = lines
-        .iter()
-        .filter(|(_, l)| l.event == "stop")
-        .max_by_key(|(at, _)| *at);
+    let last = |unplanned_only: bool| {
+        lines
+            .iter()
+            .filter(|(_, l)| l.event == "stop" && !(unplanned_only && l.planned()))
+            .max_by_key(|(at, _)| *at)
+            .map(|(_, l)| l.json())
+    };
     json!({
         "stops_7d": stops,
         "unplanned_7d": unplanned,
         "unrecorded_7d": unrecorded,
-        "last_stop": last_stop.map(|(_, l)| l.json()),
+        "last_stop": last(false),
+        "last_unplanned": last(true),
+        "last_unrecorded": last_unrecorded.map(|(_, l)| json!({"at": l.at, "host": l.host})),
         "skipped_lines": skipped,
     })
 }
@@ -136,7 +149,8 @@ fn oom_kills(cgroup: &Path, root: &Path) -> Option<u64> {
 
 /// The document over the record at `exits` and the cgroup `cgroup` names under `cgroup_root`,
 /// read now: `recorded` (false: no record, all counts 0), `record_error` (the read error's kind,
-/// never its path, when the record is there but unreadable), the counts, `last_stop`, `oom_kill`.
+/// never its path, when the record is there but unreadable), the counts, `last_stop`,
+/// `last_unplanned`, `last_unrecorded`, `oom_kill`.
 pub fn report(exits: &Path, cgroup: &Path, cgroup_root: &Path) -> Value {
     let now = Utc::now();
     let mut error = None;
@@ -196,5 +210,37 @@ mod tests {
             "{h}"
         );
         assert_eq!(h["last_stop"]["planned"], true, "{h}");
+        assert!(h["last_unplanned"].is_null(), "{h}");
+        assert!(h["last_unrecorded"].is_null(), "{h}");
+    }
+
+    #[test]
+    fn a_planned_restart_after_a_kill_or_a_missed_stop_leaves_both_datable() {
+        let lines = [
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(6)),
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(4)),
+            format!(
+                r#"{{"at":"{}","host":"a","event":"stop","result":"signal"}}"#,
+                at(3)
+            ),
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(3)),
+            format!(
+                r#"{{"at":"{}","host":"a","event":"stop","result":"success","reason":"autopull: new agent-web"}}"#,
+                at(1)
+            ),
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(1)),
+        ];
+        let h = summarize(lines.into_iter().map(Some), Utc::now());
+        assert_eq!(h["last_stop"]["planned"], true, "{h}");
+        assert_eq!(
+            (&h["last_unplanned"]["at"], &h["last_unplanned"]["result"]),
+            (&at(3).into(), &"signal".into()),
+            "{h}"
+        );
+        assert_eq!(
+            (&h["last_unrecorded"]["at"], &h["last_unrecorded"]["host"]),
+            (&at(4).into(), &"a".into()),
+            "{h}"
+        );
     }
 }
