@@ -26,7 +26,7 @@ pub struct Candidate {
     pub stage: String,
     pub priority: String,
     /// Why it ranks where it does, e.g. "due today, beta".
-    #[serde(deserialize_with = "crate::display::read::note")]
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
     pub why: Shown,
     /// A dispatch worker takes it.
     pub auto: bool,
@@ -39,7 +39,7 @@ pub struct Candidate {
     pub prio: Option<u8>,
     /// Each reason no worker would start it, as fleet-dispatch words it ("no worker covers
     /// trader", "judge: skip, <reason>"); empty when one would.
-    #[serde(deserialize_with = "crate::display::read::notes")]
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
     pub blocked: Vec<Shown>,
     /// No worker covers it and its repo has a commit in the last day: a gap in cover.
     pub active: bool,

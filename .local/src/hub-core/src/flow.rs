@@ -1295,7 +1295,7 @@ impl Ctx<'_> {
         };
         for l in v.lines(|| crate::bar::ready(q, self.now)) {
             let said = Said {
-                line: Shown::note_led("", &l.said()),
+                line: Shown::note_kept(&l.said()),
                 tone: Level::from(l.level),
                 to: l.to,
                 run: l.run,

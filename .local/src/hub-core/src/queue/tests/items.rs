@@ -909,3 +909,11 @@ fn bump_steps_along_the_scale_and_stops_at_its_ends() {
     i.priority = "asap".into();
     assert_eq!(i.bumped(true), None);
 }
+
+#[test]
+fn a_candidates_why_keeps_its_hash_words() {
+    let line = r#"{"key":"k","why":"due today, #high, beta","blocked":["needs #urgent cover"]}"#;
+    let c = parse_candidates(line);
+    assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
+    assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
+}
