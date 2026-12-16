@@ -1287,6 +1287,7 @@ fleet-bench	cmd_loop	.local/src/fleet-bench/lib/findings.sh
 fleet-bench	cmd_throughput	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	queue_slots	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	progress_pace	.local/src/fleet-bench/lib/forecast.sh
+fleet-bench	pace_compact	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	forecast_json	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	cmd_forecast	.local/src/fleet-bench/lib/forecast.sh
 fleet-bench	progress_since	.local/src/fleet-bench/lib/forecast.sh

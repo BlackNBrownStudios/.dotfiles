@@ -24,19 +24,20 @@
   background-attachment: local, local, scroll, scroll;
 }
 
-/* KPI tiles: a grid of boxes, each a label (.tl) over its value (.tv), with an optional sub line (.ts1).
+/* KPI tiles: a grid of boxes, each a label (.tl) on its own line over its value (.tv), with an optional unit or
+   split (.ts1) inline beside the value in muted text (ui.md rule 8); the value row wraps only when the tile is too narrow.
    --c hues the value and a selected (.on) tile's border and fill; data-tone sets --c from a status hue.
    A tile is a <div>, or a <button> or <a> when it filters or links. */
 .kb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: var(--sp-2); }
-.kb-tile { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-half); text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-3); font: inherit; overflow: hidden; }
+.kb-tile { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-half) var(--sp-1); text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--sp-3); font: inherit; overflow: hidden; }
 button.kb-tile, a.kb-tile { cursor: pointer; }
 a.kb-tile { text-decoration: none; }
 button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
 .kb-tile.on { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 8%, var(--panel)); }
 .kb-tile[data-tone=ok] { --c: var(--idle); } .kb-tile[data-tone=warn] { --c: var(--busy); } .kb-tile[data-tone=bad] { --c: var(--wait); }
-.kb-tile .tl { font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.kb-tile .tl { flex: 0 0 100%; font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
 .kb-tile .tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--c, var(--ink)); }
-.kb-tile .ts1 { font-size: var(--fs-md); font-family: var(--mono); }
+.kb-tile .ts1 { min-width: 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 
 /* A badge: a small count on a tab or a button, in the broken hue unless its tone says otherwise. */
 .kb-badge { display: inline-block; min-width: 18px; padding: 0 var(--sp-1); border-radius: var(--radius-pill); background: var(--bad-bg); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; text-align: center; margin-left: var(--sp-1); }

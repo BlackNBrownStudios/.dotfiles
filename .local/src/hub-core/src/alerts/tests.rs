@@ -84,7 +84,7 @@ fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hol
         since: Some(NOW - age),
         ends: false,
         until: None,
-        reason: format!("why {resource}"),
+        reason: crate::display::Shown::note(&format!("why {resource}")),
     };
     let mut ws = ok_watches();
     ws.push(watch(HOLD_WATCH, "TRIP", "high", Some(NOW - 600)));

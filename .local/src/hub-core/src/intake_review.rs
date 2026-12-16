@@ -282,7 +282,7 @@ pub fn read(runner: &dyn Runner) -> Review {
         Err(e) => r.errors.note(&e),
     }
     match run(runner, RUNNERS).and_then(|o| json::<Vec<Conf>>(RUNNERS, &o)) {
-        Ok(confs) => r.runner_on = confs.iter().find(|c| c.name == RUNNER).map(|c| c.enabled),
+        Ok(confs) => r.runner_on = confs.iter().find(|c| c.runner == RUNNER).map(|c| c.enabled),
         Err(e) => r.errors.note(&e),
     }
     r

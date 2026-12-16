@@ -28,7 +28,11 @@ fn the_flow_card_counts_the_rail_in_flow_order_under_needs_you() {
         ("flow", "3", "need you")
     );
     let labels: Vec<_> = c.parts.iter().map(|p| p.label.to_lowercase()).collect();
-    let nodes: Vec<_> = rail.nodes.iter().map(|n| n.label.to_lowercase()).collect();
+    let nodes: Vec<_> = rail
+        .nodes
+        .iter()
+        .map(|n| n.label.full().to_lowercase())
+        .collect();
     assert!(!nodes.is_empty());
     assert_eq!(labels, nodes, "one part per main state, in flow order");
     assert_eq!(
@@ -59,7 +63,7 @@ fn a_flow_card_with_home_or_the_rail_unread_says_so_and_is_never_green() {
     );
     assert!(!c.parts.is_empty(), "the rail's parts stay");
     let rail = crate::flow::Rail {
-        error: Some("snapshot: timed out".into()),
+        error: Some(crate::display::Shown::note("snapshot: timed out")),
         ..Default::default()
     };
     let c = crate::cards::flow(&rail, Some(0));
