@@ -584,6 +584,32 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
+@test "pipeline --check owner and chain: a review item whose validate item is active is owned by it; a closed or missing one still trips (ar-9895)" {
+  export BENCH_ITEMS_CMD=items-stub
+  : > "$ASKSALL"
+  items_stub "$(item t review high human '{"from":"auto:train","validate":"v"}')" "$(item v queued high human '{"after":"t"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  assert_output ''
+  items_stub "$(item t review high human '{"validate":"v"}')" "$(item v running high human '{"sessions":"s1"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  # a split item: its validate: names the closed first PR's item, and the second PR's validate item is after: it (ar-8740)
+  items_stub "$(item t review high human '{"validate":"v1"}')" "$(item v2 queued high human '{"tags":"validate","after":"t"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  # NEGATIVE CONTROL: a validate item no longer active, a review item with no validate, a running item naming one,
+  # and a validate-tagged item after another item
+  items_stub "$(item t review high human '{"validate":"gone"}')" "$(item u review high human)" \
+    "$(item w running high human '{"validate":"v"}')" "$(item v queued high human)" \
+    "$(item x queued high human '{"tags":"validate","after":"other"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 1
+  assert_output '3 running, review or waiting with no session: t (review), u (review), w (running)'
+  run "$SUBJECT" chain
+  assert_line 'ownerless_running: t, u, w'
+}
+
 @test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {
   pipeline_fixture
   jq -c '(.steps[] | select(.step == "running")) += {problems_n: 1, problems: [{ts: "t", subject: "r1", kind: "failed", why: "died", n: 1}]}
