@@ -422,13 +422,17 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 
 /// `notes ptask <name> edit <query> --brief <text>` - replace the first matching open row's
 /// brief ([`md::replace_brief`]): its detail lines become `brief`, its child rows stay. The row
-/// owns its task's brief, so a correction lands here and a queue item re-snapshots it.
+/// owns its task's brief, so a correction lands here and a queue item re-snapshots it. A brief
+/// that leaves an open agent row with no brief is refused and nothing is written
+/// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
+/// (`--allow-unbriefed`): a writer copying text another record owns.
 pub fn rebrief(
     p: &Profile,
     log: &Logger,
     name: &str,
     pick: &Pick,
     brief: &str,
+    allow_unbriefed: bool,
     lane: Lane,
 ) -> Result<i32> {
     let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
@@ -439,6 +443,11 @@ pub fn rebrief(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
+    if let Some((row, why)) =
+        left_unbriefed(&new, lane, |l| pick.hits(l)).filter(|_| !allow_unbriefed)
+    {
+        bail!("the new brief leaves {row} unbriefed: {why}, so nothing was written");
+    }
     write_sheet(&sheet, &new)?;
     log.info(
         "ptask",

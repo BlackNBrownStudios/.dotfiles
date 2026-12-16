@@ -36,7 +36,8 @@ trait Side {
     fn items(&self) -> Option<String>;
     /// `notes board --json`, none when it fails.
     fn board(&self) -> Option<Value>;
-    /// `notes ptask <proj> --agent --exact edit --brief=<brief> -- <text>`: Err holds its last line.
+    /// `notes ptask <proj> --agent --exact edit --brief=<brief> --allow-unbriefed -- <text>` (the item's
+    /// body is copied as it is, a brief or not): Err holds its last line.
     fn edit(&self, prof: &str, proj: &str, text: &str, brief: &str) -> Result<(), String>;
     /// The active file of `slug`: none for no item or a busy lock; Err stops the verb (an item in
     /// two files), as store_rc stopped the bash.
@@ -87,7 +88,15 @@ impl Side for Live<'_> {
         // the = form keeps a brief that opens with a dash a value, not a flag.
         let brief = format!("--brief={brief}");
         let args = [
-            "ptask", proj, "--agent", "--exact", "edit", &brief, "--", text,
+            "ptask",
+            proj,
+            "--agent",
+            "--exact",
+            "edit",
+            &brief,
+            "--allow-unbriefed",
+            "--",
+            text,
         ];
         match story::merged(&Real, prof, &args) {
             (0, _) => Ok(()),

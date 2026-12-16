@@ -661,12 +661,12 @@ lab_states() {
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_success
   # the rewritten brief keeps every other detail line, the item: link included, and drops the paragraph
-  [[ "$(cat "$NOTES_FIXTURE/calls.log")" == *"ptask game --agent edit gr-4 --brief=goal: the store front page lists the items"$'\n'"check: it renders"$'\n'"item: game-gr-4"$'\n'"notes "* ]] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  [[ "$(cat "$NOTES_FIXTURE/calls.log")" == *"ptask game --agent edit gr-4 --allow-unbriefed --brief=goal: the store front page lists the items"$'\n'"check: it renders"$'\n'"item: game-gr-4"$'\n'"notes "* ]] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   run grep -c 'Shape agent row' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   grep -qF -- 'ptask game --agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   # the row is un-started after it was cleaned, so no pass picks it with the paragraph on it
-  [ "$(grep -nF -- 'edit gr-4 --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(grep -nF -- 'edit gr-4 --allow-unbriefed --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
   # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null

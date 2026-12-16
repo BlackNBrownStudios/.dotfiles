@@ -126,7 +126,7 @@ rs_stub() {
   assert_line --regexp '^open +beta +A changelog$'
   assert_line 'file: shooter #beta: 1 failing, 1 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped, 1 met and closed'
   run ptask_calls
-  assert_output "notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+  assert_output "notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
 $CL"
   rm "$REPO/Assets/Games/Shooter/LICENSE"; board "$(rollup sh-7 beta low "$CL")"; : > "$NOTES_FIXTURE/calls.log"
   run "$CHECK" shooter --file
@@ -134,7 +134,7 @@ $CL"
   assert_line --regexp '^filed +beta +A license$'
   assert_output --partial '2 listed on sh-7 (1 new)'
   run ptask_calls
-  assert_output "notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+  assert_output "notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
 $CL
 $LI"
 }
@@ -344,7 +344,7 @@ $LI"
   assert_line --regexp '^folded +sh-8 +another stage rollup \(into sh-7\)$'
   run ptask_calls
   assert_output "notes ptask shooter --agent edit sh-7 --text chore(stage): meet the beta stage standard #of/sh-1
-notes ptask shooter --agent edit sh-7 --brief $HEAD_BETA
+notes ptask shooter --agent edit sh-7 --allow-unbriefed --brief $HEAD_BETA
 $CL
 notes ptask shooter --agent tag sh-7 --why blocks-work --remove low
 notes ptask shooter --agent drop sh-8 --dup sh-7"
@@ -480,7 +480,7 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board "$(rollup sh-7 beta low "$CL"; printf -- '- [ ] chore(beta): A license <!-- id:sh-3 -->\n%s' "$(from '[ -f LICENSE ]')")"
   parses '- [ ] chore(beta): A license <!-- id:sh-3 -->' 'A license'
-  wrap_notes '*"--agent edit sh-7 --brief"*' 1
+  wrap_notes '*"--agent edit sh-7 --allow-unbriefed --brief"*' 1
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 1
   assert_line --regexp '^error +sh-7 +meet the beta stage standard \(ptask edit --brief failed\)$'
@@ -492,7 +492,7 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
   PATH="$HOME/bin:$PATH" run "$CHECK" shooter --file
   assert_failure 1
   assert_line --regexp '^error +sh-7 +meet the beta stage standard \(ptask edit --text failed\)$'
-  assert_not_called 'edit sh-7 --brief'
+  assert_not_called 'edit sh-7 --allow-unbriefed --brief'
   # Exit 3 from add is its twin check: another run filed the rollup, so this one holds off.
   board ''; : > "$NOTES_FIXTURE/calls.log"
   wrap_notes '*"--agent add chore(stage)"*' 3

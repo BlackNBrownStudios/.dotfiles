@@ -10,6 +10,9 @@
 
 use super::*;
 
+/// Why a row that [`projects::needs_brief`] counts may not wait on an agent board.
+const NO_BRIEF: &str = "no brief (a `goal:` and a `check:` detail line, README \"The brief\")";
+
 /// The size bands too large to wait on the board ([`projects::size_name`], which reads `#pts/`
 /// before `#size/`): a row this large is split into rows sized S or M first.
 const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
@@ -27,9 +30,7 @@ pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
         why.push("not `type(area): title`".to_string());
     }
     if projects::needs_brief(line, details) {
-        why.push(
-            "no brief (a `goal:` and a `check:` detail line, README \"The brief\")".to_string(),
-        );
+        why.push(NO_BRIEF.to_string());
     }
     if let Some(s) = projects::size_name(line).filter(|s| SPLIT_SIZES.contains(&s.as_str())) {
         why.push(format!("#size/{s}: split it into rows sized S or M"));
@@ -56,6 +57,25 @@ pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, Str
         let why = unready(l.trim_start(), &md::brief_details(&lines, i));
         (!why.is_empty()).then(|| (l.trim().to_string(), why.join("; ")))
     })
+}
+
+/// The first row of `content`'s `## Tasks` that `hits`, as `edit --brief` just rewrote it, when
+/// it is an open row the agent owns (on `lane`, [`crate::agent_sheet::owner_or`]) and its new brief
+/// leaves it unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing
+/// (ar-9989). The brief alone is checked, as the doctor's `no brief` count does: a row already on
+/// the board is not refused for its size or tags.
+pub(super) fn left_unbriefed(
+    content: &str,
+    lane: Lane,
+    hits: impl Fn(&str) -> bool,
+) -> Option<(String, &'static str)> {
+    let lines: Vec<&str> = content.lines().collect();
+    let i = md::section_span(&lines, sheet::TASKS)?.find(|&i| hits(lines[i]))?;
+    let l = lines[i].trim_start();
+    (md::is_open_task(l)
+        && crate::agent_sheet::owner_or(l, lane) == Lane::Agent
+        && projects::needs_brief(l, &md::brief_details(&lines, i)))
+    .then(|| (md::task_text(l), NO_BRIEF))
 }
 
 /// The row with id `id` in `content`'s `## Tasks`, open or closed, and its own detail lines.
