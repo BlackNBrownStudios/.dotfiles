@@ -637,6 +637,10 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
+    if let Some(n) = &a.status_date {
+        projects::status_date(prof, n)?;
+        return Ok(Some(0));
+    }
     if let Some(n) = &a.group {
         projects::group(prof, log, n, set)?;
         kick_if(set.is_some());

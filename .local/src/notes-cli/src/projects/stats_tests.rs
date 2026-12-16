@@ -143,6 +143,7 @@ fn json_stats_carry_version_done_and_the_dated_status() {
     assert_eq!(v["open"], 4);
     assert_eq!(v["status"], "boss fight in review");
     assert_eq!(v["status_date"], "2026-10-01");
+    assert_eq!(status_date_of(&dir), "2026-10-01", "--status-date reads the same date");
     assert_eq!(v["dir"], dir.display().to_string());
     assert_eq!(v["summary"], dir.join("summary.md").display().to_string());
     let _ = fs::remove_dir_all(&dir);
@@ -154,6 +155,7 @@ fn a_project_with_no_sheet_reports_zeros_and_its_front_page() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("summary.md"), "# demo #draft\n").unwrap();
+    assert_eq!(status_date_of(&dir), "", "no STATUS block, no date");
     let cols: Vec<String> = stats_row(&project_stats("personal", "demo", &dir))
         .split('\t')
         .map(String::from)
