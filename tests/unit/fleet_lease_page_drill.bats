@@ -15,6 +15,8 @@ setup() {
   export SANDBOX FLEET_HOST=node1 AGENT_STORE_DIR="$HOME/.agent" PAGE_AT=2
   export DRILL_RENEW_S=0 DRILL_MAX_RENEWS=3
   mkdir -p "$AGENT_STORE_DIR/.sync" && echo joined >"$AGENT_STORE_DIR/.sync/peer"
+  export STORE_SYNC_CONF="$SANDBOX/store.env"
+  echo 'STORE_PRIMARY_URL="ssh://forge.invalid/store.git"' >"$STORE_SYNC_CONF"
   export FLEET_LEASE_BIN="$SANDBOX/bin/fleet-lease" FLEET_LEASE_NOTIFY="$SANDBOX/bin/agent-notify"
   cat >"$FLEET_LEASE_BIN" <<'EOF'
 #!/usr/bin/env bash
@@ -107,10 +109,18 @@ EOF
     assert_failure
     assert_line "FAIL: the drill never touches the $l lease: name a scratch one"
   done
+  # A store.env with no remote: the scratch holder could never reach the store.
+  : >"$STORE_SYNC_CONF"
+  run "$DRILL"
+  assert_failure
+  assert_line --partial 'names no store remote'
   rm "$AGENT_STORE_DIR/.sync/peer"
   run "$DRILL"
   assert_failure
   assert_line --partial 'is not a peer clone of the store'
+  # A --lease with no name is a usage error, never a loop.
+  run timeout 5 "$DRILL" --lease
+  assert_failure 2
   [ ! -e "$SANDBOX/notify.log" ] || fail "paged on a refusal: $(cat "$SANDBOX/notify.log")"
   [ ! -e "$SANDBOX/calls.log" ] || fail "renewed on a refusal: $(cat "$SANDBOX/calls.log")"
 }
