@@ -162,11 +162,12 @@ _test_pick_trace_read() {
 # agent-queue), one a line. Such a file may call into the scope in a way the trace never saw (a script that
 # now runs `agent-queue add`), so the tests that run it are judged by the read (test_pick_trace). A test
 # file of the fast tiers and a .bash beside it are left out: their own change since the map already marks
-# them (_test_pick_trace_tests' blobs). So are docs and media, which no test runs. The paths are named
-# first and the diff reads only the rest: in the weights job's blob:none checkout each blob the diff reads
-# is fetched (validation; measured on 3 days of main in a blob:none clone: 781 files, 9 MB packed in 3.7 s
-# unfiltered, 5 MB in 3.1 s so).
-_TEST_PICK_TRACE_INERT_RE='\.(md|txt|svg|png|jpe?g|gif|webp|ico|ttf|otf|woff2?|wav|mp3|ogg|pdf|pb)$'
+# them (_test_pick_trace_tests' blobs). So is binary media, which no test reads for words; a doc or text
+# file stays, as a test that reads one can run what it names (code-review). The paths are named first and
+# the diff reads only the rest: in the weights job's blob:none checkout each blob the diff reads is fetched
+# (validation; measured on 3 days of main in a blob:none clone: 781 files, 9 MB packed unfiltered, 564 files
+# and 6 MB so, about 4 s either way).
+_TEST_PICK_TRACE_INERT_RE='\.(png|jpe?g|gif|webp|ico|ttf|otf|woff2?|wav|mp3|ogg|pdf|pb)$'
 _test_pick_trace_since() {
   local tools=${_TEST_PICK_TRACE_RE#*\(} list diff paths=()
   tools=${tools%%\)*}
