@@ -198,6 +198,34 @@ pub fn priority(a: &Ask) -> Result<(String, Option<&'static str>), String> {
     )
 }
 
+/// The priority an add with `--why <slug>` files at, checked against `reasons` (priority-reasons.tsv, the list
+/// notes reads: `slug<TAB>priority<TAB>meaning`) before anything is written. Each reason names one priority:
+/// a `--priority` the caller named must be it, and an add that named none takes it. notes refuses a row whose
+/// reason and priority disagree, and the add used to write its item anyway, row-less (ar-9974).
+pub fn why_priority(
+    reasons: &str,
+    why: &str,
+    priority: &str,
+    named: bool,
+) -> Result<String, String> {
+    let level = reasons
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|l| {
+            let mut cols = l.split('\t');
+            (cols.next() == Some(why)).then(|| cols.next()).flatten()
+        })
+        .ok_or_else(|| {
+            format!("--why {why} is no reason in priority-reasons.tsv, so nothing was written")
+        })?;
+    if named && priority != level {
+        return Err(format!(
+            "--why {why} is a #{level} reason, but --priority is {priority}: give a {priority} reason or --priority {level}, so nothing was written"
+        ));
+    }
+    Ok(level.to_string())
+}
+
 /// The header values of the item an add writes, each empty when the add has none.
 #[derive(Default)]
 pub struct Item<'a> {
@@ -454,6 +482,31 @@ mod tests {
             from,
             in_session: s,
         }
+    }
+
+    #[test]
+    fn a_why_reason_sets_the_priority_or_refuses_one_of_another_level() {
+        let tsv = "# slug\tpriority\tmeaning\nblocks-work\thigh\tx\nfault\tnormal\ty\n";
+        assert_eq!(
+            why_priority(tsv, "blocks-work", "normal", true).unwrap_err(),
+            "--why blocks-work is a #high reason, but --priority is normal: give a normal reason or --priority high, so nothing was written"
+        );
+        assert_eq!(
+            why_priority(tsv, "fault", "normal", true).unwrap(),
+            "normal"
+        );
+        assert_eq!(
+            why_priority(tsv, "fault", "high", false).unwrap(),
+            "normal",
+            "an add that named no priority takes its reason's"
+        );
+        assert!(why_priority(tsv, "nope", "high", false)
+            .unwrap_err()
+            .starts_with("--why nope is no reason"));
+        assert!(
+            why_priority(tsv, "slug", "high", false).is_err(),
+            "a comment line is no reason"
+        );
     }
 
     #[test]
