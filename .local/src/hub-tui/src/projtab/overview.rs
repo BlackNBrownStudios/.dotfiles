@@ -158,21 +158,18 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         vec![
             v.version.clone().into(),
             cell(v.status.clone(), crate::releases::alert(v.level, p)),
-            cell(v.line_text.full().to_string(), p.dim()),
+            cell(v.line_text.full(), p.dim()),
             v.progress_text.full().to_string().into(),
-            cell(v.cut_text.full().to_string(), p.dim()),
+            cell(v.cut_text.full(), p.dim()),
         ]
     };
     let app = |a: &AppLine| -> Vec<Cell> {
         vec![
             a.app.clone().into(),
-            cell(
-                a.status_text.full().to_string(),
-                crate::releases::alert(a.level, p),
-            ),
+            cell(a.status_text.full(), crate::releases::alert(a.level, p)),
             a.live_text.full().to_string().into(),
-            cell(a.released_text.full().to_string(), p.dim()),
-            cell(a.line_text.full().to_string(), p.dim()),
+            cell(a.released_text.full(), p.dim()),
+            cell(a.line_text.full(), p.dim()),
         ]
     };
     let vers = |vs: &[Version]| {

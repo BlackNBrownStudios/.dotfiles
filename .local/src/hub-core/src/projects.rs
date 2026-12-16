@@ -1101,9 +1101,9 @@ pub fn wait_word(min: Option<i64>) -> String {
     min.map_or_else(|| "-".to_string(), |m| agent_core::fmt::age(m * 60))
 }
 
-/// A running item no card owns, as the unlinked list words it: its project and whole title.
-fn unlinked(r: &Running) -> String {
-    format!("{}: {}", r.project, r.title.full())
+/// An item no card owns, as the unlinked list words it: its project and whole title.
+fn unlinked(project: &str, title: &str) -> Shown {
+    Shown::note(&format!("{project}: {title}"))
 }
 
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
@@ -1157,7 +1157,7 @@ pub fn build(
             let item = by_slug[r.slug.as_str()];
             match owner(item, &labs).and_then(|o| at(&mut cards, &o)) {
                 Some(k) => cards[k].running.push(r),
-                None => out.unlinked.push(Shown::note(&unlinked(&r))),
+                None => out.unlinked.push(unlinked(&r.project, r.title.full())),
             }
         }
         let midnight = crate::text::local_day_start(now.timestamp());
@@ -1184,9 +1184,7 @@ pub fn build(
                         c.oldest_ready_min = Some(c.oldest_ready_min.map_or(m, |o| o.max(m)));
                     }
                 }
-                None => out
-                    .unlinked
-                    .push(Shown::note(&format!("{}: {}", i.project, i.title()))),
+                None => out.unlinked.push(unlinked(&i.project, &i.title())),
             }
         }
     }

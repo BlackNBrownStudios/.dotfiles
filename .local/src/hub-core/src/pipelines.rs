@@ -616,7 +616,7 @@ fn one<'a>(
     });
     let scheduled = start.is_some() || !crons.is_empty();
     let held = f.night.is_some_and(|(w, _)| w == "held");
-    let (state, why) = standing(
+    let (state, mut why) = standing(
         &finished,
         &Standing {
             base,
@@ -628,7 +628,6 @@ fn one<'a>(
         &when,
     );
     row.state = state.into();
-    let mut why = why;
     if on && start.is_none() {
         why.push_str(", no night runner read");
     }
@@ -983,6 +982,11 @@ mod tests {
         builds::parse(&text, NOW).0
     }
 
+    /// A row's state reason, as the tests read it.
+    fn why(r: &Pipeline) -> &str {
+        r.why.full()
+    }
+
     fn row<'a>(p: &'a Pipelines, name: &str) -> &'a Pipeline {
         p.rows
             .iter()
@@ -1030,11 +1034,7 @@ mod tests {
             (1, Some(0)),
             "the PR's affected run is not the nightly"
         );
-        assert!(
-            t.why.full().starts_with("last run on main failed"),
-            "{}",
-            t.why
-        );
+        assert!(why(t).starts_with("last run on main failed"), "{}", t.why);
         assert_eq!(
             t.link("next").unwrap().href(),
             "#schedules?q=name:=game-night"
@@ -1058,9 +1058,7 @@ mod tests {
 
         let g = row(&p, "Drop gates");
         assert!(
-            g.why
-                .full()
-                .starts_with("no run since the start due 11-12 06:00"),
+            why(g).starts_with("no run since the start due 11-12 06:00"),
             "{}",
             g.why
         );
@@ -1220,9 +1218,7 @@ mod tests {
         let t = row(&late, "Tests (all)");
         assert_eq!(t.state, "amber");
         assert!(
-            t.why
-                .full()
-                .starts_with("no run since the start due 11-12 08:00"),
+            why(t).starts_with("no run since the start due 11-12 08:00"),
             "{}",
             t.why
         );
@@ -1241,11 +1237,7 @@ mod tests {
             (t.schedule.as_str(), t.next, t.state.as_str()),
             ("", None, "ok")
         );
-        assert!(
-            t.why.full().ends_with(", no night runner read"),
-            "{}",
-            t.why
-        );
+        assert!(why(&t).ends_with(", no night runner read"), "{}", t.why);
     }
 
     #[test]
@@ -1260,9 +1252,7 @@ mod tests {
         let t = row(&p, "Tests (all)");
         assert_eq!(t.state, "amber");
         assert!(
-            t.why
-                .full()
-                .starts_with("last run on main failed only in setup"),
+            why(t).starts_with("last run on main failed only in setup"),
             "{}",
             t.why
         );

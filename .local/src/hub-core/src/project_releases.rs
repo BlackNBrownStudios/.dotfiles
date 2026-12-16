@@ -99,8 +99,8 @@ fn key(v: &str) -> (bool, Vec<u64>, String) {
     (nums.is_some(), nums.unwrap_or_default(), v.to_string())
 }
 
-fn line_from(from: &str) -> Shown {
-    Shown::sub(&format!("line from {from}"))
+fn line_from(from: &str) -> String {
+    format!("line from {from}")
 }
 
 /// An app as Releases > Apps words it, with its line.
@@ -111,11 +111,11 @@ fn app_line(a: &App) -> AppLine {
         level: a.level,
         live_text: a.live_text.clone(),
         released_text: a.released_text.clone(),
-        line_text: if a.release_from.is_empty() {
-            Shown::sub("no line (no releaseFrom)")
+        line_text: Shown::sub(&if a.release_from.is_empty() {
+            "no line (no releaseFrom)".into()
         } else {
             line_from(&a.release_from)
-        },
+        }),
         href: Link::to(Kind::App, a.project.clone()).href(),
     }
 }
@@ -201,13 +201,11 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
         })
         .collect();
     Tab {
-        line_text: match from {
+        line_text: Shown::note(&match from {
             Some(f) => line_from(f),
-            None if apps.is_empty() => {
-                Shown::note("no app releases under this project, so no line")
-            }
-            None => Shown::note("no app declares releaseFrom, so every version is legacy"),
-        },
+            None if apps.is_empty() => "no app releases under this project, so no line".into(),
+            None => "no app declares releaseFrom, so every version is legacy".into(),
+        }),
         legacy_says: Shown::note(&format!(
             "{}, {} from before the release line",
             plural(legacy_versions.len(), "version", "versions"),
