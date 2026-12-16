@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # tailnet-key-expiry: a tailnet node key that expired or expires soon is red, read from
 # `tailscale status --json`. tailscale is a stub that prints $FIX/status.json, and "now" is pinned
-# by TAILNET_KEY_EXPIRY_NOW, so every case (soon, expired, idle, no expiry, logged out) is fixed.
+# by TAILNET_KEY_EXPIRY_NOW, so every case (soon, expired, offline, no expiry, logged out) is fixed.
 # The all-healthy case is the negative control: nothing may fire when every key is far off.
 
 NOW=1797000000
@@ -73,20 +73,19 @@ peer() {
   assert_line --partial "workstation: node key expired"
 }
 
-@test "a node in use when its key expired stays red after the idle window" {
+@test "an offline node whose key expired a month ago stays red" {
   status Running "$(peer workstation false $((-30 * 86400 - 600)) $((-30 * 86400)))"
   run "$TKE"
   assert_failure 1
   assert_line --partial "workstation: node key expired"
 }
 
-@test "a node idle past --seen-days is skipped" {
-  status Running "$(peer retired false $((-30 * 86400)) $((3 * 86400)))"
+@test "a node offline for a week is still read when its key is due" {
+  status Running "$(peer laptop false $((-8 * 86400)) $((5 * 86400 + 60)))"
   run "$TKE"
-  assert_success
-  run "$TKE" --seen-days 60
   assert_failure 1
-  assert_line --partial "retired: node key expires"
+  assert_line --partial "laptop: node key expires"
+  assert_line --partial "in 5 days"
 }
 
 @test "a node with key expiry turned off is skipped" {
