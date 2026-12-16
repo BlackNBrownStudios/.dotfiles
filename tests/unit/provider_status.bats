@@ -21,6 +21,12 @@ CURL
   export PROVIDER_STATUS_ROSTER="$REPO_ROOT/.config/provider-status/providers.tsv"
   for h in www.githubstatus.com status.claude.com www.cloudflarestatus.com status.mistral.ai status.cerebras.ai status.sambanova.ai status.digitalocean.com; do feed "$h" '[]'; done
   aws '[]'
+  hz '[]'
+  ts '[]'
+  # fleet-forge hosts: the Forgejo host names, from the private runner conf on a real machine
+  printf '#!/usr/bin/env bash\n[ "$1" = hosts ] && printf "%%s" "${FORGE_HOSTS-forge.test}"\n' > "$SANDBOX/bin/fleet-forge"
+  chmod +x "$SANDBOX/bin/fleet-forge"
+  fj forge.test pass
 }
 
 # feed <host> <incidents json array>
@@ -37,6 +43,20 @@ ev() {
 # do_c <region> <group id>: a DigitalOcean component, a region inside a product group
 do_c() { printf '{"name":"%s","group_id":"%s"}' "$1" "$2"; }
 cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id":"1km35smx8p41"}' "$n")"); done; local IFS=,; echo "${out[*]}"; }
+# hz <incidents json array> [<information list>]: the Hetzner status page, its Next.js data holding
+# a cut of its systems tree and these incidents
+hz() {
+  local sys='[{"@id":"/systems/2","titleEn":"Cloud","parent":null},{"@id":"/systems/3","titleEn":"Cloud Server","parent":"/systems/2"},{"@id":"/systems/91","titleEn":"Object Storage","parent":"/systems/2"},{"@id":"/systems/13","titleEn":"Locations","parent":null},{"@id":"/systems/17","titleEn":"HEL1","parent":"/systems/13"},{"@id":"/systems/73","titleEn":"HEL1-DC2","parent":"/systems/17"},{"@id":"/systems/14","titleEn":"FSN1","parent":"/systems/13"},{"@id":"/systems/64","titleEn":"FSN1-DC8","parent":"/systems/14"},{"@id":"/systems/44","titleEn":"vSwitch","parent":null}]'
+  printf '<html><head><title>Hetzner Online Status</title></head><body><div id="__next"></div><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"systems":%s,"incidents":{"topNotification":%s,"informationList":%s,"maintenanceList":[]}}}}</script></body></html>\n' \
+    "$sys" "$1" "${2:-[]}" > "$SANDBOX/feeds/status.hetzner.com.json"
+}
+# hi <id> <title> <state> <type> <system id>: one Hetzner incident
+hi() { printf '{"id":%s,"uuid":"u%s","titleEn":"%s","incidentState":"%s","incidentType":"%s","system":"/systems/%s"}' "$@"; }
+# ts <incidents json array>: Tailscale's incident.io summary; ti <name> <impact> <components>: one incident
+ts() { printf '{"ongoing_incidents":%s,"in_progress_maintenances":[]}' "$1" > "$SANDBOX/feeds/status.tailscale.com.json"; }
+ti() { printf '{"name":"%s","current_worst_impact":"%s","url":"https://status.tailscale.com/incidents/1","affected_components":[%s]}' "$@"; }
+# fj <host> <status>: Forgejo's /api/healthz answer on that host
+fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SANDBOX/feeds/$1.json"; }
 
 @test "no incidents anywhere is all clear" {
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -146,7 +166,7 @@ cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id
 @test "--json lists every roster row with a state, an incident row with its incidents" {
   run "$REPO_ROOT/.local/bin/provider-status" --json
   assert_success
-  [ "$(jq -r 'map(.name) | join(",")' <<<"$output")" = GitHub,Claude,Cloudflare,Mistral,Cerebras,SambaNova,DigitalOcean,AWS ]
+  [ "$(jq -r 'map(.name) | join(",")' <<<"$output")" = GitHub,Claude,Cloudflare,Mistral,Cerebras,SambaNova,DigitalOcean,AWS,Hetzner,Forgejo,Tailscale ]
   [ "$(jq -r 'map(.state) | unique | join(",")' <<<"$output")" = ok ]
 
   feed www.githubstatus.com "[$(inc 'Actions delayed' major '{"name":"Actions"},{"name":"Webhooks"}')]"
@@ -243,4 +263,105 @@ cf() { local n out=(); for n in "$@"; do out+=("$(printf '{"name":"%s","group_id
   assert_line "provider-status: $SANDBOX/roster.tsv:5: not four tab-separated fields"
   assert_line --partial 'UNREACHABLE Two:'
   refute_line --partial 'UNREACHABLE GitHub'
+}
+
+@test "the page line ranks a trip: urgent for a major outage, high for less, normal for a dead page" {
+  feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'page: high'
+  refute_line 'page: urgent'
+
+  feed status.claude.com "[$(inc 'API down' major '{"name":"Claude API (api.anthropic.com)"}')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'page: urgent'
+  assert_equal "$(grep -c '^page:' <<<"$output")" 1
+
+  feed www.githubstatus.com '[]'; feed status.claude.com '[]'
+  rm "$SANDBOX/feeds/www.cloudflarestatus.com.json"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 2
+  assert_line 'page: normal'
+
+  # operational everywhere pages nothing, and --json never carries the line
+  feed www.cloudflarestatus.com '[]'
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_success
+  assert_output ''
+  feed status.claude.com "[$(inc 'API down' critical '{"name":"Claude API (api.anthropic.com)"}')]"
+  run "$REPO_ROOT/.local/bin/provider-status" --json
+  assert_failure 1
+  jq -e 'type == "array"' <<<"$output"
+}
+
+@test "Hetzner trips on an open outage on our Cloud server or HEL1, not a notice elsewhere or a maintenance" {
+  hz "[$(hi 1 'Fault of vSwitch coupling' in_progress outage 44),$(hi 2 'UPS tests in HEL1-DC2' in_progress maintenance 73),$(hi 3 'Power outage FSN1-DC8' in_progress outage 64),$(hi 4 'Cloud Server API errors' resolved outage 3),$(hi 5 'Cloud Server reboots' planned outage 3)]" \
+    "[$(hi 6 'Object Storage HEL: new buckets unavailable' in_progress other 91)]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_success
+  assert_output ''
+
+  # a datacenter names its location too, and one incident in two lists is one line
+  hz "[$(hi 7 'Network outage in HEL1-DC2' identified outage 73),$(hi 8 'Cloud Server degraded' in_progress other 3)]" "[$(hi 7 'Network outage in HEL1-DC2' identified outage 73)]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Hetzner: Network outage in HEL1-DC2 (major)'
+  assert_line 'Hetzner: Cloud Server degraded (minor)'
+  assert_equal "$(grep -c 'Network outage' <<<"$output")" 1
+  assert_line 'page: urgent'
+  run "$REPO_ROOT/.local/bin/provider-status" --json Hetzner
+  jq -e '.[0].incidents[0] | .url == "https://status.hetzner.com/incident/u7" and .components == ["HEL1-DC2","HEL1","Locations"]' <<<"$output"
+
+  # a page that no longer embeds its data is unreachable, never clear
+  printf '<html><body>maintenance</body></html>\n' > "$SANDBOX/feeds/status.hetzner.com.json"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 2
+  assert_line 'UNREACHABLE Hetzner: status.hetzner.com'
+}
+
+@test "Forgejo is our own: warn is minor, fail or no answer a major outage, and no host listed unreachable" {
+  fj forge.test warn
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: warn (minor)'
+  assert_line 'page: high'
+
+  fj forge.test fail
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: fail (major)'
+  assert_line 'page: urgent'
+
+  # every listed host is read, and a host that does not answer is down, never unreachable
+  fj forge.test pass
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: alt.test health: no answer (major)'
+  refute_line --partial 'forge.test health'
+  refute_line --partial 'UNREACHABLE'
+  FORGE_HOSTS='forge.test alt.test' run "$REPO_ROOT/.local/bin/provider-status" --json Forgejo
+  jq -e '.[0].page == "https://forge.test" and .[0].incidents[0].url == "https://alt.test/api/healthz"' <<<"$output"
+
+  FORGE_HOSTS='' run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 2
+  assert_line 'UNREACHABLE Forgejo: fleet-forge hosts'
+}
+
+@test "Tailscale trips on its coordination service or relays, or an incident naming nothing" {
+  ts "[$(ti 'Funnel slow' degraded_performance '{"name":"Funnel"}')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_success
+
+  ts "[$(ti 'Coordination errors' partial_outage '{"name":"Coordination service","group_name":null}')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Tailscale: Coordination errors (partial_outage)'
+  assert_line 'page: high'
+
+  ts "[$(ti 'Tailnets unreachable' full_outage '')]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Tailscale: Tailnets unreachable (full_outage)'
+  assert_line 'page: urgent'
 }
