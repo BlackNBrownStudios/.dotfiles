@@ -169,7 +169,7 @@ mod tests {
                     file: format!("r{i}.md"),
                     title: Default::default(),
                     stamp: String::new(),
-                    body: String::new(),
+                    body_md: String::new(),
                 })
                 .collect()
         };

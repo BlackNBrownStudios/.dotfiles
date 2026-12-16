@@ -48,7 +48,7 @@ watchdog() { echo '[{"labels":{"alertname":"Watchdog","severity":"none"},"starts
   watchdog
   cat > "$STUB_DIR/fleet.json" <<'EOF'
 [{"labels":{"alertname":"NodeDiskLow","severity":"warning","fleet":"fix","system":"deploy","job":"node-exporter","instance":"razer-laptop"},"startsAt":"2026-12-13T05:00:00.5Z"},
- {"labels":{"alertname":"NodeDiskCritical","severity":"critical","category":"capacity","fleet":"fix","nodename":"mac-mini"},"startsAt":"2026-12-13T06:00:00Z"}]
+ {"labels":{"alertname":"NodeDiskCritical","severity":"critical","fleet":"fix","nodename":"mac-mini"},"startsAt":"2026-12-13T06:00:00Z"}]
 EOF
   run "$BIN" --url https://am.example
   assert_failure 1
@@ -58,6 +58,16 @@ EOF
   assert_line "systems: NodeDiskLow=deploy"
   assert_line "page: high"
   assert_line "fleet=fix firing: NodeDiskCritical mac-mini; NodeDiskLow razer-laptop"
+}
+
+@test "a lone critical, with or without a category, pages high: only an urgent watch is red" {
+  watchdog
+  for cat in '' ',"category":"cost"'; do
+    printf '[{"labels":{"alertname":"BackupVerifyFailed","severity":"critical","fleet":"fix"%s,"job_name":"nas"}}]' "$cat" > "$STUB_DIR/fleet.json"
+    run "$BIN" --url https://am.example
+    assert_failure 1
+    assert_line "page: high"
+  done
 }
 
 @test "an Alertmanager that does not answer is unreachable, on either query, named without userinfo or path" {

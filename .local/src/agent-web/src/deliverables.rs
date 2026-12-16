@@ -50,7 +50,7 @@ struct Shown<'a> {
     behind: usize,
     coverage: &'a hub_core::deliverables::Coverage,
     says: &'a hub_core::display::Shown,
-    coverage_says: &'a str,
+    coverage_says: &'a hub_core::display::Shown,
     legend: &'a str,
     table: Summary,
 }
@@ -106,7 +106,7 @@ mod tests {
         Deliverables {
             rows: vec![d("a", "behind"), d("b", "verify")],
             says: hub_core::display::Shown::note("Deliverables (2 open)"),
-            coverage_says: "Coverage: 1 linked / 2 open rows (50%)".into(),
+            coverage_says: hub_core::display::Shown::note("Coverage: 1 linked / 2 open rows (50%)"),
             ..Default::default()
         }
     }
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["says"]["text"], "Deliverables (2 open)");
         assert_eq!(
-            got["coverage_says"],
+            got["coverage_says"]["text"],
             "Coverage: 1 linked / 2 open rows (50%)"
         );
     }

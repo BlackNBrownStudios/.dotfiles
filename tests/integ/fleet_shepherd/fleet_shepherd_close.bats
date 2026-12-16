@@ -439,15 +439,15 @@ HOOK
         $(crow 7 PARKED after "$(jq -c '.age_min = null | .close.items = ["parked-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
-  assert_output "0 move fin-1 done --status ok --if running
-0 move parked-1 done --status ok --if running
-0 move refused done --status ok --if running"
+  assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move parked-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move refused done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land"
   grep -q 'close: lab/1:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
   grep -q 'close: lab/4:1: could not close its item refused (agent-queue: refused has a partial landing)' "$FLEET_SHEPHERD_DIR/log.md"
   # The refusal is logged once.
   : > "$HOME/aq.calls"; "$SH" check >/dev/null || true
-  run bash -c 'grep -h " move " "$HOME/aq.calls"'; assert_output "0 move fin-1 done --status ok --if running
-0 move parked-1 done --status ok --if running"
+  run bash -c 'grep -h " move " "$HOME/aq.calls"'; assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move parked-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land"
 }
 
 @test "an item refused because its watch still trips (exit 6) or its PR waits on a validate verdict (exit 7) is parked in review, not retried done; a park that fails is logged once (ar-7901, ar-8576)" {
@@ -456,11 +456,11 @@ HOOK
   doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")"), $(crow 3 STALLED after "$(jq -c '.close.items = ["val-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
-  assert_output "0 move red-1 done --status ok --if running
+  assert_output "0 move red-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move red-1 review --if running
-0 move stuck done --status ok --if running
+0 move stuck done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move stuck review --if running
-0 move val-1 done --status ok --if running
+0 move val-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move val-1 review --if running"
   grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
   grep -q 'close: lab/2:1: its item stuck could not be parked in review (its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"

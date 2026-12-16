@@ -544,6 +544,17 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # ended without its final landing) whose every pr: and open_pr: is in landed_by, agent-land's record of each
 # merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
 # unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
+# A validate item (the validate tag) works no area either, queued or active: AREA_JQ works_area.
+#
+# AREA_JQ is which queue item works an area, once: area_holders reads who holds one and runnable who waits on one.
+# in_flight is work of its own in flight (branch:, pr: or open_pr:). works_area is an item that names an area ("-",
+# what agent-queue stores for none, is none) and is no validate item: one reviews another item's PR (its review_pr:)
+# and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
+# validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
+# 316m against a 60m bound (ar-9852).
+AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
+    def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
+    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
 area_holders() {
   local f k gone=() q
   for f in "$DIR"/stuck/*; do
@@ -552,15 +563,13 @@ area_holders() {
     gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
   done
   q=$(agent-queue list --json --state active 2>/dev/null) || return 1
-  jq -r "$PARTIAL_REST_JQ"'
-    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
+  jq -r "$PARTIAL_REST_JQ$AREA_JQ"'
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def all_landed: any(.pr, .open_pr; words | length > 0) and (partial_rest | length) == 0;
-    def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def marked($m; $k): $m[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     def partial: (.partial // "" | tostring) == "yes";
     ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}] | from_entries) as $m
-    | select((.area // "" | IN("", "-") | not) and (.state != "queued" or in_flight))
+    | select(works_area and (.state != "queued" or in_flight))
     | select((.state == "review" and (if partial then all_landed and marked($m; "land") else landed and marked($m; "watch") end)) | not)
     | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }

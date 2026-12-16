@@ -154,8 +154,22 @@ load 'common'
   assert_output 0
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run grep -c -- '--agent drop check(watch): puck tripped since --why moved to the home-config sheet' "$NLOG"
+  run grep -cE -- '--agent drop ar-5[0-9]+ --why moved to the home-config sheet' "$NLOG"
   assert_output 1
+}
+
+@test "triage: an agent row retitled by hand is still its cause's twin: a human route drops it by id; a hand row of that title stays (ar-9808)" {
+  log_triage_setup
+  watch puck TRIP -25200 high
+  route 'watch.: puck' human:home-config - 'check the puck'
+  printf 'board.md\t5\t%s\t- [ ] %s <!-- %s -->\n' 'puck is flaky again' 'puck is flaky again' "$(caused 'check(watch): puck tripped since' ar-91)" >> "$BOARD"
+  hand_row ' ' 'check(watch): puck tripped since 2026-11-01, by hand'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent drop ar-91 --why moved to the home-config sheet' "$NLOG"
+  assert_output 1
+  run grep -c -- '--agent drop check(watch): puck' "$NLOG"
+  assert_output 0
 }
 
 @test "triage: a twin left on the human's sheet by an earlier route is dropped on a pass that adds nothing" {

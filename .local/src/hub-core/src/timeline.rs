@@ -320,7 +320,7 @@ mod tests {
                 "in_progress"
             }
             .into(),
-            conclusion: conclusion.map(String::from),
+            result: conclusion.map(String::from),
             created_at: iso(t),
             started_at: Some(iso(t)),
             url: format!("https://x/runs/{sha}"),

@@ -43,14 +43,15 @@ pub struct Deliverable {
     pub eta: Option<i64>,
     pub eta_day: String,
     /// The done cell as both surfaces print it: `60% 8/19`, `-` for the percent of an epic with no rows.
-    pub done_says: String,
+    pub done_says: Shown,
     /// The chain step the epic has reached (`epic`, `brief`, `plan`, `rows`, `landed`,
     /// `verified`), as `fleet-bench epics` derived it; blank from an older reader.
-    pub step: String,
+    #[serde(rename = "step")]
+    pub chain_step: String,
     /// Whether a brief names the epic, as the cell prints it: `yes` or `no`.
-    pub brief_says: String,
-    /// Plan phases ticked of all, over every plan naming the epic, as `2 of 7`; blank with no plan.
-    pub plan_says: String,
+    pub brief_says: Shown,
+    /// Plan phases ticked of all, over every plan naming the epic, as `2/7`; blank with no plan.
+    pub plan_says: Shown,
     /// The plan's phases ticked over all, for sorting; None with no plan.
     pub plan_share: Option<f64>,
     /// PRs on the epic's rows.
@@ -93,8 +94,8 @@ impl Row for Deliverable {
             "project" => Val::word(&self.project),
             "epic" => Val::word(self.title.full()),
             "sys" => Val::word(&self.system),
-            "step" => Val::word(&self.step),
-            "brief" => Val::word(&self.brief_says),
+            "step" => Val::word(&self.chain_step),
+            "brief" => Val::word(self.brief_says.text()),
             "plan" => self.plan_share.map_or(Val::None, Val::Num),
             "prs" => Val::Num(f64::from(self.prs)),
             "done" => self.percent.map_or(Val::None, |p| Val::Num(f64::from(p))),
@@ -126,7 +127,7 @@ impl Row for Deliverable {
             "step" => Val::Num(
                 STEPS
                     .iter()
-                    .position(|s| *s == self.step)
+                    .position(|s| *s == self.chain_step)
                     .map_or(-1.0, |i| i as f64),
             ),
             _ => self.val(col),
@@ -154,7 +155,7 @@ pub struct Deliverables {
     /// The section's head, `Deliverables (25 open, 7 ready to verify, 1 on track)`, and its
     /// coverage line: every surface prints them word for word.
     pub says: crate::display::Shown,
-    pub coverage_says: String,
+    pub coverage_says: Shown,
     pub legend: &'static str,
 }
 
@@ -181,7 +182,7 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
     let total_weight = e.done_weight + e.open_weight;
     let percent = (total_weight > 0)
         .then(|| (f64::from(e.done_weight) * 100.0 / f64::from(total_weight)).round() as u32);
-    let track = if e.step == "landed" {
+    let track = if e.chain_step == "landed" {
         VERIFY.to_string()
     } else {
         e.track.clone().unwrap_or_default()
@@ -191,12 +192,12 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
         .iter()
         .fold((0, 0), |(d, t), p| (d + p.done, t + p.total));
     Deliverable {
-        step: e.step.clone(),
-        brief_says: if e.brief.is_some() { "yes" } else { "no" }.to_string(),
+        chain_step: e.chain_step.clone(),
+        brief_says: Shown::chip(if e.brief_path.is_some() { "yes" } else { "no" }),
         plan_says: if plan_total > 0 {
-            format!("{plan_done} of {plan_total}")
+            Shown::chip(&format!("{plan_done}/{plan_total}"))
         } else {
-            String::new()
+            Shown::default()
         },
         plan_share: (plan_total > 0).then(|| f64::from(plan_done) / f64::from(plan_total)),
         prs: e.prs.len() as u32,
@@ -208,12 +209,12 @@ fn deliverable(c: &Chain, e: &Epic, zone: chrono::FixedOffset) -> Deliverable {
         done: e.done,
         total: e.done + e.open,
         percent,
-        done_says: format!(
+        done_says: Shown::chip(&format!(
             "{} {}/{}",
             percent.map_or("-".to_string(), |v| format!("{v}%")),
             e.done,
             e.done + e.open
-        ),
+        )),
         eta,
         eta_day: eta.map(|t| day(t, zone)).unwrap_or_default(),
         track,
@@ -240,7 +241,7 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
     let mut bare: Vec<(u32, String)> = vec![];
     for c in chains {
         let linked: u32 = c.epics.iter().map(|e| e.open).sum();
-        let open = linked + c.unlinked.rows.len() as u32;
+        let open = linked + c.unlinked.row_ids.len() as u32;
         cov.linked += linked;
         cov.open_rows += open;
         let before = rows.len();
@@ -271,7 +272,7 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
         "Deliverables ({} open, {verify} ready to verify, {on_track} on track, {behind} behind)",
         rows.len()
     );
-    let coverage_says = coverage_line(&cov);
+    let coverage_says = Shown::note(&coverage_line(&cov));
     Deliverables {
         rows,
         verify,
@@ -395,19 +396,19 @@ mod tests {
         // two plans sum: 2 of 5 and 0 of 2 phases ticked
         assert_eq!(
             (
-                r.step.as_str(),
-                r.brief_says.as_str(),
-                r.plan_says.as_str(),
+                r.chain_step.as_str(),
+                r.brief_says.text(),
+                r.plan_says.text(),
                 r.prs
             ),
-            ("rows", "yes", "2 of 7", 3)
+            ("rows", "yes", "2/7", 3)
         );
         // NEGATIVE CONTROL: an epic with no brief, plan or PR says no brief and leaves the rest blank
         let bare = &d.rows[1];
         assert_eq!(
             (
-                bare.brief_says.as_str(),
-                bare.plan_says.as_str(),
+                bare.brief_says.text(),
+                bare.plan_says.text(),
                 bare.prs,
                 bare.plan_share
             ),

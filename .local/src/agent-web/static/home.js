@@ -378,9 +378,10 @@ function nightSection() {
   const head = (level) => secHead("night", "Since last night", null, level);
   if (!n) return head(hst.nightErr ? "warn" : null) + `<div class="${hst.nightErr ? "cline warn" : "empty"}">${esc(hst.nightErr || "Reading...")}</div>`;
   const errs = [hst.nightErr, ...n.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  const ok = n.ok_line ? `<div class="cline muted">${esc(n.ok_line)}</div>` : "";
+  const okLine = shownFull(n.ok_line);
+  const ok = okLine ? `<div class="cline muted">${esc(okLine)}</div>` : "";
   const level = n.rows.some((r) => r.level === "bad") ? "bad" : errs || n.rows.length ? "warn" : null;
-  return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label)}</div>`;
+  return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
 }
 
 // Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.
