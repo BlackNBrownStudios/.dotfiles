@@ -270,7 +270,7 @@ mod tests {
         let s = Stack {
             rules: (0..per * 2 + 5)
                 .map(|i| Rule {
-                    rule: hub_core::display::Shown::note(&format!("r{i:03}")),
+                    rule: hub_core::display::Shown::note_kept(&format!("r{i:03}")),
                     ..Default::default()
                 })
                 .collect(),
@@ -286,7 +286,7 @@ mod tests {
         let rules = &v["rules"];
         assert_eq!(rules["rows"].as_array().unwrap().len(), per);
         assert_eq!(
-            rules["rows"][0]["rule"],
+            rules["rows"][0]["rule"]["text"],
             format!("r{per:03}"),
             "page 2 starts after page 1"
         );
