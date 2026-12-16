@@ -181,22 +181,8 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/holds.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/glue.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/add.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/plan.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/list.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/move.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/settle.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/set.sh"
+# The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,add,plan,list,move,settle,set,flow,row-parent}.sh
 # <<< fleet-split
 
 set -uo pipefail
@@ -218,29 +204,21 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
-# shellcheck source=../lib/settings.sh
-_SETTINGS_LAZY=1 . "$AQ_BIN/../lib/settings.sh"; unset _SETTINGS_LAZY   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
-# shellcheck source=../lib/chain-event.sh
-. "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
+# The shared libs below that set nothing the rest reads at load load on first call too (lazy_lib, core.sh):
+# settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on), with
+# _SETTINGS_LAZY left set so a load skips the registry read; chain_event; machine_mode; dispatch_wake;
+# so_pr_view, the one forge rule pr_state reads a pr: hold's PR by; item_watch and watch_probe, the close-ok
+# check of a red watch item, shared with agent-land; now_utc, oneline; fm_get, fm_set; caller_pull,
+# caller_hand, caller_at_hand: who is adding (agent-panel caller); merge_proof_ref, the one reader of a
+# repo's default branch.
+_SETTINGS_LAZY=1
+lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
+  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"
-# shellcheck source=../lib/machine-mode.sh
-. "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}"
 # shellcheck source=../lib/end-reasons.sh
 . "$AQ_BIN/../lib/end-reasons.sh"
-# shellcheck source=../lib/dispatch-wake.sh
-. "$AQ_BIN/../lib/dispatch-wake.sh"
-# so_pr_view: the one forge rule pr_state reads a pr: hold's PR by.
-# shellcheck source=../lib/forge-pr.sh
-. "$AQ_BIN/../lib/forge-pr.sh"
-# item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
-# shellcheck source=../lib/watch-item.sh
-. "$AQ_BIN/../lib/watch-item.sh"
-# shellcheck source=../src/agent-queue/lib/flow.sh
-. "$AQ_BIN/../src/agent-queue/lib/flow.sh"   # flow_steps: stats --flow from the chain record
-# shellcheck source=../src/agent-queue/lib/row-parent.sh
-. "$AQ_BIN/../src/agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -252,22 +230,14 @@ AQ_SCHEDULES="$AQ_BIN/schedules-sync"
 # shellcheck source=../lib/ask-store.sh
 . "$AQ_BIN/../lib/ask-store.sh"
 AQ_ASKS="$(ask_root)" || exit 2
-# shellcheck source=../lib/fmt.sh
-. "$AQ_BIN/../lib/fmt.sh"   # now_utc, oneline
-# shellcheck source=../lib/frontmatter.sh
-. "$AQ_BIN/../lib/frontmatter.sh"   # fm_get, fm_set
 # shellcheck source=../lib/human-ask.sh
 . "$AQ_BIN/../lib/human-ask.sh"   # human_work, requested_tag: whose work this is
-# shellcheck source=../lib/caller.sh
-. "$AQ_BIN/../lib/caller.sh"      # caller_pull, caller_hand, caller_at_hand: who is adding (agent-panel caller)
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
 # AQ_HELD from the environment would let it write with no lock at all, and AQ_ITEM_PLAN, which add --plan sets
 # for its own phases, would let any shell's add pass as a plan's phase (pull_ok).
 FM_LOCKED=1 FM_GUARD=item_write_ok
 unset AQ_LOCKED AQ_HELD AQ_ITEM_PLAN
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$AQ_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref: the one reader of a repo's default branch
 # A `hold:<resource>` item waits while this tree's agent-hold says that resource is held.
 AQ_HOLD="$AQ_BIN/agent-hold"
 # Of the items waiting on one resource, the best `desk:<class>` (agent-hold classes) starts once it
