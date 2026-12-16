@@ -519,7 +519,7 @@ fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
         .collect();
     assert_eq!(tests, ["A.gone", "B.t0", "A.t1"], "the soonest end first");
     assert_eq!(q["rows"][1]["nightly"], "now passing");
-    assert_eq!(q["rows"][0]["left"], "ended");
+    assert_eq!(q["rows"][0]["left"]["text"], "ended");
     assert_eq!(q["table"]["total"], 3);
     assert_eq!(q["table"]["links"][0]["row"], "#projects/all?q=id:=ucp-2");
     let v = held_body(
