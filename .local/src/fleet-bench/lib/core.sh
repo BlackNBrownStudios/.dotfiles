@@ -86,8 +86,8 @@ queue_view() {
   out=$(bench_read agent-queue list --json --state all --since "$share") || return
   # a done item with no file says the listing changed shape: fail the read rather than count it in no window
   jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
-    select(if .state == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
-      else $st | contains(" \(.state) ") end)' <<<"$out"
+    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
+      else $st | contains(" \($s) ") end)' <<<"$out"
 }
 
 # chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
