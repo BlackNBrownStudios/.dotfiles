@@ -4,8 +4,9 @@ name: shell tests
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
 #          PATH (tests/Dockerfile). On a pull request only the files the change can
-#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); the
-#          three-hourly schedule and a manual run, every file.
+#          affect plus tests/broad.txt (tests/pick.sh, the picker the Stop hook uses); on a
+#          merge queue run the files its whole group can affect; the three-hourly schedule
+#          and a manual run, every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
@@ -58,7 +59,7 @@ on:
   # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except the fast
   # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
-  # runs every file (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
+  # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
   # gh-readonly-queue branch no other run reads.
   merge_group:
     types: [checks_requested]
@@ -439,21 +440,29 @@ jobs:
           { echo 'table<<EOF_TABLE'; [ -z "$table" ] || printf '%s\n' "$table"; echo EOF_TABLE; } >>"$GITHUB_OUTPUT"
           [ -z "$table" ] || printf '%s\n' "$table" >"$RUNNER_TEMP/weights.tsv"
       # The one base every pick reads, here and in the picks job (which runs this step by its anchor):
-      # a pull request's first parent (the base tip its merge commit sits on). No base runs every file:
-      # the schedule, a manual run, and a merge queue run, whose group can break main through two PRs
-      # that each touch files the other's tests cover (plan toasty-spindle P4), so the queue runs the
-      # full gate, never a pick.
+      # a pull request's first parent (the base tip its merge commit sits on); a merge queue run's group
+      # base, the main tip its entries sit on, fetched here (depth 1, no blobs) since the checkout
+      # holds only the queue ref's own commit. The group diff holds every change of every entry ahead
+      # of this one, so a break two entries make together lands in a test it picks, as far as the
+      # picker's map is right (plan ci-queue-run-pick). A failed fetch leaves the base unreadable, and
+      # pick.sh runs the whole tier for it. No base runs every file: the schedule and a manual run.
       - &pick-base
         name: The pick base
         id: base
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
+          base=
           case $GITHUB_EVENT_NAME in
-            pull_request) echo PICK_BASE=HEAD^1 ;;
-            *) echo PICK_BASE= ;;
-          esac >>"$GITHUB_ENV"
+            pull_request) base=HEAD^1 ;;
+            merge_group)
+              git fetch --no-tags --depth=1 --filter=blob:none origin "$QUEUE_BASE" ||
+                echo "::warning::the group base $QUEUE_BASE did not fetch, so the pick runs the whole tier"
+              base=$QUEUE_BASE ;;
+          esac
+          echo "PICK_BASE=$base" >>"$GITHUB_ENV"
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
-      # run's Summary page, with a merge queue run's reason for running every file (written here, as
-      # the picks job runs the pick base step too). The base is the pick base step's (PICK_BASE). A
+      # run's Summary page. The base is the pick base step's (PICK_BASE). A
       # file the picker misses stays untested on main until the three-hourly schedule runs every
       # file: that run is the net.
       # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A count
@@ -470,8 +479,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           base=$PICK_BASE
-          [ "$GITHUB_EVENT_NAME" != merge_group ] ||
-            echo "merge queue: every file, since two PRs in a group can break main in files neither touched" >>"$GITHUB_STEP_SUMMARY"
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||

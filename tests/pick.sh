@@ -8,7 +8,7 @@
 #                                      any: the job runs those files (UI_FILES)
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
-# main's full suite. With a base (a pull request's first parent, in tests.yml's weights and picks jobs) it is the files .local/lib/test-pick.sh says
+# main's full suite. With a base (a pull request's first parent, or a merge queue run's group base, in tests.yml's weights and picks jobs) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt; a change that
 # rebuilds a binary the tests run (a fleet front) counts as a change to its .local/bin link (fronts). It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
