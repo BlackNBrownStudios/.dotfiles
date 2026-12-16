@@ -826,12 +826,12 @@ test("the Board count is written only from a current answer with a number", asyn
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: "75% 3/4", step: "rows", brief_says: "yes", plan_says: "2 of 7", prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: "100% 2/2", step: "landed", brief_says: "no", plan_says: "", prs: 0, eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: shown("chip", "75% 3/4"), step: "rows", brief_says: shown("chip", "yes"), plan_says: shown("chip", "2/7"), prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: shown("chip", "100% 2/2"), step: "landed", brief_says: shown("chip", "no"), plan_says: shown("note", ""), prs: 0, eta: null, eta_day: "", track: "verify" },
   ];
   return {
     rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
-    coverage_says: "Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config", legend: "percent is by size, then rows done/all",
+    coverage_says: sh("Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config"), legend: "percent is by size, then rows done/all",
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
       states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
@@ -856,7 +856,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
   assert.match(html, /home-config; percent is by size, then rows done\/all/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2 of 7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);
 });
@@ -975,7 +975,7 @@ test("Ladder: a project row opens its Stage page; a new stages.json re-reads bot
 // A display::Shown as the page sends it.
 const sh = (text) => ({ role: "note", text });
 // hub_core::departments for one product, as /api/projects/{key}/departments sends it.
-const dept = (id, title, o = {}) => ({ id, title: sh(title), question: `Is ${title} in hand?`, cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: "no kb_project_number series for it", pipes: [], checks: [], grafana: null, outbound: [], outbound_says: "", ...o });
+const dept = (id, title, o = {}) => ({ id, title: sh(title), question: shown("sub", `Is ${title} in hand?`), cell: "off", due_at: null, required: false, needs: [], numbers: [], numbers_says: sh("no kb_project_number series for it"), pipes: [], checks: [], grafana: null, outbound: [], outbound_says: sh(""), ...o });
 const depts = () => ({
   says: "",
   product: {
@@ -988,10 +988,10 @@ const depts = () => ({
       dept("legal", "Legal", {
         cell: "red", required: true, due_at: "beta",
         needs: [{ level: "bad", says: sh("privacy policy: no privacyUrl in game.json") }],
-        checks: [{ item: "privacy policy", state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
-          { item: "support URL", state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
+        checks: [{ item: shown("name", "privacy policy"), state: "gap", level: "bad", says: sh("no privacyUrl in game.json"), evidence: "game.json" },
+          { item: shown("name", "support URL"), state: "ok", level: "ok", says: sh("answers 200"), evidence: "https://example.com/support" }],
         numbers: [{ metric: "reviews", value: 3, says: sh("3 store reviews") }], grafana: "https://grafana.example/d/kb-project?var-project=demo",
-        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: "never ran", verdict: "", level: "warn" }],
+        pipes: [{ source: "store-reviews", kind: "runner", record: "~/.agent/state/store-reviews", shared: true, found: "missing", last: null, last_says: sh("never ran"), verdict: "", level: "warn" }],
       }),
       dept("support", "Support"), dept("money", "Money")],
   },
@@ -1043,7 +1043,7 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   vm.runInContext(`pInner("departments/legal")`, ctx);
   await settle(); await settle();
   assert.ok(ctx.sent.some((s) => s.u === DL + "checks?dept=legal"), "a department's list is read for the chip that shows");
-  assert.match(box("p-l-checks").innerHTML, /<td class="bad">gap<\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
+  assert.match(box("p-l-checks").innerHTML, /<td><span class="cchip state bad">Gap<\/span><\/td>.*<a class="tl" href="https:\/\/example.com\/support" target="_blank"/s, "a required gap is red, a probed URL its evidence");
   assert.match(box("p-l-pipes").innerHTML, /every product.*<td class="warn">never ran<\/td>/s, "a shared pipeline missing here is amber");
   vm.runInContext(`pInner("departments/marketing")`, ctx);
   await settle(); await settle();
@@ -1145,8 +1145,8 @@ test("Coverage is one row per typed project, a cell its department's word linked
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
   assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
-  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td class="muted">off<\/td>){6}<td class="bad"><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal">red<\/a><\/td><td class="warn">amber<\/td><td>ok<\/td><\/tr>/);
-  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td class="muted">off<\/td><td>ok<\/td><td class="warn">amber<\/td>(<td class="muted">off<\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
+  assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
+  assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);
   assert.match(box("p-strip").innerHTML, /data-itab="coverage" class="on"[^>]*>Coverage <span class="muted">1<\/span>/, "the strip counts products with a red cell");
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
@@ -1167,7 +1167,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
-  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
+  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: shown("note", "13 flags") }, { app: "demo-<old>", flags: 0, text: shown("note", "no flags") }] };
   const VC = ["version", "status", "line", "rows", "cut"], AC = ["app", "status", "deployed", "released", "line", "flags"], PL = "/api/projects/demo/lists/";
   ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts,
     [PL + "versions"]: plist(VC, release_tab.versions), [PL + "apps"]: plist(AC, release_tab.apps),
@@ -1182,7 +1182,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="kb-card err">release-state: stale<\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
   assert.match(rel, /id="sec-p-versions".*<div data-plist="versions"><\/div>.*id="sec-p-apps".*<div data-plist="apps"><\/div>/s, "the line's versions and apps are the shared table's");
   const vers = box("p-l-versions").innerHTML, apps = box("p-l-apps").innerHTML, legV = box("p-l-legacy-versions").innerHTML, legA = box("p-l-legacy-apps").innerHTML;
-  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td class="">released<\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td class="warn">unreleased<\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
+  assert.match(vers, /<td><a href="#releases\/versions\/demo%2F0\.6\.0">v0\.6\.0<\/a><\/td><td><span class="cchip state ok">Released<\/span><\/td><td class="muted">on the line<\/td>.*<td><a href="#releases\/versions\/demo%2F0\.5\.9">v0\.5\.9<\/a><\/td><td><span class="cchip state warn">Unreleased<\/span><\/td><td class="muted">cut outside the release flow<\/td>/s, "newest first, an outside cut warned");
   assert.match(rel, /id="sec-p-apps">Apps <span class="n">1<\/span><\/h2>/);
   assert.match(apps, /<a href="#releases\/apps\/demo-web">demo-web<\/a>.*from v0\.5\.0/s);
   assert.match(rel, /id="sec-p-legacy">Legacy <span class="n">2<\/span><\/h2><div class="kb-card"><details class="cfold" data-k="pg:legacy"><summary><span class="muted">1 version, 1 app from before the release line<\/span><\/summary>/);

@@ -117,7 +117,9 @@ so_canon_ready() { [ -n "${SO_CANON_ALIASES:-}" ]; }
 so_canon_init() {
   SO_CANON_STORE=""
   [ ! -e "$1" ] || SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
-  SO_CANON_ALIASES="$(printf '%s\n' "$(so_forgejo_hosts)" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
+  local hosts
+  hosts=$(so_forgejo_hosts) || return 1
+  SO_CANON_ALIASES="$(printf '%s\n' "$hosts" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
   export SO_CANON_STORE SO_CANON_ALIASES
 }
 # so_canon_claims MAP - stdin: JSON values with a `prs` list of {repo, number} (a transcript's metrics, a

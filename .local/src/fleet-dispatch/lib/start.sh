@@ -679,7 +679,9 @@ measure_item() {
 # (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
-# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree.
+# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
+# reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
+# (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
 item_brief() {
   local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' legal='' owner=''
   slug=$(jq -r .slug <<<"$it"); mode=$(jq -r .mode <<<"$it"); tags=" $(jq -r '.tags // ""' <<<"$it") "
@@ -755,7 +757,7 @@ item_brief() {
     echo "This is agent-queue item $slug, and that item is its only record: touch no board or sheet row for it."
   else
     echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, and that item is its record: touch no other board or sheet row."
-    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}."
+    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}.$([ "$mode" = plan ] || echo " If a merged PR already did this work, open none: agent-queue move $slug done --status ok --end landed_by_other --why \"landed by <owner>/<repo>#N: <how it covers this>\".")"
   fi
   [ -z "$pr_only" ] || echo "When the PR is open, its body carrying the Item: line below: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}."
@@ -836,13 +838,14 @@ lost_line() {
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
   # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
-  local pr co fj; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
+  local pr co fj frc; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
     echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
   else
-    fj=$(pr_fj "$1" "$pr")
+    fj=$(pr_fj "$1" "$pr"); frc=$?
     if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"
+    elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
     else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
@@ -891,10 +894,11 @@ resume_brief() {
 # the PR's own branch. It never merges: the PR goes back to where it was parked, and a green one gets
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
-  local slug pr n head fj co
+  local slug pr n head fj co frc
   IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
-  fj=$(pr_fj "$1" "$pr")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it (fix-ci, \"A Forgejo repo\"): $(fj_pr_checkout "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
   else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; co+=" here"; fi
   if headless "$2"; then printf 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR %s.\n' "$pr"
   else printf '/fix-ci %s\n' "$pr"; fi
@@ -910,13 +914,15 @@ fix_ci_brief() {
 # names, and its session ended without merging it (a --pr-only run, fix-ci, or a window closed for takeover). This session decides it as one row of ingest-prs: land it through
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
-  local slug pr n head why repo='' land_repo='' fj how co close=''
+  local slug pr n head why repo='' land_repo='' fj how co close='' frc
   IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
-  fj=$(pr_fj "$1" "$pr")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then
     how="it is on Forgejo ($fj), not GitHub: gh reads the GitHub mirror, whose #${pr##*#} is another PR, so use no gh for it. Its title, body, branches and head: $(fj_pr_read "$fj" "${pr##*#}"); its checks: the same curl on https://${fj%%/*}/api/v1/repos/${fj#*/}/commits/<sha>/status; its diff: git fetch <remote> <base> <head> && git diff <remote>/<base>...<remote>/<head>, where <remote> is this checkout's remote on ${fj%%/*} (git remote -v)"
     co=$(fj_pr_checkout "$fj" "${pr##*#}") close=" $(fj_pr_close "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then
+    how=$(pr_fj_unread "$frc") co="its head branch, once its forge is known"
   else
     how="gh pr view ${pr##*#}$repo, its diff and checks"
     co="gh pr checkout ${pr##*#}$repo"
@@ -928,7 +934,7 @@ land_brief() {
   fi
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
-  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."
+  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."
   echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }

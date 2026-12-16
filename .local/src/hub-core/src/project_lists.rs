@@ -280,10 +280,10 @@ impl Row for Check {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "item" => Val::word(&self.item),
+            "item" => Val::word(self.item.full()),
             "state" => Val::word(&self.state),
             "says" => Val::word(self.says.text()),
-            "evidence" => Val::word(&self.evidence),
+            "evidence" => Val::word(&self.evidence_ref),
             _ => Val::None,
         }
     }
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(n(&items, "", "sent"), 2);
         assert_eq!(n(&items, "channel:reddit", ""), 1);
         let check = |item: &'static str, state: &'static str| Check {
-            item: item.into(),
+            item: crate::display::Shown::name(item),
             state: state.into(),
             ..Default::default()
         };

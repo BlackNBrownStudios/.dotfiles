@@ -68,7 +68,7 @@ fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
             .map(|p| GridRow {
                 key: p.key(),
                 profile: &p.profile,
-                name: &p.name,
+                name: &p.project,
                 kind: &p.kind,
                 stage: &p.stage,
                 cells: p
@@ -192,7 +192,7 @@ mod tests {
         .collect();
         let p = |name: &str, legal: Cell| Product {
             profile: "bnb".into(),
-            name: name.into(),
+            project: name.into(),
             stage: "beta".into(),
             kind: "app".into(),
             stage_rank: Some(3),
@@ -244,11 +244,11 @@ mod tests {
     fn a_tab_read_names_its_product_or_says_why_it_has_none() {
         let c = coverage();
         assert_eq!(
-            tabs(&c, "bnb/listed").product.map(|p| p.name.as_str()),
+            tabs(&c, "bnb/listed").product.map(|p| p.project.as_str()),
             Some("listed")
         );
         assert_eq!(
-            tabs(&c, "listed").product.map(|p| p.name.as_str()),
+            tabs(&c, "listed").product.map(|p| p.project.as_str()),
             Some("listed")
         );
         let none = tabs(&c, "agent-runtime");

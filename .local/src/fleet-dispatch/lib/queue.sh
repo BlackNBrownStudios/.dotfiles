@@ -115,10 +115,16 @@ start_items() {
     rd_t=$SECONDS
     start_round_pick || return 0
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
-    [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
+    [ "${#r_it[@]}" -eq 0 ] || start_round_run || { room_flush 1; return 1; }   # a fault held the room read's starts (room_flush)
     [ "$usage" = 0 ] || return 0
     [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
     [ -z "$yielded" ] || { kick_yield_end; return 0; }
+    # A serve (kick_serve) runs one round: the round it serves beside finishes its own starts only once the serve
+    # returns, and cmd_kick's next round reads the wake again for what it left. A second round held that finish:
+    # the p90 round of 2026-12-12 (797 s) waited 643 s on its serve's two rounds; and a pick that failed with
+    # only that round's launches pending looped here with no pick, silent, until a pass waited on the lock
+    # (1396 s, ar-9011).
+    [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "${#NO_ROUTE[@]}" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
@@ -231,7 +237,7 @@ round_picks() {
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
-    ! kick_yields || { yielded=1; return 0; }
+    ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
@@ -239,19 +245,23 @@ round_picks() {
     fi
     if ! pick_item "$items"; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
-      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
+      # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve). A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
       # round's launch still running beside a kick's serve (LAUNCHING_N).
-      [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -eq 0 ] || return 0   # mechanism: no serve is none launching
+      if [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
+        [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
+        return 0
+      fi
       PICK_ACCT_ROWS=''   # a park frees an account: its pick reads the room afresh
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
-    [ "$rc" -ne 3 ] || { usage=1; return 0; }
+    [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
     [ "$rc" -eq 0 ] || continue
     r_it[i]=$PICKED r_host[i]=$PLACE_HOST r_note[i]=${PICK_NOTE:-}
     start_units "$PICKED" "$PLACE_HOST" -1; share_count "$PICKED"
+    room_picks=$(( ${room_picks:-0} + 1 ))   # the room read's starts: what it owed (room_flush) # mechanism: a count, from none
     START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
 }

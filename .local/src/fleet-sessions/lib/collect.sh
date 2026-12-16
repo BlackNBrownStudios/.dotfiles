@@ -206,6 +206,7 @@ collect_item() {
         | [(.row // (.from // "" | if startswith("board:") then sub("^board:"; "") else "" end)
             | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
       irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")"
+      [[ "$item" != own:* ]] || landers="$(item_landers "$qrow" "$islugs")"
       # The canary item still running for this session, for the state doc's item.canary (the shepherd's takeover
       # closes such a row with no branch check). A sandboxed lane's item carries its `canary:` id, and dispatch scores
       # and closes that run around it, so its row is no canary of the session's to close.
@@ -384,14 +385,14 @@ collect_bucket() {
     IFS=$'\t' read -r wake cron < <(wake_facts "$transcript" "$started" "$now" "$idle" "$phases" "$pdone" "$ptotal" "$pq")
   fi
   bucket="$(session_bucket "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}")"
+            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}" "$landers")"
   # Every ask it waits on is parked: the human's later step, still NEEDS, never STALLED (ar-7872). The reason
   # keeps "pending ask", so the close flow and ask_wait read it as an ask; "parked" keeps the shepherd's nudge off.
   if [ "$asks" -gt 0 ] && [ "${parkn:-0}" -ge "$asks" ]; then
     bucket="${bucket/" pending ask(s)"/" pending ask(s) parked for the human's later step"}"
   fi
   fin=0; session_finished "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" && fin=1
+           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - - - - "$landers" && fin=1
   # An idle session whose transcript ends on its own stop line is stopped (stopped_bucket); a finished one is left to DONE.
   # A worker's transcript is on the worker: its row carries how it ended (wend, wp_row), and stopped_bucket reads only that.
   if [ "$status" = idle ] && [ "$hv" = 0 ] && [ "$ojob" != agent ] && [ "$fin" = 0 ] \
@@ -401,7 +402,7 @@ collect_bucket() {
     [ -z "$stopped" ] || bucket="$stopped"
   fi
   blk="$(work_blockers "$askids" "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - "$(merged_prs "$prs")")"
+           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - "$(merged_prs "$prs")" - - "$landers")"
   [ "$host" != - ] || elsewhere="$(edited_work_blockers "$cwd" "$edited" "$sid")"
   if [ -n "$elsewhere" ]; then
     fin=0
@@ -557,7 +558,7 @@ collect_row() {
   prof asks collect_asks
   # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
   # islugs keeps every item running here (own:a,b), the JSON's item.also.
-  local islug=- islugs=- irel=- irow=- iby=- carried=- icanary=-
+  local islug=- islugs=- irel=- irow=- iby=- carried=- landers=- icanary=-
   prof item collect_item
   local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
   # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
@@ -630,6 +631,8 @@ nightly_item_owners() {
       | @tsv' <<<"${qjson:-}" 2>/dev/null)
 }
 
+# A repo's PR-only workflow that fails to start on every PR (pr_stuck, facts.sh) is a second NIGHTLY row, id prstuck-<repo slug>,
+# due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
 # escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
@@ -643,7 +646,7 @@ nightly_item_owners() {
 # itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
 # 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
 main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
+  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
   nightly_item_owners >> "$CACHE/owners"
   sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   for f in "$CACHE"/main_*; do
@@ -659,6 +662,13 @@ main_rows() {
     esac
     owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
     nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
+  done
+  for f in "$CACHE"/prstuck_*; do
+    [ -s "$f" ] || continue
+    slug="${f##*/prstuck_}"
+    IFS=$'\t' read -r pw pi pn repo < "$f"
+    reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
+    nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
   done
   [ -n "$down" ] || return 0
   cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"

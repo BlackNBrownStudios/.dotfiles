@@ -211,6 +211,66 @@
       "reason": "a split replaces work already on the board, so it is no new want (ar-7823)",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-cause-plan",
+      "layer": "notes-cli",
+      "who": "a plan's phase writer (agent-queue add --plan)",
+      "trigger": "a vouched --origin plan with no --cause",
+      "skips": "cause",
+      "reason": "the phase row belongs to its plan, which closes it phase by phase; it reports no fault",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cause-story",
+      "layer": "notes-cli",
+      "who": "agent-queue (its story row)",
+      "trigger": "a vouched --origin agent-queue with no --cause",
+      "skips": "cause",
+      "reason": "the story row belongs to its queue item, which closes it when it lands",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cause-ask",
+      "layer": "notes-cli",
+      "who": "agent-ask (delivery, reopen, the due pass and the judge)",
+      "trigger": "a vouched --origin agent-ask with no --cause",
+      "skips": "cause",
+      "reason": "an ask's row belongs to the ask, and answering the ask closes it",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cause-stage",
+      "layer": "notes-cli",
+      "who": "project-stage-check",
+      "trigger": "a vouched --origin project-stage-check with no --cause",
+      "skips": "cause",
+      "reason": "its stage rows close by its own PASS closer, keyed by project and stage",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cause-credit",
+      "layer": "notes-cli",
+      "who": "credit-backfill apply",
+      "trigger": "a vouched --origin credit-backfill with no --cause",
+      "skips": "cause",
+      "reason": "it writes epic and story rows from a proposal the human reviewed, past work rather than a fault",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cause-mail",
+      "layer": "notes-cli",
+      "who": "comms (comms-run.sh, its critical mail rows)",
+      "trigger": "a vouched --origin comms with no --cause",
+      "skips": "cause",
+      "reason": "a critical mail's Needs-you row on the human sheet, which the human closes once the mail is handled",
+      "owner": "human",
+      "active": true
     }
   ]
 }

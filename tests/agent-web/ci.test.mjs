@@ -92,7 +92,7 @@ test("the CI runs section lists each run's state, owner and the release it ran o
   const b = runs.innerHTML;
   assert.match(b, /<div data-tbl="b"><div id="bld-head"><h2 class="sec" id="sec-runs">Runs <span class="n">1 of 2<\/span><\/h2>/, "the head is its title and the view's count");
   assert.doesNotMatch(b, /ledger older/, "a fresh ledger draws no warn line");
-  assert.match(b, /<td class="bad">red<\/td><td>binks<\/td><td class="wrap">Tests<\/td>/);
+  assert.match(b, /<td><span class="cchip state bad">Red<\/span><\/td><td>binks<\/td><td class="wrap">Tests<\/td>/);
   assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><\/tr>/, "no release draws a dash");
   assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv1.2.0" title="this release as a pipeline">v1.2.0<\/a><\/td><\/tr>/, "the release links its page");
 });
@@ -124,7 +124,7 @@ test("a ledger that is not being refreshed is amber", () => {
 test("the runs draw the page they are sent with its pager, and one page draws none", () => {
   showBuilds(bdata({ table: { ...bdata().table, total: 250, shown: 250, pager: { page: 2, pages: 3, per: 100 } } }));
   const b = runs.innerHTML;
-  assert.match(b, /<div id="bld-body" class="tbl-body">.*<td class="bad">red<\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
+  assert.match(b, /<div id="bld-body" class="tbl-body">.*<td><span class="cchip state bad">Red<\/span><\/td>.*<nav class="tpager".*rows 101-200 of 250<\/span><\/nav><\/div><\/div>/s);
   assert.doesNotMatch(b, /not shown/);
   showBuilds();
   assert.doesNotMatch(runs.innerHTML, /tpager/, "negative control: one page");
@@ -446,7 +446,7 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   assert.match(run("testsTiles")(tdata()), /<span class="tl">tests<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
   assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
-  assert.match(b, /<td class="bad">failed<\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td>/);
+  assert.match(b, /<td><span class="cchip state bad">Failed<\/span><\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td>/);
   assert.match(b, /<td class="n muted">0<\/td><td class="n">1m<\/td>/);
   assert.doesNotMatch(b, /5 tests in 2 suites/, "a lone lane's counts are the TESTS tile's, never a second line");
   assert.doesNotMatch(b, /<th[^>]*>history<\/th>/, "no history, no column");
@@ -517,7 +517,7 @@ test("the counts of every lane add up in the tests tile and match the lanes' own
 
 test("a suite whose failures are all quarantined is amber, and its tests say quarantined", async () => {
   showTests(tdata({ lanes: [lane({ rows: [suite({ failed: 0, quarantined: 1, state: "quarantined", level: "warn" })] })] }));
-  assert.match(tests_.innerHTML, /<td class="warn">quarantined<\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
+  assert.match(tests_.innerHTML, /<td><span class="cchip state warn">Quarantined<\/span><\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n muted">0<\/td><td class="n warn">1<\/td>/);
   cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
@@ -571,14 +571,15 @@ test("a Quarantine chip re-reads the tests under the q keys, and the suites' key
 });
 
 const FCOLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
-const fcase = (o) => ({ case: "P.Gate.Opens", class: "P.Gate", verdict: "flaky", level: "warn", f: 9, n: 400, fails: "9/400", upper: 0.041, bound: "4.1%", flip_count: 3, flips: "3o", cause: "clock", patterns: ["wait", "clock"], ...o });
+const fchip = (text) => ({ role: "chip", text });
+const fcase = (o) => ({ case: "P.Gate.Opens", class: "P.Gate", verdict: "flaky", level: "warn", f: 9, n: 400, fails: fchip("9/400"), upper: 0.041, bound: fchip("4.1%"), flip_count: 3, flips: fchip("3o"), cause: "clock", patterns: ["wait", "clock"], ...o });
 const FSAYS = "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%";
 const fdata = (o = {}) => ({
   repo: "O/yard", scored: NOW() - 120, cases: 4, gate: { says: FSAYS, level: "bad" }, stale: null, error: null,
   rows: [
-    fcase({ case: "P.Gate.Locks", verdict: "broken", level: "bad", f: 50, n: 50, fails: "50/50", upper: 1, bound: "100.0%", flip_count: 0, flips: "0", cause: "", patterns: [] }),
+    fcase({ case: "P.Gate.Locks", verdict: "broken", level: "bad", f: 50, n: 50, fails: fchip("50/50"), upper: 1, bound: fchip("100.0%"), flip_count: 0, flips: fchip("0"), cause: "", patterns: [] }),
     fcase(),
-    fcase({ case: "P.Fence.Shuts", fails: "4/200", bound: "8.0%", flip_count: 2, flips: "2", cause: "order", patterns: ["static"] }),
+    fcase({ case: "P.Fence.Shuts", fails: fchip("4/200"), bound: fchip("8.0%"), flip_count: 2, flips: fchip("2"), cause: "order", patterns: ["static"] }),
   ],
   table: { q: "", state: "", sort: "", dir: "", total: 3, shown: 3, states: [{ name: "flagged", n: 3 }, { name: "flaky", n: 2 }, { name: "broken", n: 1 }, { name: "thin", n: 0 }, { name: "stable", n: 1 }, { name: "all", n: 4 }], columns: FCOLS.map(tcol),
     facets: [{ key: "verdict", on: [], clear: "", values: [{ value: "flaky", n: 2, pct: 67, on: false, q: "verdict:flaky" }, { value: "broken", n: 1, pct: 33, on: false, q: "verdict:broken" }] }] },
@@ -594,8 +595,8 @@ test("the Flake table lists each case with its verdict, fails/runs, bound, flips
   assert.match(b, /data-ts="flaky"/, "the verdict chip");
   assert.match(b, /data-ts="broken"/);
   assert.match(b, /class="tfilters"/, "the facet row");
-  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Locks<\/td><td class="bad">broken<\/td><td class="n">50\/50<\/td><td class="n">100\.0%<\/td><td class="n">0<\/td><td class="muted">-<\/td><td class="wrap muted">-<\/td>/);
-  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Opens<\/td><td class="warn">flaky<\/td><td class="n">9\/400<\/td><td class="n">4\.1%<\/td><td class="n" title="[^"]*order flip[^"]*">3o<\/td><td class="">clock<\/td><td class="wrap muted">wait clock<\/td>/);
+  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Locks<\/td><td><span class="cchip state bad">Broken<\/span><\/td><td class="n">50\/50<\/td><td class="n">100\.0%<\/td><td class="n">0<\/td><td class="muted">-<\/td><td class="wrap muted">-<\/td>/);
+  assert.match(b, /<td class="wrap">P\.<wbr>Gate\.<wbr>Opens<\/td><td><span class="cchip state warn">Flaky<\/span><\/td><td class="n">9\/400<\/td><td class="n">4\.1%<\/td><td class="n" title="[^"]*order flip[^"]*">3o<\/td><td class="">clock<\/td><td class="wrap muted">wait clock<\/td>/);
   assert.match(b, new RegExp(`<div class="cline bad">${FSAYS.replace(/[()%.]/g, "\\$&")}</div><div class="cline muted">scored 2m ago, 4 cases in O/yard</div>`));
   assert.doesNotMatch(b, /flake\.json is/);
 });

@@ -242,14 +242,23 @@ links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 # its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
 # answered or cancelled ask, is not marked. Fails when the items or the asks cannot be read, so a caller reads ? and never
 # a false ownerless count off a transient ask-store fault.
+# A review item with a live validate item is marked validate_live: true: that review's session lands it on a pass or sends
+# it back on a fail, so it owns it. The playground train's runner, which has no session, parks its land-train item so
+# (train.py land, ar-8316); a closed or missing validate item is no owner (ar-9895). Live is fleet-dispatch's live_validate:
+# the validate: field's item is active, or any active item tagged validate is after: this one, as a split item files one
+# per PR and the field names only the latest (ar-8740). A queued one counts, as it does there: dispatch owns it.
 items_owned() {
   local items asks pending
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
   asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || return 1
   pending=$(awk -F'\t' '$4 == "pending" { print $1 }' <<<"$asks")
-  jq -c --arg pending "$pending" '($pending | split("\n")) as $p
+  jq -sc --arg pending "$pending" '($pending | split("\n")) as $p | (map(.slug // empty)) as $live
+    | (map(select((.tags // "") | split(" ") | index("validate")) | .after // empty)) as $vafter | .[]
     | if .state == "waiting" and ((.tags // "") | [scan("(?:^| )ask:([A-Za-z0-9_-]+)") | .[0]] | any(. as $a | $p | index($a)))
-      then . + {ask_pending: true} else . end' <<<"$items"
+      then . + {ask_pending: true} else . end
+    | if .state == "review" and (((.validate // "") as $v | $v != "" and ($live | index([$v])))
+        or (.slug as $s | ($s // "") != "" and ($vafter | index([$s]))))
+      then . + {validate_live: true} else . end' <<<"$items"
 }
 
 # items_owned_array -> items_owned slurped into one JSON array, for chain_links
@@ -434,7 +443,7 @@ ingest_path() {
 # on the active profile's agent boards (on_board, the rows board_open counts) no active item has
 # started (aged from the day they were filed), the queue items by
 # state (aged from ready, started, waiting; a held queued item has no ready, so it counts in WIP but
-# not in the age: agent-queue's one rule, and one another red holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
+# not in the age: agent-queue's one rule, and one another red or the core-only policy holds, its outside_hold, the same), and the items finished in the last 24h. In, out and dwell
 # come from the record (`notes log --steps`), which cannot see work older than its start (since).
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet

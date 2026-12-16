@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_pr.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 200 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 220 (main run 48349454627's per-test JUnit times for these tests, plus 20 for the ar-9893 test, measured: 16 s alone on the workstation, 2026-12-16; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_reap_pr'
 
@@ -214,18 +214,56 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {
-  local h1=1111111111111111111111111111111111111111
+@test "reap: a spent PR whose ask agent-ask refuses keeps its old stamp, so the next pass asks (ar-9811)" {
+  local h1=1111111111111111111111111111111111111111 real id old
   pr_item OPEN
   run cmd_reap
-  touch "$NOTES_FIXTURE/refuse.game"
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.refuse"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, not filed: the game board did not take the row (notes exit 1))'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" ""
-  rm "$NOTES_FIXTURE/refuse.game"
+  assert_output --partial 'fleet-dispatch: ask_stuck: agent-ask post took no ask about queue item fix-crash (exit 1: asks dir not writable)'
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "review|"
+  rm "$NOTES_FIXTURE/ask.refuse"
   fix_ended "$h1" FAIL; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
-  fix_ended "$h1" FAIL; run cmd_reap
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  run cmd_reap
   refute_output --partial 'fix-crash'
+  assert_not_called 'ptask game --agent add'
+}
+
+# 2026-12-15: agent-ask post ran the judge inline, which answered retry seconds after each ask; the answer went to the
+# asker's stderr only and no delivery ran, so ar-8863 sat in review, asked every pass, and was never requeued (ar-9893).
+@test "reap: a spent PR whose ask the judge answers at post goes back queued with its answer, once (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111 real id old
+  pr_item OPEN
+  run cmd_reap
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  # the judge as answer_live runs it: a gate gets its recommend at post, an approval waits for the human
+  stub agent-ask "if [ \"\$1\" = post ] && [ -e '$NOTES_FIXTURE/ask.judge' ] && [[ \" \$* \" != *' --kind approval '* ]]; then id=\$('$real' \"\$@\" | tail -n 1) || exit; '$real' answer --by judge \"\$id\" retry >/dev/null 2>&1 || exit; echo \"\$id\"; exit 0; fi; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.judge"
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, requeued with ask $id's answer (retry))"
+  refute_output --partial 'left in review'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
+  # its retry fails at the same head after the session rewrote its tags: the answer is not delivered again, and the
+  # ask goes to the human as an approval the judge leaves alone, parking the item on it
+  old=$id
+  agent-queue set fix-crash tags=cleanup >/dev/null
+  fix_ended "$h1" FAIL; run cmd_reap
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  refute_output --partial "requeued with ask $old"
+  assert_output --partial "ask $id, waiting on ask $id)"
+  assert_equal "$(agent-ask show "$id" | sed -n 's/^\(kind\|status\): //p' | paste -sd'|')|$(agent-queue show fix-crash --json | jq -r .state)" "approval|pending|waiting"
+  # an answered ask the item was requeued after is delivered already: park_on_ask delivers it no second time
+  # (answered long before its delivery: the test runs both within one second)
+  sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
+  agent-queue set fix-crash "ask=$old" >/dev/null
+  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" waiting
+  assert_failure
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join("|")')" "waiting|cleanup"
 }

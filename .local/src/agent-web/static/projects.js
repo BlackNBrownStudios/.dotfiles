@@ -111,9 +111,9 @@ const dQ = tblReads(dst, { tab: "projects-deliv", kinds: ["watch", "queue"] });
 
 const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "/" + r.project)}" data-epic="${esc(r.id)}" data-sys="${esc(r.system)}">` +
   `<td>${esc(r.project)}</td><td class="wrap" title="${esc(r.id)}">${esc(shownFull(r.title))}</td><td>${pDash(r.system)}</td>` +
-  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(r.brief_says)}</td>` +
-  `<td class="n" title="plan phases ticked of all">${pDash(r.plan_says)}</td>` +
-  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(r.done_says)}</td>` +
+  `<td title="epic, brief, plan, rows, landed, verified">${pDash(r.step)}</td><td>${pDash(shownFull(r.brief_says))}</td>` +
+  `<td class="n" title="plan phases ticked of all">${pDash(shownFull(r.plan_says))}</td>` +
+  `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(shownFull(r.done_says))}</td>` +
   `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
@@ -123,7 +123,7 @@ function dBody(d) {
   return (d.rows.length
     ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
-    `<div class="muted qstats">${esc(d.coverage_says)}; ${esc(d.legend)}</div>`;
+    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}; ${esc(d.legend)}</div>`;
 }
 
 // With something open, or a deep link on its way, the URL's view is the rows', so every card is
@@ -410,10 +410,10 @@ function pStage(pg) {
 // hover), or its count linking to its app page.
 function pFlagCell(a, fl) {
   if (!fl || (!fl.data && !fl.err)) return `<td class="muted">reading...</td>`;
-  const err = fl.err || fl.data.error;
+  const err = fl.err || shownFull(fl.data.error);
   if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
   const n = fl.data.apps.find((x) => x.app === a.app);
-  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(shownFull(n.text))}</a></td>` : `<td class="muted">-</td>`;
 }
 function pReleases(pg, name) {
   const t = pg.release_tab;
@@ -576,7 +576,7 @@ const P_VER = {
   labels: { version: ["version"], status: ["status"], line: ["line"], rows: ["rows"], cut: ["cut"] },
   cells: {
     version: (v) => `<td><a href="${esc(v.href)}">${esc(v.version)}</a></td>`,
-    status: (v) => `<td class="${levelClass(v.level)}">${esc(v.status)}</td>`,
+    status: (v) => `<td>${statePill(v.status, v.level)}</td>`,
     line: (v) => `<td class="muted">${esc(v.line_text)}</td>`,
     rows: (v) => `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td>`,
     cut: (v) => `<td class="wrap muted">${esc(v.cut_text)}</td>`,
@@ -588,7 +588,7 @@ const P_APP = {
   labels: { app: ["app"], status: ["status"], deployed: ["deployed"], released: ["released"], line: ["line"], flags: ["flags"] },
   cells: {
     app: (a) => `<td><a href="${esc(a.href)}">${esc(a.app)}</a></td>`,
-    status: (a) => `<td class="${levelClass(a.level)}">${esc(a.status_text)}</td>`,
+    status: (a) => `<td>${statePill(a.status_text, a.level)}</td>`,
     deployed: (a) => `<td class="wrap">${esc(a.live_text)}</td>`,
     released: (a) => `<td class="wrap muted">${esc(a.released_text)}</td>`,
     line: (a) => `<td class="muted">${esc(a.line_text)}</td>`,

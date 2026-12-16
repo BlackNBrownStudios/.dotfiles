@@ -300,8 +300,8 @@ fn f_on_home_queues_the_next_bad_area_once_through_agent_queue() {
             },
             fix: Some(hub_core::briefing::Fix {
                 project: "agent-runtime",
-                task: "Fix the nightly".into(),
-                queued: None,
+                item_text: "Fix the nightly".into(),
+                queue_item: None,
             }),
         }],
         ..Default::default()
