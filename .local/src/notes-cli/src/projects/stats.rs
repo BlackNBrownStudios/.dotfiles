@@ -944,6 +944,23 @@ pub(super) fn goal_line(content: &str) -> String {
     head_field(content, "Goal:").unwrap_or_default().to_string()
 }
 
+/// The STATUS block of the project's `summary.md`, empty when it has none.
+fn summary_status(dir: &Path) -> StatusNote {
+    status_note(&read_or_empty(Some(dir.join("summary.md"))))
+}
+
+/// `notes projects --status-date <name>`: the `_YYYY-MM-DD_` date its STATUS line opens with,
+/// or an empty line when it has none. The date `--stats --json` carries as `status_date`, read
+/// from the one project, so a check of one date does not build every project's stats.
+pub fn status_date(p: &Profile, name: &str) -> Result<()> {
+    println!("{}", status_date_of(&project_dir(p, name)?));
+    Ok(())
+}
+
+pub(super) fn status_date_of(dir: &Path) -> String {
+    split_status_date(&summary_status(dir).headline).0
+}
+
 pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectStats {
     let sheet = project_tasks::task_sheet(dir);
     let content = read_or_empty(sheet.clone());
@@ -951,7 +968,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let c = sheet_counts(&content, cur);
     let ix = crate::epics::Index::of(dir, cur);
     let summary = dir.join("summary.md");
-    let note = status_note(&read_or_empty(Some(summary.clone())));
+    let note = summary_status(dir);
     let (status_date, status) = split_status_date(&note.headline);
     let today = chrono::Local::now().date_naive();
     let stage = stage_of(dir).unwrap_or_default();
