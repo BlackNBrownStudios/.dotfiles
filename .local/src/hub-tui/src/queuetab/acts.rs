@@ -479,7 +479,7 @@ mod tests {
         Line {
             from: from.into(),
             lane: lane.map(Into::into),
-            raw_line: "- raw".into(),
+            raw_line: "- a want".into(),
             text: hub_core::display::Shown::note("a want"),
             source: "human".into(),
             since: None,

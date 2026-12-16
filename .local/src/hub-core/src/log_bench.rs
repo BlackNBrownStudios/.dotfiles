@@ -174,7 +174,7 @@ mod tests {
             {"plan": "/nowhere/quiet-ocean", "cost_usd": 1.0}, {"plan": p, "cost_usd": 5.0}, {"target": "a/b:1"}]}}));
         assert_eq!(
             ss.iter().map(|s| s.name.full()).collect::<Vec<_>>(),
-            ["ucp-145: first premium sets", "quiet-ocean", ""]
+            ["first premium sets", "quiet-ocean", ""]
         );
         assert_eq!(ss[2].what(), "b:1", "no plan: the target's last part");
         assert!(

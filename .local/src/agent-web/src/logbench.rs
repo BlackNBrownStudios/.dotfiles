@@ -78,13 +78,13 @@ mod tests {
         let q: HashMap<String, String> = [("bq".to_string(), "two".to_string())].into();
         let v = Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"));
         assert_eq!(v["rows"].as_array().map(Vec::len), Some(1));
-        assert_eq!(v["rows"][0]["name"], "two");
+        assert_eq!(v["rows"][0]["name"]["text"], "two");
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(v["table"]["shown"], 1);
         let q: HashMap<String, String> = [("bs".to_string(), "red".to_string())].into();
         assert_eq!(
             Keys::of(&q, "b").page_json(&ss, hub_core::layout::page_rows("bench"))["rows"][0]
-                ["name"],
+                ["name"]["text"],
             "two"
         );
     }

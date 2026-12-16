@@ -1083,7 +1083,8 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
     assert!(age > 60 * 24, "a day-old row waits more than a day: {age}");
     assert_eq!(score(top), (true, false, 0, 0, age, age));
     assert_eq!(top.project, "trader");
-    assert_eq!(top.text, "run(markets): do tr-50 #urgent");
+    // A note drops the type head and tags: the priority has its own field.
+    assert_eq!(top.text, "do tr-50");
     let json = serde_json::to_value(top).unwrap();
     assert_eq!(json["kind"], "sheet");
     assert_eq!(json["score"]["priority"], "urgent");

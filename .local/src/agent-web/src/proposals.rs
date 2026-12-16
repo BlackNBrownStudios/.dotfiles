@@ -62,7 +62,7 @@ pub fn page(mut home: Home, q: &ViewQuery) -> HomePage {
 #[derive(Serialize)]
 pub struct ProposalsPage {
     proposals: Vec<Proposal>,
-    proposals_head: String,
+    proposals_head: hub_core::display::Shown,
     proposals_table: Summary,
     streams: Vec<StreamRow>,
     streams_table: Summary,
@@ -88,7 +88,7 @@ pub fn rows(open: &[Proposal], q: &ViewQuery) -> ProposalsPage {
         SHOWN,
     );
     ProposalsPage {
-        proposals_head: hub_core::proposals::heading(open),
+        proposals_head: hub_core::display::Shown::sub(&hub_core::proposals::heading(open)),
         streams: shown.into_iter().cloned().collect(),
         streams_table,
         proposals: kept.into_iter().cloned().collect(),

@@ -447,11 +447,11 @@ mod tests {
                 (
                     "outbox",
                     "follow-up",
-                    "same twice #from/ar-12",
+                    "same twice",
                     Some("abcdefabcd"),
                     false
                 ),
-                ("outbox", "red", "red(ci): the nightly", None, false),
+                ("outbox", "red", "the nightly", None, false),
                 ("agent-runtime", "human", "P6 intake review", None, false),
                 ("game", "human", "jump", None, true),
                 ("agent-runtime", "human", "an agent note", None, true),
