@@ -91,8 +91,8 @@ report_change() { # report_change <verb: link, relink, remove> <dest> -> report 
 }
 
 # Every place a dotfiles link can sit: each tracked path of both checkouts and each of its parent
-# directories (a folded link), plus each entry of the skills directory (skill-deploy's links).
-# Shallow first, so a folded directory link goes before anything under it.
+# directories (a folded link), each entry of the skills directory (skill-deploy's links), and
+# stray_links. Shallow first, so a folded directory link goes before anything under it.
 candidates() {
   local repo
   for repo in "$PUB" "$PRIV"; do
@@ -100,7 +100,33 @@ candidates() {
     git -C "$repo" ls-files | awk -F/ '{ p = $1; print p; for (i = 2; i <= NF; i++) { p = p "/" $i; print p } }'
   done
   [ -d "$HOME/.claude/skills" ] && (cd "$HOME/.claude/skills" && for e in *; do printf '.claude/skills/%s\n' "$e"; done)
+  stray_links
   for d in "${!want[@]}"; do printf '%s\n' "$d"; done
+}
+
+# stray_links: each link in $HOME, or under a top-level directory a checkout tracks, that no tracked
+# path names: one into the private overlay (stowed build output, a file since deleted there; nothing
+# of it belongs on a work machine) or one whose target is gone. A live link to an ignored file of the
+# public repo stays: theme-switch renders (kitty, nvim, starship, lazygit) and Claude's own state.
+stray_links() {
+  local repo top l
+  local -A tops=()
+  for repo in "$PUB" "$PRIV"; do
+    is_repo_root "$repo" || continue
+    while IFS= read -r top; do tops[$top]=1; done < <(git -C "$repo" ls-files | cut -d/ -f1 | sort -u)
+  done
+  {
+    (cd "$HOME" && find . -maxdepth 1 -type l | sed 's|^\./||')
+    for top in "${!tops[@]}"; do
+      [ -d "$HOME/$top" ] && [ ! -L "$HOME/$top" ] || continue
+      (cd "$HOME" && find "$top" -type l 2>/dev/null)
+    done
+  } | while IFS= read -r l; do
+    case "$(readlink "$HOME/$l")" in
+      */.dotfiles-private/* | .dotfiles-private/* | "$PRIV"/*) printf '%s\n' "$l" ;;
+      *) [ -e "$HOME/$l" ] || printf '%s\n' "$l" ;;
+    esac
+  done
 }
 
 while IFS= read -r d; do

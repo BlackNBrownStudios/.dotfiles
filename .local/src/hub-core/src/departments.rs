@@ -310,7 +310,7 @@ impl Product {
                             d.title.full(),
                             needs.len()
                         )),
-                        items: needs.iter().map(|n| n.says.full().to_string()).collect(),
+                        items: needs.iter().map(|n| n.says.clone()).collect(),
                     },
                 ))
             })
@@ -825,7 +825,7 @@ fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
                 level: Level::Warn,
                 says: Shown::note(&format!(
                     "{what} has waited {w} days on your review (ask {})",
-                    i.ask
+                    i.ask_id
                 )),
             }),
             ("approved", _) if i.verdict == "hand" => out.push(Need {

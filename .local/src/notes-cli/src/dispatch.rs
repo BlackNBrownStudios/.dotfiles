@@ -629,7 +629,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     }
     // Handled before the lifecycle match because these take a VALUE (`--set`), which its
     // name-keyed tuple has no room for.
-    if projects::ladder_read(a.stages, a.front_page.as_deref())? {
+    if projects::ladder_read(a.stages, a.front_page.as_deref())? || cmd_projects_read(prof, a)? {
         return Ok(Some(0));
     }
     if let Some(n) = &a.stage {
@@ -642,10 +642,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
-    if a.prios {
-        projects::prios()?;
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.prio {
         projects::prio(prof, log, n, set, a.hours)?;
         kick_if(set.is_some());
@@ -654,10 +650,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     if let Some(n) = &a.intake {
         projects::intake(prof, log, n, set)?;
         kick_if(set.is_some());
-        return Ok(Some(0));
-    }
-    if a.switches {
-        projects::switches()?;
         return Ok(Some(0));
     }
     if let Some(n) = &a.inbox {
@@ -692,6 +684,21 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         return Ok(Some(0));
     }
     Ok(None)
+}
+
+/// The `projects` reads that take no `--set` and print one answer (`--prios`, `--switches`,
+/// `--status-date <name>`): true when one ran.
+fn cmd_projects_read(prof: &Prof, a: &ProjectsArgs) -> Result<bool> {
+    if a.prios {
+        projects::prios()?;
+    } else if a.switches {
+        projects::switches()?;
+    } else if let Some(n) = &a.status_date {
+        projects::status_date(prof, n)?;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// The `projects` lifecycle and read flags: they take precedence over the plain list.

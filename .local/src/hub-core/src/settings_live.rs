@@ -157,7 +157,11 @@ pub struct Watches {
     pub error: Option<String>,
     /// Red watches first, then the rest by name, the paused last.
     pub rows: Vec<WatchRow>,
+    /// Watches that read TRIP or ERROR, whatever their severity.
     pub tripped: usize,
+    /// Of those, the red ones: an urgent trip (`Watch::level_of`, `alerts::sev_hue`) with no
+    /// quarantine in force, the only count that turns the Watches head red.
+    pub red: usize,
     pub paused: usize,
     pub quarantined: usize,
     /// What a quarantine lasts, in hours, for the picker.
@@ -322,6 +326,10 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     Watches {
         error: None,
         quarantined: rows.iter().filter(|r| r.quarantine.is_some()).count(),
+        red: rows
+            .iter()
+            .filter(|r| r.level == Level::Bad && r.quarantine.is_none())
+            .count(),
         rows,
         tripped,
         paused: n_paused,
