@@ -82,7 +82,9 @@ epic_gaps_live() {
     [ -n "${seen[said]+x}" ] || { seen[said]=1; say "could not read ${seen[unread]% }: a landed epic whose verify closed ok waits for a pass that can"; }
     return 0
   fi
-  printf '%s\n' "${seen[$k]}" "${seen[inbox]}" | grep -qiE "#of/$2([^a-z0-9-]|\$)" && return 0
+  # A here-string, never a pipe into grep -q: grep leaves on its first match, the unit ignores SIGPIPE, so printf's
+  # next write logs "Broken pipe" and pipefail reads the live gap as none (ar-9637).
+  grep -qiE "#of/$2([^a-z0-9-]|\$)" <<<"${seen[$k]}"$'\n'"${seen[inbox]}" && return 0
   # the id as a whole token: `gm-5` names gm-5, not verify-gm-5-3 or gm-50
   grep -qiE "(^|[^a-z0-9-])$2([^a-z0-9-]|\$)" <<<"${seen[asks]}"
 }
