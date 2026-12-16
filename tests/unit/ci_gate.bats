@@ -1306,7 +1306,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue runs the gate on the pool: tests.yml triggers on merge_group, never cancels a queue run, and saves no cache from one (toasty-spindle P4)" {
+@test "the merge queue runs the full gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
@@ -1314,8 +1314,10 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The pool expression sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT.
+  # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
   run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
+  assert_output 1
+  run grep -c "^      SHARD_FORK: \${{ github.event_name == 'pull_request' &&" "$wf"
   assert_output 1
   # Negative controls: a cancel on the ref alone, and a cache save that skips only a pull request, are each caught.
   sed "s/ \&\& github.event_name != 'merge_group' }}/ }}/" "$wf" >"$BATS_TEST_TMPDIR/cancels.yml"
