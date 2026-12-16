@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# refs.sh -- open today's REFS directory in a tmux window. Prefix+C-r.
+# refs.sh -- open today's REFS directory in a tmux window.
 #
 # Refs are the dated reference notes that sit beside the daily note: one directory per
 # day, holding the things you pulled in that day rather than the log of the day itself.
