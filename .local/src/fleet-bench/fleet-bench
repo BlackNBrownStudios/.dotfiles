@@ -109,7 +109,7 @@
 #                                DISPATCH_LOW_WATER over the last 24h on every pass and exits 1 past
 #                                low_water_hours_max, 2 on no bound or no dispatch series;
 #                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
-#                                waited past pool_wait_hours_max job-hours over the last 24h, naming each pool
+#                                waited a mean past pool_wait_mean_minutes_max minutes a job over 24h, naming each pool
 #                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
 #                                --check stalled exits 1 when a session STALLED in the newest sample has
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and

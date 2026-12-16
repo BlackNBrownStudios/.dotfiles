@@ -34,7 +34,7 @@ prom_map() {
 # its wait would read as that pool's: on 2026-12-15, 561 of personal's 715 job-hours were GitHub's
 # queue at the Team plan's 60 concurrent jobs. hosted="true" series are their own pool, github-hosted
 # (ar-9841): the exporter's hosted label, "true" or "false" as on github_jobs_finished (home-config
-# apps/github-runner-exporter). It stays under pool_wait_hours_max: GitHub's queue slows merges too,
+# apps/github-runner-exporter). It stays under pool_wait_mean_minutes_max: GitHub's queue slows merges too,
 # and a plan or routing change is the human's capacity call. label_replace's arguments, for every pool query.
 POOL_HOSTED='"pool", "github-hosted", "hosted", "true"'
 
@@ -329,14 +329,15 @@ bottleneck_check_now() {
 
 POOL_WAIT_WINDOW_H=24   # the runner exporter's finished-job list, which the pool rows read, is the last 24h
 
-# bottleneck_check_pools <now>: every pool's waited job-hours (its finished jobs' queue waits over the
-# last 24h, bottleneck_data) against the one bound pool_wait_hours_max. One line naming each pool past
-# it, the longest first, with its jobs, their mean wait and the workflow that waited most, and exit 1;
-# exit 2 when the bound is unset or the Prometheus query failed; an empty finished-job list is no wait, exit 0.
-# A pool under 0.1 job-hours has no row, so a bound under 0.1 would never trip for it.
+# bottleneck_check_pools <now>: every pool's mean queue wait a finished job over the last 24h (its job-hours
+# over its jobs, bottleneck_data) against the one bound pool_wait_mean_minutes_max, in minutes. A mean and
+# not the hours summed: job-hours grow with the jobs a day, so 24 job-hours tripped on volume (ask fk1NdO).
+# One line naming each pool past it, the longest mean first, with its jobs, their mean wait and the
+# workflow that waited most, and exit 1; exit 2 when the bound is unset or a Prometheus query failed; an
+# empty finished-job list is no wait, exit 0. A pool under 0.1 job-hours has no row, so it never trips.
 bottleneck_check_pools() {
   local t="$1" max data out rc
-  max=$(bottleneck_bound pool_wait_hours_max) || { say "bottleneck --check pools: no pool_wait_hours_max in $KPI_THRESHOLDS"; return 2; }
+  max=$(bottleneck_bound pool_wait_mean_minutes_max) || { say "bottleneck --check pools: no pool_wait_mean_minutes_max in $KPI_THRESHOLDS"; return 2; }
   data=$(bottleneck_data "$t" pools) || { say "bottleneck --check pools: its source cannot be read"; return 2; }
   # The op's exit 1 is a row with no hours (its input is the data read above); any other failure,
   # a stale build's 78 or a usage 64, keeps its own stderr and names the op, never Prometheus.
