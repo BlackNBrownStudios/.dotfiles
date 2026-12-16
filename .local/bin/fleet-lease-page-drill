@@ -30,13 +30,16 @@ SYNC_DIR="$(store_root)/.sync"
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # The sibling fleet-lease, so a run from a worktree drills the worktree's code (tests point it at a stub).
 LEASE_BIN="${FLEET_LEASE_BIN:-$here/fleet-lease}"
-# fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged.
-NOTIFY="${FLEET_LEASE_NOTIFY:-$(command -v agent-notify 2>/dev/null || echo "$HOME/.local/bin/agent-notify")}"
+# fleet-lease's own notifier variable, so the drill reads the ledger of the notifier that paged. A hand run
+# has the login PATH, so no fallback path is needed.
+NOTIFY="${FLEET_LEASE_NOTIFY:-agent-notify}"
 HOLDER=drill-holder
 # The target: fleet-lease's TTL 300 s, its 60 s grace, and one renew (its LAPSE_PAGE_S comment).
+# mechanism: the sum of fleet-lease's TTL_S, LAPSE_PAGE_S and the timer's cadence, the 7 min the page promises
 : "${DRILL_BUDGET_S:=420}"
 # No timer renews the scratch lease and no event says it lapsed, so one loop renews it at fleet-lease.timer's
 # cadence, bounded by the budget.
+# mechanism: fleet-lease.timer's OnUnitActiveSec, which the drill stands in for
 : "${DRILL_RENEW_S:=60}"
 : "${DRILL_MAX_RENEWS:=$(( DRILL_BUDGET_S / (DRILL_RENEW_S > 0 ? DRILL_RENEW_S : 1) ))}"
 
@@ -50,23 +53,23 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-fail() { say "FAIL: $*"; exit 1; }
-pass() { say "PASS: $*"; }
+# step <PASS|FAIL> <text>: one result line; FAIL ends the drill.
+step() { say "$1: ${*:2}"; [ "$1" != FAIL ] || exit 1; }
 
 # fleet-lease reads a lease name as [a-z-] (lease_of); fleet and tools are the real leases.
-[[ "$lease" =~ ^[a-z-]+$ ]] || fail "a lease name is lower-case letters and dashes: $lease"
-case "$lease" in fleet | tools) fail "the drill never touches the $lease lease: name a scratch one" ;; esac
-[ "$ME" != "$HOLDER" ] || fail "this machine is named $HOLDER, the scratch holder's name"
-[ -x "$LEASE_BIN" ] || fail "no fleet-lease at $LEASE_BIN"
-[ -x "$NOTIFY" ] || fail "no agent-notify at $NOTIFY: the page has nowhere to go"
+[[ "$lease" =~ ^[a-z-]+$ ]] || step FAIL "a lease name is lower-case letters and dashes: $lease"
+case "$lease" in fleet | tools) step FAIL "the drill never touches the $lease lease: name a scratch one" ;; esac
+[ "$ME" != "$HOLDER" ] || step FAIL "this machine is named $HOLDER, the scratch holder's name"
+[ -x "$LEASE_BIN" ] || step FAIL "no fleet-lease at $LEASE_BIN"
+command -v "$NOTIFY" >/dev/null || step FAIL "no agent-notify at $NOTIFY: the page has nowhere to go"
 # renew pages only on a peer clone of the store; any other machine runs none of it.
-[ -f "$(store_peer_file)" ] || fail "$(store_root) is not a peer clone of the store (store-sync join), so its renew never pages"
+[ -f "$(store_peer_file)" ] || step FAIL "$(store_root) is not a peer clone of the store (store-sync join), so its renew never pages"
 
 key="fleet-lease-lapsed:$lease" title="Fleet lease holder down: $HOLDER"
-pass "preconditions: $ME renews the scratch pinned lease $lease against drill-holder"
+step PASS "preconditions: $ME renews the scratch pinned lease $lease against drill-holder"
 [ "$dry" -eq 0 ] || { say "DONE: dry run, nothing paged or written"; exit 0; }
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-lease-page-drill.XXXXXX") || fail "no scratch dir"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-lease-page-drill.XXXXXX") || step FAIL "no scratch dir"
 mkdir -p "$scratch/.sync" && echo joined >"$scratch/.sync/peer"
 cleared=1
 # Any exit after the page runs the real clear path once more, so a failed drill leaves no card on the phone.
@@ -90,9 +93,9 @@ start=$(date +%s)
 # 2. The holder takes the lease, and origin must name it live before anything waits on its lapse.
 on_holder renew >/dev/null 2>&1
 read -r h e < <(on_holder status --json --lease "$lease" 2>/dev/null | jq -r '[.remotes[] | select(.reached)] | first // {} | "\(.holder // "-") \(.expires // 0)"')
-[ "${h:-}" = "$HOLDER" ] && [ "${e:-0}" -gt "$start" ] || fail "$HOLDER did not take the $lease lease (the store reads holder ${h:-none}): FLEET_LEASE_NAMES=$lease fleet-lease status --lease $lease"
+[ "${h:-}" = "$HOLDER" ] && [ "${e:-0}" -gt "$start" ] || step FAIL "$HOLDER did not take the $lease lease (the store reads holder ${h:-none}): FLEET_LEASE_NAMES=$lease fleet-lease status --lease $lease"
 renewed=$(date +%s)
-pass "$HOLDER holds the $lease lease until $(date -d "@$e" +%H:%M:%S) and stops renewing it"
+step PASS "$HOLDER holds the $lease lease until $(date -d "@$e" +%H:%M:%S) and stops renewing it"
 
 # 3. This machine renews on the timer's cadence until it pages.
 paged=0
@@ -102,17 +105,17 @@ for ((k = 1; k <= DRILL_MAX_RENEWS; k++)); do
   out=$(on_me renew 2>&1)
   if grep -q "paged urgent: $HOLDER" <<<"$out"; then paged=$(date +%s); cleared=0; break; fi
 done
-[ "$paged" -gt 0 ] || fail "no page after $DRILL_MAX_RENEWS renews ($((DRILL_MAX_RENEWS * DRILL_RENEW_S)) s); the last renew said: ${out:-nothing}"
+[ "$paged" -gt 0 ] || step FAIL "no page after $DRILL_MAX_RENEWS renews ($((DRILL_MAX_RENEWS * DRILL_RENEW_S)) s); the last renew said: ${out:-nothing}"
 took=$((paged - renewed))
-[ "$took" -le "$DRILL_BUDGET_S" ] || fail "paged $took s after $HOLDER's renew, past the ${DRILL_BUDGET_S} s budget"
+[ "$took" -le "$DRILL_BUDGET_S" ] || step FAIL "paged $took s after $HOLDER's renew, past the ${DRILL_BUDGET_S} s budget"
 line=$("$NOTIFY" list --since "@$((start - 1))" 2>/dev/null | awk -F'\t' -v t="$title" '$2 == "urgent" && $3 == t' | tail -n 1)
-[ -n "$line" ] || fail "fleet-lease said it paged, but agent-notify's ledger has no urgent '$title' since the drill began"
-pass "$ME paged urgent $took s after $HOLDER's last renew (budget ${DRILL_BUDGET_S} s): $(cut -f1-3 <<<"$line")"
+[ -n "$line" ] || step FAIL "fleet-lease said it paged, but agent-notify's ledger has no urgent '$title' since the drill began"
+step PASS "$ME paged urgent $took s after $HOLDER's last renew (budget ${DRILL_BUDGET_S} s): $(cut -f1-3 <<<"$line")"
 
 # 4. The holder comes back; the next renew here clears the page.
 on_holder renew >/dev/null 2>&1
 out=$(on_me renew 2>&1)
-grep -q "cleared the holder-down page: $HOLDER" <<<"$out" || fail "$HOLDER renewed, but the next renew did not clear the page: ${out:-nothing}"
+grep -q "cleared the holder-down page: $HOLDER" <<<"$out" || step FAIL "$HOLDER renewed, but the next renew did not clear the page: ${out:-nothing}"
 cleared=1
-pass "$HOLDER renewed and $ME's next renew cleared the page ($key)"
+step PASS "$HOLDER renewed and $ME's next renew cleared the page ($key)"
 say "DONE: the holder-down page fired and cleared on the scratch lease $lease"
