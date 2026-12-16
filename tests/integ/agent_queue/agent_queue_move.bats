@@ -1129,6 +1129,63 @@ EOS
   [ -f "$(item running red-busy)" ]
 }
 
+# red_fixture <slug> <extra header lines>: a running red runner item with cause:c0ffee01, and a fleet-triage stub whose
+# `triage --causes` prints NOTES_FIXTURE/causes and exits NOTES_FIXTURE/causes.rc, logging each call in triage.log.
+red_fixture() {
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: %s\nproject: game\npriority: urgent\nfrom: fleet-bench\ntags: red cause:c0ffee01\n%squeued: 2026-11-24T10:00:00Z\nstarted: 2026-11-24T10:00:00Z\n---\nfix(runner): gc is FAILED\n' \
+    "$1" "${2:-}" > "$AGENT_QUEUE_DIR/running/20261124-100000-$1.md"
+  cat > "$SANDBOX/bin/fleet-triage" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NOTES_FIXTURE/triage.log"
+[ "$1 $2" = "triage --causes" ] || exit 2
+cat "$NOTES_FIXTURE/causes" 2>/dev/null
+exit "$(cat "$NOTES_FIXTURE/causes.rc" 2>/dev/null || echo 0)"
+EOS
+  chmod +x "$SANDBOX/bin/fleet-triage"
+}
+
+# ar-9703 closed ok with no merge and no proves_at while its alert still fired; triage reopened its row 12 minutes later
+# and escalated the cause as a fix that did not hold (plan pasted-content-id-4d39-abstract-llama P7).
+@test "move done ok refuses a red item whose cause triage still lists until it has proves_at or a merge; a cleared cause, a failed close or an unreadable list closes (ar-9813)" {
+  bats_require_minimum_version 1.5.0
+  printf 'red alert cause:0000beef\tcheck(alert): other firing\nred cause:c0ffee01 retry:x\tfix(runner): gc is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-gc
+  run "$AQ" move red-gc done --status ok
+  assert_failure 6
+  assert_output --partial 'red-gc is a red item whose cause c0ffee01 triage still lists'
+  assert_output --partial 'agent-queue set red-gc proves_at='
+  [ -f "$(item running red-gc)" ]
+  # With its proof time set, the same close goes through, and reads no list.
+  : > "$NOTES_FIXTURE/triage.log"
+  run "$AQ" set red-gc proves_at=2026-11-25T12:00:00Z
+  assert_success
+  run "$AQ" move red-gc done --status ok
+  assert_success
+  assert_equal "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-red-gc.md)" status)" ok
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A merged fix owns its cause past the close (triage cause_tries), so it closes while the cause is listed.
+  red_fixture red-merged $'pr: o/game#12\nmerged: abc123\n'
+  run "$AQ" move red-merged done --status ok
+  assert_success
+  # A failed close says nothing about the red.
+  red_fixture red-fail
+  run "$AQ" move red-fail done --status failed
+  assert_success
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A cause the list no longer holds (a longer cause that starts with it is another) closes.
+  printf 'red cause:c0ffee012\tfix(runner): gc2 is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-cleared
+  run "$AQ" move red-cleared done --status ok
+  assert_success
+  # A list fleet-triage cannot read is said, and the close goes through.
+  printf '1\n' > "$NOTES_FIXTURE/causes.rc"
+  red_fixture red-unread
+  run --separate-stderr "$AQ" move red-unread done --status ok
+  assert_success
+  [[ "$stderr" == *"red-unread's cause c0ffee01 not checked (fleet-triage triage --causes could not be read)"* ]]
+}
+
 # ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,
 # a transcript), so an audit of the no-pr closes read none from the item (ar-9097).
 @test "done ok that stamps no-pr from a session or script needs --why, kept as close_why and in the item-moved event; a pr, a report-exit kind and a terminal need none (ar-9097)" {
