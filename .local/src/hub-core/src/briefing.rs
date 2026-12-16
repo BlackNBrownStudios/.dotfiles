@@ -433,15 +433,15 @@ fn infra(i: &Inputs) -> Area {
                     let at = w
                         .since
                         .map_or_else(String::new, |s| format!(" at {}", clock(s)));
-                    format!("{} {what}{at}", w.name)
+                    format!("{} {what}{at}", w.watch)
                 }));
             }
             if !stale.is_empty() {
                 let named: Vec<String> = stale
                     .iter()
                     .map(|w| match w.since {
-                        Some(s) => format!("{} {}", w.name, age(i.now - s)),
-                        None => w.name.clone(),
+                        Some(s) => format!("{} {}", w.watch, age(i.now - s)),
+                        None => w.watch.clone(),
                     })
                     .collect();
                 parts.push(format!(

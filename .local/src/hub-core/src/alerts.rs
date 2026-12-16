@@ -241,14 +241,14 @@ impl Row for Watch {
         };
         let num = |t: Option<i64>| t.map_or(Val::None, |t| Val::Num(t as f64));
         match col {
-            "name" => text(&self.name),
+            "name" => text(&self.watch),
             "state" => text(&self.state),
             "severity" => text(&self.severity),
             "project" => text(&self.project),
             "system" => text(&self.system),
             "since" => num(self.since),
             "lastrun" => num(self.lastrun),
-            "place" => text(&self.place),
+            "place" => text(self.place.full()),
             _ => Val::None,
         }
     }
@@ -267,10 +267,10 @@ impl Row for Watch {
 
     fn text(&self) -> String {
         [
-            self.name.as_str(),
+            self.watch.as_str(),
             &self.project,
             &self.system,
-            &self.place,
+            self.place.full(),
             &self.severity,
             self.what.full(),
         ]
@@ -989,22 +989,22 @@ pub fn join(
         };
         let mut a = Alert {
             sev: label(&w.severity).to_string(),
-            what: Shown::note(&w.name),
+            what: Shown::note(&w.watch),
             project: w.project.clone(),
             system: w.system.clone(),
             source: "sentinel".into(),
             since: w.since,
             state: if error { "error".into() } else { String::new() },
             about: Shown::note(w.what.full()),
-            location: w.place.clone(),
-            action: Shown::next(&w.action),
-            probe_output: w.evidence.clone(),
+            location: w.place.full().to_string(),
+            action: w.action.clone(),
+            probe_output: w.probe_output.clone(),
             reason: Shown::note(&w.reason()),
             ..Default::default()
         };
         owner(
             &mut a,
-            Some(&format!("watch {}", w.name.replace('_', "-"))),
+            Some(&format!("watch {}", w.watch.replace('_', "-"))),
             open,
             now,
         );
@@ -1141,7 +1141,7 @@ fn reasons(watches: &[Watch]) -> BTreeMap<String, String> {
     watches
         .iter()
         .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
-        .map(|w| (w.name.replace('-', "_"), w.reason()))
+        .map(|w| (w.watch.replace('-', "_"), w.reason()))
         .collect()
 }
 
