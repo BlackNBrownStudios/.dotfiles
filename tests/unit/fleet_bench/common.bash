@@ -164,6 +164,8 @@ case "$4" in
           awk -F'\t' -v OFS='\t' -v q="$5" -v m=" cause:$7 origin:$9" 'index($4, "<!-- id:" q " ") && $4 !~ / cause:/ { sub(/<!-- id:[^ ]+/, "&" m, $4) } 1' "$B" > "$B.new" && mv "$B.new" "$B"
           exit 0
         fi
+        # a symptoms-only edit (board_upsert's cause group) writes detail lines, which this board does not keep
+        [ "$6" != --detail ] || { printf "detailed '%s'\n" "$5"; exit 0; }
         [ "$6" = --text ] || exit 8
         awk -F'\t' -v OFS='\t' -v q="$5" -v t="$7" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q)) {
           m = match($4, /<!-- id:[^>]*-->/) ? " " substr($4, RSTART, RLENGTH) : ""; $3 = tolower(t); $4 = "- [ ] " t m } 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
