@@ -293,9 +293,14 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
 shot.on_site_list(["https://Agents.kblab.example:443", "https://kblab.example."], ["https://kblab.example", "https://agents.kblab.example"])
 print("passed")
+# With no list to check against, a named --base goes on with a warning rather than blocking every --login run.
+print(shot.site_bases(lambda script, stdin="": "", need=False))
 PY
   assert_success
-  assert_output passed
+  # stdout is buffered behind stderr here, so the lines are matched in any order.
+  assert_line passed
+  assert_line "agent-web-shot: --login could not read agent-web's site list (agent-web's host has no sites.json copy), so the --base hosts go unchecked"
+  assert_line None
 }
 
 @test "agent-web-shot --login names the Host gate when /login/key answers its 404 \"not found\", and a missing key otherwise (ar-9818)" {
