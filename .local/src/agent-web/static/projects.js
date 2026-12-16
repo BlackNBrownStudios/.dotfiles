@@ -576,7 +576,7 @@ const P_VER = {
   labels: { version: ["version"], status: ["status"], line: ["line"], rows: ["rows"], cut: ["cut"] },
   cells: {
     version: (v) => `<td><a href="${esc(v.href)}">${esc(v.version)}</a></td>`,
-    status: (v) => `<td class="${levelClass(v.level)}">${esc(v.status)}</td>`,
+    status: (v) => `<td>${statePill(v.status, v.level)}</td>`,
     line: (v) => `<td class="muted">${esc(v.line_text)}</td>`,
     rows: (v) => `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td>`,
     cut: (v) => `<td class="wrap muted">${esc(v.cut_text)}</td>`,
@@ -588,7 +588,7 @@ const P_APP = {
   labels: { app: ["app"], status: ["status"], deployed: ["deployed"], released: ["released"], line: ["line"], flags: ["flags"] },
   cells: {
     app: (a) => `<td><a href="${esc(a.href)}">${esc(a.app)}</a></td>`,
-    status: (a) => `<td class="${levelClass(a.level)}">${esc(a.status_text)}</td>`,
+    status: (a) => `<td>${statePill(a.status_text, a.level)}</td>`,
     deployed: (a) => `<td class="wrap">${esc(a.live_text)}</td>`,
     released: (a) => `<td class="wrap muted">${esc(a.released_text)}</td>`,
     line: (a) => `<td class="muted">${esc(a.line_text)}</td>`,

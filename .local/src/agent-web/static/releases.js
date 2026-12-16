@@ -154,7 +154,7 @@ const REL_CH_CELLS = {
   id: (r) => td("wrap", esc(r.id)),
   live: (r) => td(r.status === "drift" ? "bad" : "", esc(r.live_text)),
   pinned: (r) => td("", esc(r.pinned_text)),
-  status: (r) => td(levelClass(r.status_level), esc(r.status_text)),
+  status: (r) => td("", statePill(r.status_text, r.status_level)),
   where: (r) => td("wrap muted", r.status_text === NOT_READ ? `<span class="warn">${esc(r.live.error || r.pinned.error || "")}</span>` : esc(r.where || "")),
 };
 function channelRow(r, cells, n) {
@@ -176,14 +176,14 @@ function appPage(d) {
   const a = d.app;
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
-  return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> <span class="${levelClass(a.level)}">${esc(a.status_text)}</span></span><span>${back}${project}</span></div>` +
+  return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> ${statePill(a.status_text, a.level)}</span><span>${back}${project}</span></div>` +
     `${down}${appStatus()}${secHead("", "Channels", relN("channels"))}${appDetail(a)}${appFlags()}`;
 }
 
 // The app's stage and coverage, its channels in the app's order (the headline env's first), then
 // its history, builds and changelog.
 function appDetail(a) {
-  const stage = `<div class="cline"><b>Stage</b> <span class="${levelClass(a.stage_level) || "muted"}">${esc(a.stage_text)}</span></div>` +
+  const stage = `<div class="cline"><b>Stage</b> ${a.stage ? `${statePill(a.stage, relPill(a.stage_level))} ` : ""}<span class="muted">${esc(a.stage_text)}</span></div>` +
     (a.coverage_text ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(a.coverage_text)}</span></div>` : "");
   return `${stage}${relList("channels", "No channel pins this app.")}${releaseHistory(a)}${appBuilds(a)}` +
     `<div class="cline"><b>Changelog</b> ${releaseChangelog(a)}</div>`;
@@ -218,7 +218,7 @@ function releaseHistory(a) {
 const REL_BUILD_CELLS = {
   tag: (x) => td("", esc(x.tag) + (/^https:/.test(x.url || "") ? ` <a href="${esc(x.url)}" target="_blank" rel="noopener">run</a>` : "")),
   workflow: (x) => td("", esc(x.workflow)),
-  state: (x) => td(levelClass(x.level), esc(x.state_text)),
+  state: (x) => td("", statePill(x.state_text, x.level)),
   started: (x) => td("n", esc(x.started_text)),
   ended: (x) => td(`n${x.live ? " muted" : ""}`, esc(x.ended_text)),
 };
@@ -236,7 +236,7 @@ function releaseSide(s, text) {
 }
 
 function releaseWatch(w) {
-  return `<div>${esc(w.watch)} <span class="${levelClass(w.level)}">${esc(w.state)}</span>${w.since ? ` <span class="muted">since ${when(w.since)}</span>` : ""}</div>`;
+  return `<div>${esc(w.watch)} ${statePill(w.state, w.level)}${w.since ? ` <span class="muted">since ${when(w.since)}</span>` : ""}</div>`;
 }
 
 // The opened app's changelog at its picked tag ("" is its newest), read while its page shows: an
@@ -592,7 +592,7 @@ const REL_CUT_CELLS = {
   app: (c) => td("", esc(c.app)),
   tag: (c) => td("", `<a href="${esc(c.href)}">${esc(c.tag)}</a>`),
   at: (c) => td("n", esc(c.at_text)),
-  state: (c) => td(levelClass(c.level), esc(c.state)),
+  state: (c) => td("", statePill(c.state, c.level)),
   runs: (c) => td("wrap", relRuns(c)),
   wall: (c) => td("n", esc(c.wall_text || "-") + relVs(c.wall_vs_text || "-")),
   wait: (c) => td("n", esc(c.wait_text || "-")),
@@ -611,7 +611,7 @@ function releasePage() {
   const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
-  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p) + relCuts("h2", p.before_version);
+  return head(`<b>${esc(p.version)}</b> ${cut.state ? statePill(cut.state, cut.level) : ""}`) + down + up + relPipeline(p) + relCuts("h2", p.before_version);
 }
 
 // A version's page, `#releases/versions/<project>/<version>` (hub_core::version_page): the header
@@ -633,14 +633,14 @@ function versionPage() {
   const apps = secHead("", "Apps", relN("apps")) + relList("apps", "No app has a cut of it.");
   // Each app's cut as its release page draws it: the pipeline; every app's cuts are one table above.
   const pipes = p.apps.filter((a) => a.page).map((a) => secHead("", `${a.app} ${a.tag}`, undefined, a.level) + relPipeline(a.page, "h3")).join("");
-  return head(`<b>${esc(p.version)}</b> <span class="${levelClass(p.level)}">${esc(p.status)}</span>`) + down + facts + rows + apps + relCuts() + pipes;
+  return head(`<b>${esc(p.version)}</b> ${statePill(p.status, p.level)}`) + down + facts + rows + apps + relCuts() + pipes;
 }
 // One row aimed at the version: its id to its record, who works it, its PRs to their pages.
 const relPr = (c) => (c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.text)}</a>` : esc(c.text)) + (c.state ? ` <span class="muted">${esc(c.state)}</span>` : "");
 const REL_ROW_CELLS = {
   id: (r) => td("", r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"),
   title: (r) => td("wrap", esc(shownFull(r.title))),
-  state: (r) => td(levelClass(r.level), esc(r.state)),
+  state: (r) => td("", statePill(r.state, r.level)),
   priority: (r) => td("", esc(r.priority)),
   assignee: (r) => td("", r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`),
   prs: (r) => td("wrap", r.prs.map(relPr).join(", ") || `<span class="muted">-</span>`),
@@ -649,7 +649,7 @@ const REL_ROW_CELLS = {
 const REL_APP_CELLS = {
   app: (a) => td("", a.href ? `<a href="${esc(a.href)}">${esc(a.app)}</a>` : esc(a.app)),
   tag: (a) => td("", esc(a.tag || "-")),
-  state: (a) => td(levelClass(a.level), esc(a.state)),
+  state: (a) => td("", statePill(a.state, a.level)),
   reached: (a) => td("wrap muted", esc(a.reached_text || "-")),
   fixing: (a) => td("", a.fixing ? esc(a.fixing) : `<span class="muted">-</span>`),
   cuts: (a) => td("n", vrst.data?.page?.apps.find((x) => x.app === a.app)?.page?.cuts.length || 0),
