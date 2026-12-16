@@ -36,7 +36,7 @@ cmd_list() {
     case "$1" in
       --json) json=1; shift ;;
       --points) points=1; shift ;;
-      --cached) export AQ_PR_STALE_OK=1; shift ;;   # a stale open-PR list answers, refreshed behind the read (glue.sh pr_list_refresh_bg)
+      --cached) local -x AQ_PR_STALE_OK=1; shift ;;   # a stale open-PR list answers, refreshed behind the read (glue.sh pr_list_refresh_bg)
       --brief) brief=--brief; shift ;;
       --keys) keys="${2:?}"; keys="${keys//,/ }"; shift 2 ;;
       --state) state="${2:?}"; shift 2 ;;
