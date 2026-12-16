@@ -482,3 +482,70 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   run grep -c '^git merge -q\|^git push -q\|^gh pr merge' "$LOG"
   assert_output 0
 }
+
+# ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
+# item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
+@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
+  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
+  queue_stall_stamp 0123456789abcdef
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
+  agent-queue set ship queue_stall= >/dev/null
+  touch "$NOTES_FIXTURE/remote.fail"
+  queue_stall_stamp 0123456789abcdef
+  assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
+}
+
+# ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
+# getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
+# wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
+# the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
+# reaped_run CMD...: CMD (a forge.sh function) run from a cwd deleted under it, with no -R (a landing with no
+# --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
+# core.sh's would replace.
+reaped_run() (
+  mkdir -p "$BATS_TEST_TMPDIR/guard" && printf '#!/usr/bin/env bash\nexec /usr/bin/env -i PATH=/usr/bin:/bin rm "$@"\n' >"$BATS_TEST_TMPDIR/guard/rm"
+  chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
+  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS
+  mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
+  "$@" 3>/dev/null
+)
+
+@test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
+  gh_script <<'STUB'
+n=$(cat "$NOTES_FIXTURE/reads" 2>/dev/null || echo 0); echo $((n + 1)) >"$NOTES_FIXTURE/reads"
+printf '%s %s %s\n' "${GH_REPO:-none}" "$1" "$2" >>"$NOTES_FIXTURE/gh_repo"
+if [ "$n" = 0 ]; then cat "$NOTES_FIXTURE/read.err" >&2; bash -c :; exit 1; fi
+case "$1 $2" in 'pr checks') echo 'gate	pass	1m	https://x'; bash -c :; exit 0 ;; esac
+echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
+STUB
+  echo 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:4242->140.82.112.6:443: read: connection reset by peer' >"$NOTES_FIXTURE/read.err"
+  # The read count goes first, before any run prints the output: the bug's own message ends in ": No such file
+  # or directory", which tests/fail-before.sh reads as a missing file, so the check on base must fail on the count.
+  reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
+  assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
+  run cat "$BATS_TEST_TMPDIR/out"
+  refute_output --partial 'exit '
+  refute_output --partial getcwd
+  # with no -R the repo comes from the PR's URL, since / has no checkout for gh to read it from
+  run cat "$NOTES_FIXTURE/gh_repo"
+  assert_output $'o/r api graphql\no/r api graphql'
+  # the checks wait runs gh through timeout, past gh(): it too reads from /
+  echo 1 >"$NOTES_FIXTURE/reads"
+  run reaped_run pr_checks_watch 60
+  assert_success
+  assert_output $'gate\tpass\t1m\thttps://x'
+  # NEGATIVE CONTROL: an error that is not the network's still fails the wait, and names gh's own error.
+  rm "$NOTES_FIXTURE/reads"
+  echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >"$NOTES_FIXTURE/read.err"
+  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_failure 1
+  assert_output "reading #42's merge queue entry: HTTP 401: Bad credentials (https://api.github.com/graphql)"
+}

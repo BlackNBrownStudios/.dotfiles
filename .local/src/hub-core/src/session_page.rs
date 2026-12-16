@@ -570,7 +570,11 @@ fn asks_part(asks: Option<&[boards::Ask]>) -> Part {
     match open.first() {
         Some(a) if open.len() == 1 => Part::new(
             label,
-            format!("1 open: {} ({}){was}", cap(&a.question, TITLE_MAX), a.id),
+            format!(
+                "1 open: {} ({}){was}",
+                cap(a.question.full(), TITLE_MAX),
+                a.id
+            ),
         )
         .link(Link::tab("home"))
         .warn(true),

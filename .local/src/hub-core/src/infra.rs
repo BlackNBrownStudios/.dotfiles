@@ -324,7 +324,7 @@ impl Infra {
         self.space = workload::build(self, &self.machines);
         for m in &mut self.machines {
             m.split = self.space.host(&m.host).map_or_else(Vec::new, |h| {
-                h.classes.iter().map(workload::Use::line).collect()
+                crate::display::Shown::notes(h.classes.iter().map(|u| u.line()))
             });
         }
         self.ci.glance = ci::glance(self);

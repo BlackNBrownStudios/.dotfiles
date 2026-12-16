@@ -18,14 +18,17 @@ wt_repo_name() { panel_session_name "$1"; }
 # Forgejo-canonical (so_forge_remote, the rule agent-land and fleet-sessions' forge_of use), else
 # origin. home-config's origin is the GitHub mirror, which lags the forge, and razer-laptop's clone
 # has no origin at all: `fetch origin` failed every dispatch start there and cut each session off
-# a local master 414 commits behind forgejo/master (ar-3218, 2026-11-24).
+# a local master 414 commits behind forgejo/master (ar-3218, 2026-11-24). Any other code (an unbuilt
+# fleet-forge, 127) fails, with fleet-forge's message, and every caller fails with it: read as origin, it
+# cut and reaped off that same mirror.
 wt_trunk_remote() {
   local r rc=0
-  r=$(so_forge_remote "$1" 2>/dev/null) || rc=$?
+  r=$(so_forge_remote "$1") || rc=$?
   case "$rc" in
   0) ;;
+  1) r=origin ;;
   2) panel_warn "$1 is Forgejo-canonical but no remote is on SO_FORGEJO_HOSTS; using origin"; r=origin ;;
-  *) r=origin ;;
+  *) panel_warn "$1: which remote it lands on could not be read (so_forge_remote rc $rc)"; return "$rc" ;;
   esac
   printf '%s\n' "${r%% *}"
 }
@@ -44,7 +47,9 @@ wt_default_branch() {
     printf '%s\n' "$ref"
     return 0
   fi
-  ref=$(MERGE_PROOF_REMOTE=$(wt_trunk_remote "$1") merge_proof_branch "$1") || ref=$(merge_proof_local_branch "$1") || return 1
+  local remote
+  remote=$(wt_trunk_remote "$1") || return 1
+  ref=$(MERGE_PROOF_REMOTE=$remote merge_proof_branch "$1") || ref=$(merge_proof_local_branch "$1") || return 1
   printf '%s\n' "$ref"
 }
 
@@ -52,7 +57,7 @@ wt_default_branch() {
 # so this still works offline, or in a fixture repo with no remote.
 wt_base_ref() {
   local remote
-  remote=$(wt_trunk_remote "$1")
+  remote=$(wt_trunk_remote "$1") || return 1
   if git -C "$1" rev-parse --verify --quiet "$remote/$2" >/dev/null 2>&1; then
     printf '%s/%s\n' "$remote" "$2"
   elif git -C "$1" rev-parse --verify --quiet "$2" >/dev/null 2>&1; then
@@ -99,7 +104,7 @@ wt_branch_of() { git -C "$1" branch --show-current 2>/dev/null; }
 # ar-1121).
 wt_branch_name() {
   local stem b i=1 remote
-  remote=$(wt_trunk_remote "$1")
+  remote=$(wt_trunk_remote "$1") || return
   stem="agent-$2-$(date -u +%y%m%d-%H%M%S)"
   b="$stem"
   while git -C "$1" show-ref --quiet "refs/heads/$b" "refs/remotes/origin/$b" "refs/remotes/$remote/$b"; do
@@ -256,6 +261,7 @@ wt_landed() {
     wt_submodule_pushed "$1"; then
     return 0
   fi
+  ! wt_head_pass_fails "$1" || return 1
   local branch heads
   branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
   heads=$(wt_merged_pr_heads "$1" "$branch") && [ -n "$heads" ] || return 1
@@ -263,17 +269,43 @@ wt_landed() {
   wt_nothing_only_here "$1" $heads
 }
 
+# wt_walk_heads <dir> <rev-list args>... -- `git rev-list --ignore-missing --stdin <args>` in <dir>,
+# with the merged PR heads on stdin, never fetching one <dir> lacks. Every walk over the store's merged
+# heads goes through here. Why: in a partial clone (platform, unity-core: blob:none) git fetched each
+# missing head from the promisor, one at a time; the 2026-12-15 gc ran past its 3600s step on 16783
+# heads (ar-9783), and a slot scan's walk that lacked GIT_NO_LAZY_FETCH (git 2.45.1 and later) held a
+# dispatch kick, and with it every reap pass, for 4h (ar-9889). A missing head is ignored, as in a full clone.
+# Only the heads <dir> holds reach rev-list (each stdin line kept when its oid, `^` stripped, is in
+# <dir>'s one object listing), and a listing that fails fails the walk. Why: the store holds every
+# repo's heads, and for each one a repo lacks git rescans its pack dir before it gives up; the
+# playground clone has 2137 packs, so one walk of 16,937 heads (3,213 held) took 380s, 267s of it
+# system time, and gc paid it for the warm walk and again for each tree that reached the head pass
+# (2026-12-15, ar-9905). The listing names every object without reading one: 1.6s, the walk 0.4s.
+wt_walk_heads() {
+  local dir="$1" revs held=''
+  shift
+  revs=$(cat)
+  if [ -n "$revs" ]; then
+    held=$(set -o pipefail; GIT_NO_LAZY_FETCH=1 git -C "$dir" cat-file --batch-all-objects --unordered --batch-check='%(objectname)' 2>/dev/null |
+      awk 'FILENAME == ARGV[1] { k = $0; sub(/^\^/, "", k); if (k != "") r[k] = $0; next } $1 in r { print r[$1] }' \
+        <(printf '%s\n' "$revs") -) || return 1
+  fi
+  { [ -z "$held" ] || printf '%s\n' "$held"; } |
+    GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"
+}
+
 # wt_nothing_only_here <path> <rev>... -- true when every commit HEAD reaches past the remote
 # refs and the <rev>s is a merge whose combined diff is empty. A clean merge adds nothing; a
 # conflict resolution or an edit made in the merge does, and `--cc` shows it. A <rev> this repo
 # lacks is ignored, which only keeps the tree. With HEAD in a <rev> the walk is empty: landed.
 # The <rev>s reach git on stdin, since the head pass passes every merged PR head the store holds.
+# The diff-tree below may still fetch the blobs of a merge commit's own diff.
 wt_nothing_only_here() {
   local dir="$1" out c parents diff
   shift
   # --ignore-missing would drop an unborn HEAD too, and an empty walk reads as landed.
   git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null || return 1
-  out=$(wt_revs_not "$@" | git -C "$dir" rev-list --ignore-missing --stdin --parents HEAD --not --remotes 2>/dev/null) || return 1
+  out=$(wt_revs_not "$@" | wt_walk_heads "$dir" --parents HEAD --not --remotes 2>/dev/null) || return 1
   while read -r c parents; do
     [ -n "$c" ] || continue
     [[ "$parents" == *' '* ]] || return 1
@@ -402,17 +434,55 @@ wt_merged_heads_all() {
   return "${PIPESTATUS[0]}"
 }
 
-# wt_merged_heads_warm -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ, for a
-# caller that scans many trees. The caller declares both `local`, so the read lasts exactly its scan
+# wt_merged_heads_warm [<mains>] -- read the store once into WT_MERGED_HEADS_ALL and set WT_MERGED_HEADS_READ,
+# for a caller that scans many trees. For each <main> (<mains> is one per line) it also walks those heads once, into WT_MERGED_ONLY
+# (`<main> <oid>` lines: the commits a merged PR head holds and no remote ref does) and WT_MERGED_ONLY_MAINS,
+# which wt_head_pass_fails reads. The caller declares all four `local`, so the read lasts exactly its scan
 # (bash locals reach the functions and subshells it calls) and a later scan reads the store afresh. A
 # read that failed with no rows is not kept, so each tree then reads for itself and a store busy for a
 # moment pins no merged tree for the whole scan; a partial read (a stale repo, exit 1 with rows) is kept,
-# since every later read would answer the same. Always returns 0.
+# since every later read would answer the same. A <main> whose walk fails is left out, and its trees walk
+# for themselves. Always returns 0.
 wt_merged_heads_warm() {
-  local heads
+  local heads main only
   heads=$(wt_merged_heads_all) || [ -n "$heads" ] || return 0
   WT_MERGED_HEADS_ALL=$heads
   WT_MERGED_HEADS_READ=1
+  [ -n "$heads" ] || return 0
+  while IFS= read -r main; do
+    [ -n "$main" ] || continue
+    only=$(printf '%s\n' "$heads" | wt_walk_heads "$main" --not --remotes 2>/dev/null) || continue
+    WT_MERGED_ONLY_MAINS+="$main"$'\n'
+    [ -z "$only" ] || WT_MERGED_ONLY+=$(printf '%s\n' "$only" | awk -v m="$main" '{ print m " " $0 }')$'\n'
+  done <<<"${1-}"
+  return 0
+}
+
+# wt_head_pass_fails <dir> -- true when the scan's walk (wt_merged_heads_warm <main>) already shows that
+# wt_landed's head pass fails for <dir>: HEAD reaches, past the remote refs, a commit no MERGED PR head
+# holds that is not a clean merge. The branch read only narrows the heads to a subset, so a tree that
+# fails against every head fails against its branch's too. False when the scan walked nothing for <dir>'s
+# repo, HEAD does not resolve, or every such commit is held or a clean merge: the caller then judges the
+# tree the exact way. A remote ref pruned or a PR merged after the walk can only keep a tree, for that
+# scan. Membership is a string match, never `printf | grep -q`: under pipefail a held list past the pipe
+# buffer makes that read SIGPIPE and call a held commit unheld. Why: on hp-victus each held tree that
+# reached the head pass cost a branch read and a walk against all 16,796 merged heads (about 0.65s), 13s of
+# the 24s slot scan every parallel `wt new` in a dispatch round ran, and starts took 85 to 148s
+# (2026-12-15, ar-9795). This walk is 10ms a tree.
+wt_head_pass_fails() {
+  local dir="$1" main out held c parents diff
+  [ -n "${WT_MERGED_ONLY_MAINS-}" ] && main=$(wt_main_repo "$dir" 2>/dev/null) &&
+    [[ $'\n'"$WT_MERGED_ONLY_MAINS" == *$'\n'"$main"$'\n'* ]] || return 1
+  out=$(git -C "$dir" rev-list --parents HEAD --not --remotes 2>/dev/null) || return 1
+  held=$'\n'$(printf '%s\n' "${WT_MERGED_ONLY-}" | grep -xF -f <(printf '%s\n' "$out" | awk -v m="$main" 'NF { print m " " $1 }'))$'\n'
+  while read -r c parents; do
+    [ -n "$c" ] || continue
+    [[ "$held" == *$'\n'"$main $c"$'\n'* ]] && continue
+    [[ "$parents" == *' '* ]] || return 0
+    diff=$(git -C "$dir" diff-tree --no-commit-id --cc "$c" 2>/dev/null) || return 0
+    [ -z "$diff" ] || return 0
+  done <<<"$out"
+  return 1
 }
 
 # wt_in_merged_pr <dir> <branch> <rev> -- true when every commit <rev> reaches past the remote refs
@@ -424,7 +494,7 @@ wt_in_merged_pr() {
   git -C "$1" rev-parse --verify --quiet "$3^{commit}" >/dev/null || return 1
   heads=$(wt_merged_pr_heads "$1" "$2") && [ -n "$heads" ] || return 1
   # shellcheck disable=SC2086 # one oid a word, each checked to be hex
-  out=$(wt_revs_not $heads | git -C "$1" rev-list -n 1 --ignore-missing --stdin "$3" --not --remotes 2>/dev/null) || return 1
+  out=$(wt_revs_not $heads | wt_walk_heads "$1" -n 1 "$3" --not --remotes 2>/dev/null) || return 1
   [ -z "$out" ]
 }
 

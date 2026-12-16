@@ -96,10 +96,10 @@ test("MEM and CPU NOW keep the bar and its percent on one line, so the percent n
 
 test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
   const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
-  assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td class="warn">up, rebooted 5m ago</td>');
-  assert.equal(cell({ state: "up" }), "<td>up</td>");
-  assert.equal(cell({ state: "NotReady" }), '<td class="warn">NotReady</td>');
-  assert.equal(cell({ state: run("NO_DATA") }), `<td class="muted">${run("NO_DATA")}</td>`);
+  assert.equal(cell({ state: "up", rebooted: { role: "note", text: "rebooted 5m ago" } }), '<td><span class="cchip state warn">Up, rebooted 5m ago</span></td>');
+  assert.equal(cell({ state: "up" }), '<td><span class="cchip state ok">Up</span></td>');
+  assert.equal(cell({ state: "NotReady" }), '<td><span class="cchip state warn">NotReady</span></td>');
+  assert.equal(cell({ state: run("NO_DATA") }), `<td>${run("statePill(NO_DATA, 'neutral')")}</td>`);
 });
 
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
@@ -239,8 +239,8 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
   assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
-  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
-  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider has no tone and a dash");
+  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td><span class="cchip state bad">Incident<\/span><\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td><span class="cchip state ok">Ok<\/span><\/td><td class="wrap">-<\/td>/, "an ok provider is a green pill and a dash");
   ist.data = { ok: false, error: "no answer", providers: providers() };
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
@@ -314,7 +314,7 @@ test("a record's page inside an inner tab keeps its id: the route opens the inne
 // A machine page as GET /api/infra/machine sends it (hub_core::machine_page plus agent-web's
 // tables), the few fields each test reads.
 const machinePage = ({ tables = {}, ...o } = {}) => ({
-  host: "aws-burst-1", at: 1700000000, head: "aws-burst-1, cloud, no data", errors: [],
+  host: "aws-burst-1", at: 1700000000, head: { role: "sub", text: "aws-burst-1, cloud, no data" }, errors: [],
   parts: [{ label: "Now", text: "no reading: Prometheus has no node exporter series for it", link: null, warn: true },
     { label: "Grafana", text: "its fleet board", link: "https://g.example/d/kb-fleet?var-host=aws-burst-1", warn: false }],
   machine: {}, cores: null, history: null, live: null, ...o,
@@ -333,6 +333,13 @@ test("a machine page for a name no machine has says so, from the server's 404", 
   const h = drawPage("machines/nope", null, "Could not read infra (HTTP 404): no machine named nope. Retry, or check the agent-web log.");
   assert.match(h, /<div class="kb-card err">[^<]*no machine named nope/);
   assert.match(h, /href="#infra\/machines">All machines<\/a>/);
+});
+
+test("a machine page's firing alert draws its severity and state as pills (rule 4)", () => {
+  const alerts = tbl([{ sev: "critical", sev_level: "bad", what: sh("disk full"), source: "prometheus", since: 1700000000, state: "firing", state_level: "bad" }], ["sev", "what", "source", "since", "state"]);
+  const h = drawPage("machines/aws-burst-1", machinePage({ tables: { alerts } }));
+  assert.match(h, /<td><span class="cchip state bad">Critical<\/span><\/td><td class="wrap">disk full<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Firing<\/span><\/td><\/tr>/);
 });
 
 test("a machine page with no reading says why, in amber", () => {
@@ -383,7 +390,7 @@ test("a machine page draws its slots, its 7 days and its recent jobs with their 
     slot({ slot: "ws-unity-2", now: "idle" }),
     slot({ slot: "idle", cores: 12 }),
   ], ["slot", "now", "job", "cores", "mem"]);
-  const d = machinePage({ cores: 24, head: "workstation, local, up", slots_head: "1 of 2 runners busy, 2 pods", machine: {},
+  const d = machinePage({ cores: 24, head: { role: "sub", text: "workstation, local, up" }, slots_head: { role: "note", text: "1 of 2 runners busy, 2 pods" }, machine: {},
     history: { step: 120, readings: 1, hours, down: [] },
     tables: { slots, down: tbl([{ id: "workstation@2023-11-14T23:13:20Z", from: 1700003600, to: 1700007200, cause: "unknown", why: "no sibling dropped" }], ["from", "to", "took", "cause", "why"]), recent, alerts: tbl([], ["what"]), ...liveTables() } });
   const h = drawPage("machines/workstation", d);
@@ -395,7 +402,9 @@ test("a machine page draws its slots, its 7 days and its recent jobs with their 
   assert.match(h, /data-tip="[^"]*no data"/, "an hour with no sample says so");
   assert.match(h, /<td class="warn">unknown<\/td><td class="muted">no sibling dropped<\/td>/, "an unexplained downtime reads amber, with its evidence");
   assert.match(h, /<a class="tl" href="#infra\/ci\/7">/);
-  assert.match(h, /<td class="bad">failure<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Failure<\/span><\/td>/, "a run's conclusion is a pill (ui.md rule 4)");
+  assert.match(h, /ws-unity-1<\/td><td><span class="cchip state">Busy<\/span><\/td>/, "a slot's NOW is a pill");
+  assert.match(h, /<td class="muted">idle<\/td><td><\/td>/, "a row with no NOW draws an empty cell, not a dash pill");
 });
 
 test("a machine page draws its sensors hot in amber, its pods, containers, processes, agent sessions, services and hourly temperature", () => {
@@ -445,7 +454,7 @@ test("a failed refresh keeps the page on screen and says so", () => {
 
 // A pool page as GET /api/infra/pool sends it (hub_core::pool_page plus agent-web's tables).
 const poolPage = (o = {}) => ({
-  pool: "unity", at: 1700000000, head: "unity, 1 running, 2 waiting", errors: [],
+  pool: "unity", at: 1700000000, head: { role: "sub", text: "unity, 1 running, 2 waiting" }, errors: [],
   parts: [{ label: "Waiting", text: "2 jobs, the oldest 15m; 1 no online runner can take", link: null, warn: true },
     { label: "Grafana", text: "the CI runners board", link: "https://g.example/d/kb-ci-runners", warn: false }],
   history: null, tables: { machines: tbl([], ["machine"]), waiting: tbl([], ["job"]) }, ...o,
@@ -459,7 +468,7 @@ test("a pool page for a name no pool has says so, from the server's 404", () => 
 });
 
 test("a pool page draws its parts, its machines and waiting jobs with their links, and its 7 days", () => {
-  const machines = tbl([{ host: "workstation", state: "up", running: ["unity x4"], next: null }], ["machine", "state", "running"]);
+  const machines = tbl([{ host: "workstation", state: "up", running: [{ role: "sub", text: "unity x4" }], next: null }], ["machine", "state", "running"]);
   machines.table.links = [{ machine: "#infra/machines/workstation" }];
   const waiting = tbl([{ job: "Tests", pool: "unity", n: 2, wait: 900, needs: ["unity"], can: [], stuck: true }], ["job", "n", "wait", "can"]);
   const hours = [{ at: 1700000000, running: 1, waiting: 2 }, { at: 1700003600, running: null, waiting: null }];
@@ -669,7 +678,7 @@ test("Space's other share is a plain tile under its bound and says no data befor
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {
-  const m = { split: ["ci 6.0 of 24 cores", "apps 1.0 cores"], off: 0, level: { booked: "ok" }, booked: null };
+  const m = { split: [{ role: "note", text: "ci 6.0 of 24 cores" }, { role: "note", text: "apps 1.0 cores" }], off: 0, level: { booked: "ok" }, booked: null };
   assert.match(run(`MACH_CELLS.booked(${JSON.stringify(m)})`), /title="ci 6\.0 of 24 cores\napps 1\.0 cores"/);
   assert.doesNotMatch(run(`MACH_CELLS.booked(${JSON.stringify({ ...m, split: [] })})`), /title=/);
 });
@@ -682,7 +691,7 @@ test("a class row on the slots table shows its memory in gigabytes", () => {
 
 test("a machine's BOOKED, RUNNING and NEXT read as hub_core's Machine cells, no CI node as a dash", () => {
   const booked = { cpu: 4.38, cpu_alloc: 32, mem: 2.7e9, mem_alloc: 98768805888 };
-  const m = { split: [], off: 0, level: { booked: "ok" }, booked, running: ["[arc-org-light] x2", "[unity] platform"], next: { job: "Checks", repo: "web", n: 1, wait: 300 } };
+  const m = { split: [], off: 0, level: { booked: "ok" }, booked, running: [{ role: "sub", text: "[arc-org-light] x2" }, { role: "sub", text: "[unity] platform" }], next: { job: "Checks", repo: "web", n: 1, wait: 300 } };
   const cell = run(`MACH_CELLS.booked(${JSON.stringify(m)})`);
   assert.match(cell, /class="meter"/);
   assert.match(cell, /4\.4\/32 2\.5G\/92G/);

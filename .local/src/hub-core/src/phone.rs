@@ -39,7 +39,9 @@ pub struct Row {
     /// The section: red, error, needs, done, agents, queue, ci or projects. A section's first row is its head line,
     /// `Title: value`, and the widget bolds what is before the colon.
     pub head: &'static str,
-    pub text: String,
+    /// A line the widget shows as is: a string in the JSON, its words cleaned as a note's.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub text: crate::display::Shown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -75,7 +77,7 @@ fn row(level: Level, head: &'static str, text: impl Into<String>) -> Row {
     Row {
         level,
         head,
-        text: text.into(),
+        text: crate::display::Shown::note(&text.into()),
     }
 }
 

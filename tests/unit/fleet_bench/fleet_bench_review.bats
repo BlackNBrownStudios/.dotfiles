@@ -628,7 +628,7 @@ prs_fixture() {
   {
     pr o/r#1 false 100 30 UNKNOWN SUCCESS      # stranded: no item, idle 30h
     pr o/r#2 false 100 30 MERGEABLE FAILURE    # stranded too, its review item's session is gone
-    pr o/r#3 false 100 30 MERGEABLE SUCCESS    # owned by a running item: never stranded
+    pr o/r#3 false 100 30 MERGEABLE SUCCESS    # owned by a running item whose PR the human merges: never stranded or blocked
     pr o/r#4 false 10 5 CONFLICTING SUCCESS    # blocked: conflicts, idle 5h, no item
     pr o/r#5 false 10 5 MERGEABLE FAILURE      # red but its fix is queued: not blocked
     pr o/r#6 false 10 5 MERGEABLE PENDING      # blocked: checks pending 5h, even with a running owner
@@ -637,26 +637,27 @@ prs_fixture() {
     pr o/r#9 false 2000 900 MERGEABLE SUCCESS  # opened before the window, nobody works it: aged
     pr o/r#10 false 100 30 MERGEABLE FAILURE   # in open_pr: of a running item, as agent-land records it: none
     pr o/r#11 false 100 30 MERGEABLE FAILURE   # a review item listed after the running one: the running one owns it
+    pr o/r#12 false 10 5 MERGEABLE SUCCESS     # blocked: green 5h and its running item never lands it
   } > "$SANDBOX/prs.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/prs.jsonl" > "$SANDBOX/bin/prs-stub"
   chmod +x "$SANDBOX/bin/prs-stub"
-  items_stub '{"slug":"a","state":"review","pr":"o/r#2"}' '{"slug":"b","state":"running","pr":"o/x#9 o/r#3"}' \
+  items_stub '{"slug":"a","state":"review","pr":"o/r#2"}' '{"slug":"b","state":"running","pr":"o/x#9 o/r#3","pr_owner":"human"}' \
     '{"slug":"c","state":"queued","pr":"o/r#5"}' '{"slug":"d","state":"running","pr":"o/r#6"}' '{"slug":"e","state":"queued"}' \
     '{"slug":"f","state":"running","pr":"o/p#1","open_pr":"o/r#10"}' '{"slug":"g","state":"running","pr":"o/r#11"}' \
-    '{"slug":"h","state":"review","pr":"o/r#11"}'
+    '{"slug":"h","state":"review","pr":"o/r#11"}' '{"slug":"i","state":"running","pr":"o/r#12"}'
   export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
 }
 
-@test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works is blocked after 4h" {
+@test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
   prs_fixture
   run "$SUBJECT" prs --json
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = \
-    '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"]]' ]
+    '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"],["o/r#12","blocked"]]' ]
   [ "$(jq -c '.prs[] | select(.ref == "o/r#11") | .owner' <<<"$output")" = '{"slug":"g","state":"running"}' ]
   run "$SUBJECT" prs
   assert_success
-  assert_line --partial 'open PRs: 11,'
+  assert_line --partial 'open PRs: 12,'
   assert_line 'stranded: 2'
   assert_line '  o/r#4 idle 5h, no item, conflicts: t o/r#4'
   run "$SUBJECT" prs --check stranded
@@ -668,6 +669,7 @@ prs_fixture() {
   assert_failure 1
   assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
   assert_line 'RED o/r#6 idle 5h, item d (running), checks pending: t o/r#6'
+  assert_line 'RED o/r#12 idle 5h, item i (running), green, not landed: t o/r#12'
   # the bounds come from kpi-thresholds: a stranded bound past a red PR's age leaves it to blocked
   printf 'pr_idle_h_max=48\npr_blocked_h_max=6\n' >> "$KPI_THRESHOLDS"
   run "$SUBJECT" prs --check blocked
@@ -700,7 +702,7 @@ prs_fixture() {
   printf '[{"number":44,"author":"o","branch":"fix/x","title":"forgejo","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' "$c" "$k" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"mirror"],["git.example/o/fj#44","w","none"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"mirror"],["git.example/o/fj#44","w","blocked"]]' ]
   # the mirror's PR is nobody's to land: never stranded, so adopt-prs and pr-stranded leave it
   run "$SUBJECT" prs --check stranded
   assert_success
@@ -712,7 +714,7 @@ prs_fixture() {
   ss_answer repos.out '[{"forge":"github","repo":"o/fj"}]'
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44","w","none"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44","w","blocked"]]' ]
 }
 
 @test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {

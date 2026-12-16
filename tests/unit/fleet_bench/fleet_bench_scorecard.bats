@@ -238,7 +238,8 @@ waiting_fixture() {
 }
 
 # stub_pools <name hours jobs>...: Prometheus answers the finished-job wait queries with those pools'
-# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool
+# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool;
+# the low-water query gets the result rows in \$low_rows (none by default: an unreadable low-water row)
 stub_pools() {
   local h="" n="" w="" a p x y
   for a in "$@"; do
@@ -251,6 +252,7 @@ stub_pools() {
   *topk*) echo '{\"status\":\"success\",\"data\":{\"result\":[$w]}}' ;;
   *queue_seconds_sum*) echo '{\"status\":\"success\",\"data\":{\"result\":[${h%,}]}}' ;;
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
+  *under_low_water*) echo '{\"status\":\"success\",\"data\":{\"result\":[${low_rows:-}]}}' ;;
   *) exit 7 ;;
 esac"
 }
@@ -267,6 +269,20 @@ esac"
   run "$SUBJECT" bottleneck --check pools
   assert_success
   assert_output ''
+}
+
+@test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
+  stub_pools "github-hosted 561.2 11724" "personal 154.5 7085"
+  printf '%s\n' pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check pools
+  assert_failure 1
+  assert_output --partial 'github-hosted 561.2h (11724 jobs'
+  assert_output --partial 'personal 154.5h (7085 jobs'
+  # every pool query, hours, jobs and top workflow, moves hosted="true" series to that pool
+  run grep -c 'queue_seconds' "$SANDBOX/curl.log"
+  assert_output 3
+  run grep -c 'label_replace(.*"pool", "github-hosted", "hosted", "true")' "$SANDBOX/curl.log"
+  assert_output 3
 }
 
 @test "bottleneck --check pools: no bound or an unreadable Prometheus exits 2, never a quiet pass (ar-5153)" {
@@ -304,14 +320,57 @@ esac"
   assert_output '[]'
 }
 
-@test "bottleneck --check with no name runs the stall, wait and pool checks, one line each, the worse exit code (ar-5153)" {
+# stub_low <topic hours>...: Prometheus answers the low-water query with those dispatch topics' hours
+stub_low() {
+  local r="" a
+  for a in "$@"; do r+="{\"metric\":{\"topic\":\"${a% *}\"},\"value\":[1,\"${a#* }\"]},"; done
+  stub_prom "echo '{\"status\":\"success\",\"data\":{\"result\":[${r%,}]}}'"
+}
+
+@test "bottleneck --check low-water: says its hours on every pass and trips past low_water_hours_max, the most-under topic counting (ar-9453)" {
+  stub_low "agents_a_summary_dispatch 13.5" "agents_b_summary_dispatch 2"
+  printf '%s\n' low_water_hours_max=12 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 1
+  assert_output 'queue under low water 13.5h of the last 24h, past the 12h bound'
+  # NEGATIVE CONTROL: the same hours at the bound pass, and still say their hours
+  printf '%s\n' low_water_hours_max=13.5 > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_success
+  assert_output 'queue under low water 13.5h of the last 24h, inside the 13.5h bound'
+  # a queue never under its low water has no row and reads 0
+  stub_low "agents_a_summary_dispatch 0"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_success
+  assert_output 'queue under low water 0h of the last 24h, inside the 13.5h bound'
+}
+
+@test "bottleneck --check low-water: no bound, an unreadable Prometheus or no dispatch series exits 2, never a quiet pass (ar-9453)" {
+  stub_low "agents_a_summary_dispatch 30"
+  : > "$KPI_THRESHOLDS"
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no low_water_hours_max'
+  printf '%s\n' low_water_hours_max=12 > "$KPI_THRESHOLDS"
+  stub_prom 'exit 22'
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no dispatch series'
+  stub_low
+  run "$SUBJECT" bottleneck --check low-water
+  assert_failure 2
+  assert_output --partial 'no dispatch series'
+}
+
+@test "bottleneck --check with no name runs the stall, wait, pool and low-water checks, each its line, the worst exit code (ar-5153, ar-9452, ar-9453)" {
   standing_fixture
-  stub_pools "unity 30.5 61"
-  printf '%s\n' stalled_session_hours_max=0.5 waiting_session_hours_max=0.5 pool_wait_hours_max=24 > "$KPI_THRESHOLDS"
+  low_rows='{"metric":{"topic":"agents_a_summary_dispatch"},"value":[1,"2"]}' stub_pools "unity 30.5 61"
+  printf '%s\n' stalled_session_hours_max=0.5 waiting_session_hours_max=0.5 pool_wait_hours_max=24 low_water_hours_max=24 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 1
   assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
   assert_line 'pool waits past 24 job-hours over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
+  assert_line 'queue under low water 2h of the last 24h, inside the 24h bound'
   # one check unreadable beats the other tripping
   printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check

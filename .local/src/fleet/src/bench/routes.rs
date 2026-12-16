@@ -26,7 +26,7 @@ pub(crate) fn is_ifs(c: char) -> bool {
 }
 
 /// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
-fn say(msg: &str) {
+pub(super) fn say(msg: &str) {
     if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
         eprintln!("fleet-bench: {msg}");
     }
@@ -442,7 +442,7 @@ impl Ctx {
                 self.watch_title(name, &SHAPE_SINCE.to_string())
             ),
             "alert" => format!(
-                "check(alert): {name} firing, {} tripped since 2026-01-01, expected: -",
+                "check(alert): {name} firing since 2026-01-01, {} tripped since 2026-01-01, expected: -",
                 self.alert_watch
             ),
             "runner" => format!("fix(runner): {name} is FAILED: -"),
@@ -557,25 +557,54 @@ impl Ctx {
         note
     }
 
-    /// triage_route: each `key TAB text TAB priority` row (`rows` as a here-string reads it) with
-    /// its route, cause and item tags. The first table line whose ERE matches the text decides; no
-    /// match, or a route it does not know, is route `-` and cause `-`, or for a watch
+    /// triage_route: each `key TAB text TAB priority [TAB fault]` row (`rows` as a here-string
+    /// reads it) with its route, cause and item tags. The first table line whose ERE matches the text
+    /// decides; no match, or a route it does not know, is route `-` and cause `-`, or for a watch
     /// `check(watch):<name>` hashed. The cause is that line's ERE hashed, or with a capture group the
     /// row's kind plus the value, so one line names one cause per runner or watch; a watch's
-    /// `fault:`, else its failing signature (watch_red_sig), joins it.
+    /// `fault:`, else its failing signature (watch_red_sig), joins it. A row whose producer names
+    /// the fault it is a symptom of (the key of that fault's row: a runner's unit names the runner)
+    /// takes that fault's cause, so fleet-triage files one row for both; its route stays its own.
+    /// The fault's cause is that of the row in `rows` it names (the same key, or a row of the same
+    /// watch in either key form), else the one the fault's key routes to alone.
     pub fn triage_route(&mut self, rows: &str) -> String {
-        rows.strip_suffix('\n')
+        let rows: Vec<Vec<String>> = rows
+            .strip_suffix('\n')
             .unwrap_or(rows)
             .split('\n')
-            .map(|row| self.route_row(row))
-            .collect()
+            .map(|row| tab_read(row, 4))
+            .collect();
+        let own: Vec<(Option<String>, String)> = rows
+            .iter()
+            .map(|f| (self.key_watch(&f[0]), self.cause_of(&f[0], &f[1])))
+            .collect();
+        let mut out = String::new();
+        for (f, (_, mine)) in rows.iter().zip(&own) {
+            let cause = match f[3].as_str() {
+                "" => mine.clone(),
+                fault => {
+                    let watch = self.key_watch(fault);
+                    let peer = rows
+                        .iter()
+                        .zip(&own)
+                        .find(|(g, (w, _))| g[0] == fault || (watch.is_some() && *w == watch));
+                    Some(match peer {
+                        Some((_, (_, c))) => c.clone(),
+                        None => self.cause_of(fault, fault),
+                    })
+                    .filter(|c| c != "-")
+                    .unwrap_or_else(|| mine.clone())
+                }
+            };
+            out += &self.route_row(f, cause);
+        }
+        out
     }
 
-    /// One row's routed line (triage_route's loop body).
-    fn route_row(&mut self, row: &str) -> String {
-        let f = tab_read(row, 3);
-        let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
-        let watch = self.key_watch(&key);
+    /// The cause a row with this key and text routes to, `-` when it routes nowhere (route_row's
+    /// rule, and the cause a symptom's named fault gives it).
+    fn cause_of(&mut self, key: &str, text: &str) -> String {
+        let watch = self.key_watch(key);
         // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
         let sig = match watch.as_deref() {
             Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
@@ -585,27 +614,38 @@ impl Ctx {
             },
             None => String::new(),
         };
-        let with_fault = |s: String| s + &sig;
-        let hit = self.triage_line(&text).and_then(|i| {
-            let fix = self.line(i).fix.replace('#', "no.");
-            self.route_note(i, &fix).map(|note| (i, fix, note))
-        });
-        let Some((i, fix, mut note)) = hit else {
-            let cause = match &watch {
-                Some(n) => short_sha(&with_fault(format!("check(watch):{n}"))),
+        let hit = self
+            .triage_line(text)
+            .filter(|&i| route_known(&self.line(i).route));
+        let Some(i) = hit else {
+            return match watch {
+                Some(n) => short_sha(&format!("check(watch):{n}{sig}")),
                 None => "-".into(),
             };
-            return format!("{key}\t{text}\t{pri}\t-\t{cause}\t\n");
         };
         let l = self.line(i);
-        let (route, skill, tags) = (l.route.clone(), l.skill.clone(), l.tags.clone());
-        let g1 = l.ere.group(&text, 1);
+        let g1 = l.ere.group(text, 1);
         let re = match (g1.is_empty(), text.find(':')) {
             (true, _) => l.re.clone(),
             (false, Some(c)) => format!("{}:{g1}", &text[..c]),
             (false, None) => l.re.clone() + &g1,
         };
-        let cause = short_sha(&with_fault(re));
+        short_sha(&(re + &sig))
+    }
+
+    /// One row's routed line under `cause` (triage_route's loop body).
+    fn route_row(&mut self, f: &[String], cause: String) -> String {
+        let (key, mut text, pri) = (f[0].clone(), f[1].clone(), f[2].clone());
+        let watch = self.key_watch(&key);
+        let hit = self.triage_line(&text).and_then(|i| {
+            let fix = self.line(i).fix.replace('#', "no.");
+            self.route_note(i, &fix).map(|note| (i, fix, note))
+        });
+        let Some((i, fix, mut note)) = hit else {
+            return format!("{key}\t{text}\t{pri}\t-\t{cause}\t\n");
+        };
+        let l = self.line(i);
+        let (route, skill, tags) = (l.route.clone(), l.skill.clone(), l.tags.clone());
         let owned = after(&route, "owned:").is_some();
         if watch.is_some() {
             note = watch_note(&route, &fix).unwrap_or(note);
@@ -623,7 +663,8 @@ impl Ctx {
         format!("{key}\t{text}{hashtags}\t{pri}\t{route}\t{cause}\t{extra}\n")
     }
 
-    /// The note route line `i` adds to a row, `None` for a route the table does not know (said).
+    /// The note route line `i` adds to a row, `None` for a route the table does not know (said;
+    /// route_known is the same set).
     fn route_note(&self, i: usize, fix: &str) -> Option<String> {
         let l = self.line(i);
         Some(match l.route.as_str() {
@@ -781,6 +822,13 @@ pub(crate) fn listed(dir: &str, ext: &str) -> Vec<(String, String)> {
 }
 
 /// A cause: `sha256sum`'s first 8 hex digits of `s`.
+/// A route the table may name: route_note writes a note for each of these and says the rest.
+fn route_known(r: &str) -> bool {
+    matches!(r, "agent" | "script" | "alert")
+        || after(r, "human:").is_some()
+        || after(r, "owned:").is_some()
+}
+
 fn short_sha(s: &str) -> String {
     crate::sha256::hex(s.as_bytes())[..8].to_string()
 }
@@ -1057,6 +1105,80 @@ mod tests {
         assert!(
             out.contains(&short_sha("check(watch):q fault:a_b")),
             "a declared fault: wins over the RED line: {out}"
+        );
+    }
+
+    // Negative control (P3): a gc unit failure and a gc runner failure are one fault. The unit's
+    // row names the runner's key as its fault, so both route to one cause; at HEAD they were two.
+    #[test]
+    fn a_symptom_takes_the_cause_of_the_fault_it_names() {
+        let s = Scratch::new("routes-symptom");
+        routes(
+            &s,
+            &[
+                "^fix.runner.: ([a-z-]+) is\tagent\tfleet-runners\tread",
+                "^fix.unit.: ([^ ]+) failed\tagent\t-\tunit",
+            ],
+        );
+        let mut c = ctx(&s);
+        let cause =
+            |c: &mut Ctx, row: &str| tab_read(c.triage_route(row).trim_end_matches('\n'), 6);
+        let runner = cause(
+            &mut c,
+            "fix(runner): gc is\tfix(runner): gc is FAILED: x\t#high",
+        );
+        assert_eq!(runner[4], short_sha("fix(runner):gc"));
+        let unit = "fix(unit): agentctl@gc.service failed\tfix(unit): agentctl@gc.service failed: exit\t#high";
+        let alone = cause(&mut c, unit);
+        assert_eq!(
+            alone[4],
+            short_sha("fix(unit):agentctl@gc.service"),
+            "no fault named: its own"
+        );
+        let joined = cause(&mut c, &format!("{unit}\tfix(runner): gc is"));
+        assert_eq!(
+            joined[4], runner[4],
+            "one cause for the unit and its runner"
+        );
+        assert_eq!(joined[3], "agent", "the route stays the unit's own");
+        assert!(
+            joined[1].contains("fix: unit"),
+            "and so does its note: {}",
+            joined[1]
+        );
+        let nowhere = cause(&mut c, &format!("{unit}\tlock held"));
+        assert_eq!(
+            nowhere[4], alone[4],
+            "a fault that routes nowhere leaves the row's own cause"
+        );
+    }
+
+    #[test]
+    fn a_symptom_takes_the_cause_its_fault_row_has_in_the_same_pass() {
+        let s = Scratch::new("routes-symptom-peer");
+        write(&s.0.join("watches/nightly.yaml"), "name: nightly\n");
+        routes(
+            &s,
+            &["^check.watch.: nightly tripped since d: boom\tagent\t-\tread"],
+        );
+        let mut c = ctx(&s);
+        let watch = "check(watch): nightly tripped since\tcheck(watch): nightly tripped since d: boom\t#high";
+        let hold = "fix(hold): liveness-1 went red\tfix(hold): liveness-1 went red after x\t#high\tcheck(watch): nightly tripped since";
+        let alone = tab_read(c.triage_route(hold).trim_end_matches('\n'), 6)[4].clone();
+        assert_eq!(
+            alone,
+            short_sha("check(watch):nightly"),
+            "no fault row: the fault's key alone"
+        );
+        let both = c.triage_route(&format!("{watch}\n{hold}\n"));
+        let causes: Vec<String> = both.lines().map(|l| tab_read(l, 6)[4].clone()).collect();
+        assert_eq!(
+            causes[0],
+            short_sha("^check.watch.: nightly tripped since d: boom")
+        );
+        assert_eq!(
+            causes[1], causes[0],
+            "the watch row's own cause, as routed from its text"
         );
     }
 

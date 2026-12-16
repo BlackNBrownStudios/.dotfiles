@@ -59,7 +59,7 @@ function runsTable(o) {
     const open = bldKey(r) === t.sel, L = tblLinks(t.data.table, n);
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
-      `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
+      `<td class="n">${when(r.started)}</td><td>${statePill(r.state, r.level)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
       `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
@@ -157,7 +157,7 @@ function runJobsTab(tab, el, id, owner, run, render) {
 
 const RJOB_CELLS = {
   job: (j) => td("wrap", esc(j.name)),
-  result: (j) => td(j.conclusion ? lastClass(j.conclusion) : "muted", esc(j.conclusion || "running")),
+  result: (j) => td("", statePill(j.conclusion || "running", conclusionLevel(j.conclusion))),
   class: (j) => td("muted", esc(j.class)),
   wait: (j) => td("n", esc(j.wait_text)),
   took: (j) => td("n", esc(j.took_text)),
@@ -373,8 +373,8 @@ const PIP_HINT = "search, or repo:unity-core-playground trigger:cron nightly:on"
 const PIP_COLS = { state: ["state"], repo: ["repo"], pipeline: ["pipeline"], trigger: ["trigger"], nightly: ["nightly"], schedule: ["schedule"], next: ["next", "n", true],
   last: ["last run"], pass: ["pass", "n", true], runs: ["runs", "n"], usual: ["usual", "n"], p90: ["p90", "n"] };
 const pipKey = (r) => `${r.repo}|${r.file}`;
-const pipClass = (state) => (state === "red" ? "bad" : state === "amber" ? "warn" : state === "off" ? "muted" : "");
-const lastClass = (c) => (c === "failure" || c === "timed_out" || c === "startup_failure" ? "bad" : c === "success" ? "" : "warn");
+// A pipeline's state (hub_core::pipelines: red, amber, ok, off) as its pill's level.
+const pipLevel = (state) => (state === "red" ? "bad" : state === "amber" ? "warn" : state === "off" ? "neutral" : "ok");
 // A next start within six days is its weekday and 24h time, as the schedule cell words it ("00:00
 // daily"); the full stamp was wide enough to push USUAL and P90 off a 1400px page.
 function nextAt(t) {
@@ -384,7 +384,7 @@ function nextAt(t) {
 // The cells by column (Row::COLUMNS order); `L` is the row's links. A night member's next start
 // and schedule open its runner's Schedules row (Kind::Schedule), a cron's its own.
 const PIP_CELLS = {
-  state: (r) => `<td class="${pipClass(r.state)}" title="${esc(r.why)}">${esc(r.state)}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
+  state: (r) => `<td title="${esc(r.why)}">${statePill(r.state, pipLevel(r.state))}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
   repo: (r, L) => td("", tblLink(L.repo, r.project)),
   pipeline: (r) => `<td class="wrap" title="${esc(r.file)}">${esc(r.pipeline)}</td>`,
   trigger: (r) => td("muted", esc(r.trigger) || "-"),
@@ -393,7 +393,7 @@ const PIP_CELLS = {
   next: (r, L) => `<td class="n"${r.next ? ` title="${stamp(r.next)}"` : ""}>${r.next ? tblLink(L.next, nextAt(r.next)) : "-"}</td>`,
   // Its age, as the mockup's "fail 3d": a full stamp was the widest cell and pushed USUAL and P90
   // off a 1400px page; the stamp is the tooltip.
-  last: (r, L) => `<td class="${lastClass(r.last_result)}" title="${r.last ? stamp(r.last) : ""}">${r.last ? tblLink(L.last, `${r.last_result || "?"} ${ageMin((Date.now() - tms(r.last)) / 6e4) || "now"}`) : "-"}</td>`,
+  last: (r, L) => `<td title="${r.last ? stamp(r.last) : ""}">${r.last ? `${statePill(r.last_result || "?", conclusionLevel(r.last_result))} ${tblLink(L.last, ageMin((Date.now() - tms(r.last)) / 6e4) || "now")}` : "-"}</td>`,
   pass: (r) => td(`n ${r.pass == null ? "muted" : r.pass < 70 ? "bad" : r.pass < 90 ? "warn" : ""}`, r.pass == null ? "-" : r.pass + "%"),
   runs: (r) => td("n", r.runs),
   usual: (r) => td("n muted", secs(r.usual)),
@@ -424,7 +424,7 @@ const prun = tblTab({
 });
 const PRUN_CELLS = {
   started: (x, L) => td("n", tblLink(L.started, stamp(x.started))),
-  result: (x) => td(lastClass(x.conclusion || ""), esc(x.conclusion || x.state)),
+  result: (x) => td("", statePill(x.conclusion || x.state, conclusionLevel(x.conclusion))),
   branch: (x) => td("wrap muted", esc(x.branch)),
   event: (x) => td("muted", esc(x.event)),
   title: (x) => td("wrap", esc(shownFull(x.title))),
@@ -457,7 +457,9 @@ function pipBody(t) {
 
 // The opened pipeline: why it is in its state, then what /api/pipelines/detail says once read.
 function pipDetail(r, o) {
-  let html = `<div class="sdet"><div class="cline ${pipClass(r.state)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
+  // The why is a sentence, hued as levelClass text; the state word itself is the row's pill.
+  const tone = pipLevel(r.state);
+  let html = `<div class="sdet"><div class="cline ${levelClass(tone)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
   if (!o || o.key !== pipKey(r)) return html + `<div class="cline muted">reading...</div></div>`;
   if (o.err) return html + `<div class="cline down">${esc(o.err)}</div></div>`;
   if (!o.d) return html + `<div class="cline muted">reading...</div></div>`;
@@ -536,7 +538,8 @@ const tstKey = (run, r) => `${run.id}|${r.tier}|${r.suite}`;
 // the columns after it off a 1400px page: it may break after each dot.
 const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
 const testTime = (s) => (s >= 60 ? secs(s) : s > 0 ? `${s.toFixed(s < 10 ? 2 : 0)}s` : "-");
-const testClass = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : "");
+// A test case's result (hub_core::junit: passed, failed, quarantined, skipped) as its pill's level.
+const testLevel = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : result === "passed" ? "ok" : "neutral");
 
 // A class's recent results, oldest first, as one small block each (hub-core's `history` on the
 // suite row: passed, failed, skipped or quarantined), with its flake rate (`flake`, percent).
@@ -553,7 +556,7 @@ function histCell(r) {
 function suiteRow(r, run, hist) {
   const key = tstKey(run, r), open = key === tst.sel;
   const row = `<tr class="sr${open ? " sel" : ""}" data-skey="${esc(key)}">` +
-    `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.tier)}</td><td class="wrap">${dotted(r.suite)}</td>` +
+    `<td>${statePill(r.state, r.level)}</td><td>${esc(r.tier)}</td><td class="wrap">${dotted(r.suite)}</td>` +
     `<td class="n">${r.tests}</td><td class="n ${r.failed ? "bad" : "muted"}">${r.failed}</td><td class="n ${r.quarantined ? "warn" : "muted"}">${r.quarantined || 0}</td><td class="n muted">${r.skipped}</td><td class="n">${testTime(r.time)}</td>` +
     `${hist ? histCell(r) : ""}</tr>`;
   return open ? row + suiteDetail(r, run, hist) : row;
@@ -567,7 +570,7 @@ function suiteDetail(r, run, hist) {
 }
 
 function casesBody(d) {
-  const lines = d.cases.map((t) => `<div class="cline"><span class="${testClass(t.result)}">${esc(t.result)}</span> ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
+  const lines = d.cases.map((t) => `<div class="cline">${statePill(t.result, testLevel(t.result))} ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
     (t.message ? `<pre class="joblog">${esc(t.message)}</pre>` : "") + `</div>`).join("");
   return lines || `<div class="muted">${d.table.total ? "No test matches." : "No tests in this suite."}</div>`;
 }
@@ -693,8 +696,8 @@ function flkHead(f) {
 function flkBody(f) {
   const t = f.table, rows = f.rows || [];
   if (!rows.length) return `<div class="panel">${t.total ? "No case matches." : f.error ? "No score to list." : "No case is scored."}</div>`;
-  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
-    `<td class="n"${r.flips.endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(r.flips)}</td>` +
+  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td>${statePill(r.verdict, r.level)}</td><td class="n">${esc(shownFull(r.fails))}</td><td class="n">${esc(shownFull(r.bound))}</td>` +
+    `<td class="n"${shownFull(r.flips).endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(shownFull(r.flips))}</td>` +
     `<td class="${r.cause ? "" : "muted"}">${esc(r.cause || "-")}</td><td class="wrap muted">${esc((r.patterns || []).join(" ")) || "-"}</td></tr>`;
   return tblPanel(tblHead(t, FLK_COLS), rows.map(row));
 }

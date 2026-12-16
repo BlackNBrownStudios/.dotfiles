@@ -408,7 +408,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
   let h = draw();
   assert.match(h, /<h3 class="sec">running <span class="n">9<\/span><\/h3>/);
   assert.deepEqual(heads(h), ["title", "project", "run", "pr", "ci"]);
-  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td><td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td><td class="bad">fail<\/td>/, "run, the PR linked, a failed CI red");
+  assert.match(h, /data-slug="r1">.*?<td class="n">42m<\/td><td><a href="https:\/\/github\.com\/o\/r\/pull\/7"[^>]*>r#7<\/a><\/td><td><span class="cchip state bad">Fail<\/span><\/td>/, "run, the PR linked, a failed CI red pill");
   // NEGATIVE CONTROL: a row with no PR or CI draws a dash in each, never a blank hue.
   assert.match(h, /data-slug="s1">.*?<td class="n">2h10<\/td><td class="muted">-<\/td><td class="muted">-<\/td>/);
   const pr = [item("p1", { state: "review", waits_for: "merge of o/r#9", timing: { in_state: 75 } })];
@@ -1009,7 +1009,7 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     run(`st.waiting = null`);
     assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
     // The rows Home lists for it (GET /api/home/need): each ask draws its card, Answer and Park.
-    const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: "Ship it?", options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
+    const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: { role: "note", text: "Ship it?" }, options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
     asked = [];
     reply = (url) => (url.startsWith("/api/home/need") ? [{ kind: "ask", label: "Question", ask }, { kind: "ask", label: "Question", ask: { ...ask, id: "A2" } }] : {});
     run("readNeed()");

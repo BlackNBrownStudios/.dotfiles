@@ -214,13 +214,13 @@ takeover_sample() {
 
 # close_items_sample: the only-item step's named step, done. A row whose only blocker is its own queue
 # item, still open with every phase done or queued (`close.items`, CLOSE_JQ's only-item step), once quiet
-# FLEET_IDLE_CLOSE_MIN gets `agent-queue move <slug> done --status ok --if running`, so its close verdict
+# FLEET_IDLE_CLOSE_MIN gets `agent-queue move <slug> done --status ok --if running --why ...` (a no-pr close records its why, ar-9097), so its close verdict
 # reads now and close_sample closes it in the same pass (2026-11-18: agent-22 sat 7h on its item, nudged
 # and never closed). Not manual (its verdict is keep, as is a fresh stay), not a worker's row (its queue is on its machine),
 # AGENT_QUEUE_START=0 (the shepherd starts nothing; the close still queues the rows after its item, pull_after). agent-queue refuses an item with a partial landing or
 # an open PR: that refusal is logged and left to the nudge and escalation, and tried again after FLEET_IDLE_CLOSE_MIN
 # (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
-# item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
+# item whose watch still trips, or with no watch whose cause triage still lists (red_close_check), is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
 # (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
 # item once the watch reads OK (ar-7901). An item whose open PR waits on its validate item's verdict is refused
 # with exit 7 (AQ_EX_VALIDATE_OPEN) and parked in review the same way; the verdict's agent-land closes it (ar-8576).
@@ -232,11 +232,12 @@ close_items_sample() {
     # A refused or failed move waits FLEET_IDLE_CLOSE_MIN before the next try: a lock held for a moment is
     # retried, and a refusal is logged once an hour, not at every check.
     [ -z "$(find "$failed/$sid.$slug" -mmin "-$FLEET_IDLE_CLOSE_MIN" 2>/dev/null)" ] || continue
-    rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running 2>&1)" || rc=$?
+    rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running --why "shepherd close: every phase of its plan is done or queued, nothing left to land" 2>&1)" || rc=$?
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
       6 | 7) why="its watch still trips; reap closes it once the watch reads OK"
+         case "$out" in *"whose cause"*) why="its cause is still red; reap closes it once triage no longer lists it" ;; esac
          [ "$rc" = 6 ] || why="its PR waits on its validate item's verdict, whose landing closes it"
          rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
          case "$rc" in

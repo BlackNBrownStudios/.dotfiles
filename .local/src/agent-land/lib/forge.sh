@@ -18,12 +18,29 @@ gh_read() {
 # gh: gh with its stderr held back unless it fails. The steps capture 2>&1 so a failure's last line
 # names the error, and gh 2.105 writes an "event listen" hint to stderr on a SUCCESSFUL pr view and
 # api call, which read into the PR fields and the attributed file list (2026-11-19).
+# A checkout reaped under a running landing leaves no cwd, and every sh or bash started there prints a
+# "shell-init: ... getcwd" warning: the gh wrapper's helpers after gh's own error, so a step's lastline
+# named the warning and a network error was never read again, and the rm below (Claude's rm-guard is a
+# sh script) on a success too, into a caller's 2>&1 and on to jq (ar-9819). So the whole call runs from
+# / (off_reaped).
 gh() {
+  pwd -P >/dev/null 2>&1 || { (off_reaped gh "$@"); return; }
   local err rc=0
   err=$(mktemp) || return
   command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
   rm -f "$err"
   return "$rc"
+}
+
+# off_reaped CMD...: CMD, run in a subshell. A cwd reaped under the landing is left for /, with the PR's
+# repo in GH_REPO for CMD, as the checkout named it before (pr_ref, from the PR's URL); -R, when R
+# carries it, still wins. A cwd that is still there runs CMD as it is.
+off_reaped() {
+  if ! pwd -P >/dev/null 2>&1; then
+    cd / 2>/dev/null || return
+    [[ "${pr_ref:-}" != */*#* ]] || [ -n "${GH_REPO:-}" ] || local -x GH_REPO="${pr_ref%#*}"
+  fi
+  "$@"
 }
 
 fj_detect() {
@@ -195,8 +212,23 @@ pr_queue_wait() {
     fi
     sleep "$QUEUE_POLL"
   done
+  queue_stall_stamp "$1"
   echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
   return 1
+}
+
+# queue_stall_stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not the PR's
+# fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own board row). The
+# item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch own_parked_pr reads
+# (queue_stall_held): the item stays parked while the base tip has not moved, and its try is given back once
+# per head when it does. No item, or
+# a tip read that fails, stamps nothing, and the try counts as before.
+queue_stall_stamp() {
+  local tip
+  [ -n "${item:-}" ] || return 0
+  tip=$(timeout 30 git ls-remote origin "refs/heads/$base" 2>/dev/null | awk -v r="refs/heads/$base" '$2 == r { print $1 }')
+  [ -n "$tip" ] || return 0
+  aq_retry set "$item" "queue_stall=$1 $base $tip $(date +%s)" >/dev/null 2>&1 || return 0
 }
 
 # queue_removed WHY WHO RUN HAND READERR JOBS: what the lander does about a PR the queue removed unmerged, one line
@@ -415,9 +447,9 @@ pr_open_listed() {
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
-  local host out rows all='' page=1
+  local host hosts out rows all='' page=1
   host=${fj%%/*}
-  [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
+  if [ -z "$host" ]; then hosts=$(so_forgejo_hosts) || { echo "the Forgejo host list could not be read (fleet-forge, above)"; return 1; }; read -r host _ <<<"$hosts"; fi
   [ -n "$host" ] || { echo '[]'; return 0; }
   if [ -z "$fj" ] && out=$("${SO_CURL:-curl}" -s -w '\n%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null) &&
     [ "${out##*$'\n'}" = 404 ] && [[ "$(jq -rR 'fromjson? | .message? // empty' <<<"${out%$'\n'*}" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]]; then
@@ -475,7 +507,8 @@ pr_checks_watch() {
     left=$(($1 - $(land_waited) + t0))
     [ "$left" -gt 0 ] || return 124
     rc=0
-    out=$(timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    # timeout runs the gh on PATH, not the gh() above, so it leaves a reaped cwd itself.
+    out=$(off_reaped timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
     [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
     sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
   done

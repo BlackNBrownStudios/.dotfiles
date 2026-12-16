@@ -327,7 +327,7 @@ const qColSet = () => Q_COLS[qst.only === "waiting" ? "waiting" : qst.state] || 
 const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
 
 // The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
-const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td${["bad", "warn"].includes(i.ci_tone) ? ` class="${i.ci_tone}"` : ""}>${esc(i.ci)}</td>`;
+const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td>${statePill(i.ci, i.ci_tone)}</td>`;
 
 // The PR cell: hub-core's label as a link; a done item with no recorded merge says so on hover.
 function qPrCell(i) {
@@ -356,6 +356,9 @@ function qTitleCell(i) {
   return sub ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
 }
 
+// A done item's status (agent-queue: ok, failed, or how it ended) as its pill's level.
+const qDoneLevel = (s) => (s === "failed" ? "bad" : !s || s === "ok" ? "ok" : "neutral");
+
 // One cell of a row, by the column's key.
 function qCell(key, i, links) {
   const t = i.timing || {};
@@ -366,7 +369,7 @@ function qCell(key, i, links) {
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
     case "hold": return qHoldCell(i);
     case "stage": return `<td>${esc(qStageWord(i._row.stage) || "-")}</td>`;
-    case "status": return i.state === "done" ? `<td${i.status === "failed" ? ` class="bad"` : ""}>${esc(i.status || "ok")}</td>` : `<td>${esc(i.state_word || i.state)}</td>`;
+    case "status": return `<td>${i.state === "done" ? statePill(i.status || "ok", qDoneLevel(i.status)) : statePill(i.state_word || i.state)}</td>`;
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);

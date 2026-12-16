@@ -207,9 +207,9 @@ pub fn shepherd_page(
                         t => dur_secs((now - t as i64) as f64).into(),
                     },
                     if l.unhandled {
-                        cell(format!("unhandled: {}", l.line), p.warn())
+                        cell(format!("unhandled: {}", l.ledger_line), p.warn())
                     } else {
-                        l.line.clone().into()
+                        l.ledger_line.clone().into()
                     },
                 ]
             })
@@ -1054,9 +1054,9 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                 };
                 out.push(clip_line(
                     Line::from(vec![
-                        Span::raw(format!("  {at} {} ", t.action)),
+                        Span::raw(format!("  {at} {} ", t.verb)),
                         Span::styled(format!("{}{to} ", t.from), p.dim()),
-                        Span::raw(t.text.clone()),
+                        Span::raw(t.text.full().to_string()),
                     ]),
                     w,
                 ));

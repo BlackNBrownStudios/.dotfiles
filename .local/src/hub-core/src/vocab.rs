@@ -7,6 +7,14 @@
 pub use agent_core::vocab::Vocab;
 use serde::{Deserialize, Serialize};
 
+/// The words two or more tables print the same way: the state filter that keeps every row, the
+/// human (a hold's owner, a check that only a person signs off), a source that is not there, and a
+/// check that does not exist yet (a TODO, never a failure: rule 6).
+pub const ALL: &str = "all";
+pub const HUMAN: &str = "human";
+pub const MISSING: &str = "missing";
+pub const NOT_YET: &str = "not yet";
+
 /// The Queue table's STATE words that need saying: an item not started (`queue::State::Queued`),
 /// and a running or review item that is stuck (`queue::QueueRow::state_word`).
 pub const QUEUE: &[(&str, &str)] = &[
@@ -20,8 +28,8 @@ pub const QUEUE: &[(&str, &str)] = &[
     ),
     ("stalled", "its session is STALLED"),
     ("no session", "running 10m+, and no session works it"),
-    ("PR red, escalated", "its fix-ci tries are spent; an agent row (#red #escalate) on its board owns it"),
-    ("PR green, escalated", "its land tries are spent; an agent row (#red #escalate) on its board owns it"),
+    ("PR red, escalated", "its fix-ci tries are spent; it waits on your answer to one ask: retry or close"),
+    ("PR green, escalated", "its land tries are spent; it waits on your answer to one ask: retry or close"),
 ];
 
 /// A job that has not started (`jobs::State::Queued`), the Jobs table's STATE.

@@ -373,7 +373,7 @@ fn enter_on_a_machines_row_opens_its_page_and_esc_comes_back() {
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::machine_page::MachinePage {
         host: want.clone(),
-        head: format!("{want}, local, up"),
+        head: hub_core::display::Shown::sub(&format!("{want}, local, up")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Machine(
@@ -444,7 +444,7 @@ fn enter_on_a_pools_row_opens_its_page_a_link_and_tab_request_do_too_and_esc_com
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::pool_page::PoolPage {
         pool: want.clone(),
-        head: format!("{want}, 1/3 busy, 2 waiting"),
+        head: hub_core::display::Shown::sub(&format!("{want}, 1/3 busy, 2 waiting")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Pool(

@@ -135,7 +135,7 @@ mod tests {
     fn fixture() -> PoolPage {
         PoolPage {
             pool: "unity".into(),
-            head: "unity, 1 running, 2 waiting".into(),
+            head: hub_core::display::Shown::sub("unity, 1 running, 2 waiting"),
             parts: vec![
                 Part::new("Waiting", "2 jobs, the oldest 15m").warn(true),
                 Part::new("Grafana", "the CI runners board")
@@ -143,7 +143,7 @@ mod tests {
             ],
             machines: vec![Machine {
                 host: "workstation".into(),
-                place: "local".into(),
+                site: "local".into(),
                 state: "up".into(),
                 ..Default::default()
             }],

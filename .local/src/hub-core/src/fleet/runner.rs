@@ -142,11 +142,13 @@ pub struct Watch {
 pub const REASON_CHARS: usize = 140;
 
 impl Watch {
-    /// The hue of a state word: `TRIP` and `ERROR` red, `OK` green, anything else (`new`) grey.
-    pub fn level_of(state: &str) -> crate::vocab::Level {
+    /// The hue of a watch: `TRIP` red only at a red severity (`alerts::sev_hue`, urgent), else
+    /// amber; `ERROR` (it could not check) amber; `OK` green; anything else (`new`) grey.
+    pub fn level_of(state: &str, severity: &str) -> crate::vocab::Level {
         use crate::vocab::Level;
         match state {
-            "TRIP" | "ERROR" => Level::Bad,
+            "TRIP" if crate::alerts::sev_hue(severity) == crate::home::Level::Red => Level::Bad,
+            "TRIP" | "ERROR" => Level::Warn,
             "OK" => Level::Ok,
             _ => Level::Neutral,
         }
@@ -609,10 +611,10 @@ pub fn ingest(text: &str, cut: bool, at: i64) -> Extras {
             continue;
         };
         oldest = oldest.min(t);
-        if t < at - WEEK || !INTAKE.contains(&s.action.as_str()) {
+        if t < at - WEEK || !INTAKE.contains(&s.verb.as_str()) {
             continue;
         }
-        *counts_7d.entry(s.action.clone()).or_default() += 1;
+        *counts_7d.entry(s.verb.clone()).or_default() += 1;
         steps.push(s);
     }
     steps.reverse();
@@ -710,7 +712,7 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
             let out = read(&name, "out");
             let state = if st.is_empty() { "new".into() } else { st };
             Some(Watch {
-                level: Watch::level_of(&state),
+                level: Watch::level_of(&state, &severity),
                 state,
                 severity,
                 project: field(&yaml, "project"),
@@ -1075,7 +1077,7 @@ mod tests {
                     [("filed", 1), ("left", 1), ("moved", 1)]
                 );
                 assert_eq!(
-                    steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+                    steps.iter().map(|s| s.text.full()).collect::<Vec<_>>(),
                     ["two", "one", "one"]
                 );
                 assert!(!partial);

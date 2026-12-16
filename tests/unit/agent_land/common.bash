@@ -163,6 +163,8 @@ dir=''
 case "$1" in
 rev-list)
   # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  # merges.parents: "<merge> <parent1> <parent2>" a line, the head's merges past a reviewed head (rev-list --merges --parents)
+  case "$*" in *' --parents '*) cat "$NOTES_FIXTURE/merges.parents" 2>/dev/null; exit 0 ;; esac
   case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
@@ -205,7 +207,10 @@ merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo
 # push.fail: git push is refused, printing the file's text on stderr as a pre-push hook and git would
 push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&2; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
-merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
+# merge.tree: the tree git's own merge of two parents makes (merge-tree --write-tree), when it differs from the
+# merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
+merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
+  [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
@@ -287,8 +292,9 @@ EOF
   export SHAPE_GROW="$SANDBOX/bin/shape-grow"
 }
 
-# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's `notes ingest record` lines
-board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' || true; }
+# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id), the chain's `notes ingest record` lines
+# and the prs step's retire of agent-land's own fix(ledger) row (listed_repo), which every landing runs
+board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' -e '^notes ptask [^ ]* --agent retire --origin agent-land --within ledger:' || true; }
 # ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too

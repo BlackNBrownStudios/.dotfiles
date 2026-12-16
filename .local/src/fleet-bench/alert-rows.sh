@@ -10,18 +10,29 @@ alert_id() {
   printf '%s' "${id//[^A-Za-z0-9._\/-]/_}"
 }
 
-# triage_alerts -> "<alertname> TAB <id>" for each alert the aggregate watch (TRIAGE_ALERT_WATCH) lists
-# in its evidence, one probe line each: the alert name, then its host or other label, then an optional
-# kind (joined to the id with "/"). Nothing unless the watch is TRIP and its evidence names an alert.
-# The id is cut to a token a board title can carry (alert_id).
+# triage_alerts -> "<alertname> TAB <id> TAB <firing start>" for each alert the aggregate watch
+# (TRIAGE_ALERT_WATCH) lists in its evidence, one probe line each: the alert name, then its host or other
+# label, then an optional kind (joined to the id with "/"). Nothing unless the watch is TRIP and its
+# evidence names an alert. The id is cut to a token a board title can carry (alert_id); the firing start
+# is the earliest `since:` line the probe printed for the row (as alert_trip reads it), empty when none,
+# and dates the row's title (ar-9641).
 triage_alerts() {
-  local o="$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.out" name id rest
+  local o="$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.out" name id rest a t
+  local -A fired=()
   [ "$(cat "$TRIAGE_WATCH_STATE/$TRIAGE_ALERT_WATCH.state" 2>/dev/null)" = TRIP ] && [ -r "$o" ] || return 0
+  # the probe's since lines read once, the earliest per row, as alert_trip reads one row's
+  while read -r t name id rest; do
+    [[ "$t" =~ ^[0-9]+$ ]] || continue
+    a="$name $(alert_id "$id" "$rest")"
+    [[ -z "${fired[$a]:-}" || "$t" -lt "${fired[$a]}" ]] && fired[$a]=$t
+  done < <(sed -n 's/^since: //p' "$o")
   # the first line is the verdict, the "fleet=fix firing:" line the probe's own summary
   sed '1d; /^fleet=fix firing: /,$d' "$o" | while read -r name id rest; do
     [[ "$name" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "$id" ]] || continue
     printf '%s\t%s\n' "$name" "$(alert_id "$id" "$rest")"
-  done | sort -u
+  done | sort -u | while IFS=$'\t' read -r name a; do
+    printf '%s\t%s\t%s\n' "$name" "$a" "${fired[$name $a]:-}"
+  done
 }
 
 # alert_trip <key> -> the epoch an alert row's alert started firing: the `since: <epoch> <row>` line the

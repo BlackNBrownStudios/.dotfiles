@@ -617,8 +617,8 @@ test("Log's ranked sessions are a shared table: the week worst first under tblHe
   run(`rkt.data = __d; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05",
     table: { q: "", state: "all", shown: 2, total: 2, columns: cols, facets: [], states: [{ name: "all", n: 2 }] },
     rows: [
-      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: "9 nudges", cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: "1 denied", cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
+      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: { role: "note", text: "9 nudges" }, cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
+      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: { role: "note", text: "1 denied" }, cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
     ] });
   run("rkt.render()");
   const html = boxes["log-ranked"].innerHTML;
@@ -764,8 +764,8 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   setup();
   ctx.CSS = { escape: (x) => x };
   try {
-    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
-      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: { role: "note", text: "up" } };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: { role: "note", text: "down since 10:00" } } : __d2; }`, ACT_ROWS);
     ctx.__d2 = CAP;
     run("sst.render()");
     let html = boxes["ov-sessions"].innerHTML;

@@ -109,25 +109,20 @@ impl Row for Pipeline {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "state" => text(&self.state),
-            "repo" => text(&self.project),
-            "pipeline" => text(&self.pipeline),
-            "file" => text(self.file_name()),
-            "trigger" => text(&self.trigger),
-            "nightly" => text(&self.nightly),
-            "schedule" => text(&self.schedule),
-            "next" => num(self.next),
-            "last" => num(self.last),
+            "state" => Val::dash(&self.state),
+            "repo" => Val::dash(&self.project),
+            "pipeline" => Val::dash(&self.pipeline),
+            "file" => Val::dash(self.file_name()),
+            "trigger" => Val::dash(&self.trigger),
+            "nightly" => Val::dash(&self.nightly),
+            "schedule" => Val::dash(&self.schedule),
+            "next" => Val::int(self.next),
+            "last" => Val::int(self.last),
             "pass" => self.pass.map_or(Val::None, |p| Val::Num(f64::from(p))),
             "runs" => Val::Num(self.runs as f64),
-            "usual" => num(self.usual),
-            "p90" => num(self.p90),
+            "usual" => Val::int(self.usual),
+            "p90" => Val::int(self.p90),
             "running" if self.running > 0 => Val::Num(self.running as f64),
             _ => Val::None,
         }
@@ -592,7 +587,7 @@ fn one<'a>(
     let finished: Vec<&Run> = runs
         .iter()
         .copied()
-        .filter(|r| r.done() && r.conclusion.as_deref() != Some("skipped"))
+        .filter(|r| r.done() && r.result.as_deref() != Some("skipped"))
         .collect();
     row.runs = t.runs;
     row.usual = t.usual.map(|u| u.median);
@@ -600,13 +595,13 @@ fn one<'a>(
     row.running = t.running;
     row.pass = finished
         .iter()
-        .any(|r| builds::verdict(r.conclusion.as_deref()).is_some())
+        .any(|r| builds::verdict(r.result.as_deref()).is_some())
         .then_some(t.pass);
     let on_base = finished.iter().find(|r| r.branch == base);
     if let Some(r) = on_base.or(finished.first()) {
         row.last = Some(r.started);
         row.last_id = Some(r.id);
-        row.last_result = r.conclusion.clone().unwrap_or_default();
+        row.last_result = r.result.clone().unwrap_or_default();
     }
 
     let when = |t: i64| schedules::local(t, s.off, "%m-%d %H:%M");
@@ -668,7 +663,7 @@ fn standing(
         .iter()
         .copied()
         .find(|r| r.branch == base && !r.setup_only);
-    let verdict = decided.map(|r| builds::verdict(r.conclusion.as_deref()));
+    let verdict = decided.map(|r| builds::verdict(r.result.as_deref()));
     if st.off {
         return ("off", "held from the night".to_string());
     }
@@ -692,7 +687,7 @@ fn standing(
     }
     match (decided, verdict) {
         (Some(r), Some(None)) => {
-            let c = r.conclusion.as_deref().unwrap_or("stopped");
+            let c = r.result.as_deref().unwrap_or("stopped");
             (
                 "amber",
                 format!("last run on {base} {c} {}", when(r.started)),
@@ -779,7 +774,7 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
                 event: r.event.clone(),
                 title: r.title.clone(),
                 state: r.state.clone(),
-                conclusion: r.conclusion.clone(),
+                conclusion: r.result.clone(),
                 took: r.took,
                 link: Link::to(Kind::CiRun, format!("{}/{}", b.row.project, r.id)),
             })
@@ -1207,7 +1202,7 @@ mod tests {
         assert_eq!(t.state, "red", "a red last run outranks late");
         let mut green = runs(28 * H);
         let one = green.iter_mut().find(|r| r.id == 1).unwrap();
-        one.conclusion = Some("success".into());
+        one.result = Some("success".into());
         let late = pipelines(&sources(NOW - 4 * H), &green);
         let t = row(&late, "Tests (all)");
         assert_eq!(t.state, "amber");
@@ -1256,7 +1251,7 @@ mod tests {
         let mut old = r.iter().find(|r| r.id == 1).unwrap().clone();
         old.id = 9;
         old.setup_only = false;
-        old.conclusion = Some("success".into());
+        old.result = Some("success".into());
         old.started -= 20 * H;
         r.push(old);
         let p = pipelines(&at, &r);

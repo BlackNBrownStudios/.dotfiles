@@ -107,6 +107,19 @@ pub fn older(total: usize, shown: usize, p: Palette) -> Option<ratatui::text::Li
         .then(|| ratatui::text::Line::styled(format!("  +{} older", total - shown), p.dim()))
 }
 
+/// A reader's `unread:` warn line, None when it read everything.
+pub fn unread(
+    errors: &[hub_core::display::Shown],
+    p: Palette,
+) -> Option<ratatui::text::Line<'static>> {
+    (!errors.is_empty()).then(|| {
+        ratatui::text::Line::styled(
+            format!("unread: {}", hub_core::display::Shown::joined(errors, "; ")),
+            p.warn(),
+        )
+    })
+}
+
 /// The string at `v[k]`, "" when it is missing or not a string.
 pub fn str_at<'a>(v: &'a serde_json::Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
@@ -159,7 +172,7 @@ pub fn rows_beyond(
 /// and its own keys, dimmed.
 pub fn page_head(
     name: &str,
-    says: &str,
+    says: &hub_core::display::Shown,
     at: i64,
     keys: &str,
     now: i64,
@@ -167,7 +180,7 @@ pub fn page_head(
 ) -> ratatui::text::Line<'static> {
     heading(
         &name.to_uppercase(),
-        format!("  {says}  read {}  {keys}", clock(at, now)),
+        format!("  {}  read {}  {keys}", says.text(), clock(at, now)),
         p,
     )
 }

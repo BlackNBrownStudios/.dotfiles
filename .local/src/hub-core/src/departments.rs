@@ -23,7 +23,7 @@ use crate::schedules::CiState;
 use crate::session_actions::Runner;
 use crate::stages::{Reqs, Requirement};
 use crate::table::{Row, Val};
-use crate::vocab::Level;
+use crate::vocab::{Level, MISSING, NOT_YET};
 
 pub use crate::stages::Department;
 
@@ -89,13 +89,11 @@ impl Cell {
 
 /// A source's words on this machine.
 const FOUND: &str = "ok";
-const MISSING: &str = "missing";
 const NOT_CLONED: &str = "not cloned";
 
 /// A Legal check's words: met, a gap, or no check exists yet (never a failure, rule 6).
 pub const MET: &str = "ok";
 pub const GAP: &str = "gap";
-pub const NOT_YET: &str = "not yet";
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -120,14 +118,8 @@ impl Paths {
     /// the runner state, as their writers read them.
     pub fn from_env() -> Paths {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        let var = |k: &str| {
-            std::env::var(k)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
         Paths {
-            catalog: var("DEPARTMENTS_CATALOG")
+            catalog: agent_core::paths::env_path("DEPARTMENTS_CATALOG")
                 .unwrap_or_else(|| home.join(".config/agentctl/departments.tsv")),
             agents: home.join(".config/agentctl/agents"),
             state: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl"),
@@ -179,7 +171,8 @@ pub struct Pipe {
     pub found: Cow<'static, str>,
     /// When it last ran (a runner or a scheduled workflow) or last changed (a file).
     pub last: Option<i64>,
-    pub last_says: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub last_says: Shown,
     /// Its last verdict in its own word (WORKED, success), empty when it has none.
     pub verdict: String,
     pub level: Level,
@@ -188,12 +181,15 @@ pub struct Pipe {
 /// One item of a product's Legal checklist, with its evidence: a file or a probed URL.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    pub item: Cow<'static, str>,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub item: Shown,
     /// `ok`, `gap` or `not yet`.
     pub state: Cow<'static, str>,
     #[serde(deserialize_with = "crate::display::read::note")]
     pub says: Shown,
-    pub evidence: String,
+    /// The file or URL the state was read from.
+    #[serde(rename = "evidence")]
+    pub evidence_ref: String,
     /// A gap's tone: bad once the stage requires Legal, warn before; ok otherwise.
     pub level: Level,
 }
@@ -221,7 +217,8 @@ pub struct Dept {
     pub id: String,
     #[serde(deserialize_with = "crate::display::read::title")]
     pub title: Shown,
-    pub question: String,
+    #[serde(deserialize_with = "crate::display::read::sub")]
+    pub question: Shown,
     pub cell: Cell,
     /// The stage that makes it due for this product's type (`beta`), when any does.
     pub due_at: Option<String>,
@@ -230,7 +227,8 @@ pub struct Dept {
     pub needs: Vec<Need>,
     pub numbers: Vec<Number>,
     /// Why there are no numbers (`no data`, `not read: ...`); empty when there are.
-    pub numbers_says: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub numbers_says: Shown,
     pub pipes: Vec<Pipe>,
     /// Legal only: the checklist for the product's type.
     pub checks: Vec<Check>,
@@ -239,7 +237,8 @@ pub struct Dept {
     /// Marketing only: the ledger's open items and what went out in 30 days, newest first.
     pub outbound: Vec<Item>,
     /// Why the ledger was not read; empty when it was.
-    pub outbound_says: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub outbound_says: Shown,
 }
 
 /// One project with department tabs (a product, or infra with engineering and ops): a Coverage
@@ -247,7 +246,9 @@ pub struct Dept {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Product {
     pub profile: String,
-    pub name: String,
+    /// The project's name.
+    #[serde(rename = "name")]
+    pub project: String,
     pub stage: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -277,7 +278,7 @@ impl Product {
     }
 
     pub fn key(&self) -> String {
-        format!("{}/{}", self.profile, self.name)
+        format!("{}/{}", self.profile, self.project)
     }
 
     pub fn dept(&self, id: &str) -> Option<&Dept> {
@@ -309,7 +310,7 @@ impl Product {
                             d.title.full(),
                             needs.len()
                         )),
-                        items: needs.iter().map(|n| n.says.full().to_string()).collect(),
+                        items: needs.iter().map(|n| n.says.clone()).collect(),
                     },
                 ))
             })
@@ -361,7 +362,7 @@ impl Row for Product {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "project" => Val::word(&self.name),
+            "project" => Val::word(&self.project),
             "type" => Val::word(&self.kind),
             "stage" => Val::word(&self.stage),
             d => self
@@ -418,7 +419,7 @@ impl Coverage {
         self.products
             .iter()
             .find(|p| p.key() == key)
-            .or_else(|| self.products.iter().find(|p| p.name == key))
+            .or_else(|| self.products.iter().find(|p| p.project == key))
     }
 
     /// The head line both surfaces print: `2 red cells | 14 off cells` (cells, where the state tiles count products), or what could not be read.
@@ -676,7 +677,7 @@ pub fn build(
             .collect();
         out.products.push(Product {
             profile: profile.to_string(),
-            name: name.to_string(),
+            project: name.to_string(),
             stage: stage.to_string(),
             kind: kind.clone(),
             stage_rank: rank,
@@ -753,12 +754,15 @@ fn dept(
         c.level = level;
         needs.push(Need {
             level,
-            says: Shown::note(&format!("{}: {}", c.item, c.says.full())),
+            says: Shown::note(&format!("{}: {}", c.item.full(), c.says.full())),
         });
     }
     let (items, outbound_says) = match ledger {
-        Ok(i) => (i, String::new()),
-        Err(e) => (vec![], State::NotRead(e).sentence("outbound ledger")),
+        Ok(i) => (i, Shown::default()),
+        Err(e) => (
+            vec![],
+            Shown::note(&State::NotRead(e).sentence("outbound ledger")),
+        ),
     };
     needs.extend(ledger_needs(&items, now));
     let fed = pipes.iter().any(|p| !p.shared && p.found == FOUND)
@@ -783,26 +787,30 @@ fn dept(
         (None, true) => Cell::Ok,
         (None, false) => Cell::Off,
     };
-    let numbers_says = match &numbers {
-        None => reading::NOT_READ.to_string(),
-        Some(n) if n.is_empty() => reading::NO_DATA.to_string(),
-        Some(_) => String::new(),
-    };
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
-        question: d.question.clone(),
+        question: Shown::sub(&d.question),
         cell,
         due_at: due.map(|i| LADDER[i].to_string()),
         required,
         needs,
+        numbers_says: numbers_says(numbers.as_deref()),
         numbers: numbers.unwrap_or_default(),
-        numbers_says,
         pipes,
         checks,
         grafana,
         outbound: outbound::shown(&items, now),
         outbound_says,
+    }
+}
+
+/// What NUMBERS says when it has no rows: not read, or read with no series; nothing beside rows.
+fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
+    match numbers {
+        None => Shown::note(reading::NOT_READ),
+        Some([]) => Shown::note(reading::NO_DATA),
+        Some(_) => Shown::default(),
     }
 }
 
@@ -817,7 +825,7 @@ fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
                 level: Level::Warn,
                 says: Shown::note(&format!(
                     "{what} has waited {w} days on your review (ask {})",
-                    i.ask
+                    i.ask_id
                 )),
             }),
             ("approved", _) if i.verdict == "hand" => out.push(Need {
@@ -881,7 +889,7 @@ fn pipe(r: &Source, f: &Found) -> Pipe {
         shared: r.project == "*",
         found: f.found.into(),
         last: f.last,
-        last_says: match (f.found, f.last) {
+        last_says: Shown::note(&match (f.found, f.last) {
             (FOUND, Some(t)) if r.kind == "file" => format!("changed {}", reading::hm(t)),
             (FOUND, Some(t)) => format!("ran {}", reading::hm(t)),
             (FOUND, None) if matches!(r.kind.as_str(), "runner" | "workflow") => {
@@ -889,7 +897,7 @@ fn pipe(r: &Source, f: &Found) -> Pipe {
             }
             (FOUND, None) => String::new(),
             (w, _) => w.to_string(),
-        },
+        }),
         verdict: f.verdict.clone(),
         level,
     }
@@ -1081,10 +1089,10 @@ impl Pending {
                     .get(&url)
                     .map_or((false, reading::NOT_READ.to_string()), probed);
                 Check {
-                    item: item.into(),
+                    item: Shown::name(item),
                     state: if ok { MET } else { GAP }.into(),
                     says: Shown::note(&says),
-                    evidence: url,
+                    evidence_ref: url,
                     ..Default::default()
                 }
             }
@@ -1094,10 +1102,10 @@ impl Pending {
 
 fn settled(item: &'static str, state: &'static str, says: &str, evidence: &str) -> Pending {
     Pending::Done(Check {
-        item: item.into(),
+        item: Shown::name(item),
         state: state.into(),
         says: Shown::note(says),
-        evidence: evidence.to_string(),
+        evidence_ref: evidence.to_string(),
         ..Default::default()
     })
 }

@@ -43,10 +43,12 @@ id="$1" label="${2:-run $1}"
 # A HOST/OWNER/REPO on a listed Forgejo host is read there; any other GH_REPO (owner/repo, github.com/...) is gh's.
 FJ_REPO='' rc=0
 if [[ "${GH_REPO:-}" == */*/* ]]; then
-  case " $(so_forgejo_hosts) " in *" ${GH_REPO%%/*} "*) FJ_REPO=$GH_REPO ;; esac
+  hosts=$(so_forgejo_hosts) || exit 3
+  case " $hosts " in *" ${GH_REPO%%/*} "*) FJ_REPO=$GH_REPO ;; esac
 elif [ -z "${GH_REPO:-}" ]; then
   FJ_REPO=$(so_forgejo_repo "$PWD") || rc=$?
   [ "$rc" -ne 2 ] || { echo "gh-run-wait: this checkout lands on Forgejo but has no remote on a Forgejo host; set GH_REPO=<host>/<owner>/<repo>" >&2; exit 3; }
+  [ "$rc" -le 2 ] || { echo "gh-run-wait: which forge this checkout lands on could not be read (so_forgejo_repo rc $rc)" >&2; exit 3; }
 fi
 if [ -n "$FJ_REPO" ]; then
   so_forgejo_auth "$FJ_REPO" || { echo "gh-run-wait: $SO_FORGEJO_ERR" >&2; exit 3; }

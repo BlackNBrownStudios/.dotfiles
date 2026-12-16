@@ -18,6 +18,7 @@ use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
 use hub_core::tasks::Feed;
+use hub_core::vocab::ALL;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
@@ -580,7 +581,6 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 }
 
 const LIST: &str = "list";
-const ALL: &str = "all";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
 const DELIVERABLES: &str = "deliverables";
@@ -912,7 +912,7 @@ pub fn open_lines(
     }
     if let Some(pg) = page {
         if let Some(f) = &pg.flow_line {
-            out.extend(wrapped("  flow     ", f, Default::default(), p, w));
+            out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
         }
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
@@ -944,7 +944,7 @@ pub fn open_lines(
         let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
         out.extend(wrapped(
             "  next     ",
-            &pg.next_says,
+            pg.next_says.full(),
             warn_if(failing, p),
             p,
             w,
@@ -1161,10 +1161,10 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         r.project.clone().into(),
         r.title.text().into(),
         dash(&r.system).into(),
-        dash(&r.step).into(),
-        r.brief_says.clone().into(),
-        dash(&r.plan_says).into(),
-        r.done_says.clone().into(),
+        dash(&r.chain_step).into(),
+        r.brief_says.text().into(),
+        dash(r.plan_says.text()).into(),
+        r.done_says.text().into(),
         r.prs.to_string().into(),
         dash(&r.eta_day).into(),
         cell(dash(&r.track), warn_if(r.track == "behind", p)),

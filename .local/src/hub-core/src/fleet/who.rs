@@ -81,7 +81,7 @@ impl Row for Who {
     }
 
     /// A held runner is stopped until its budget or hold lifts, so its tile reads red like its
-    /// cell (agent-web `STATE_CLASS`), where the word elsewhere only waits (amber); any other
+    /// pill (agent-web `WHO_LEVEL`), where the word elsewhere only waits (amber); any other
     /// state reads `vocab::tone`. Its STATE is the chip that names it.
     fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
         let held = [("held", crate::vocab::Level::Bad)];
