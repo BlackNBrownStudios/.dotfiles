@@ -1136,10 +1136,10 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
                 n => format!("{n} running"),
             };
             row(
-                p.name.clone(),
+                p.project.clone(),
                 sub,
                 Level::Ok,
-                Some(Link::to(crate::links::Kind::Project, p.name.clone())),
+                Some(Link::to(crate::links::Kind::Project, p.project.clone())),
             )
         }),
     )

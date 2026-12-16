@@ -78,8 +78,9 @@ pub(super) fn strip(p: Option<&Pipeline>, step: &str) -> Vec<String> {
     }
     let reasons = s.why.iter().filter(|r| r.reason != "runnable" && r.n > 0);
     out.extend(reasons.take(REASONS).map(|r| {
-        let mut w: String = r.reason.chars().take(REASON_CHARS).collect();
-        if r.reason.chars().count() > REASON_CHARS {
+        let reason = r.reason.full();
+        let mut w: String = reason.chars().take(REASON_CHARS).collect();
+        if reason.chars().count() > REASON_CHARS {
             w.push_str("...");
         }
         format!("{w} {}", r.n)

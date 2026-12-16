@@ -1226,8 +1226,8 @@ fn opened(
     let (profile, name) = tv.project.as_ref()?;
     cards
         .into_iter()
-        .find(|c| c.profile == *profile && c.name == *name)
-        .map(|c| (c.name, c.stage))
+        .find(|c| c.profile == *profile && c.project == *name)
+        .map(|c| (c.project, c.stage))
 }
 
 #[cfg(test)]

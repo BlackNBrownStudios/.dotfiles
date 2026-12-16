@@ -443,7 +443,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let stats: Vec<crate::projects::Stats> = ["agent-runtime", "unity-core-playground"]
         .iter()
         .map(|n| crate::projects::Stats {
-            name: n.to_string(),
+            project: n.to_string(),
             ..Default::default()
         })
         .collect();
@@ -873,7 +873,7 @@ fn card(name: &str, window: Option<(u32, u32)>, running: usize, waiting: usize) 
         ..Default::default()
     };
     Card {
-        name: name.into(),
+        project: name.into(),
         window: window.map(|(delivered, committed)| crate::projects::Window {
             due: Some("2026-11-22".into()),
             delivered,

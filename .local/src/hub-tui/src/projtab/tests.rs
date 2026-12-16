@@ -6,10 +6,10 @@ use hub_core::projects::Progress;
 pub fn fixture() -> Projects {
     let card = |name: &str, done: u32, open: u32| Card {
         profile: "personal".into(),
-        name: name.into(),
+        project: name.into(),
         stage: "alpha".into(),
         version: Some("v0.0.1".into()),
-        goal: "the human can see where each project is".into(),
+        goal: Shown::note("the human can see where each project is"),
         progress: Progress {
             open,
             done,
@@ -53,7 +53,7 @@ pub fn fixture() -> Projects {
     };
     Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
-        unlinked: vec!["dotfiles: fix the hook".into()],
+        unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
         board_open: Some(4),
         board_7d: None,
@@ -105,12 +105,12 @@ fn a_page() -> Page {
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
-            says: hub_core::display::Shown::note("1 epic landed with no live proof"),
+            says: Shown::note("1 epic landed with no live proof"),
             items: vec![Shown::note("Saves (4 of 4 rows landed)")],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
-            says: hub_core::display::Shown::note("7d: 1 commit (1 red on CI)"),
+            says: Shown::note("7d: 1 commit (1 red on CI)"),
             lines: vec![hub_core::timeline::Line {
                 line: "14:02  commit  fix(web): keep the cart (#12)  CI red".into(),
                 level: hub_core::releases::Level::Bad,
@@ -177,15 +177,15 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     let mut busy = pr.cards[0].clone();
     busy.running = vec![hub_core::home::Running {
         slug: "s1".into(),
-        title: hub_core::display::Shown::name("wire the bar"),
-        project: busy.name.clone(),
+        title: Shown::name("wire the bar"),
+        project: busy.project.clone(),
         ..Default::default()
     }];
     let flight = draw(&busy, Some(&pg), &pv).join("\n");
     assert!(
         flight.contains(&format!(
             "In flight: 1 running -> Flow (project:{0})  (hub --tab flow --q 'project:{0}')",
-            busy.name
+            busy.project
         )),
         "{flight}"
     );
@@ -244,7 +244,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
         "{reading:?}"
     );
     let mut c = pr.cards[0].clone();
-    c.goal.clear();
+    c.goal = Shown::default();
     assert_eq!(draw(&c, None, &pv)[2], "  goal     no goal set");
     c.versions = vec![projects::VersionEpics {
         version: "v0.3.0".into(),
@@ -359,7 +359,7 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
     // Home's Needs you is the one list of asks: the space counts them and lists none.
     pg.space.as_mut().unwrap().asks = vec![hub_core::boards::Ask {
         id: "a1".into(),
-        title: hub_core::display::Shown::name("Which menu ships first?"),
+        title: Shown::name("Which menu ships first?"),
         ..Default::default()
     }];
     let k = at(&pg);
@@ -449,13 +449,13 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     let v = |n: &str, line: &str| Version {
         version: n.into(),
         status: "released".into(),
-        line_text: line.into(),
+        line_text: Shown::sub(line),
         ..Default::default()
     };
     let a = |n: &str, line: &str| AppLine {
         app: n.into(),
-        status_text: "live".into(),
-        line_text: line.into(),
+        status_text: Shown::chip("live"),
+        line_text: Shown::sub(line),
         ..Default::default()
     };
     pg.release_tab.versions = vec![
@@ -465,8 +465,8 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     pg.release_tab.apps = vec![a("garden-web", "from v0.5.0")];
     pg.release_tab.legacy_versions = vec![v("v0.1.0", "before the line")];
     pg.release_tab.legacy_apps = vec![a("garden-old", "no line")];
-    pg.release_tab.legacy_says = "1 versions, 1 apps".into();
-    pg.release_tab.line_text = "line from v0.5.0".into();
+    pg.release_tab.legacy_says = Shown::note("1 versions, 1 apps");
+    pg.release_tab.line_text = Shown::sub("line from v0.5.0");
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     pv.open(&mut tv, Some(&pr.cards[0]));
     pv.go(&mut tv, &pr.cards, "garden/releases");
@@ -558,7 +558,7 @@ fn a_re_read_that_shrinks_the_view_leaves_the_last_row_selected() {
         },
         TaskView::default(),
     );
-    assert_eq!(pv.selected(&pr.cards).unwrap().name, "demo");
+    assert_eq!(pv.selected(&pr.cards).unwrap().project, "demo");
     let (l, at) = page(
         &pr,
         None,
@@ -1082,7 +1082,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // A Coverage read without this product says why, too.
     let none = Coverage {
-        says: vec![hub_core::display::Shown::note("catalog not read")],
+        says: vec![Shown::note("catalog not read")],
         ..Default::default()
     };
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), Some(&none), None, &pv, p, 80).0);
@@ -1117,7 +1117,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
 
     // A project named like a chip is the project: `bnb/ops` is not chip `ops` of `bnb`.
     let mut ops = pr.cards[1].clone();
-    (ops.profile, ops.name) = ("bnb".into(), "ops".into());
+    (ops.profile, ops.project) = ("bnb".into(), "ops".into());
     let cards = [pr.cards[0].clone(), ops];
     pv.go(&mut tv, &cards, "bnb/ops");
     assert!(
@@ -1165,7 +1165,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
     let mut pr = fixture();
     pr.cards[0].last_window = Some(projects::LastWindow {
         version: "v0.2.0".into(),
-        line: "delivered 3 of 4".into(),
+        line: Shown::note("delivered 3 of 4"),
     });
     let pv = ProjView {
         sfocus: true,

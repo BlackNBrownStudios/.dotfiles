@@ -609,7 +609,7 @@ pub(crate) mod tests {
         let c = coverage();
         let cards = [hub_core::projects::Card {
             profile: "bnb".into(),
-            name: "demo".into(),
+            project: "demo".into(),
             dept_tabs: vec!["analytics".into(), "legal".into()],
             ..Default::default()
         }];

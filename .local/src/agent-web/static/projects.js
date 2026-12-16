@@ -282,7 +282,7 @@ function pMerges(m) {
 // human and on Stage the failing checks.
 function pOpened(c) {
   let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
-    `<div class="pgoal">${c.goal ? esc(c.goal) : `<span class="muted">no goal set</span>`}</div>` +
+    `<div class="pgoal">${shownFull(c.goal) ? esc(shownFull(c.goal)) : `<span class="muted">no goal set</span>`}</div>` +
     (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
   const got = pst.page[c.name], pg = got && got.data;
   if (pg) {
@@ -420,13 +420,13 @@ function pFlagCell(a, fl) {
 function pReleases(pg, name) {
   const t = pg.release_tab;
   const errs = errPanels(t.errors);
-  const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(e.text)}</a></div>`).join("");
-  let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(t.line_text)}</div>` + away +
+  const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(shownFull(e.text))}</a></div>`).join("");
+  let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(shownFull(t.line_text))}</div>` + away +
     (t.versions.length ? pListSlot("versions") : "") +
     secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? pListSlot("apps") : `<div class="kb-card muted">No app on a release line.</div>`);
   const legacy = (t.legacy_versions.length ? pListSlot("legacy-versions") : "") + (t.legacy_apps.length ? pListSlot("legacy-apps") : "");
   html += secHead("p-legacy", "Legacy", t.legacy_versions.length + t.legacy_apps.length) +
-    (legacy ? `<div class="kb-card">${cfold("pg:legacy", `<span class="muted">${esc(t.legacy_says)}</span>`, legacy, pst.folds)}</div>` : "");
+    (legacy ? `<div class="kb-card">${cfold("pg:legacy", `<span class="muted">${esc(shownFull(t.legacy_says))}</span>`, legacy, pst.folds)}</div>` : "");
   return html;
 }
 
@@ -579,9 +579,9 @@ const P_VER = {
   cells: {
     version: (v) => `<td><a href="${esc(v.href)}">${esc(v.version)}</a></td>`,
     status: (v) => `<td>${statePill(v.status, v.level)}</td>`,
-    line: (v) => `<td class="muted">${esc(v.line_text)}</td>`,
-    rows: (v) => `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td>`,
-    cut: (v) => `<td class="wrap muted">${esc(v.cut_text)}</td>`,
+    line: (v) => `<td class="muted">${esc(shownFull(v.line_text))}</td>`,
+    rows: (v) => `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(shownFull(v.progress_text))}</span></td>`,
+    cut: (v) => `<td class="wrap muted">${esc(shownFull(v.cut_text))}</td>`,
   },
   empty: "No version on the line.",
 };
@@ -590,10 +590,10 @@ const P_APP = {
   labels: { app: ["app"], status: ["status"], deployed: ["deployed"], released: ["released"], line: ["line"], flags: ["flags"] },
   cells: {
     app: (a) => `<td><a href="${esc(a.href)}">${esc(a.app)}</a></td>`,
-    status: (a) => `<td>${statePill(a.status_text, a.level)}</td>`,
-    deployed: (a) => `<td class="wrap">${esc(a.live_text)}</td>`,
-    released: (a) => `<td class="wrap muted">${esc(a.released_text)}</td>`,
-    line: (a) => `<td class="muted">${esc(a.line_text)}</td>`,
+    status: (a) => `<td>${statePill(shownFull(a.status_text), a.level)}</td>`,
+    deployed: (a) => `<td class="wrap">${esc(shownFull(a.live_text))}</td>`,
+    released: (a) => `<td class="wrap muted">${esc(shownFull(a.released_text))}</td>`,
+    line: (a) => `<td class="muted">${esc(shownFull(a.line_text))}</td>`,
     flags: (a) => pFlagCell(a, pst.flags[pName()]),
   },
   empty: "No app on a release line.",
@@ -715,7 +715,7 @@ function pList() {
     ? tblPanel(tblHead(t, P_COLS), d.cards.map((c, i) => pLine(c, i, t)))
     : `<div class="kb-card muted">${t.total ? "No project matches." : "No projects."}</div>`;
   if (d.unlinked && d.unlinked.length) {
-    html += fold("", secHead("", "Not on a card", d.unlinked.length), `<div class="kb-card">${d.unlinked.map((u) => `<div>${esc(u)}</div>`).join("")}</div>`,
+    html += fold("", secHead("", "Not on a card", d.unlinked.length), `<div class="kb-card">${d.unlinked.map((u) => `<div>${esc(shownFull(u))}</div>`).join("")}</div>`,
       { k: "unlinked", open: pst.unlinked });
   }
   return html;

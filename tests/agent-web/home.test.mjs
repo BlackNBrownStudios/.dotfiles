@@ -91,7 +91,7 @@ const home = (o = {}) => {
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: { role: "note", text: "Ship it?" }, title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: { role: "note", text: "" }, created: now() - 120 };
-const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: "said twice", evidence: "", verb: "queue",
+const prop = (id, o) => ({ id, stream: "dream", project: "dotfiles", title: { role: "title", text: `Keep ${id}` }, why: { role: "note", text: "said twice" }, evidence: "", verb: "queue",
   does: "agent-queue add --project dotfiles -- x", created: "2026-11-05T10:00:00Z", expires: "2026-12-05T10:00:00Z", error: null, ...o });
 
 test("the Decide fold lists the day's decisions beside Parked, shut, and opens an answer card in place", () => {
@@ -500,7 +500,7 @@ test("a proposal row carries both actions; past one page the server's pager foll
 });
 
 test("an opened proposal says why and exactly what accept runs, and escapes it", () => {
-  const p = prop("aa", { why: "<b>why</b>", evidence: "https://x.test/r", error: "boom" });
+  const p = prop("aa", { why: { role: "note", text: "<b>why</b>" }, evidence: "https://x.test/r", error: { role: "note", text: "boom" } });
   ctx.input = p.id;
   vm.runInContext("hst.prop.open = input", ctx);
   const html = draw(home({ proposals: [p], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: { ...table(1), q: "stream:=dream" } }));

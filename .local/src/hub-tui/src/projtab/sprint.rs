@@ -19,7 +19,7 @@ pub(super) fn sprint(
     if let Some(so) = &pv.sprint {
         return sprint_open(so, p, w);
     }
-    let project = (c.profile.clone(), c.name.clone());
+    let project = (c.profile.clone(), c.project.clone());
     let (open, queued) = windows(feed, Some(&project));
     let picked = pickable(Some(&project), pg, feed);
     let picked = picked.get(pv.ssel.min(picked.len().saturating_sub(1)));
@@ -295,7 +295,7 @@ pub(super) fn sprints(
     for l in &last {
         out.extend(wrapped(
             &format!("  {:<14} {:<8} ", l.project, l.version),
-            &l.line,
+            l.line.full(),
             p.dim(),
             p,
             w,

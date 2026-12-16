@@ -66,13 +66,13 @@ const bdata = (o = {}) => ({
   ...o,
 });
 const prow = (o = {}) => ({
-  state: "red", why: "the last 2 runs failed", forge: "github.com", repo: "o/play", project: "unity-core-playground", pipeline: "Tests (all)", file: ".github/workflows/test.yml",
+  state: "red", why: { role: "note", text: "the last 2 runs failed" }, forge: "github.com", repo: "o/play", project: "unity-core-playground", pipeline: { role: "title", text: "Tests (all)" }, file: ".github/workflows/test.yml",
   trigger: "night", nightly: "on", schedule: "nightly 02:00 on playground-night", next: NOW() + 3600, runner: "playground-night", last: NOW() - 7200, last_id: 41, last_result: "failure",
   pass: 60, runs: 5, usual: 1500, p90: 2400, running: 0, ...o,
 });
 const pdata = (o = {}) => ({
   at: NOW() - 60, summary: { role: "sub", text: "2 pipelines in 1 repo: 1 red" }, red: 1, errors: [],
-  rows: [prow(), prow({ state: "green", why: "passing", pipeline: "Lint", file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
+  rows: [prow(), prow({ state: "green", why: { role: "note", text: "passing" }, pipeline: { role: "title", text: "Lint" }, file: ".github/workflows/lint.yml", trigger: "push", nightly: "", schedule: "", next: null, last_result: "success", pass: 100, running: 1 })],
   table: { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "red", n: 1 }], facets: [],
     columns: ["state", "repo", "pipeline", "trigger", "nightly", "schedule", "next", "last", "pass", "runs", "usual", "p90"].map(bcol),
     links: [{ repo: "#projects/unity-core-playground", next: "#schedules/playground-night", last: "#infra/runs/o%2Fplay%2F41" }, { repo: "#projects/unity-core-playground" }] },
@@ -735,7 +735,8 @@ test("the Pipelines table states each pipeline with its why, its night's schedul
 
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
   showPipes();
-  pdetail = { row: prow(), purpose: "Every test, nightly", crons: ["0 2 * * *"], jobs: "EditMode, PlayMode", night_title: "Tests (all) night",
+  pdetail = { row: prow(), purpose: { role: "note", text: "Every test, nightly" }, crons: [{ role: "note", text: "0 2 * * *" }], jobs: { role: "note", text: "EditMode, PlayMode" },
+    night_title: { role: "title", text: "Tests (all) night" },
     runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }],
     runs_table: tsum(["started", "result", "branch", "event", "title", "took"], 1, { links: [{ started: "#infra/runs/o%2Fplay%2F41" }] }) };
   const KEY = "o/play|.github/workflows/test.yml";

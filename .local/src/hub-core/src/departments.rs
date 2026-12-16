@@ -469,7 +469,7 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         let cards = s.spawn(|| {
             crate::projects::stats(runner).map(|st| {
                 st.into_iter()
-                    .map(|c| (c.profile, c.name, c.stage))
+                    .map(|c| (c.profile, c.project, c.stage))
                     .collect()
             })
         });
