@@ -224,6 +224,14 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # a branch's later run that started clears it: that branch's newest run decides
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4)]"
   assert_output ''
+  # so does a later run still queued or open: it started
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4 | jq -c '. + {status: "in_progress", conclusion: ""}')]"
+  assert_output ''
+  # a bad threshold falls back to 3, never 0 (which would name every PR-only workflow)
+  FLEET_PR_STUCK_RUNS=0
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2)]"
+  assert_output ''
+  FLEET_PR_STUCK_RUNS=3
   # more runs on one branch are one branch
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/a startup_failure 12 2),$(pr feat/a startup_failure 13 3)]"
   assert_output ''

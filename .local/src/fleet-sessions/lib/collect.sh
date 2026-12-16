@@ -645,7 +645,7 @@ nightly_item_owners() {
 # itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
 # 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
 main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
+  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
   nightly_item_owners >> "$CACHE/owners"
   sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   for f in "$CACHE"/main_*; do
@@ -665,7 +665,7 @@ main_rows() {
   for f in "$CACHE"/prstuck_*; do
     [ -f "$f" ] || continue
     slug="${f##*/prstuck_}"
-    IFS=$'\t' read -r _ _ _ repo < "$f"
+    IFS=$'\t' read -r pw pi pn repo < "$f"
     reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
     nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
   done

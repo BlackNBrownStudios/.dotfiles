@@ -146,17 +146,19 @@ main_state() {
 
 # pr_stuck: every branch's main_runs JSON on stdin -> "workflow \t newest run id \t branches" per PR-only
 # workflow (every run in view a pull_request* event) whose newest completed run on each of its
-# FLEET_PR_STUCK_RUNS most recent branches ended startup_failure, the conclusion GitHub gives a run that
+# FLEET_PR_STUCK_RUNS most recent branches ended startup_failure (a newer run still queued or open reads as started), the conclusion GitHub gives a run that
 # starts no job (the ledger keeps no job count). One branch's later run that started clears it, and so
 # does MAIN_LIVE dropping a workflow that ran no more. ar-9630: a PR-only, unrequired workflow failing to
 # start on every PR read on no row, since main_state reads the default branch alone. Its own row source, not
 # main_health's: a red here is no base red, so pr_wait must not park a PR's real red behind it (#5891 review).
 pr_stuck() {
+  local n="$FLEET_PR_STUCK_RUNS"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 2 )) || n=3   # one branch is that PR's own red; 0 would name every PR-only workflow
   # bounded: a number
-  jq -r --argjson n "$FLEET_PR_STUCK_RUNS" \
+  jq -r --argjson n "$n" \
     "$MAIN_LIVE"' | group_by(.workflowPath)[]
      | select(all(.[]; .event // "" | startswith("pull_request")))
-     | [group_by(.headBranch)[] | map(select(.status == "completed")) | max_by(.createdAt) // empty]
+     | [group_by(.headBranch)[] | max_by(.createdAt)]
      | sort_by(.createdAt) | reverse | .[:$n]
      | select(length == $n and all(.[]; .conclusion == "startup_failure"))
      | [.[0].workflowName, (.[0].id | tostring), (length | tostring)] | @tsv'
@@ -186,6 +188,7 @@ main_health() {
 main_health_fill() {
   local dir="$1" url="$2" blame="$3" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
   : > "$blame"
+  pr_stuck_fill "$dir" "$url"   # its own read of the ledger, whatever main's was
   base="$(default_base "$dir")"
   b="${base#*/}"
   # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
@@ -215,14 +218,14 @@ main_health_fill() {
     wfs="${wfs:+$wfs, }$one"
     for p in $named; do printf '%s\t%s\n' "$p" "$one" >> "$blame"; done
   done <<<"$st"
-  pr_stuck_fill "$dir" "$url"
   # Every field non-empty: read with a tab IFS folds an empty field into the next.
   if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle"
   else echo OK; fi
 }
 
 # pr_stuck_fill <dir> <origin url>: the repo's pr_stuck lines, each with the repo name, in $CACHE/prstuck_<slug>
-# for main_rows (none: no file). Beside main_health's fill, which has read the ledger already.
+# for main_rows (none: no file). Run by main_health's fill before it reads main, so a main the ledger cannot answer
+# for does not hide it.
 pr_stuck_fill() {
   local f="$CACHE/prstuck_$(repo_slug "$1")" all
   all="$(runs_all "$1")" && [ -s "$all" ] || return 0
