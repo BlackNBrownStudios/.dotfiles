@@ -282,8 +282,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
   refute_output --partial 'headless'
-  # The fix turns it green; no unit runs, and setup's stub fails the unit's start (no land-unit.rc).
-  stub systemctl 'exit 3'
+  # The fix turns it green; no unit runs (the shared systemctl stub reads it inactive), and setup's stub fails the unit's start (no land-unit.rc).
   fix_ended "$h2" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
