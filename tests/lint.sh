@@ -280,20 +280,27 @@ else
 fi
 ran+=("return-traps")
 
-# RULE 9: a test sources a .local/bin script through source_untraced (tests/helpers/sandbox.bash), never bare.
-# An entry script loads its libs and settings at source time, and under bats' DEBUG trap that cost about 1 s in
-# every test's setup (fleet-dispatch: 1.2 s against 0.2 s untraced, ar-9947). The planted line is the negative control.
-su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/bin/'
+# RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
+# source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
+# time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
+# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
 if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
   echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then
+  echo "house-rules: FAILED - the bare-source match took a library for an entry script (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
 elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
-  echo "house-rules: FAILED - a test sources a .local/bin script bare, so bats traces every command it runs:" >&2
+  echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
   printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
-  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (tests/helpers/sandbox.bash)." >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
   rc=1
 else
-  echo "house-rules: every test sources a .local/bin script through source_untraced"
+  echo "house-rules: every test sources an entry script through source_untraced"
 fi
 ran+=("untraced-source")
 

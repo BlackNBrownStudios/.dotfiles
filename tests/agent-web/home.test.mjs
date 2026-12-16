@@ -69,10 +69,12 @@ const ntable = (needs, o) => ({ q: "", state: "", sort: "", dir: "desc", total: 
 // The page draws these; the words themselves are tested in Rust.
 const LABELS = { ask: "Question", perm: "Permission", plan: "Plan to approve", turn: "Your turn", red: "Failing", blocked: "Blocked", todo: "To do", stopped: "Stopped" };
 const WHAT = { stopped: "dispatch", red: "nightly failed" };
+// A need's text is a Shown note (hub_core::home `Need.text`); fixtures write the words.
 const ranked = (needs) => needs.map((n, i) => {
   const holds = (n.score && n.score.holds) || (n.score && n.score.priority ? `#${n.score.priority}` : "");
   return { rank: i + 1, label: LABELS[n.need], holds, holds_line: n.score && n.score.holds ? `holds ${n.score.holds}` : holds, what: WHAT[n.need] || "",
-    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: { role: "note", text: n.text } } } : {}), ...n };
+    ...(n.kind === "ask" ? { ask: { ...shipIt, id: n.id, title: { role: "title", text: n.text }, question: { role: "note", text: n.text } } } : {}), ...n,
+    text: { role: "note", text: n.text } };
 });
 // The one row per stream the server sends (hub_core::proposals::by_stream), from the fixture's rows.
 const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream) => {
@@ -85,7 +87,7 @@ const home = (o = {}) => {
   const needs = ranked(o.needs || []);
   const streams = streamsOf(o.proposals || []);
   const decisions = ranked(o.decisions || []);
-  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
+  return { proposals: [], proposals_head: { role: "sub", text: "" }, proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table), decisions };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: { role: "note", text: "Ship it?" }, title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: { role: "note", text: "" }, created: now() - 120 };
@@ -337,7 +339,7 @@ test("Home has no Running section and no zero-count filler", () => {
 
 test("Proposals is one row per stream with its count and ages; a click searches that stream", () => {
   const rows = [prop("a1"), prop("a2"), prop("b1", { stream: "analysis" })];
-  const html = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: table(3) }));
+  const html = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "3 from 2 streams" }, proposals_table: table(3) }));
   assert.equal((html.match(/<tr class="jr pstream/g) || []).length, 2, "two streams, two rows");
   assert.match(html, /<tr class="jr pstream" data-stream="dream"><td>dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">1d0h<\/td><td class="n">2<\/td><\/tr>/);
   assert.match(html, /<div data-tbl="t"><div id="home-str-tiles">/, "the streams are the shared table under the t keys: a bar, tiles and sortable headers");
@@ -345,7 +347,7 @@ test("Proposals is one row per stream with its count and ages; a click searches 
   assert.match(html, /data-tsort="count"/);
   assert.doesNotMatch(html, /data-accept=/, "the records open from a row, not before");
   assert.doesNotMatch(html, /home-prop-q/, "no search bar until one is asked for");
-  const open = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: { ...table(3), q: "stream:=dream" } }));
+  const open = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "3 from 2 streams" }, proposals_table: { ...table(3), q: "stream:=dream" } }));
   assert.match(open, /<tr class="jr pstream sel" data-stream="dream">/);
   assert.match(open, /data-accept="a1"/);
   // The row's click puts its stream in the search; a second click clears it.
@@ -489,7 +491,7 @@ test("Proposals is one line when empty and follows Needs you", () => {
 
 test("a proposal row carries both actions; past one page the server's pager follows", () => {
   const rows = Array.from({ length: 6 }, (_, i) => prop(`p${i}`));
-  const html = draw(home({ proposals: rows, proposals_head: "10 from 1 stream", proposals_table: { ...table(10), q: "stream:=dream", pager: { page: 1, pages: 2, per: 6 } } }));
+  const html = draw(home({ proposals: rows, proposals_head: { role: "sub", text: "10 from 1 stream" }, proposals_table: { ...table(10), q: "stream:=dream", pager: { page: 1, pages: 2, per: 6 } } }));
   assert.match(html, /<div id="home-prop-head"><h2 class="sec" id="sec-proposals">Proposals <span class="n">10<\/span><\/h2><\/div>/);
   assert.match(html, /data-accept="p0".*data-reject="p0"/s);
   assert.equal((html.match(/data-accept=/g) || []).length, 6);
@@ -501,7 +503,7 @@ test("an opened proposal says why and exactly what accept runs, and escapes it",
   const p = prop("aa", { why: "<b>why</b>", evidence: "https://x.test/r", error: "boom" });
   ctx.input = p.id;
   vm.runInContext("hst.prop.open = input", ctx);
-  const html = draw(home({ proposals: [p], proposals_head: "1 from 1 stream", proposals_table: { ...table(1), q: "stream:=dream" } }));
+  const html = draw(home({ proposals: [p], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: { ...table(1), q: "stream:=dream" } }));
   vm.runInContext("hst.prop.open = null", ctx);
   assert.match(html, /Accept runs.*agent-queue add --project dotfiles -- x/s);
   assert.match(html, /&lt;b&gt;why&lt;\/b&gt;/);
@@ -513,7 +515,7 @@ test("evidence that is not a web link is text, never an href", () => {
   const p = prop("aa", { evidence: "javascript:alert(1)" });
   ctx.input = p.id;
   vm.runInContext("hst.prop.open = input", ctx);
-  const html = draw(home({ proposals: [p], proposals_head: "1 from 1 stream", proposals_table: { ...table(1), q: "stream:=dream" } }));
+  const html = draw(home({ proposals: [p], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: { ...table(1), q: "stream:=dream" } }));
   vm.runInContext("hst.prop.open = null", ctx);
   assert.doesNotMatch(html, /href="javascript/);
 });
@@ -657,7 +659,7 @@ test("a search reads the Proposals section alone and lays it over the Home alrea
   ctx.fetch = async (path) => {
     seen.push(path);
     const body = path.startsWith("/api/home/proposals")
-      ? { proposals: [prop("b2")], proposals_head: "2 from 1 stream", proposals_table: table(2) }
+      ? { proposals: [prop("b2")], proposals_head: { role: "sub", text: "2 from 1 stream" }, proposals_table: table(2) }
       : home({ needs: [{ kind: "queue", project: "p", text: "kept", id: "q1" }], proposals: [prop("a1"), prop("b2")], proposals_table: table(2) });
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body };
   };
@@ -701,7 +703,7 @@ test("a slow full read that started before a search cannot put the older rows ba
   const json = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   ctx.fetch = (path) => {
     if (path === "/api/briefing") return Promise.resolve(json({ error: "off" }));
-    if (path.startsWith("/api/home/proposals")) return Promise.resolve(json({ proposals: [prop("new")], proposals_head: "1 from 1 stream", proposals_table: table(1) }));
+    if (path.startsWith("/api/home/proposals")) return Promise.resolve(json({ proposals: [prop("new")], proposals_head: { role: "sub", text: "1 from 1 stream" }, proposals_table: table(1) }));
     return new Promise((r) => { release = () => r(json(home({ needs: [{ kind: "queue", project: "p", text: "fresh", id: "q2" }], proposals: [prop("old")], proposals_table: table(1) }))); });
   };
   const tab = vm.runInContext("st.tab", ctx);

@@ -32,8 +32,10 @@
 # or a function whose body names one that changed since the map, the tests whose code or helpers name
 # a changed file (they read it as text, which no trace shows), and the static pick of the rest of the
 # change; a test changed since the map or not traced is read as before, and a change the map
-# cannot speak for (top-level code, a function the map lacks) falls back to the read with a line
-# saying why (test_pick_trace in .local/lib/test-pick.sh). Why: a one-line change to start.sh's
+# cannot speak for (top-level code, a function the map lacks, a map more than 3 days older than the base
+# or whose commit is not in the checkout) falls back to the read with a line saying why; a test that runs
+# a file changed since the map which names what the change reaches is read as before too (test_pick_trace
+# in tests/pick-trace.sh). Why: a one-line change to start.sh's
 # land_brief picked 81 fleet_dispatch files, since `fleet-dispatch run` reaches it statically (plan
 # ci-queue-run-pick P5).
 # Why: on 2026-11-10 every PR ran all 4,623 tests, a 9-minute gate, for changes that could
@@ -199,7 +201,7 @@ fronts() {
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
 crate_bins() {
-  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
   local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
   local -A changed=() bfile=() bpath=()
   [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
@@ -210,6 +212,11 @@ crate_bins() {
     s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
     s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
   [ -n "$bins" ] || { echo '*'; return 0; }
+  # The crate's own name as its bins spell it in a path (`fleet::`): [lib] name, else the package's, dashes as underscores.
+  own=$(awk '/^\[/ { s = $0 } /^name[[:space:]]*=/ && (s == "[package]" || s == "[lib]") { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n); v[s] = n }
+    END { print (v["[lib]"] != "" ? v["[lib]"] : v["[package]"]) }' "$ROOT/$c/Cargo.toml")
+  own=${own//-/_}
+  [ -n "$own" ] || { echo '*'; return 0; }
   while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
   while read -r p; do
     [ -n "$p" ] || continue
@@ -233,14 +240,14 @@ crate_bins() {
   # A parse that fails reads as every bin, never as no edge.
   edges=$(impl_edges "$list") || { echo '*'; return 0; }
   { {
-    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin | sed 's/^/@root /'
+    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" "$own" /dev/stdin | sed 's/^/@root /'
     for m in $mods; do
-      crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
+      crate_refs "$mods" "$own" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
     done
     awk 'NF == 2 { print $2, $1 }' <<<"$edges"
     for b in "${!bfile[@]}"; do
       echo "@bin:$b @root"
-      crate_refs "$mods" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
+      crate_refs "$mods" "$own" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
     done
     } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
     { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
@@ -254,15 +261,26 @@ crate_bins() {
   } | sort -u
 }
 
-# crate_refs <modules> <files...>: those of the modules the files name as a path (`json::`) or as a
-# word in a use statement. A token is a whole identifier, so `foo_json::` does not name json.
+# crate_refs <modules> <crate name> <files...>: those of the modules the files name as a path (`json::`) or in a use
+# statement. A token is a whole identifier, so `foo_json::` does not name json. Only a path's first segment names a
+# module, or the one after `crate::`, `self::`, `super::` or the crate's own name (a bin's `fleet::sessions::`): in
+# `agent_core::forge::remote` forge is agent-core's module, not this crate's. A use statement counts when its path
+# starts at one of those or at a module, so a sentence in a string ("sessions use the rest;") names nothing. A line
+# that is only a comment is skipped (a trailing one is kept: cutting at `//` would clip a URL in a string). P18's
+# `use agent_core::forge::...` and such a string made every fleet module change rebuild all six fronts.
 crate_refs() {
-  local mods=$1 text
-  shift
+  local mods=$1 own=$2 text u f
+  shift 2
   [ "$#" -gt 0 ] || return 0
-  text=$(cat "$@" 2>/dev/null || true)
-  { grep -oE '[A-Za-z0-9_]+::' <<<"$text" | sed 's/::$//'
-    tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' | grep -oE '[A-Za-z0-9_]+'
+  text=$(cat "$@" 2>/dev/null | grep -vE '^[[:space:]]*//' || true)
+  { grep -oE "(^|[^:A-Za-z0-9_])((crate|self|super|$own)::)*[A-Za-z0-9_]+::" <<<"$text" \
+      | sed -E "s/^[^A-Za-z0-9_]//; s/^((crate|self|super|$own)::)*//; s/::\$//"
+    while IFS= read -r u; do
+      [[ "$u" =~ ^[^A-Za-z0-9_]*use[[:space:]]+(::)?([A-Za-z0-9_]+) ]] || continue
+      f=${BASH_REMATCH[2]}
+      case "$f" in crate | self | super | "$own") ;; *) grep -qxF "$f" <<<"$mods" || continue ;; esac
+      grep -oE '[A-Za-z0-9_]+' <<<"$u"
+    done < <(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;')
   } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
 }
 
@@ -324,7 +342,7 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
 
 # shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
@@ -375,6 +393,8 @@ fi
 
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
+# shellcheck source=pick-trace.sh
+[ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
 # function the change touched (_test_pick_touched).
 TEST_PICK_BASE=$base
@@ -382,11 +402,18 @@ TEST_PICK_BASE=$base
 # fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
 # the rest of the change; a test the map cannot speak for is judged against the whole change. A
 # map that cannot speak for the change leaves all of it to the read (test_pick_trace says why).
-trace=
+trace= since=
 if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$tier" = integ ]; }; then
   test_pick_trace "$changed" "$PICK_FN_MAP"
   if [ -z "$_TEST_PICK_TRACE_WHY" ]; then
     trace=1
+    # A file outside the scope that changed since the map and names what the change reaches may now call
+    # it where the trace saw no call, so a test that runs one is judged by the read, as a stale one is;
+    # its change is read from the map's commit.
+    if [ -n "$_TEST_PICK_TRACE_SINCE" ]; then
+      echo "$tier: changed since the function trace map and naming what the change reaches: $(paste -sd' ' <<<"$_TEST_PICK_TRACE_SINCE"); the tests that run them are judged by the read" >&2
+      since=$(cd "$DIR" && for t in $all; do TEST_PICK_BASE=$_TEST_PICK_TRACE_SHA test_picked "$_TEST_PICK_TRACE_SINCE" "tests/$t" <"$t" && echo "$t"; done || true)
+    fi
   elif [ "$_TEST_PICK_TRACE_WHY" != "no traced file changed" ]; then
     echo "$tier: the function trace map cannot speak for this change ($_TEST_PICK_TRACE_WHY), so the read judges it" >&2
   fi
@@ -395,22 +422,24 @@ picked=$(
   cd "$DIR"
   if [ -n "$trace" ]; then
     # A test that names a changed file reads it as text or sources it, which no trace shows: its own
-    # code or a helper beside it (a .bash file it may load), comments left out. Not grep -q: it would stop
-    # reading, and under pipefail the writer's SIGPIPE reads as no match.
+    # code or a helper beside it (a .bash file it may load), comments left out.
     named_dirs=
     for d in $(printf '%s\n' $all | sed 's#/[^/]*$##' | sort -u); do
-      ! compgen -G "$d/*.bash" >/dev/null || ! cat "$d"/*.bash | uncomment | grep -E "$_TEST_PICK_TRACE_NAMED" >/dev/null || named_dirs+=$d$'\n'
+      # The text is read whole before grep: grep -q stops at its first match, and under pipefail the
+      # writer's SIGPIPE would fail the pipe and drop the test (code-review).
+      ! compgen -G "$d/*.bash" >/dev/null || ! grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(cat "$d"/*.bash | uncomment)" || named_dirs+=$d$'\n'
     done
     for t in $all; do
       grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && continue
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || uncomment <"$t" | grep -E "$_TEST_PICK_TRACE_NAMED" >/dev/null; then
+      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(uncomment <"$t")"; then
         echo "$t"
       elif [ -n "$_TEST_PICK_TRACE_REST" ] && test_picked "$_TEST_PICK_TRACE_REST" "tests/$t" <"$t"; then
         echo "$t"
       fi
     done
+    # A test that runs a file changed since the map keeps what the map says of it, and the read may add it.
     for t in $all; do
-      grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && test_picked "$changed" "tests/$t" <"$t" && echo "$t"
+      { grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" || grep -qxF "$t" <<<"$since"; } && test_picked "$changed" "tests/$t" <"$t" && echo "$t"
     done
   else
     for t in $all; do test_picked "$changed" "tests/$t" <"$t" && echo "$t"; done
@@ -418,7 +447,7 @@ picked=$(
   sed -n "s#^\($tier/[^[:space:]#]*\.bats\).*#\1#p" broad.txt
 )
 if [ -n "$trace" ]; then
-  echo "$tier: the function trace map ($(sed -n '1s/^# fn-trace //p' "$PICK_FN_MAP" | cut -c1-12)) speaks for the change to $(grep -c . <<<"$_TEST_PICK_TRACE_COVERED") traced files: $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_HIT" || true) of the tier's files ran a function it reaches; $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_STALE" || true) of the tier's files changed since the trace or were not traced, judged by the read" >&2
+  echo "$tier: the function trace map ($(sed -n '1s/^# fn-trace //p' "$PICK_FN_MAP" | cut -c1-12)) speaks for the change to $(grep -c . <<<"$_TEST_PICK_TRACE_COVERED") traced files: $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_HIT" || true) of the tier's files ran a function it reaches; $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_STALE" || true) of the tier's files changed since the trace or were not traced, judged by the read; $(grep -cxFf <(printf '%s\n' $all) <<<"$since" || true) run a file changed since it, judged by the read too" >&2
 fi
 picked=$(sort -u <<<"$picked" | grep . || true)
 if [ "$tier" = notes ]; then scope="any pick runs the whole job, $tests tests"; else scope="the tier has $tests tests"; fi

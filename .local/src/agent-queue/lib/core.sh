@@ -4,6 +4,25 @@
 
 die() { echo "agent-queue: $*" >&2; exit 1; }
 
+# lazy_lib <file>... -> a stub for each function a file defines at column 0, which sources that file on its first
+# call and then runs the real function, so a run loads the libs it calls, not all of them (sourcing every lib
+# was about 40 ms of each start; ar-9957). A load inside a $(...) is lost with its subshell, so the next call
+# loads the file again. What a lazy lib must keep: tests/unit/agent_queue/lazy_libs.bats.
+lazy_lib() {
+  local stubs
+  stubs=$(awk -v q="'" '/^[A-Za-z_][A-Za-z0-9_]*\(\)/ { n = $0; sub(/\(\).*/, "", n)
+    printf "%s() { lazy_lib_load %s || return; %s \"$@\"; }\n", n, q FILENAME q, n }' "$@") || die "lazy_lib: cannot read $*"
+  eval "$stubs"
+}
+# lazy_lib_load <file>: sources it once a shell. A second call means the file left a stub of its own standing
+# (a guard returned before the definitions), which would call itself forever: it fails instead.
+lazy_lib_load() {
+  case ":${_LAZY_LOADED-}:" in *":$1:"*) die "lazy_lib: $1 is loaded and still did not define ${FUNCNAME[1]}" ;; esac
+  _LAZY_LOADED="${_LAZY_LOADED-}:$1"
+  # shellcheck source=/dev/null
+  . "$1"
+}
+
 # The store core is Rust: `agent-queue store <op>` (the fleet crate's src/queue/), which these wrappers
 # call with the queue's dir, lock wait, miss log and the pids a miss line names. A write's lock is the
 # binary's flock on this shell's fd 8: an flock belongs to the open file description, so it is held

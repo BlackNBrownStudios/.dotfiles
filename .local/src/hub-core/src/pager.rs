@@ -192,12 +192,12 @@ fn text(fresh: &[&Need], again: usize, waiting: usize, top: usize) -> String {
     }
     let head = format!(
         "{lead} First: {} ({}).",
-        cap(&first.text, FIRST_MAX),
+        cap(first.text.full(), FIRST_MAX),
         about.join(", ")
     );
     let mut then: Vec<String> = fresh[1..top.min(n)]
         .iter()
-        .map(|r| cap(&r.text, THEN_MAX))
+        .map(|r| cap(r.text.full(), THEN_MAX))
         .collect();
     loop {
         let more = n - 1 - then.len();
@@ -379,6 +379,7 @@ fn write(f: &Path, ids: &[String]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::Shown;
     use crate::home::Score;
 
     fn cfg() -> Config {
@@ -391,13 +392,13 @@ mod tests {
 
     fn row(kind: Kind, id: &str, human: bool, value: i64) -> Need {
         Need {
-            item: None,
+            queue_item: None,
             kind,
             need: crate::home::NeedKind::Ask,
             rank: 0,
             ask: None,
             project: "dotfiles".into(),
-            text: format!("Question {id}?"),
+            text: Shown::note(&format!("Question {id}?")),
             id: id.into(),
             target: Some(format!("hub/{id}:1")),
             since: None,
@@ -618,7 +619,7 @@ mod tests {
             .map(|i| row(Kind::Ask, &format!("a{i}"), true, 100))
             .collect();
         for n in &mut needs {
-            n.text = "word ".repeat(40);
+            n.text = Shown::note(&"word ".repeat(40));
         }
         let p = decide(&needs, &set(&[]), 0, &cfg()).page.unwrap();
         assert!(p.text.full().chars().count() <= PAGE_MAX, "{}", p.text);

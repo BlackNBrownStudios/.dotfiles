@@ -128,6 +128,17 @@ overrides() {
   assert_output '[["beta","eps","gamma"],["delta"]]'
 }
 
+@test "a skill many docs route to is never hidden, however long the matching file list" {
+  # grep -l | grep -q under pipefail lost the SIGPIPE race once the list outgrew one write: release was hidden on #5968.
+  mkdir -p "$HOME/.local/src/docs"
+  for i in $(seq 1 400); do echo 'Re-send it with the delta skill.' > "$HOME/.local/src/docs/doc-with-a-long-name-for-the-buffer-$i.md"; done
+  echo '{"skillOverrides":{}}' > "$SANDBOX/settings.json"
+  FIXTURE_USED="alpha" run overrides
+  assert_success
+  run jq -c '.hide' <<<"$output"
+  assert_output '["beta","eps","gamma","zeta"]'
+}
+
 @test "a skill a global doc or a runner conf routes to is never hidden" {
   mkdir -p "$HOME/.local/src/docs" "$HOME/.config/agentctl/agents"
   echo '| Shell | skills `beta` |' > "$HOME/.local/src/docs/planning.md"

@@ -477,7 +477,7 @@ function qHist(i) {
   const h = qst.hist[i.slug], d = h && h.data;
   const sum = d ? `History, ${d.attempts} attempt${d.attempts === 1 ? "" : "s"} (${d.steps} step${d.steps === 1 ? "" : "s"}${d.steps > d.lines.length ? `, last ${d.lines.length}` : ""})` : "History";
   const inner = !h ? "" : h.err ? errPanel(`History ${NOT_READ}: ${h.err}`, { card: true }) : !d ? `<div class="muted">Reading history...</div>`
-    : d.lines.length ? d.lines.map((l) => `<div class="cline"><span class="muted">${stamp(l.at)}</span> ${esc(l.text)}</div>`).join("")
+    : d.lines.length ? d.lines.map((l) => `<div class="cline"><span class="muted">${stamp(l.at)}</span> ${esc(shownFull(l.text))}</div>`).join("")
     : `<div class="muted">No steps in the last ${d.days} days.</div>`;
   return cfold(HIST_K + i.slug, sum, inner, qst.open);
 }

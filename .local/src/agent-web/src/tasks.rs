@@ -371,7 +371,7 @@ fn rows_out(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
     let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
-        .map(|l| ((l.from.as_str(), l.raw.as_str()), l))
+        .map(|l| ((l.from.as_str(), l.raw_line.as_str()), l))
         .collect();
     (kept.iter())
         .map(|t| {
@@ -384,6 +384,8 @@ fn rows_out(
                 let from = t.project.as_deref().unwrap_or("outbox");
                 if let Some(l) = lines.get(&(from, t.raw.as_str())) {
                     v["detail"] = json!(l);
+                    // The line as written, tags kept: what the File prompt starts from.
+                    v["detail"]["written"] = json!(l.written());
                 }
             }
             v
@@ -522,8 +524,8 @@ mod tests {
         let inbox = [Line {
             from: "outbox".into(),
             lane: None,
-            raw: "a thought".into(),
-            text: "a thought".into(),
+            raw_line: "a thought".into(),
+            text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
             since: None,
             held: None,
@@ -621,8 +623,8 @@ mod tests {
         Line {
             from: "outbox".into(),
             lane: None,
-            raw: "- a thought".into(),
-            text: "a thought".into(),
+            raw_line: "- a thought".into(),
+            text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
             since: None,
             held: None,

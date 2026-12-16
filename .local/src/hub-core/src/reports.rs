@@ -183,11 +183,13 @@ pub struct Tile {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct View {
-    pub today: String,
+    /// Today, `YYYY-MM-DD`.
+    #[serde(rename = "today")]
+    pub date: String,
     pub tiles: Vec<Tile>,
     pub sections: Vec<Section>,
     /// `2 unread moved to archive`: unread reports past the stream's week; empty with none.
-    pub moved: String,
+    pub moved: Shown,
     pub archive: Vec<Day>,
     /// Archive days past [`ARCHIVE_DAYS`], left out.
     pub older_days: usize,
@@ -200,7 +202,7 @@ pub struct View {
 pub struct DayLine {
     pub label: &'static str,
     /// `3 reports, 1 unread, 2 digests, 1 note`.
-    pub text: String,
+    pub text: Shown,
     pub link: Link,
 }
 
@@ -345,7 +347,7 @@ pub fn build(all: &[Entry], today: &str) -> View {
         rows,
     };
     View {
-        today: today.to_string(),
+        date: today.to_string(),
         tiles,
         sections: vec![
             section("needs", "Needs you", false, needs),
@@ -354,9 +356,9 @@ pub fn build(all: &[Entry], today: &str) -> View {
             section("captures", "Your notes", true, captures),
         ],
         moved: if moved == 0 {
-            String::new()
+            Shown::default()
         } else {
-            format!("{moved} unread moved to archive")
+            Shown::note(&format!("{moved} unread moved to archive"))
         },
         archive,
         older_days,
@@ -384,7 +386,7 @@ fn day_line_of(all: &[Entry], date: &str) -> Option<DayLine> {
     let day: Vec<&Entry> = all.iter().filter(|e| e.date == date).collect();
     (!day.is_empty()).then(|| DayLine {
         label: "Refs",
-        text: count_of(&day),
+        text: Shown::note(&count_of(&day)),
         link: Link::to(Kind::Report, date),
     })
 }

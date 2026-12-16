@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::host_history::alternation;
 use crate::prom::{self, Series};
 use crate::table::{Row, Val};
@@ -60,7 +61,8 @@ pub struct Device {
     /// `cpu`, `ram 2`, `nvme0`: its kind, numbered when the machine has more than one.
     pub device: String,
     /// The driver's own name: `k10temp`, `spd5118`.
-    pub chip: String,
+    #[serde(rename = "chip")]
+    pub driver: String,
     /// Its hottest sensor now, degrees C.
     pub hottest: Option<f64>,
     /// Each sensor's label (or hwmon name) and degrees C, in hwmon order.
@@ -90,7 +92,7 @@ impl Row for Device {
             "device" => Val::Text(self.device.clone()),
             "hottest" => self.hottest.into(),
             "readings" => Val::Text(self.readings()),
-            "chip" => Val::Text(self.chip.clone()),
+            "chip" => Val::Text(self.driver.clone()),
             _ => Val::None,
         }
     }
@@ -135,7 +137,8 @@ impl Row for Pod {
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 pub struct Proc {
     /// The process name (`comm`), or the container's name.
-    pub name: String,
+    #[serde(rename = "name")]
+    pub process: String,
     /// A container's image; empty for a process.
     pub image: String,
     /// Cores used over the collector's last minute.
@@ -157,7 +160,7 @@ impl Row for Proc {
     fn val(&self, col: &str) -> Val {
         let text = Val::word;
         match col {
-            "name" => text(&self.name),
+            "name" => text(&self.process),
             "image" => text(&self.image),
             "cpu" => self.cpu.into(),
             "mem" => self.mem.into(),
@@ -176,14 +179,15 @@ impl Row for Proc {
 pub struct Session {
     pub project: String,
     /// Its agent-queue item; empty for a hand start.
-    pub item: String,
+    #[serde(rename = "item")]
+    pub queue_item: String,
     /// Cores used over the collector's last minute; none on the first reading of a new scope.
     pub cpu: Option<f64>,
     /// Resident memory, bytes.
     pub mem: Option<f64>,
     /// Cores each test command in it (bats, Unity, cargo, a node test runner) used, the busiest
     /// first: `bats 1.20, Unity 0.40`.
-    pub tests: String,
+    pub tests: Shown,
 }
 
 impl Row for Session {
@@ -198,10 +202,10 @@ impl Row for Session {
         let text = Val::word;
         match col {
             "project" => text(&self.project),
-            "item" => text(&self.item),
+            "item" => text(&self.queue_item),
             "cpu" => self.cpu.into(),
             "mem" => self.mem.into(),
-            "tests" => text(&self.tests),
+            "tests" => text(self.tests.full()),
             _ => Val::None,
         }
     }
@@ -379,7 +383,7 @@ fn devices(series: &[Series]) -> Vec<Device> {
             let driver = chip_name.get(chip).copied().unwrap_or(chip);
             Device {
                 device: kind(driver),
-                chip: driver.to_string(),
+                driver: driver.to_string(),
                 hottest: temps.iter().map(|t| t.1).reduce(f64::max),
                 temps,
                 fans,
@@ -469,14 +473,14 @@ pub fn build(
     let mut processes: Vec<Proc> = names
         .into_iter()
         .map(|n| Proc {
-            name: n.clone(),
+            process: n.clone(),
             cpu: pcpu.get(n).copied(),
             mem: pmem.get(n).copied(),
             count: pn.get(n).copied(),
             ..Default::default()
         })
         .collect();
-    busiest(&mut processes, |p| (p.cpu, p.mem, &p.name));
+    busiest(&mut processes, |p| (p.cpu, p.mem, &p.process));
 
     let mut images: BTreeMap<String, String> = BTreeMap::new();
     for s in of("node_docker_container_cpu_cores")
@@ -494,12 +498,12 @@ pub fn build(
         .map(|(name, image)| Proc {
             cpu: ccpu.get(&name).copied(),
             mem: cmem.get(&name).copied(),
-            name,
+            process: name,
             image,
             count: None,
         })
         .collect();
-    busiest(&mut containers, |p| (p.cpu, p.mem, &p.name));
+    busiest(&mut containers, |p| (p.cpu, p.mem, &p.process));
 
     let mut services: Vec<String> = of("node_service_running")
         .iter()
@@ -539,13 +543,9 @@ pub fn build(
             Session {
                 cpu: scpu.get(&scope).copied(),
                 mem: smem.get(&scope).copied(),
-                tests: t
-                    .iter()
-                    .map(|(c, v)| format!("{c} {v:.2}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                tests: tests_line(&t),
                 project,
-                item,
+                queue_item: item,
             }
         })
         .collect();
@@ -578,6 +578,12 @@ pub fn bytes(b: f64) -> String {
     } else {
         format!("{v:.0}{}", UNITS[u])
     }
+}
+
+/// A session's tests, heaviest first, as one note: "bats 1.20, Unity 0.40".
+fn tests_line(t: &[(String, f64)]) -> Shown {
+    let parts: Vec<_> = t.iter().map(|(c, v)| format!("{c} {v:.2}")).collect();
+    Shown::note(&parts.join(", "))
 }
 
 #[cfg(test)]
@@ -744,7 +750,7 @@ mod tests {
         assert!(h.inventory);
         assert_eq!(h.services, ["nfs-server", "tailscaled"]);
         assert_eq!(h.processes_total, Some(612.0));
-        assert_eq!(h.processes[0].name, "Unity");
+        assert_eq!(h.processes[0].process, "Unity");
         assert_eq!(h.processes[0].count, Some(2.0));
         assert_eq!(h.processes[1].cpu, None, "in the top by memory only");
         assert_eq!(h.containers[0].image, "axllent/mailpit");
@@ -782,11 +788,11 @@ mod tests {
         assert!(h.inventory);
         assert_eq!(h.sessions.len(), 2);
         assert_eq!(h.sessions[0].project, "dotfiles");
-        assert_eq!(h.sessions[0].item, "ar-1");
+        assert_eq!(h.sessions[0].queue_item, "ar-1");
         assert_eq!(h.sessions[0].cpu, Some(2.5));
-        assert_eq!(h.sessions[0].tests, "bats 1.20, Unity 0.40");
+        assert_eq!(h.sessions[0].tests.text(), "bats 1.20, Unity 0.40");
         assert_eq!(
-            (h.sessions[1].item.as_str(), h.sessions[1].cpu),
+            (h.sessions[1].queue_item.as_str(), h.sessions[1].cpu),
             ("", None),
             "a hand start on its first reading: memory, no cpu yet"
         );

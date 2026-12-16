@@ -281,14 +281,11 @@ pub struct Feed {
 /// The state document's `sessions`, its bucket vocabulary and its `silent` lines, empty when it
 /// is missing or unreadable.
 pub fn read_state(path: &Path) -> (Vec<Value>, Vocab, Vec<String>) {
-    let doc = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or_default();
+    let state = agent_core::fleet_state::FleetState::read(path).unwrap_or_default();
     (
-        doc["sessions"].as_array().cloned().unwrap_or_default(),
-        Vocab::from_state(&doc),
-        silent(&doc),
+        state.sessions().unwrap_or_default().to_vec(),
+        state.vocab(),
+        silent(state.doc()),
     )
 }
 
@@ -296,13 +293,13 @@ pub fn read_state(path: &Path) -> (Vec<Value>, Vocab, Vec<String>) {
 /// array or is older than `FLEET_STATE_STALE_SECS` (a stopped fleet-state.timer), so a reader
 /// draws `?`, never a made-up 0 or a frozen figure shown as live.
 pub fn read_count(path: &Path, now: i64) -> Option<Count> {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let state = agent_core::fleet_state::FleetState::read(path)?;
     let live = crate::reading::State::of_age(
-        doc["generated_epoch"].as_i64(),
+        state.generated_epoch(),
         now,
         crate::home::FLEET_STATE_STALE_SECS,
     ) == crate::reading::State::Live;
-    (live && doc["sessions"].is_array()).then(|| count(&doc))
+    (live && state.sessions().is_some()).then(|| count(state.doc()))
 }
 
 /// One line per fleet worker that did not answer the pass (the state document's `silent`): its

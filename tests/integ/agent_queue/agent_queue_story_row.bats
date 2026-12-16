@@ -1221,7 +1221,22 @@ OUT
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug why-1 --from auto:validate --why sot "chore(menu): with a reason"
   assert_success
-  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #high"
+  # sot is a normal reason (priority-reasons.tsv): an add that names no priority files at its reason's, never the #high default notes refuses.
+  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #normal"
+  [ "$(field "$(item queued why-1)" priority)" = normal ]
+  # NEGATIVE CONTROL: a named priority of another level than the reason's is refused before anything is written, never
+  # queued row-less (ar-9974: --priority normal --why blocks-work queued an item notes gave no row).
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --slug why-2 --from human --priority normal --why blocks-work "chore(menu): mixed reason"
+  assert_failure
+  assert_output --partial "--why blocks-work is a #high reason, but --priority is normal"
+  [ -z "$(item queued why-2)" ]
+  run grep -c -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" add --project level --slug why-3 --from human --priority normal --why no-such "chore(menu): unknown reason"
+  assert_failure
+  assert_output --partial "--why no-such is no reason"
+  [ -z "$(item queued why-3)" ]
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"

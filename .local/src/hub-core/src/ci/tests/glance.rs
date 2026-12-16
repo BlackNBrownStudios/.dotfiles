@@ -789,7 +789,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
         .iter()
         .find(|p| p.kind == "arc-unity-test")
         .unwrap();
-    assert_eq!(t.trees.as_deref(), Some("10/10 trees taken"));
+    assert_eq!(t.trees.as_ref().map(Shown::full), Some("10/10 trees taken"));
 
     // No node offering a tree is a wait for a tree too, never `0/0`.
     let mut i = unity_pool();

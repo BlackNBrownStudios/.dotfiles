@@ -103,7 +103,7 @@ function briefFold() {
 // day with none, or whose reports could not be read, keeps its ## Refs as written.
 function refsLine() {
   const r = fcs.data.reports;
-  return r ? `<a class="dref" href="${esc(r.link)}"><b>${esc(r.label)}</b> <span class="muted">${esc(r.text)}</span></a>` : "";
+  return r ? `<a class="dref" href="${esc(r.link)}"><b>${esc(r.label)}</b> <span class="muted">${esc(shownFull(r.text))}</span></a>` : "";
 }
 
 const liveRows = () => !!fcs.data && !!fcs.data.note.date && !fcs.edit;

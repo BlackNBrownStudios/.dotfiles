@@ -658,7 +658,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
     let failed = runs
         .into_iter()
         .filter_map(|r| {
-            let verb = match r.outcome.as_str() {
+            let verb = match r.verdict.as_str() {
                 "FAILED" => "failed",
                 "STALLED" => "stalled",
                 _ => return None,
@@ -670,7 +670,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
             };
             let text = format!(
                 "{} {}: result {}, exit {}",
-                r.name, r.outcome, r.result, r.exit
+                r.runner, r.verdict, r.result, r.exit
             );
             Some(Action::new(at, "agentctl", verb, &text, "runs"))
         })
