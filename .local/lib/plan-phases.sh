@@ -638,7 +638,7 @@ _plans_loose() {
     _plans_loose_ledger "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
-  agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
+  $PLAN_QUEUE_CMD --state all > "$tmp/items.raw" 2>/dev/null || return 1
   jq -sc 'reduce .[] as $i ({by_base: {}, row: {}};
       ([($i.plan // "" | split("/") | last // "")] + [($i.task // "") | match("/plans/(?:[^/\\s]+/)*([^/\\s]+\\.md)"; "g").captures[0].string]
         | map(select(. != "")) | unique) as $bs
@@ -831,6 +831,8 @@ plan_phase_list() {
 # (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.
 PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
+: "${PLAN_QUEUE_CMD:=agent-queue list --json}"   # mechanism: the queue read of plans_loose and plans_orphaned, given --state; fleet-bench reads it through queue_view, so a chain count lists the queue once (ar-9440)
+
 # Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
 # chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
 # report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out, so no loose row of theirs is counted or taken. Once every such approval is
@@ -871,7 +873,7 @@ plans_orphaned() {
   [ -n "$unheld" ] || return 0
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
   items=$(mktemp) || return 1
-  if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
+  if ! $PLAN_QUEUE_CMD --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
   # two lines a plan, its path raw and its ledger line compact: @tsv would escape the line's backslashes
