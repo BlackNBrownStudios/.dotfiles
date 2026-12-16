@@ -643,7 +643,7 @@ fn a_held_link_names_who_since_until_and_why_and_unread_holds_leave_no_switch() 
     let unread = Stages::of(
         Ok(agent_core::stages::fixture()),
         &Holds {
-            error: Some("denied".into()),
+            error: Some(crate::display::Shown::note("denied")),
             ..Holds::default()
         },
     );
@@ -673,7 +673,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
 #[test]
 fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     let holds = Holds {
-        error: Some("denied".into()),
+        error: Some(crate::display::Shown::note("denied")),
         ..Holds::default()
     };
     let unread = Stages::of(Ok(agent_core::stages::fixture()), &holds);

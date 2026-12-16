@@ -305,7 +305,7 @@ fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
         if r.task.is_empty() {
             r.key.clone()
         } else {
-            r.task.clone()
+            r.task.full().to_string()
         },
         format!(
             "{} - {}{idle}",

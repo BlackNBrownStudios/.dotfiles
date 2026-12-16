@@ -81,7 +81,7 @@ impl Stages {
             })
             .collect();
         Stages {
-            error: holds.error.as_ref().map(|e| format!("holds: {e}")),
+            error: holds.error.as_ref().map(|e| format!("holds: {}", e.full())),
             states: reg.states,
             rows,
             loops: reg.loops,
@@ -212,7 +212,7 @@ mod tests {
         assert!(s.rows.is_empty() && s.states.is_empty());
         assert!(s.error.as_deref().unwrap().contains("unreadable"));
         let holds = Holds {
-            error: Some("permission denied".into()),
+            error: Some(crate::display::Shown::note("permission denied")),
             ..Holds::default()
         };
         let s = Stages::of(Ok(agent_core::stages::fixture()), &holds);

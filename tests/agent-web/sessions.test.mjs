@@ -49,7 +49,7 @@ run(`reach = ((low) => async (p, o) => {
   catch (e) { return { ok: false, status: 400, statusText: "", headers: { get: () => "text/plain" }, text: async () => e.message }; }
 })(reach)`);
 
-const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", task: `task of ${key}`, item: "", target: key, session_id: key + "-id", pr: null, pr_state: "", ci: "", phases_done: null, phases_total: null, idle_min: 3, ended: "", finished: null, cost_usd: null, account: "a", harness: "claude", source: "live", unlinked: false, ...o });
+const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", activity: { role: "note", text: "" }, task: { role: "name", text: `task of ${key}` }, item: "", target: key, session_id: key + "-id", pr: null, pr_state: "", ci: "", phases_done: null, phases_total: null, idle_min: 3, ended: "", finished: null, cost_usd: null, account: "a", harness: "claude", source: "live", unlinked: false, ...o });
 const ROWS = [
   row("hub/b:1", { bucket: "NEEDS", pr: "12", pr_state: "open", ci: "PASS", phases_done: 2, phases_total: 4, cost_usd: 1.2, runs_on: "local", agent: { target: "hub/b:1", session: "hub/b:1-id", attached: false, parked: true } }),
   row("lab/x:1", { bucket: "STALLED", idle_min: 1980, runs_on: "razer-laptop" }),
@@ -270,8 +270,8 @@ test("a row says what the columns do not: parked, no session here, and where an 
   assert.match(html, /<td class="n">ended<\/td>/);
 });
 
-const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: "the <task>", idle: "ended", errors: ["notes board: exit 1"], outcome: "card of s9",
-  parts: [{ label: "Queue item", text: "ucp-394 (done, high)", link: "#queue", warn: false }, { label: "PR", text: "#1915 merged", link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: "1 open: ship?", link: null, warn: true }] };
+const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: { role: "name", text: "the <task>" }, idle: { role: "sub", text: "ended" }, errors: [{ role: "note", text: "notes board: exit 1" }], outcome: "card of s9",
+  parts: [{ label: "Queue item", text: { role: "note", text: "ucp-394 (done, high)" }, link: "#queue", warn: false }, { label: "PR", text: { role: "note", text: "#1915 merged" }, link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: { role: "note", text: "1 open: ship?" }, link: null, warn: true }] };
 
 test("the overview has no spend tile (Costs owns it), and the tile in force clears the filter", () => {
   setup();

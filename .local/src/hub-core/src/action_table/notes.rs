@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(
             run(&find("focus-ingest").unwrap(), &a, false, &ctx)
                 .unwrap_err()
-                .words,
+                .words(),
             "focus-ingest needs a confirm"
         );
         assert!(fake.0.borrow().is_empty());

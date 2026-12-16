@@ -315,8 +315,8 @@ test("a record's page inside an inner tab keeps its id: the route opens the inne
 // tables), the few fields each test reads.
 const machinePage = ({ tables = {}, ...o } = {}) => ({
   host: "aws-burst-1", at: 1700000000, head: { role: "sub", text: "aws-burst-1, cloud, no data" }, errors: [],
-  parts: [{ label: "Now", text: "no reading: Prometheus has no node exporter series for it", link: null, warn: true },
-    { label: "Grafana", text: "its fleet board", link: "https://g.example/d/kb-fleet?var-host=aws-burst-1", warn: false }],
+  parts: [{ label: "Now", text: sh("no reading: Prometheus has no node exporter series for it"), link: null, warn: true },
+    { label: "Grafana", text: sh("its fleet board"), link: "https://g.example/d/kb-fleet?var-host=aws-burst-1", warn: false }],
   machine: {}, cores: null, history: null, live: null, ...o,
   tables: { slots: tbl([], ["slot"]), running: tbl([], SLOT_KEYS), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables(), ...tables },
 });
@@ -455,8 +455,8 @@ test("a failed refresh keeps the page on screen and says so", () => {
 // A pool page as GET /api/infra/pool sends it (hub_core::pool_page plus agent-web's tables).
 const poolPage = (o = {}) => ({
   pool: "unity", at: 1700000000, head: { role: "sub", text: "unity, 1 running, 2 waiting" }, errors: [],
-  parts: [{ label: "Waiting", text: "2 jobs, the oldest 15m; 1 no online runner can take", link: null, warn: true },
-    { label: "Grafana", text: "the CI runners board", link: "https://g.example/d/kb-ci-runners", warn: false }],
+  parts: [{ label: "Waiting", text: sh("2 jobs, the oldest 15m; 1 no online runner can take"), link: null, warn: true },
+    { label: "Grafana", text: sh("the CI runners board"), link: "https://g.example/d/kb-ci-runners", warn: false }],
   history: null, tables: { machines: tbl([], ["machine"]), waiting: tbl([], ["job"]) }, ...o,
 });
 const drawPool = (name, d, err) => drawPage("pools/" + name, d, err);
