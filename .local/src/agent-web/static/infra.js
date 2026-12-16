@@ -132,11 +132,12 @@ const HOT_C = 85;
 const barPct = (bar, v) => `<span class="mp">${bar}<span>${pct(v)}</span></span>`;
 const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "n"], cpu: ["cpu now"], "6h": ["6h", "n"], load: ["load", "n"],
   mem: ["mem"], temp: ["temp", "n"], disk: ["disk free", "n"], running: ["running"], next: ["next"], up: ["up since", "n"] };
+// A machine's state as its pill's level: up is ok, a recent boot or any other state amber, no reading grey.
+const machLevel = (m) => (m.rebooted ? "warn" : m.state === "up" ? "ok" : m.state === NO_DATA ? "neutral" : "warn");
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
-  state: (m) => td(m.rebooted ? "warn" : m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn",
-    esc(m.rebooted ? `${m.state}, ${shownFull(m.rebooted)}` : m.state)),
+  state: (m) => td("", statePill(m.rebooted ? `${m.state}, ${shownFull(m.rebooted)}` : m.state, machLevel(m))),
   booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.map(shownFull).join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", barPct(m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)"), m.cpu)),
   "6h": (m) => td("n", pct(m.cpu6h)),
@@ -338,7 +339,7 @@ function poolColors(d) {
 const SLOTUSE_COLS = { slot: ["slot"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"] };
 const SLOTUSE_CELLS = {
   slot: (r) => td(r.now ? "" : "muted", esc(r.slot)),
-  now: (r) => td(r.now === "off" ? "warn" : "", esc(r.now)),
+  now: (r) => td("", r.now ? statePill(r.now, r.now === "off" ? "warn" : "") : ""),
   job: (r) => td("wrap", r.now ? esc(r.job || "-") : ""),
   cores: (r) => td("n", r.cores == null ? "" : short(r.cores)),
   mem: (r) => td("n", r.mem == null ? "" : `${short(r.mem / GIB)}G`),
@@ -377,7 +378,7 @@ const RECENT_CELLS = {
   repo: (r) => td("muted", esc(r.repo)),
   job: (r, l) => td("wrap", tblLink(l.job, r.job)),
   runner: (r) => td("muted", esc(r.runner)),
-  conclusion: (r) => td(r.conclusion === "failure" ? "bad" : r.conclusion === "success" ? "" : "muted", esc(r.conclusion || "running")),
+  conclusion: (r) => td("", statePill(r.conclusion || "running", conclusionLevel(r.conclusion))),
   took: (r) => td("n", secs(r.took)),
 };
 const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };

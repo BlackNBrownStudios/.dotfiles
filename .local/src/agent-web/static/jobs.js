@@ -19,11 +19,12 @@ const jst = tblTab({
 const jobKey = (j) => `${j.source}|${j.name}|${j.started ?? ""}|${j.finished ?? ""}|${j.state}`;
 
 
+// A job's RESULT as its pill: a run still going or not started says so, a finished one its
+// result in the hue its `ok` gives.
 function resultCell(j) {
-  if (j.state === "running") return `<td class="muted">running</td>`;
-  if (j.state === "queued") return `<td class="warn">${esc(j.result || "waiting")}</td>`;
-  const cls = j.ok === false ? "bad" : j.ok === true ? "" : "muted";
-  return `<td class="${cls}">${esc(j.result || "-")}</td>`;
+  if (j.state === "running") return `<td>${statePill("running")}</td>`;
+  if (j.state === "queued") return `<td>${statePill(j.result || "waiting", "warn")}</td>`;
+  return `<td>${statePill(j.result, j.ok === false ? "bad" : j.ok === true ? "ok" : "neutral")}</td>`;
 }
 
 function jobRow(j, n) {
@@ -32,7 +33,7 @@ function jobRow(j, n) {
   const runs = j.runs > 1 && L.history ? `<a href="${esc(L.history)}" title="every run of this job">${j.runs}</a>` : esc(j.runs ?? 1);
   const link = j.url ? ` <a href="${esc(j.url)}" target="_blank" rel="noopener">Open run</a>` : "";
   return `<tr class="jr${k === jst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-key="${esc(k)}">` +
-    `<td>${j.state === "queued" ? "waiting" : esc(j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${link}</td>` +
+    `<td>${statePill(j.state === "queued" ? "waiting" : j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${link}</td>` +
     `<td class="n">${runs}</td><td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
     `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(j.detail || "")}</td></tr>`;
 }
@@ -53,7 +54,7 @@ function jobsBody(d) {
 function jobsHead(d) {
   const t = d.table;
   let html = secHead("jobs", "Jobs", tblCount(t));
-  if (d.ci) html += `<div class="cline">CI: <a class="${d.ci.level === "ok" ? "" : d.ci.level}" href="${hrefTo("section", "infra/runs")}">${esc(d.ci.says)}</a></div>`;
+  if (d.ci) html += `<div class="cline">CI: <a class="${levelClass(d.ci.level)}" href="${hrefTo("section", "infra/runs")}">${esc(d.ci.says)}</a></div>`;
   return html + errPanels(d.errors);
 }
 
