@@ -339,6 +339,11 @@ epic_scores() {
   for f in "$BENCH_OUTCOMES_DIR"/*/epics/scores.jsonl; do [ -s "$f" ] && cat "$f"; done
 }
 
+# of_project <name> -> stdin's JSON lines, only those that name that project (all of them with no name). A text filter
+# ahead of jq: the join keys everything by project, and 9.5k baseline rows of 25 projects were 0.15 s of a page's join
+# for one project's 600 (ar-9980). A row that holds the text elsewhere (a title) passes and is keyed out by the join.
+of_project() { if [ -n "${1:-}" ]; then grep -F -- "\"project\":\"$1\"" || :; else cat; fi; }
+
 # epics_read_projects [project] -> epic_projects as one JSON array, nothing when the stats could not be read
 epics_read_projects() { local out; out=$(epic_projects "${1:-}" | jq -cs .) && printf '%s\n' "$out"; }
 
@@ -374,7 +379,7 @@ epics_read_forecast() {
 # and no ".md" in its task names none and is left out
 EPICS_JQ='
 def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
-def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
+def by_epic: map(select(.epic != null)) | group_by(.epic) | map({key: .[0].epic, value: .}) | from_entries;
 def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
 def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
   | select(($PB[.plan | split("/") | last] | not) and all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique;
@@ -391,7 +396,7 @@ def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
 # every Prefix+p preview move (ar-1140).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
-  local t="$1" PAR PAR_PIDS pj items plans fc ac map=/dev/null
+  local t="$1" PAR PAR_PIDS pj items fc ac map=/dev/null
   par_open || return 1
   par_go pj epics_read_projects "${2:-}"
   par_go plans epic_plans
@@ -408,17 +413,16 @@ epics_json() {
   fi
   items=$(<"$PAR/items")
   [ -n "$items" ] || { say "epics: the agent queue could not be read"; items='[]'; }
-  plans=$(jq -cs . "$PAR/plans")
   fc=$(<"$PAR/fc")
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   ac=$(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") || return 1
   # the big inputs go in as files: the projects alone are past the length of one argument
   # bounded: a number, flag or timestamp
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
-     --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
-     --slurpfile plans <(printf '%s\n' "$plans") --slurpfile sc <(epic_scores) --slurpfile ac <(printf '%s\n' "$ac") \
+     --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(of_project "${2:-}" 2>/dev/null <"$EPIC_BASELINES") \
+     --slurpfile plans "$PAR/plans" --slurpfile sc <(epic_scores | of_project "${2:-}") --slurpfile ac <(printf '%s\n' "$ac") \
      "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
-    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans | $fc[0] as $fc
+    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans as $plans | $fc[0] as $fc
     | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",
         value: (sort_by(.made_epoch) | last + {n: length})}) | from_entries) as $B
     | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S

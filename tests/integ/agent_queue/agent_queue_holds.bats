@@ -883,6 +883,30 @@ p6 "
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
 }
 
+# 2026-12-16: a cold open-PR list was 7.9 s of a project page read (ar-9980). `list --cached` answers from the list it has and refreshes behind the read.
+@test "list --cached answers from a stale open-PR list without waiting on gh, and the detached refresh replaces it (negative control: a plain list waits)" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  mkfifo "$SANDBOX/go"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then read -r _ < \"$SANDBOX/go\"; echo 2; else echo MERGED; fi"
+  legacy held "tags: pr:Org/game#1" --project game "a"
+  mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  # the gh list blocks on the fifo: only a read that does not wait on it can return
+  run "$AQ" list --json --cached
+  assert_success
+  [[ "$output" == *"pr:Org/game#1 not merged"* ]] || fail "the stale list did not answer: $output"
+  # the refresh runs behind the read: release gh, then wait on the lock it holds
+  echo go > "$SANDBOX/go"
+  flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 2
+  # NEGATIVE CONTROL: with no cached list there is nothing to serve, so a --cached read waits for gh like any other
+  rm -rf "$AGENT_QUEUE_PR_CACHE"
+  ( echo go > "$SANDBOX/go" ) &
+  run "$AQ" list --json --cached
+  wait
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 2
+}
+
 @test "a pr: tag on a PR closed unmerged holds and says it never releases" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""

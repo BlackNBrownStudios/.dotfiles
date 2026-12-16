@@ -16,12 +16,29 @@ pr_listed_open() {
   repo="${ref%#*}"
   l="$AQ_PR_CACHE/_open_${repo//\//_}"
   if [ ! -f "$l" ] || [ $(( $(date +%s) - $(stat -c %Y "$l") )) -ge "$AQ_PR_TTL" ]; then
-    mkdir -p "$AQ_PR_CACHE" && tmp="$(mktemp "$l.XXXXXX")" || return 1
-    gh pr list -R "$repo" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null \
-      || echo unread > "$tmp"
-    mv -f "$tmp" "$l"
+    mkdir -p "$AQ_PR_CACHE" || return 1
+    if [ -f "$l" ] && [ -n "${AQ_PR_STALE_OK:-}" ]; then pr_list_refresh_bg "$repo" "$l"
+    else pr_list_refresh "$repo" "$l" || return 1; fi
   fi
   grep -qx "${ref##*#}" "$l" && printf '%s\n' "$l"
+}
+
+# pr_list_refresh <owner/repo> <list file> -> rewrite the repo's open-PR list from gh (a failed read caches "unread").
+pr_list_refresh() {
+  local tmp
+  tmp="$(mktemp "$2.XXXXXX")" || return 1
+  gh pr list -R "$1" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null \
+    || echo unread > "$tmp"
+  mv -f "$tmp" "$2"
+}
+
+# pr_list_refresh_bg <owner/repo> <list file> -> the same refresh, detached, one at a time per list (flock -n): a page read
+# (`agent-queue list --cached`) answers from the list it has, however stale, and the next read sees the new one. Detached with
+# its fds closed so a caller reading our stdout through a pipe never waits on gh. Why: a cold list was 7.9 s of a project page
+# that opens in under 2 s (ar-9980).
+pr_list_refresh_bg() {
+  ( flock -n 9 || exit 0; pr_list_refresh "$1" "$2" ) 9>"$2.lock" >/dev/null 2>&1 </dev/null &
+  disown 2>/dev/null || :
 }
 
 # cmd_glue <probe> <arg>... -- the shared bash the hold evaluator runs as a program (hold_run passes it as --glue), until the forge client

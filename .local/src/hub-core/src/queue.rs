@@ -1148,9 +1148,11 @@ pub fn join_points() {
     POINTS.store(true, Ordering::Relaxed);
 }
 
-/// The argv of `agent-queue list --json` with `args`, `--points` when `points`.
+/// The argv of `agent-queue list --json --cached` with `args`, `--points` when `points`. `--cached`: a
+/// view never waits on gh for a stale open-PR list, it reads the one it has and the refresh runs
+/// behind it (ar-9980).
 fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
-    let mut a = vec![CLI, "list", "--json"];
+    let mut a = vec![CLI, "list", "--json", "--cached"];
     if points {
         a.push("--points");
     }
@@ -1158,7 +1160,7 @@ fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
     a
 }
 
-/// `agent-queue list --json` with `args`, typed, joining points when the process asked
+/// `agent-queue list --json --cached` with `args`, typed, joining points when the process asked
 /// ([`join_points`]). The only run of it.
 fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
     let a = list_argv(POINTS.load(Ordering::Relaxed), args);
