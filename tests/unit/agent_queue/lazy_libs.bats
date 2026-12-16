@@ -30,10 +30,11 @@ in_files() { tr "\n" "\0" | xargs -0r grep "$@" || true; }   # in_files <grep ar
 @test "every function a lazy lib brings is stubbed, or nothing at start calls it" {
   run bash -c "$HELPERS"'
     . "$AQ" || exit 9
+    mapfile -t rs < <(readers)
     before=$(compgen -A function | sort)
     while IFS= read -r f; do . "$f"; done < <(stub_files)
     for fn in $(comm -13 <(printf "%s\n" "$before") <(compgen -A function | sort)); do
-      readers | in_files -lw -- "$fn" | sed "s|^|$fn called by |"
+      printf "%s\n" "${rs[@]}" | in_files -lw -- "$fn" | sed "s|^|$fn called by |"
     done'
   assert_success
   assert_output ''
@@ -44,12 +45,13 @@ in_files() { tr "\n" "\0" | xargs -0r grep "$@" || true; }   # in_files <grep ar
     . "$AQ" || exit 9
     mapfile -t lazy < <(stub_files)
     [ "${#lazy[@]}" -gt 10 ] || { echo "only ${#lazy[@]} lazy libs found"; exit 1; }
+    mapfile -t rs < <({ readers; printf "%s\n" "${lazy[@]}"; } | sort -u)
     for f in "${lazy[@]}"; do
       (
         load() { . "$1"; }   # a stub sources the file from inside a function
         before=; before=$(compgen -v | sort); load "$f"
         for v in $(comm -13 <(printf "%s\n" "$before") <(compgen -v | sort)); do
-          { readers; printf "%s\n" "${lazy[@]}"; } | sort -u | grep -vxF "$f" | in_files -lE "\\\$\{?$v\b" |
+          printf "%s\n" "${rs[@]}" | grep -vxF "$f" | in_files -lE "\\\$\{?$v\b" |
             in_files -LF "/${f##*/}" | sed "s|^|$v (${f##*/}) read by |"
         done
       )

@@ -204,13 +204,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
-# The shared libs below that set nothing the rest reads at load load on first call too (lazy_lib, core.sh):
-# settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on), with
-# _SETTINGS_LAZY left set so a load skips the registry read; chain_event; machine_mode; dispatch_wake;
-# so_pr_view, the one forge rule pr_state reads a pr: hold's PR by; item_watch and watch_probe, the close-ok
-# check of a red watch item, shared with agent-land; now_utc, oneline; fm_get, fm_set; caller_pull,
-# caller_hand, caller_at_hand: who is adding (agent-panel caller); merge_proof_ref, the one reader of a
-# repo's default branch.
+# Shared libs that set nothing read at load also load on first call (lazy_lib, core.sh). _SETTINGS_LAZY stays
+# set so a later settings.sh load skips the registry read until a setting is asked for.
 _SETTINGS_LAZY=1
 lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
   "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
