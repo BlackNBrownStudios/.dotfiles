@@ -400,7 +400,7 @@ end_pass() {
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
 # compare, and writes the state document with each session's eta. It then closes the agent's idle
-# and surplus Playwright browsers (agent_browsers_reap; ar-6856). With FLEET_SESSIONS_PROFILE set
+# and surplus Playwright browsers (store browsers-reap; ar-6856). With FLEET_SESSIONS_PROFILE set
 # (fleet-state.service sets it), it ends on one stderr line, the journal's, with the tick's wall and CPU
 # time and each step's (prof_summary): which stage grew is read there, not guessed (ar-8456).
 tick() {
@@ -435,7 +435,8 @@ tick() {
   [ "$rc" != 3 ] || { tick_summary took; return 0; }
   prof release release_left "$rows"
   prof write_state write_state "$t0" "$rows" > /dev/null
-  prof browsers agent_browsers_reap || brc=$?
+  prof browsers sess_store browsers-reap --proc "$AGENT_BROWSER_PROC" --root "$AGENT_BROWSER_ROOT" \
+    --idle-min "$AGENT_BROWSER_IDLE_MIN" --cap "$AGENT_BROWSER_CAP" --grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" || brc=$?
   tick_summary took
   return "$brc"
 }

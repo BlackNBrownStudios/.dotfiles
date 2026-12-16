@@ -19,6 +19,7 @@ pub mod cmd;
 pub mod conf;
 pub mod dialog;
 pub mod files;
+pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
 pub mod heap;

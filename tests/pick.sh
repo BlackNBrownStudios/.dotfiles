@@ -189,7 +189,7 @@ fronts() {
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
 crate_bins() {
-  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges
+  local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
   local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
   local -A changed=() bfile=() bpath=()
   [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
@@ -200,6 +200,11 @@ crate_bins() {
     s && /^path[[:space:]]*=/ { p = $0; sub(/^[^"]*"/, "", p); sub(/".*/, "", p) }
     s && n != "" && p != "" { print n "\t" p; s = 0 }' "$ROOT/$c/Cargo.toml")
   [ -n "$bins" ] || { echo '*'; return 0; }
+  # The crate's own name as its bins spell it in a path (`fleet::`): [lib] name, else the package's, dashes as underscores.
+  own=$(awk '/^\[/ { s = $0 } /^name[[:space:]]*=/ && (s == "[package]" || s == "[lib]") { n = $0; sub(/^[^"]*"/, "", n); sub(/".*/, "", n); v[s] = n }
+    END { print (v["[lib]"] != "" ? v["[lib]"] : v["[package]"]) }' "$ROOT/$c/Cargo.toml")
+  own=${own//-/_}
+  [ -n "$own" ] || { echo '*'; return 0; }
   while IFS=$'\t' read -r b f; do bfile[$b]=$f bpath[$f]=1; done <<<"$bins"
   while read -r p; do
     [ -n "$p" ] || continue
@@ -223,14 +228,14 @@ crate_bins() {
   # A parse that fails reads as every bin, never as no edge.
   edges=$(impl_edges "$list") || { echo '*'; return 0; }
   { {
-    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" /dev/stdin | sed 's/^/@root /'
+    grep -vE "$modre" "$src/lib.rs" | crate_refs "$mods" "$own" /dev/stdin | sed 's/^/@root /'
     for m in $mods; do
-      crate_refs "$mods" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
+      crate_refs "$mods" "$own" $(awk -v m="$m" '$1 == m { print $2 }' <<<"$list") | sed "s/^/$m /"
     done
     awk 'NF == 2 { print $2, $1 }' <<<"$edges"
     for b in "${!bfile[@]}"; do
       echo "@bin:$b @root"
-      crate_refs "$mods" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
+      crate_refs "$mods" "$own" "$ROOT/$c/${bfile[$b]}" | sed "s/^/@bin:$b /"
     done
     } | awk -v ch="${!changed[*]}" 'BEGIN { n = split(ch, a, " "); for (i = 1; i <= n; i++) hit[a[i]] = 1 }
     { adj[$1] = adj[$1] " " $2; if ($1 ~ /^@bin:/) bin[$1] = 1 }
@@ -244,15 +249,26 @@ crate_bins() {
   } | sort -u
 }
 
-# crate_refs <modules> <files...>: those of the modules the files name as a path (`json::`) or as a
-# word in a use statement. A token is a whole identifier, so `foo_json::` does not name json.
+# crate_refs <modules> <crate name> <files...>: those of the modules the files name as a path (`json::`) or in a use
+# statement. A token is a whole identifier, so `foo_json::` does not name json. Only a path's first segment names a
+# module, or the one after `crate::`, `self::`, `super::` or the crate's own name (a bin's `fleet::sessions::`): in
+# `agent_core::forge::remote` forge is agent-core's module, not this crate's. A use statement counts when its path
+# starts at one of those or at a module, so a sentence in a string ("sessions use the rest;") names nothing. A line
+# that is only a comment is skipped (a trailing one is kept: cutting at `//` would clip a URL in a string). P18's
+# `use agent_core::forge::...` and such a string made every fleet module change rebuild all six fronts.
 crate_refs() {
-  local mods=$1 text
-  shift
+  local mods=$1 own=$2 text u f
+  shift 2
   [ "$#" -gt 0 ] || return 0
-  text=$(cat "$@" 2>/dev/null || true)
-  { grep -oE '[A-Za-z0-9_]+::' <<<"$text" | sed 's/::$//'
-    tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;' | grep -oE '[A-Za-z0-9_]+'
+  text=$(cat "$@" 2>/dev/null | grep -vE '^[[:space:]]*//' || true)
+  { grep -oE "(^|[^:A-Za-z0-9_])((crate|self|super|$own)::)*[A-Za-z0-9_]+::" <<<"$text" \
+      | sed -E "s/^[^A-Za-z0-9_]//; s/^((crate|self|super|$own)::)*//; s/::\$//"
+    while IFS= read -r u; do
+      [[ "$u" =~ ^[^A-Za-z0-9_]*use[[:space:]]+(::)?([A-Za-z0-9_]+) ]] || continue
+      f=${BASH_REMATCH[2]}
+      case "$f" in crate | self | super | "$own") ;; *) grep -qxF "$f" <<<"$mods" || continue ;; esac
+      grep -oE '[A-Za-z0-9_]+' <<<"$u"
+    done < <(tr '\n' ' ' <<<"$text" | grep -oE '(^|[^A-Za-z0-9_])use[[:space:]][^;]*;')
   } | sort -u | grep -xFf <(printf '%s\n' "$mods") || true
 }
 
