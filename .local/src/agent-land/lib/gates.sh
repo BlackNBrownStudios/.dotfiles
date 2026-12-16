@@ -198,12 +198,7 @@ validate_gate() {
     vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
-    # A fail is carried across merges of the base only when git made them itself: a merge that resolved a
-    # conflict (often the very fix the verdict asked for) is the author's own code, which a new validate item reviews.
-    if [ "$st" = failure ] && ! clean_merges "$vhead"; then
-      echo "validate: $vslug failed ${vsha:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
-      st='' cov=0
-    fi
+    [ "$st" != failure ] || fail_holds "$vslug" "$vhead" || { st='' cov=0; }
   fi
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
@@ -355,6 +350,15 @@ covers() {
   [[ "$head" == "$1"* ]] && return 0
   git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
+}
+
+# fail_holds <vslug> <sha>: a fail <vslug> posted on <sha> holds on HEAD only across git's own merges of <base>: a
+# merge that resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new
+# validate item reviews.
+fail_holds() {
+  clean_merges "$2" && return 0
+  echo "validate: $1 failed ${2:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+  return 1
 }
 
 # clean_merges <sha>: every merge HEAD adds to <sha> outside <base> is git's own merge of its two parents (the
