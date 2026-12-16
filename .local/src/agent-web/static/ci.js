@@ -159,9 +159,9 @@ const RJOB_CELLS = {
   job: (j) => td("wrap", esc(j.name)),
   result: (j) => td("", statePill(j.conclusion || "running", conclusionLevel(j.conclusion))),
   class: (j) => td("muted", esc(j.class)),
-  wait: (j) => td("n", esc(j.wait_text)),
-  took: (j) => td("n", esc(j.took_text)),
-  cost: (j) => td("n", esc(j.cost_text)),
+  wait: (j) => td("n", esc(shownFull(j.wait_text))),
+  took: (j) => td("n", esc(shownFull(j.took_text))),
+  cost: (j) => td("n", esc(shownFull(j.cost_text))),
   runner: (j) => td("wrap muted", esc(j.runner)),
 };
 function runJobsBody(d) {
@@ -201,7 +201,7 @@ const rnote = (t, cls = "muted") => (t ? `<div class="cline ${cls}">${esc(t)}</d
 
 // Changes: the commits since the previous run of this workflow on the branch, with their PRs.
 function runChanges(c) {
-  const commit = (k) => `<div class="cline"><code>${esc(k.sha)}</code>${k.pr ? ` <span class="muted">#${k.pr}</span>` : ""} ${esc(k.subject)}</div>`;
+  const commit = (k) => `<div class="cline"><code>${esc(k.sha)}</code>${k.pr ? ` <span class="muted">#${k.pr}</span>` : ""} ${esc(shownFull(k.subject))}</div>`;
   const prs = (c.prs || []).filter((p) => p.title.text).map((p) =>
     `<div class="cline muted">PR ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${p.number}</a>` : "#" + p.number} ${esc(shownFull(p.title))}</div>`).join("");
   const more = c.more ? rnote(`and ${c.more} more commits`) : "";
@@ -213,9 +213,9 @@ function runTests(t) {
   if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
   const bad = (t.failed || []).map((f) =>
     `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "new" : "failed"}</b> ` +
-    `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message ? `<div class="muted">${esc(f.message)}</div>` : ""}</div>`).join("");
+    `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message.text ? `<div class="muted">${esc(shownFull(f.message))}</div>` : ""}</div>`).join("");
   return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
-    (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(t.compared) + (t.errors || []).map((e) => rnote(errText(e), "warn")).join(""));
+    (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(shownFull(t.compared)) + (t.errors || []).map((e) => rnote(errText(e), "warn")).join(""));
 }
 
 // Artifacts: what a build run built, one row per artifact with its size, where it is kept and when
@@ -223,19 +223,19 @@ function runTests(t) {
 function runArtifacts(a) {
   if (!a) return "";
   if (a.note.text) return rsec("Artifacts", "", rnote(shownFull(a.note)));
-  const row = (x) => `<div class="cline${x.expired ? " muted" : ""}"><b>${esc(x.name)}</b> ${esc(x.size_text)} ${esc(x.place)} ` +
+  const row = (x) => `<div class="cline${x.expired ? " muted" : ""}"><b>${esc(x.name)}</b> ${esc(shownFull(x.size_text))} ${esc(x.place)} ` +
     `${x.expired ? "expired" : x.expires ? "until " + esc(x.expires.slice(0, 10)) : ""}</div>`;
   return rsec("Artifacts", esc(shownFull(a.says)), (a.items || []).map(row).join("") + (a.errors || []).map((e) => rnote(errText(e), "warn")).join(""));
 }
 
 // Chain: what started the run, the release it fed and the channels that release reached.
 function runChain(c) {
-  const hop = (h) => (h.href ? `<a href="${esc(h.href)}">${esc(h.text)}</a>` : esc(h.text));
+  const hop = (h) => (h.href ? `<a href="${esc(h.href)}">${esc(shownFull(h.text))}</a>` : esc(shownFull(h.text)));
   const rows = [`<div class="cline"><b>Started by</b> ${esc(c.trigger)}</div>`];
   if (c.upstream) rows.push(`<div class="cline"><b>After</b> ${hop(c.upstream)}</div>`);
   if (c.release) rows.push(`<div class="cline"><b>Release</b> ${hop(c.release)}</div>`);
-  if ((c.reached || []).length) rows.push(`<div class="cline"><b>Reached</b> ${c.reached.map(esc).join(", ")}</div>`);
-  return rsec("Chain", "", rows.join("") + (c.notes || []).map((n) => rnote(n)).join("") + `<div class="cline">${hop(c.flow)}</div>`);
+  if ((c.reached || []).length) rows.push(`<div class="cline"><b>Reached</b> ${c.reached.map((x) => esc(shownFull(x))).join(", ")}</div>`);
+  return rsec("Chain", "", rows.join("") + (c.notes || []).map((n) => rnote(shownFull(n))).join("") + `<div class="cline">${hop(c.flow)}</div>`);
 }
 
 // Jobs: the staged graph (a column per depth of the workflow file's needs:), each job a box that
@@ -243,9 +243,9 @@ function runChain(c) {
 function runStages(s, o, r) {
   const jl = o.jobLog && o.jobLog.key === bldKey(r) ? o.jobLog : null;
   const box = (j) => `<button type="button" class="rjob ${esc(j.state)}${jl && jl.id === j.id ? " on" : ""}" data-jobbox="${j.id}" ` +
-    `title="${j.log ? "open this job's log" : "not ended: click to re-read the jobs"}">${esc(j.name)} <span class="muted">${esc(j.took_text)}</span>` +
+    `title="${j.log ? "open this job's log" : "not ended: click to re-read the jobs"}">${esc(j.name)} <span class="muted">${esc(shownFull(j.took_text))}</span>` +
     `${j.failing ? ` <span class="bad">at ${esc(j.failing)}</span>` : ""}</button>`;
-  const col = (c) => `<div class="rcol"><div class="muted">${esc(c.label)}</div>${c.jobs.map(box).join("")}</div>`;
+  const col = (c) => `<div class="rcol"><div class="muted">${esc(shownFull(c.label))}</div>${c.jobs.map(box).join("")}</div>`;
   return rnote(shownFull(s.note), "warn") + ((s.columns || []).length ? `<div class="rgraph">${(s.columns).map(col).join("")}</div>` : "") +
     (jl ? `<div class="cline"><b>Log</b> ${esc(jl.name)}</div><pre class="joblog">${esc(jl.text)}</pre>` : "");
 }
@@ -322,7 +322,7 @@ function runHeader(o) {
   if (o.err) return `<div class="cline down">${esc(o.err)}</div>`;
   const d = o.d;
   if (!d) return `<div class="cline">Loading jobs...</div>`;
-  return `<div class="cline"><b>${esc(shownFull(d.title))}</b></div><div class="cline">${esc(d.header)}</div>`;
+  return `<div class="cline"><b>${esc(shownFull(d.title))}</b></div><div class="cline">${esc(shownFull(d.header))}</div>`;
 }
 
 // The opened run's Jobs: the stage graph, then the Jobs table and every job's steps (read when
@@ -331,8 +331,8 @@ function runJobs(o, folds, page, owner, r) {
   const d = o.d;
   const k = o.key;
   const jobs = d.jobs_table && d.jobs_table.total ? owner.jobsT.html() : "";
-  const steps = (d.jobs || []).filter((j) => j.steps_text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(j.steps_text)}</div>`).join("");
-  const cover = `<div class="cline">${esc(d.coverage_text)}</div>` +
+  const steps = (d.jobs || []).filter((j) => j.steps_text.text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(shownFull(j.steps_text))}</div>`).join("");
+  const cover = `<div class="cline">${esc(shownFull(d.coverage_text))}</div>` +
     ((d.attempts || []).length > 1 ? `<div class="cline"><b>Attempts</b> ${d.attempts.join(", ")}</div>` : "");
   const graph = page ? runStages(page.stages, owner, r) : "";
   return rsec("Jobs", page && page.stages.source ? esc(page.stages.source) : "", graph + jobs +

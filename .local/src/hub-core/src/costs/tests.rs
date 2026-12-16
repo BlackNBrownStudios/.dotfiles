@@ -175,7 +175,7 @@ fn the_board_carries_the_sections_block_under_its_own_sort() {
         &Default::default(),
     );
     assert_eq!(b.table.sort, "cost", "the main table's sort is its own");
-    assert_eq!(b.sections.all[0], "All PRs");
+    assert_eq!(b.sections.all_cells[0], "All PRs");
     assert!(board(
         &Costs::default(),
         "model",

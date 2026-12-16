@@ -155,9 +155,11 @@ test("opening a run reads its log then, and only then; clicking again closes it"
   assert.doesNotMatch(runs.innerHTML, /joblog/);
 });
 
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
 const job = (i, o = {}) => ({
-  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", cost_text: "33m no rate", runner: "aws-burst-1-pool-2",
-  steps_text: "checkout 2s, PlayMode 32m40", ...o,
+  name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: sh("1m"), took_text: sh("32m45"), cost_text: sh("33m no rate"), runner: "aws-burst-1-pool-2",
+  steps_text: sh("checkout 2s, PlayMode 32m40"), ...o,
 });
 // A served table summary of n rows over these columns, as hub_core::table::View::summary sends it.
 const tsum = (cols, n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: cols.map(bcol), ...o });
@@ -165,8 +167,8 @@ const JOB_KEYS = ["job", "result", "class", "wait", "took", "cost", "runner"];
 const rdetail = (o = {}) => {
   const d = {
     key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
-    header: "end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial", coverage: "partial",
-    coverage_text: "partial: the archive holds 2 of the run's jobs so far", attempts: [1, 2],
+    header: sh("end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial"), coverage: "partial",
+    coverage_text: sh("partial: the archive holds 2 of the run's jobs so far"), attempts: [1, 2],
     jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted", conclusion: "success" })], ...o,
   };
   return { jobs_table: tsum(JOB_KEYS, d.jobs.length), ...d };
@@ -218,20 +220,18 @@ test("an opened run's Jobs are a table of their own under the j keys, which a se
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
-// A display::Shown as the page sends it.
-const sh = (text) => ({ role: "note", text });
-const sjob = (id, state, o = {}) => ({ id, name: `shard ${id}`, state, took_text: "1m", failing: "", log: state === "green" || state === "red", ...o });
+const sjob = (id, state, o = {}) => ({ id, name: `shard ${id}`, state, took_text: sh("1m"), failing: "", log: state === "green" || state === "red", ...o });
 const rpage = (o = {}) => ({
   changes: { note: sh(""), since: "#76 (a1b2c3d, green)", more: 2, prs: [{ number: 12, title: sh("fix the gate"), url: "https://github.com/o/binks/pull/12" }],
-    commits: [{ sha: "d4e5f6a", subject: "fix(gate): stop the retry", pr: 12 }] },
-  tests: { note: sh(""), says: sh("2915 tests in 98 suites: 1 failed"), folded: false, totals: null, compared: "against #70 on main (1 new)", errors: [], more: 0,
-    failed: [{ tier: "playmode", suite: "Suite", name: "Case", message: "Expected 1 but was 2", new: true, quarantined: false }] },
-  stages: { source: "live", note: sh(""), columns: [{ label: "Stage 1", jobs: [sjob(5, "green")] }, { label: "Stage 2", jobs: [sjob(6, "running"), sjob(7, "red", { failing: "PlayMode" })] }] },
+    commits: [{ sha: "d4e5f6a", subject: sh("fix(gate): stop the retry"), pr: 12 }] },
+  tests: { note: sh(""), says: sh("2915 tests in 98 suites: 1 failed"), folded: false, totals: null, compared: sh("against #70 on main (1 new)"), errors: [], more: 0,
+    failed: [{ tier: "playmode", suite: "Suite", name: "Case", message: sh("Expected 1 but was 2"), new: true, quarantined: false }] },
+  stages: { source: "live", note: sh(""), columns: [{ label: sh("Stage 1"), jobs: [sjob(5, "green")] }, { label: sh("Stage 2"), jobs: [sjob(6, "running"), sjob(7, "red", { failing: "PlayMode" })] }] },
   artifacts: { note: sh(""), says: sh("2 artifacts, 88M live"), errors: [], items: [
-    { name: "release-binks-mac", size: 92274688, size_text: "88M", expires: "2026-12-01T00:00:00Z", expired: false, place: "store" },
-    { name: "release-binks-old", size: 10, size_text: "10B", expires: "2020-01-01T00:00:00Z", expired: true, place: "github" }] },
-  chain: { trigger: "pull_request", upstream: { text: "#70 Checks green", href: "#infra/runs/binks%2F70" }, release: { text: "binks v1.2.0", href: "#apps/binks" },
-    reached: ["steam-beta 11-19 14:02"], notes: [], flow: { text: "Flow: binks", href: "#releases/flow" } },
+    { name: "release-binks-mac", size: 92274688, size_text: sh("88M"), expires: "2026-12-01T00:00:00Z", expired: false, place: "store" },
+    { name: "release-binks-old", size: 10, size_text: sh("10B"), expires: "2020-01-01T00:00:00Z", expired: true, place: "github" }] },
+  chain: { trigger: "pull_request", upstream: { text: sh("#70 Checks green"), href: "#infra/runs/binks%2F70" }, release: { text: sh("binks v1.2.0"), href: "#apps/binks" },
+    reached: [sh("steam-beta 11-19 14:02")], notes: [], flow: { text: sh("Flow: binks"), href: "#releases/flow" } },
   ...o,
 });
 const openPage = async (page, d = {}) => {
@@ -277,7 +277,7 @@ test("the Jobs section is a graph of columns whose finished jobs open a log and 
 
 test("a job still running re-reads the jobs when clicked and opens its log once it has ended", async () => {
   await openPage(rpage());
-  detail = rdetail({ page: rpage({ stages: { source: "live", note: sh(""), columns: [{ label: "Stage 1", jobs: [sjob(6, "green")] }] } }) });
+  detail = rdetail({ page: rpage({ stages: { source: "live", note: sh(""), columns: [{ label: sh("Stage 1"), jobs: [sjob(6, "green")] }] } }) });
   asked.length = 0;
   fire(runs, "click", { type: "click", target: jbox(6) });
   await settled();
@@ -294,7 +294,7 @@ test("a job still running re-reads the jobs when clicked and opens its log once 
 });
 
 test("a green run folds Tests to one line and a repo with no declared tests says so; each section says why it is empty", async () => {
-  let b = await openPage(rpage({ tests: { note: sh(""), says: sh("All green: 2915 tests in 98 suites"), folded: true, failed: [], more: 0, compared: "", errors: [] } }));
+  let b = await openPage(rpage({ tests: { note: sh(""), says: sh("All green: 2915 tests in 98 suites"), folded: true, failed: [], more: 0, compared: sh(""), errors: [] } }));
   assert.match(b, /<b>Tests<\/b><\/div><div class="cline">All green: 2915 tests in 98 suites<\/div><\/div>/);
   b = await openPage(rpage({
     tests: { note: sh("no declared tests: shell-tests is not in testWorkflows for dotfiles"), says: sh(""), failed: [], errors: [] },

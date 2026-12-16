@@ -1019,7 +1019,7 @@ fn last_workflow_run(
         .flat_map(|w| &w.runs)
         .filter_map(|r| {
             let at = crate::fleet::ts(r.created_at.as_deref()?)?;
-            Some((at, r.conclusion.clone().unwrap_or_default()))
+            Some((at, r.result.clone().unwrap_or_default()))
         })
         .max_by_key(|(t, _)| *t);
     run.map_or((None, String::new()), |(t, c)| (Some(t), c))

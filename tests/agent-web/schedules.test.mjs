@@ -45,17 +45,19 @@ const table = {
   columns: ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage", "result", "repo"].map(col),
   facets: [{ key: "kind", on: [], clear: "", values: [{ value: "ci", n: 2, pct: 50, on: false, q: "kind:ci" }] }],
 };
-const row = (kind, name, o = {}) => ({ kind, name, state: "failing", state_level: "bad", state_why: "", repo: "", schedule: "02:00 daily", purpose: "", last: 1793942659, result: "failure", ok: false, streak: -6, streak_level: "bad", streak_word: "red 6", red_since: 1793442659, ok_at: null, fail_at: 1793942659, took: 2520, every: 86400, triage: "-", next: null, inside: "", before: "", after: [], open: [], runs: [], page: "", status: "", ...o });
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
+const row = (kind, name, o = {}) => ({ kind, name, state: "failing", state_level: "bad", state_why: sh(""), repo: "", schedule: "02:00 daily", purpose: sh(""), last: 1793942659, result: "failure", ok: false, streak: -6, streak_level: "bad", streak_word: sh("red 6"), red_since: 1793442659, ok_at: null, fail_at: 1793942659, took: 2520, every: 86400, triage: sh("-"), next: null, inside: sh(""), before: sh(""), after: [], open: [], runs: [], page: "", status: "", ...o });
 const run1 = (n) => ({ at: 1793942659 - n, result: "failure", ok: false, failed: ["PlayMode 2", "PlayMode 8"], url: `https://ci/${n}`, took: 2520 });
 const nightly = row("ci", "playground / Tests", {
-  purpose: "the only full run of every class on main", triage: "queued nightly-triage-1", status: "failing since 11-01, triage queued, next 02:00",
-  inside: "Plan -> PlayMode 1..8", before: "cron 0 10 * * * UTC", after: ["Sentinel playground-nightly (pages urgent)", "triage agent fix-ci"], open: ["nightly-triage-1 (queued)"],
+  purpose: sh("the only full run of every class on main"), triage: sh("queued nightly-triage-1"), status: "failing since 11-01, triage queued, next 02:00",
+  inside: sh("Plan -> PlayMode 1..8"), before: sh("cron 0 10 * * * UTC"), after: [sh("Sentinel playground-nightly (pages urgent)"), sh("triage agent fix-ci")], open: [sh("nightly-triage-1 (queued)")],
   runs: [run1(0), run1(1), run1(2), run1(3)],
 });
 const data = { at: 1793942700, summary: "4 scheduled: 2 failing, 0 stale, 0 never ran, 1 off, 1 no purpose, CI read 7m ago", errors: [], table,
   rows: [nightly, row("timer", "journal-sync"),
-    row("agentctl", "dream", { page: "dream", purpose: "nightly memory", result: "WORKED", ok: true, streak: 9, streak_level: "ok", streak_word: "green 9", state: "ok", state_level: "ok", ok_at: 1793942659, fail_at: null }),
-    row("agentctl", "old-sweep", { page: "old-sweep", purpose: "retired", state: "off", state_level: "neutral", streak: 0, streak_level: "ok", streak_word: "", last: null, fail_at: null, took: null })] };
+    row("agentctl", "dream", { page: "dream", purpose: sh("nightly memory"), result: "WORKED", ok: true, streak: 9, streak_level: "ok", streak_word: sh("green 9"), state: "ok", state_level: "ok", ok_at: 1793942659, fail_at: null }),
+    row("agentctl", "old-sweep", { page: "old-sweep", purpose: sh("retired"), state: "off", state_level: "neutral", streak: 0, streak_level: "ok", streak_word: sh(""), last: null, fail_at: null, took: null })] };
 
 const target = (attrs, tr = null) => ({ dataset: attrs, closest: (sel) => (sel === "tr.jr" ? tr : (sel === "[data-tsort]" && "tsort" in attrs) || (sel === "[data-ts]" && "ts" in attrs) ? { dataset: attrs } : null) });
 const show = () => { run("st.tab = 'schedules'"); Object.assign(schst, { data, err: null, sel: null }); run("schst.render()"); };

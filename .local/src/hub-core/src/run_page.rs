@@ -56,7 +56,7 @@ pub struct Env<'a> {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Commit {
     pub sha: String,
-    pub subject: String,
+    pub subject: Shown,
     /// The PR the PR store says merged it.
     pub pr: Option<u64>,
 }
@@ -85,8 +85,9 @@ pub struct Changes {
 pub struct FailedTest {
     pub tier: String,
     pub suite: String,
-    pub name: String,
-    pub message: String,
+    #[serde(rename = "name")]
+    pub test: String,
+    pub message: Shown,
     /// Failed here and not in the last green run on main.
     pub new: bool,
     pub quarantined: bool,
@@ -105,7 +106,7 @@ pub struct TestsPart {
     /// Failures past `FAILED_MAX`.
     pub more: usize,
     /// What the comparison with main's last green run was: `new against #4412 (3 new)`, or why it was not made.
-    pub compared: String,
+    pub compared: Shown,
     /// Reports that could not be read.
     pub errors: Vec<Shown>,
 }
@@ -113,19 +114,21 @@ pub struct TestsPart {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct StageJob {
     pub id: u64,
-    pub name: String,
+    #[serde(rename = "name")]
+    pub job: String,
     /// `green`, `red`, `running`, `queued`, `open` (not ended, status not given) or `other`.
     pub state: String,
-    pub took_text: String,
+    pub took_text: Shown,
     /// The first step that failed.
-    pub failing: String,
+    #[serde(rename = "failing")]
+    pub step: String,
     /// The job has ended, so its log opens (`/api/builds/joblog`).
     pub log: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Stage {
-    pub label: String,
+    pub label: Shown,
     pub jobs: Vec<StageJob>,
 }
 
@@ -141,37 +144,47 @@ pub struct Stages {
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Hop {
-    pub text: String,
+    pub text: Shown,
     pub href: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Chain {
     /// `pull_request`, `workflow_run`, `schedule`: what started it.
-    pub trigger: String,
+    #[serde(rename = "trigger")]
+    pub event: String,
     pub upstream: Option<Hop>,
     pub release: Option<Hop>,
     /// The channels the release reached: `steam-beta 11-19 14:02`.
-    pub reached: Vec<String>,
+    pub reached: Vec<Shown>,
     /// Where a part could not be read.
-    pub notes: Vec<String>,
+    pub notes: Vec<Shown>,
     /// Its place on Releases > Flow.
     pub flow: Hop,
 }
 
+impl Chain {
+    /// A part that could not be read, said as a note.
+    fn note(&mut self, why: &str) {
+        self.notes.push(Shown::note(why));
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Artifact {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub artifact: String,
     pub size: u64,
     /// `12M`, from `size`.
-    #[serde(default)]
-    pub size_text: String,
+    #[serde(default, deserialize_with = "crate::display::read::note")]
+    pub size_text: Shown,
     /// When it is dropped, RFC 3339; empty when the source did not say.
     pub expires: String,
     /// Past its retention: GitHub says so, or `expires` has gone by.
     pub expired: bool,
     /// `github` or `store` (the home artifact store).
-    pub place: String,
+    #[serde(rename = "place")]
+    pub source: String,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -210,7 +223,8 @@ fn clone_of(o: &Env, run: &Run) -> Result<std::path::PathBuf, String> {
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct WfJob {
     pub id: String,
-    pub name: Option<String>,
+    /// Its `name:`, a template a run's job name is matched against.
+    pub job: Option<String>,
     /// The ids of the jobs it waits on.
     pub deps: Vec<String>,
 }
@@ -337,7 +351,7 @@ pub fn parse_workflow(text: &str) -> Workflow {
             let c = *child.get_or_insert(n);
             if n == c {
                 if let Some(v) = l.strip_prefix("name:") {
-                    job.name = Some(unquote(v));
+                    job.job = Some(unquote(v));
                 } else if l.starts_with("needs:") {
                     let (list, last) = items(&lines, i);
                     job.deps = list;
@@ -353,9 +367,9 @@ pub fn parse_workflow(text: &str) -> Workflow {
 /// How well a run's job name `actual` names workflow job `j`: the length of the template it
 /// matches (a matrix adds ` (value)`, a reusable workflow ` / inner`), 0 for none.
 fn match_len(actual: &str, j: &WfJob) -> usize {
-    let t = j.name.as_deref().unwrap_or(&j.id);
+    let t = j.job.as_deref().unwrap_or(&j.id);
     let t = t.split("${{").next().unwrap_or(t);
-    let whole = !j.name.as_deref().unwrap_or(&j.id).contains("${{");
+    let whole = !j.job.as_deref().unwrap_or(&j.id).contains("${{");
     let t = if whole { t } else { t.trim_end() };
     if t.is_empty() {
         return 0;
@@ -372,7 +386,7 @@ fn match_len(actual: &str, j: &WfJob) -> usize {
 }
 
 fn state_of(j: &Job) -> &'static str {
-    match j.conclusion.as_deref() {
+    match j.result.as_deref() {
         Some("success") => "green",
         Some("failure" | "timed_out" | "startup_failure") => "red",
         Some(_) => "other",
@@ -386,23 +400,23 @@ fn state_of(j: &Job) -> &'static str {
 
 fn stage_job(j: &Job) -> StageJob {
     let took = crate::run_detail::span(ts(&j.started_at), ts(&j.completed_at));
-    let failing = j
+    let step = j
         .steps
         .iter()
-        .find(|s| matches!(s.conclusion.as_deref(), Some("failure" | "timed_out")))
-        .map(|s| s.name.clone())
+        .find(|s| matches!(s.result.as_deref(), Some("failure" | "timed_out")))
+        .map(|s| s.step.clone())
         .unwrap_or_default();
     StageJob {
         id: j.id,
-        name: j.name.clone(),
+        job: j.job.clone(),
         state: state_of(j).into(),
-        took_text: if j.started_at.is_some() {
+        took_text: Shown::note(&if j.started_at.is_some() {
             took_text(took)
         } else {
             "-".into()
-        },
-        failing,
-        log: j.conclusion.is_some() && j.id != 0 && j.url.is_some(),
+        }),
+        step,
+        log: j.result.is_some() && j.id != 0 && j.url.is_some(),
     }
 }
 
@@ -416,7 +430,7 @@ pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages
             vec![]
         } else {
             vec![Stage {
-                label: "Jobs".into(),
+                label: Shown::sub("Jobs"),
                 jobs: ordered(jobs.iter().collect()),
             }]
         },
@@ -449,7 +463,7 @@ pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages
         let best = wf
             .jobs
             .iter()
-            .map(|w| (match_len(&j.name, w), w))
+            .map(|w| (match_len(&j.job, w), w))
             .filter(|(n, _)| *n > 0)
             .max_by_key(|(n, _)| *n);
         by.entry(best.map(|(_, w)| depth[w.id.as_str()]))
@@ -466,13 +480,13 @@ pub fn stages(jobs: &[Job], wf: Result<&Workflow, &str>, source: &str) -> Stages
     for (_, js) in by {
         n += 1;
         columns.push(Stage {
-            label: format!("Stage {n}"),
+            label: Shown::sub(&format!("Stage {n}")),
             jobs: ordered(js),
         });
     }
     if let Some(js) = other {
         columns.push(Stage {
-            label: "Not in the file".into(),
+            label: Shown::sub("Not in the file"),
             jobs: ordered(js),
         });
     }
@@ -490,7 +504,7 @@ pub(crate) fn job_boxes(jobs: &[Job]) -> Vec<StageJob> {
 }
 
 fn ordered(mut js: Vec<&Job>) -> Vec<StageJob> {
-    js.sort_by_key(|j| (ts(&j.started_at).unwrap_or(i64::MAX), j.name.clone()));
+    js.sort_by_key(|j| (ts(&j.started_at).unwrap_or(i64::MAX), j.job.clone()));
     js.into_iter().map(stage_job).collect()
 }
 
@@ -557,7 +571,7 @@ pub fn live_record(o: &Env, run: &Run) -> Result<Record, String> {
     );
     let body = o.runner.run(&argv(&["gh", "api", "--paginate", &url]))?;
     let rec = record(o.now, &body)?;
-    let fin = run.done() && !rec.jobs.is_empty() && rec.jobs.iter().all(|j| j.conclusion.is_some());
+    let fin = run.done() && !rec.jobs.is_empty() && rec.jobs.iter().all(|j| j.result.is_some());
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -675,7 +689,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
         .map(|(h, subject)| Commit {
             pr: merged_by(&h),
             sha: short(&h).to_string(),
-            subject,
+            subject: Shown::name(&subject),
         })
         .collect();
     let mut numbers: Vec<u64> = run.prs.clone();
@@ -842,8 +856,8 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
             failed.push(FailedTest {
                 tier: s.tier.clone(),
                 suite: s.suite.clone(),
-                name: c.test.clone(),
-                message: first_line(&c.failure_log),
+                test: c.test.clone(),
+                message: Shown::note(&first_line(&c.failure_log)),
                 new: c.result == "failed"
                     && before
                         .as_ref()
@@ -865,7 +879,7 @@ fn tests(o: &Env, run: &Run) -> TestsPart {
         totals: Some(totals),
         failed,
         more,
-        compared,
+        compared: Shown::note(&compared),
         errors: l.errors.clone(),
         ..Default::default()
     }
@@ -908,11 +922,11 @@ fn github_artifacts(o: &Env, run: &Run) -> Result<Vec<Artifact>, String> {
     for page in serde_json::Deserializer::from_str(&body).into_iter::<GhArtifacts>() {
         let page = page.map_err(|e| format!("artifact list: {e}"))?;
         out.extend(page.artifacts.into_iter().map(|a| Artifact {
-            name: a.name,
+            artifact: a.name,
             size: a.size_in_bytes,
             expires: a.expires_at.unwrap_or_default(),
             expired: a.expired,
-            place: "github".into(),
+            source: "github".into(),
             ..Default::default()
         }));
     }
@@ -929,10 +943,10 @@ fn store_artifacts(
     Ok(listed
         .into_iter()
         .map(|l| Artifact {
-            name: l.artifact,
+            artifact: l.artifact,
             size: l.size,
             expires: l.expires,
-            place: "store".into(),
+            source: "store".into(),
             ..Default::default()
         })
         .collect())
@@ -1008,9 +1022,9 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
             .map(|t| t.timestamp() <= o.now)
             .unwrap_or(false);
         a.expired = a.expired || past;
-        a.size_text = crate::host_now::bytes(a.size as f64);
+        a.size_text = Shown::note(&crate::host_now::bytes(a.size as f64));
     }
-    items.sort_by(|a, b| (a.expired, &a.name).cmp(&(b.expired, &b.name)));
+    items.sort_by(|a, b| (a.expired, &a.artifact).cmp(&(b.expired, &b.artifact)));
     let live: Vec<&Artifact> = items.iter().filter(|a| !a.expired).collect();
     let says = if items.is_empty() {
         String::new()
@@ -1042,16 +1056,16 @@ fn artifacts(o: &Env, run: &Run) -> Artifacts {
 
 fn run_hop(r: &Run) -> Hop {
     Hop {
-        text: format!("#{} {} {}", r.id, r.workflow, r.state),
+        text: Shown::name(&format!("#{} {} {}", r.id, r.workflow, r.state)),
         href: Link::to(Kind::CiRun, format!("{}/{}", r.project(), r.id)).href(),
     }
 }
 
 fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
     let mut c = Chain {
-        trigger: run.event.clone(),
+        event: run.event.clone(),
         flow: Hop {
-            text: format!("Flow: {}", run.project()),
+            text: Shown::name(&format!("Flow: {}", run.project())),
             href: Link::tab("releases/flow").href(),
         },
         ..Default::default()
@@ -1073,28 +1087,26 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                     .max_by_key(|r| r.started);
                 match up {
                     Some(r) => c.upstream = Some(run_hop(r)),
-                    None => c.notes.push(format!(
+                    None => c.note(&format!(
                         "upstream: no run of {} on {} in the ledger",
                         w.upstream.join(" or "),
                         short(&run.sha)
                     )),
                 }
             }
-            Ok(_) => c
-                .notes
-                .push("upstream: the workflow file names no workflow_run trigger".into()),
-            Err(e) => c.notes.push(format!("upstream not read: {e}")),
+            Ok(_) => c.note("upstream: the workflow file names no workflow_run trigger"),
+            Err(e) => c.note(&format!("upstream not read: {e}")),
         }
     }
     let Some(rel) = &run.release else {
         return c;
     };
     c.release = Some(Hop {
-        text: format!("{} {}", rel.project, rel.tag),
+        text: Shown::name(&format!("{} {}", rel.project, rel.tag)),
         href: crate::release_page::link(&rel.project, &rel.tag).href(),
     });
     match crate::releases::snapshot(o.runner) {
-        Err(e) => c.notes.push(format!("channels not read: {e}")),
+        Err(e) => c.note(&format!("channels not read: {e}")),
         Ok(s) => {
             let channels: Vec<_> = s
                 .rows
@@ -1104,7 +1116,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                 .collect();
             let line = s.releases.get(&rel.project);
             match line.and_then(|l| l.tags.iter().find(|t| t.tag == rel.tag).map(|t| (l, t))) {
-                None => c.notes.push(format!(
+                None => c.note(&format!(
                     "channels: {} is not in {}'s tag history",
                     rel.tag, rel.project
                 )),
@@ -1120,11 +1132,11 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                                 "live" => " (live)",
                                 _ => "",
                             };
-                            format!("{}{when}{how}", x.id)
+                            Shown::note_kept(&format!("{}{when}{how}", x.id))
                         })
                         .collect();
                     if c.reached.is_empty() {
-                        c.notes.push("channels: none reached yet".into());
+                        c.note("channels: none reached yet");
                     }
                 }
             }
@@ -1202,7 +1214,7 @@ pub fn page(
     if rec.is_none() {
         st.note = Shown::note(&match live_error {
             Some(e) => format!("jobs not read: {e}"),
-            None => d.coverage_text.clone(),
+            None => d.coverage_text.full().to_string(),
         });
     }
     Page {

@@ -325,7 +325,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let mut out = vec![clip_line(
         Line::from(vec![
             Span::styled(format!("{mark} SECTIONS  "), p.head()),
-            Span::raw(b.head.clone()),
+            Span::raw(b.head.full().to_string()),
             Span::styled(if open { "" } else { "   e opens" }, p.dim()),
         ]),
         w,
@@ -338,7 +338,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let row = |cells: &Vec<String>, style: Style| -> Vec<Cell> {
         cells.iter().map(|c| cell(c.clone(), style)).collect()
     };
-    let mut rows = vec![row(&b.all, p.head())];
+    let mut rows = vec![row(&b.all_cells, p.head())];
     rows.extend(b.rows[..shown].iter().map(|r| row(r, Style::new())));
     let at = |k: &str| b.columns.iter().position(|c| *c == k);
     // The section and the gate minutes never drop; the claimed-session figures go first.
@@ -388,7 +388,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
         out.push(more);
     }
     for n in &b.notes {
-        out.push(clip_line(Line::styled(n.clone(), p.dim()), w));
+        out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
     }
     out.push(Line::raw(""));
     out

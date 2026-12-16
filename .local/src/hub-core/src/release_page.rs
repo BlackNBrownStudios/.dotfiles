@@ -416,7 +416,7 @@ fn job_waits(rec: &Record) -> Vec<(&str, i64)> {
         .iter()
         .filter_map(|j| {
             let d = ts(&j.started_at)? - ts(&j.created_at)?;
-            (d >= 0).then_some((j.name.as_str(), d))
+            (d >= 0).then_some((j.job.as_str(), d))
         })
         .collect();
     w.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -691,12 +691,12 @@ fn action_lines(a: &Action) -> Vec<String> {
         out.push(format!("      {}", a.wait_text.full()));
     }
     for j in a.jobs.iter().filter(|j| j.state != "green") {
-        let fail = if j.failing.is_empty() {
+        let fail = if j.step.is_empty() {
             String::new()
         } else {
-            format!(" at {}", j.failing)
+            format!(" at {}", j.step)
         };
-        out.push(format!("      {} {}{fail}", j.name, j.state));
+        out.push(format!("      {} {}{fail}", j.job, j.state));
     }
     if !a.jobs_note.is_empty() {
         out.push(format!("      {}", a.jobs_note.full()));
@@ -877,11 +877,11 @@ mod tests {
                 complete: true,
                 jobs: vec![Job {
                     id: 7,
-                    name: "Build".into(),
-                    conclusion: Some("failure".into()),
+                    job: "Build".into(),
+                    result: Some("failure".into()),
                     steps: vec![Step {
-                        name: "Export".into(),
-                        conclusion: Some("failure".into()),
+                        step: "Export".into(),
+                        result: Some("failure".into()),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(p.stages[1].label, "Started by a run");
         let ios = &p.stages[0].actions[1];
         assert_eq!(
-            (ios.jobs[0].state.as_str(), ios.jobs[0].failing.as_str()),
+            (ios.jobs[0].state.as_str(), ios.jobs[0].step.as_str()),
             ("red", "Export")
         );
         assert_eq!(
@@ -1013,8 +1013,8 @@ mod tests {
         let jobs = jobs
             .iter()
             .map(|(name, wait)| Job {
-                name: (*name).into(),
-                conclusion: Some("success".into()),
+                job: (*name).into(),
+                result: Some("success".into()),
                 created_at: Some(iso(at)),
                 started_at: Some(iso(at + wait)),
                 completed_at: Some(iso(at + wait + 60)),
@@ -1032,7 +1032,7 @@ mod tests {
     /// A job of the archive created at `created` and started at `started`, both RFC 3339.
     fn job_at(name: &str, created: &str, started: &str) -> Job {
         Job {
-            name: name.into(),
+            job: name.into(),
             created_at: Some(created.into()),
             started_at: Some(started.into()),
             ..Default::default()

@@ -166,7 +166,7 @@ mod tests {
                 },
                 rows: (0..sper + 2)
                     .map(|i| hub_core::sections::Section {
-                        section: format!("s{i}"),
+                        area: format!("s{i}"),
                         ..Default::default()
                     })
                     .collect(),
