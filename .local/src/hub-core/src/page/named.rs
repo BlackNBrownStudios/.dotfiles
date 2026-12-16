@@ -81,7 +81,7 @@ fn stage_of(runner: &dyn Runner, name: &str) -> Result<String, String> {
     runner
         .run(&argv)
         .map(|o| o.trim().to_string())
-        .map_err(|e| format!("notes projects --stage {name}: {e}"))
+        .map_err(|e| format!("{}: {e}", argv.join(" ")))
 }
 
 /// The `notes projects --stats --json` row of `name`; a name no lab project has is an error.
