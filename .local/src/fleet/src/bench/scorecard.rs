@@ -572,13 +572,16 @@ impl Bottleneck<'_> {
                     .filter(|(_, v)| json::cmp(v, &Value::Num(0.1)).is_ge())
                     .map(|(k, v)| {
                         let what = format!("Pool queue: {k}");
-                        Self::row(
+                        let mut r = Self::row(
                             &format!("pool:{k}"),
                             &what,
                             v.clone(),
                             "job-hours",
                             &self.pool_detail(k, v),
-                        )
+                        );
+                        // The finished jobs its hours sum, which bottleneck_pools divides by.
+                        r.put("jobs", self.jobs.at(k).clone());
+                        r
                     }),
             ),
             _ => {}
@@ -729,22 +732,27 @@ fn bottleneck_now(w: &[Value], max: &Value, (k, words): (&str, &str)) -> String 
     )])
 }
 
-/// bottleneck_check_pools' line: every pool past `max`, the longest first, each with its row's
-/// detail (jobs, mean wait, the workflow whose finished jobs waited most), or nothing (no rows, an empty
-/// finished-job list, is nothing); an error when a row has no hours (the Prometheus pool query failed).
+/// bottleneck_check_pools' line: every pool whose mean queue wait a finished job, in minutes, is past
+/// `max`, the longest first, each with its row's detail (jobs, mean wait, the workflow whose finished
+/// jobs waited most), or nothing (no rows, an empty finished-job list, is nothing); an error when a row
+/// has no hours (the Prometheus pool query failed) or no job count to divide them by. A mean and not
+/// the hours summed: job-hours grow with the jobs a day, so a fixed bound tripped on volume alone
+/// (ask fk1NdO: 24 job-hours at 7,000 jobs a day was a 12s mean).
 fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String> {
     let rows = d.at("rows").items();
     if rows.iter().any(|r| *r.at("h") == Value::Null) {
         return Err("the Prometheus pool query failed".into());
     }
-    let mut past: Vec<&Value> = rows
-        .iter()
-        .filter(|r| json::cmp(r.at("h"), max).is_gt())
-        .collect();
+    if rows.iter().any(|r| f(r.at("jobs")) <= 0.0) {
+        return Err("the Prometheus pool job count query failed".into());
+    }
+    let mean = |r: &Value| f(r.at("h")) * 60.0 / f(r.at("jobs"));
+    let max_m = f(max);
+    let mut past: Vec<&Value> = rows.iter().filter(|r| mean(r) > max_m).collect();
     if past.is_empty() {
         return Ok(String::new());
     }
-    sort_desc(&mut past, |r| f(r.at("h")));
+    sort_desc(&mut past, |r| mean(r));
     let each: Vec<String> = (past.iter())
         .map(|r| {
             let key = r.at("key").text();
@@ -754,7 +762,7 @@ fn bottleneck_pools(d: &Value, max: &Value, win: &str) -> Result<String, String>
         .collect();
     let max = max.text();
     Ok(format!(
-        "pool waits past {max} job-hours over the last {win}h: {}\n",
+        "pool mean waits past {max}m a job over the last {win}h: {}\n",
         each.join(", ")
     ))
 }
@@ -1305,34 +1313,46 @@ mod tests {
             "at the bound is inside it"
         );
         assert_eq!(bottleneck_now(&[], &v("1"), STALLED), "");
-        let d = bottleneck("pools", r#"{"a":2,"b":4}"#, "null", "");
-        assert_eq!(
-            bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: b 4h (finished jobs' waits over 24h), a 2h (finished jobs' waits over 24h)\n"
-        );
-        assert_eq!(bottleneck_pools(&d, &v("9"), "24").unwrap(), "");
-        // An empty finished-job list is no rows, so no wait and no error (ar-9658).
-        let d = bottleneck("pools", "{}", "null", "");
-        assert_eq!(bottleneck_pools(&d, &v("1"), "24").unwrap(), "");
-        // The cause each tripped pool carries: its jobs and mean wait, and the workflow whose jobs
-        // waited the most of its hours.
+    }
+
+    #[test]
+    fn pools_check_judges_the_mean_wait_a_job() {
+        // The bound is the mean wait a job in minutes, not the hours summed (ask fk1NdO): b's 4h
+        // over 48 jobs is 5m a job, a's 2h over 6 jobs is 20m, so a leads and a 6m bound names only a.
         let d = bottleneck_with(
             "pools",
             r#"{"a":2,"b":4}"#,
-            r#"{"a":6,"b":12}"#,
+            r#"{"a":6,"b":48}"#,
             r#"{"b":{"what":".dotfiles shell tests","h":3.2}}"#,
             "null",
             "",
         );
         assert_eq!(
-            bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: b 4h (12 jobs in 24h waited a mean 20m; most: .dotfiles shell tests 3.2h), a 2h (6 jobs in 24h waited a mean 20m)\n"
+            bottleneck_pools(&d, &v("2"), "24").unwrap(),
+            "pool mean waits past 2m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m), b 4h (48 jobs in 24h waited a mean 5m; most: .dotfiles shell tests 3.2h)\n"
         );
-        // Hours with no job count read (a count of 0 or missing) keep the hours and drop the mean.
-        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "null", "");
         assert_eq!(
-            bottleneck_pools(&d, &v("1.5"), "24").unwrap(),
-            "pool waits past 1.5 job-hours over the last 24h: a 2h (finished jobs' waits over 24h)\n"
+            bottleneck_pools(&d, &v("6"), "24").unwrap(),
+            "pool mean waits past 6m a job over the last 24h: a 2h (6 jobs in 24h waited a mean 20m)\n"
+        );
+        assert_eq!(
+            bottleneck_pools(&d, &v("20"), "24").unwrap(),
+            "",
+            "at the bound is inside it"
+        );
+        // Volume alone does not trip: 7,000 jobs waiting 78s each is 151.7 job-hours and a 1.3m mean.
+        let d = bottleneck_with("pools", r#"{"p":151.7}"#, r#"{"p":7000}"#, "{}", "null", "");
+        assert_eq!(bottleneck_pools(&d, &v("2"), "24").unwrap(), "");
+        // An empty finished-job list is no rows, so no wait and no error (ar-9658).
+        let d = bottleneck("pools", "{}", "null", "");
+        assert_eq!(bottleneck_pools(&d, &v("1"), "24").unwrap(), "");
+        // Hours with no job count (the count query failed, or 0) have no mean: unreadable, not clear.
+        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "null", "");
+        assert!(bottleneck_pools(&d, &v("2"), "24").is_err(), "a count of 0");
+        let d = bottleneck("pools", r#"{"a":2}"#, "null", "");
+        assert!(
+            bottleneck_pools(&d, &v("2"), "24").is_err(),
+            "no count read"
         );
         let d = bottleneck("pools", "null", "null", "");
         assert!(
