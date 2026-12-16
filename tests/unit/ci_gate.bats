@@ -12,8 +12,8 @@ setup() {
   load '../helpers/ci_runs_on'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
   # gate is the aggregate. queue-guard runs on a merge queue run alone, so gate cannot need it (a
-  # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots).
-  NOT_GATES='gate queue-guard'
+  # skip would read red); its failure skips the root jobs, and gate reads weights and picks skipped (guarded_roots). queue-bin-base feeds fail-before alone.
+  NOT_GATES='gate queue-guard queue-bin-base'
 }
 
 # tier_needers <wf>: jobs besides gate whose needs name fast or ui, one a line. Reads the
@@ -112,10 +112,10 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust, queue-bin and notes jobs restore the same cargo cache key" {
+@test "the rust, queue-bin, queue-bin-base and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 3 ] || fail "want the rust, queue-bin and notes restores: $output"
+  [ "$(wc -l <<<"$output")" -eq 4 ] || fail "want the rust, queue-bin, queue-bin-base and notes restores: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -337,7 +337,7 @@ job_pod_faults() {
 @test "a job on the job pod runs in the image job's image and loads it only when there is none" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast queue-bin notes lint)"
+  assert_output "$(printf '%s\n' fast queue-bin queue-bin-base notes lint)"
   run job_pod_faults "$WF"
   assert_success
   assert_output ''
@@ -440,7 +440,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
-  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'queue-bin rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
   # The fail-before job's kind is an expression: editors, or rust when picks flags a changed file that reads NOTES_BIN.
   run grep -F "TEST_IMAGE_KIND: \${{ needs.picks.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
   assert_success
@@ -455,7 +455,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the rust restore and save, the queue-bin restore and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base restores and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
