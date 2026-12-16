@@ -96,10 +96,10 @@ test("MEM and CPU NOW keep the bar and its percent on one line, so the percent n
 
 test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
   const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
-  assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td class="warn">up, rebooted 5m ago</td>');
-  assert.equal(cell({ state: "up" }), "<td>up</td>");
-  assert.equal(cell({ state: "NotReady" }), '<td class="warn">NotReady</td>');
-  assert.equal(cell({ state: run("NO_DATA") }), `<td class="muted">${run("NO_DATA")}</td>`);
+  assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td><span class="cchip state warn">Up, rebooted 5m ago</span></td>');
+  assert.equal(cell({ state: "up" }), '<td><span class="cchip state ok">Up</span></td>');
+  assert.equal(cell({ state: "NotReady" }), '<td><span class="cchip state warn">NotReady</span></td>');
+  assert.equal(cell({ state: run("NO_DATA") }), `<td>${run("statePill(NO_DATA, 'neutral')")}</td>`);
 });
 
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
@@ -395,7 +395,9 @@ test("a machine page draws its slots, its 7 days and its recent jobs with their 
   assert.match(h, /data-tip="[^"]*no data"/, "an hour with no sample says so");
   assert.match(h, /<td class="warn">unknown<\/td><td class="muted">no sibling dropped<\/td>/, "an unexplained downtime reads amber, with its evidence");
   assert.match(h, /<a class="tl" href="#infra\/ci\/7">/);
-  assert.match(h, /<td class="bad">failure<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Failure<\/span><\/td>/, "a run's conclusion is a pill (ui.md rule 4)");
+  assert.match(h, /ws-unity-1<\/td><td><span class="cchip state">Busy<\/span><\/td>/, "a slot's NOW is a pill");
+  assert.match(h, /<td class="muted">idle<\/td><td><\/td>/, "a row with no NOW draws an empty cell, not a dash pill");
 });
 
 test("a machine page draws its sensors hot in amber, its pods, containers, processes, agent sessions, services and hourly temperature", () => {
