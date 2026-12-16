@@ -145,13 +145,36 @@ queue_slots() {
 # file order, which the sampler's appends keep equal to epoch order per session.
 progress_pace() {
   has_progress || return 0
+  # a sealed segment never changes (progress.sh), so its compaction is made once and kept: the 127 MB of history was
+  # 0.85 s of awk on every epics read, the most of any section (ar-9942). The second pass drops the repeats a
+  # segment boundary leaves, so the rows are the ones one pass over the whole log gives. A failed write is a read
+  # with no cache, never a wrong row. The temp name carries $BASHPID, not $$: two sections of one run share $$ and
+  # would write one file.
+  local LC_COLLATE=C cache="${BENCH_PACE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/fleet-bench/pace}" f c sz
+  mkdir -p -- "$cache" 2>/dev/null || cache=
+  (
+    flock -s 7 || true
+    for f in "$PROGRESS_SEALED"/*.jsonl; do
+      [ -f "$f" ] || continue
+      sz=$(stat -c %s -- "$f")
+      c=$cache/${f##*/}.$sz
+      if [ -n "$cache" ] && [ -e "$c" ]; then cat -- "$c"
+      elif [ -n "$cache" ] && pace_compact <"$f" >"$c.$BASHPID" 2>/dev/null && mv -f -- "$c.$BASHPID" "$c" 2>/dev/null; then cat -- "$c"
+      else rm -f -- "${c:+$c.$BASHPID}"; pace_compact <"$f"; fi
+    done
+    [ ! -f "$PROGRESS" ] || cat -- "$PROGRESS"
+  ) 7>>"$PROGRESS_LOCK" | pace_compact
+}
+
+# pace_compact: progress rows on stdin -> the rows that moved a session's (phases_done, phases_total), as progress_pace
+pace_compact() {
   LC_ALL=C awk '
     function after(m,   i) { i = index($0, m); return i ? substr($0, i + length(m)) : "" }
     function head(x,   i) { i = index(x, ","); return i ? substr(x, 1, i - 1) : "" }
     { s = head(after("\"session_id\":")); d = head(after("\"phases_done\":")); t = head(after("\"phases_total\":")); p = after("\"plan_file\":")
       if (s == "" || d == "" || t == "" || p == "") { print; next }
       k = s SUBSEP p; v = d SUBSEP t
-      if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
+      if (!(k in last) || last[k] != v) { last[k] = v; print } }'
 }
 
 # live_open_phases -> {<session id>: [its plan's open phase names]} for the live sessions on stdin (live_now): the
@@ -290,7 +313,9 @@ epic_projects() {
     $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &
     rpid=$!
   fi
-  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
+  # the named project is asked for by name: notes reads only its sheets, not all twenty (ar-9942); the jq still
+  # filters, so a notes that ignores the name gives the same row
+  stats=$(bench_read $BENCH_PROJECTS_CMD ${1:+"$1"} 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
   [ -z "$rpid" ] || wait "$rpid"
   [ "$rc" -eq 0 ] || { [ -z "$rmf" ] || rm -f -- "$rmf"; return 1; }
   while IFS=$'\t' read -r name profile dir; do

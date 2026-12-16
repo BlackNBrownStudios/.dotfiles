@@ -598,6 +598,7 @@ fn cmd_projects(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<i32> {
         a.stats,
         a.sprints.as_deref(),
         a.version.as_deref(),
+        a.name.as_deref(),
         a.json,
     )? {
         return Ok(0);

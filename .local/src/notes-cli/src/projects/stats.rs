@@ -163,6 +163,7 @@ pub fn print_view(
     stats_: bool,
     sprints: Option<&str>,
     version: Option<&str>,
+    only: Option<&str>,
     json: bool,
 ) -> Result<bool> {
     match (sprints, stats_) {
@@ -170,7 +171,7 @@ pub fn print_view(
             Some(v) => show_sprint_page(p, n, v, json)?,
             None => show_sprints(p, n, json)?,
         },
-        (None, true) => stats(json)?,
+        (None, true) => stats(only, json)?,
         (None, false) => return Ok(false),
     }
     Ok(true)
@@ -1101,6 +1102,11 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
     )
 }
 
+/// Whether `--stats NAME` reads this project: every project with no `only`, else the one named.
+fn wanted(only: Option<&str>, name: &str) -> bool {
+    only.is_none_or(|o| o == name)
+}
+
 /// `notes projects --stats` — every profile's indexed projects with their open work, as
 /// TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>low<TAB>
 /// planned<TAB>agent<TAB>sheet`. With `json`, one JSON array of [`ProjectStats`], which
@@ -1108,14 +1114,19 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
 ///
 /// One call for the whole projects popup, across every profile like `focus --all`, so the
 /// switcher opens without a process per project. A profile that does not resolve is
-/// skipped: one broken profile must not blank the list.
-pub fn stats(json: bool) -> Result<()> {
+/// skipped: one broken profile must not blank the list. With `only`, just the project of that
+/// name (in every profile that has one) is read: `project_stats` is the cost, so a caller that
+/// wants one project skips the other nineteen.
+pub fn stats(only: Option<&str>, json: bool) -> Result<()> {
     let mut rows = Vec::new();
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
+            if !wanted(only, &name) {
+                continue;
+            }
             if let Some(dir) = summary.parent() {
                 rows.push(project_stats(&profile, &name, dir));
             }
