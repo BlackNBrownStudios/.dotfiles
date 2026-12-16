@@ -898,7 +898,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     if f.why.is_none() {
         if d.live {
             out.push(clip_line(
-                Line::styled(f.coverage.full().to_string(), p.dim()),
+                Line::styled(f.coverage.full().to_owned(), p.dim()),
                 w,
             ));
             for u in &f.unpriced {

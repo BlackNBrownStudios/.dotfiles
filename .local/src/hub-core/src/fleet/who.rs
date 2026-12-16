@@ -144,9 +144,7 @@ fn runner(w: &Worker, at: i64) -> Who {
             calls.n_24h,
         ),
         (_, Some(_), _) if w.why.is_none() => "running".to_string(),
-        (Some(o), ..) => format!("{} {}", o.verdict, o.text.full())
-            .trim()
-            .to_string(),
+        (Some(o), ..) => format!("{} {}", o.verdict, o.text.full()).trim().into(),
         (None, None, Some(n)) if n > at => format!("next {}", clock(n)),
         _ => String::new(),
     };
@@ -182,11 +180,10 @@ fn runner(w: &Worker, at: i64) -> Who {
         cost_estimated: w.cost_estimated,
         purpose: w.description.clone(),
         doing: Shown::note(&doing),
-        under: Shown::sub(
-            &w.called_by
-                .as_ref()
-                .map_or(String::new(), |c| format!("called by {c}")),
-        ),
+        under: w
+            .called_by
+            .as_deref()
+            .map_or_else(Shown::default, called_by),
     }
 }
 
@@ -234,6 +231,11 @@ pub fn build(workers: &[Worker], state: &Value, at: i64) -> Vec<Who> {
 /// `1 session`, `N sessions`.
 fn sessions(n: usize) -> String {
     agent_core::fmt::counted(n, "session")
+}
+
+/// `called by <caller>`, the Under cell of a runner another one calls.
+fn called_by(caller: &str) -> Shown {
+    Shown::sub(&format!("called by {caller}"))
 }
 
 /// The line over the Runners table when some live sessions have no lead (a hand-started one

@@ -296,7 +296,7 @@ const PAD: &str = "    ";
 /// model, prompt and its sha, trigger, 24h calls, the newest call's Langfuse trace, and a judge's
 /// per-rule table.
 fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let c = &r.calls;
+    let (c, trigger) = (&r.calls, r.trigger.full());
     let prompt = if r.prompt_path.is_empty() {
         "-".to_string()
     } else {
@@ -305,10 +305,7 @@ fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
         } else {
             &c.prompt_sha
         };
-        format!(
-            "{} {sha}",
-            r.prompt_path.rsplit('/').next().unwrap_or(&r.prompt_path)
-        )
+        format!("{} {sha}", r.prompt_path.rsplit('/').next().unwrap_or(""))
     };
     let dash = |s: &str| {
         if s.is_empty() {
@@ -336,11 +333,7 @@ fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
         ]),
         Line::from(vec![
             Span::raw(PAD),
-            Span::raw(format!(
-                "trigger {} | 24h: {} calls, ",
-                r.trigger.full(),
-                c.n_24h
-            )),
+            Span::raw(format!("trigger {trigger} | 24h: {} calls, ", c.n_24h)),
             Span::styled(
                 format!("{} errors", c.errors_24h),
                 if c.errors_24h > 0 {
@@ -678,13 +671,7 @@ fn judge_list(
             vec![
                 x.at.map_or("-".into(), |t| clock(t, now)).into(),
                 x.project.clone().into(),
-                if x.kind.is_empty() {
-                    &x.judge_rule
-                } else {
-                    &x.kind
-                }
-                .clone()
-                .into(),
+                x.ask_type().to_owned().into(),
                 x.state.clone().into(),
                 x.question.full().to_string().into(),
                 why(x).into(),

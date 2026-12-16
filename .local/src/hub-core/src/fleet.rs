@@ -493,6 +493,15 @@ impl AskVerdict {
             said => self.state == said,
         }
     }
+
+    /// The Type cell: the ask's kind, else the rule the judge read it under.
+    pub fn ask_type(&self) -> &str {
+        if self.kind.is_empty() {
+            &self.judge_rule
+        } else {
+            &self.kind
+        }
+    }
 }
 
 impl Row for AskVerdict {
@@ -516,11 +525,7 @@ impl Row for AskVerdict {
         match col {
             "when" => self.at.map_or(Val::None, |t| Val::Num(t as f64)),
             "project" => text(&self.project),
-            "type" => text(if self.kind.is_empty() {
-                &self.judge_rule
-            } else {
-                &self.kind
-            }),
+            "type" => text(self.ask_type()),
             "said" => text(&self.state),
             "question" => text(self.question.full()),
             "why" => Val::Text(
@@ -595,16 +600,7 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         errors.push(format!("timers: {e}"));
         HashMap::new()
     });
-    let activity: HashMap<String, Outcome> = confs
-        .iter()
-        .filter_map(|c| {
-            let (text, _) = tail(&c.inbox.join("activity.log"), ACTIVITY_TAIL).ok()?;
-            Some((
-                c.runner.clone(),
-                text.lines().rev().find_map(parse_activity)?,
-            ))
-        })
-        .collect();
+    let activity: HashMap<String, Outcome> = confs.iter().filter_map(last_activity).collect();
     let held: HashMap<String, (i64, String)> = confs
         .iter()
         .filter_map(|c| Some((c.runner.clone(), read_held(&c.inbox)?)))
@@ -687,6 +683,15 @@ pub fn files_with(paths: &Paths, judge_eval: Result<String, String>) -> Fleet {
         dispatch,
         judge,
     }
+}
+
+/// A runner's newest outcome in its inbox's activity.log, keyed by the runner.
+fn last_activity(c: &Conf) -> Option<(String, Outcome)> {
+    let (text, _) = tail(&c.inbox.join("activity.log"), ACTIVITY_TAIL).ok()?;
+    Some((
+        c.runner.clone(),
+        text.lines().rev().find_map(parse_activity)?,
+    ))
 }
 
 /// fleet-dispatch's verdicts and its day on the chain record, for the runner page.

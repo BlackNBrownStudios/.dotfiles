@@ -45,10 +45,9 @@ pub fn fixture() -> Fleet {
     Fleet {
         at: NOW,
         errors: vec![hub_core::display::Shown::note("dispatch: unreadable")],
-        legend: vec![
-            Shown::note("lead runs the sessions"),
-            Shown::note("observe reports"),
-        ],
+        legend: ["lead runs the sessions", "observe reports"]
+            .map(Shown::note)
+            .to_vec(),
         unled: Shown::default(),
         workers: vec![
             Worker {
