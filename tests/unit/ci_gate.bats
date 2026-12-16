@@ -1110,10 +1110,12 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too.
+# in the bats-vendor action that skips a pull request skips a merge queue run too, but queue-bin's
+# fleet-bin save (FLEET_BIN_SAVE): the registry keys it by tree content, so other runs read it (ar-9054).
+FLEET_BIN_SAVE="        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
-  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'"
+  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF "$FLEET_BIN_SAVE"
 }
 
 # run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
@@ -1307,7 +1309,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue runs the full gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one (toasty-spindle P4)" {
+@test "the merge queue runs the full gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one but the fleet fronts (toasty-spindle P4, ar-9054)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
@@ -1315,6 +1317,13 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
+  # The one queue save it allows is queue-bin's fleet-bin save.
+  run python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]
+print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[2].split("if: ", 1)[1]])' "$wf" "$FLEET_BIN_SAVE"
+  assert_output "[('Save the front binaries', 'fleet-bin')]"
+  run grep -cxF "$FLEET_BIN_SAVE" "$wf"
+  assert_output 1
   # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
   run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
   assert_output 1

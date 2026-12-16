@@ -59,7 +59,8 @@ on:
   # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
   # runs every file (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
-  # gh-readonly-queue branch no other run reads.
+  # gh-readonly-queue branch no other run reads. The one save it makes is the fleet fronts, which the
+  # registry keys by tree content, not ref, so the private repo's jobs read it (queue-bin).
   merge_group:
     types: [checks_requested]
   schedule:
