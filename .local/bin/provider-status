@@ -24,8 +24,9 @@
 # outage); every other kind maps its feed onto it, so the hub and this page level read one scale.
 # Page level: on a nonzero exit the text form ends with one `page: <level>` line, which Sentinel
 # pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is
-# critical, high for any other incident, normal when a feed or the roster could not be read and
-# nothing is open.
+# critical (a major outage), high when one is major (a partial outage), normal for a minor one or
+# one with no impact (frequent degradations, as before), or when a feed or the roster could not
+# be read.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
@@ -63,15 +64,19 @@ incidents() {
   if [ "$1" = forgejo ]; then
     # Our Forgejo, so no answer is an outage, never an unreadable feed: the health endpoint (IETF
     # health+json) at the feed's path on each host in $forge_hosts, read at once so two dead hosts
-    # cost one timeout. An answered fail (or an error status) is critical; no answer or no status is
-    # major, since it may be this machine's path (one name is tailnet-only); warn is minor.
+    # cost one timeout. No -f: Forgejo answers fail with HTTP 424, so the body is read on any status.
+    # An answered fail, or an error status with no health body (a proxy's 502), is critical; no
+    # answer, or a 2xx with no status, is major, since it may be this machine's path (one name is
+    # tailnet-only); warn is minor.
     local h i=0
     for h in $forge_hosts; do
       i=$((i + 1))
       ( st="no answer" impact=major
-        if curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 2 "https://$h$2" > "$tmp/forge$i"; then
-          st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)" || st="no health status"
-          case "$st" in pass) exit 0 ;; warn) impact=minor ;; "no health status") ;; *) impact=critical ;; esac
+        if code="$(curl -s -m 10 --retry 1 --retry-all-errors --retry-delay 2 -o "$tmp/forge$i" -w '%{http_code}' "https://$h$2")"; then
+          if st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)"; then
+            case "$st" in pass) exit 0 ;; warn) impact=minor ;; *) impact=critical ;; esac
+          elif [[ "$code" == 2* ]]; then st="no health status"
+          else st="HTTP $code" impact=critical; fi
         fi
         jq -nc --arg name "$h health: $st" --arg impact "$impact" --arg url "https://$h$2" \
           '{$name, $impact, components: [], shortlink: $url}' > "$tmp/forge$i.hit" ) &
@@ -163,7 +168,7 @@ else
     else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
   [ "$rc" = 0 ] || jq -rs 'map(if .state == "unreachable" then 1
       elif .state != "incident" then 0
-      elif any(.incidents[]; .impact == "critical") then 3 else 2 end)
+      else [.incidents[].impact | {critical: 3, major: 2}[.] // 1] | max end)
     | max | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows"
 fi
 exit "$rc"

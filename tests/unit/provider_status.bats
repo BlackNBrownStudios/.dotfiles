@@ -10,12 +10,24 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # curl answers each host from $SANDBOX/feeds/<host>.json; a missing file is a dead page
+  # curl answers each host from $SANDBOX/feeds/<host>.json with the status in <host>.code (200 if
+  # none); a missing body is no answer (exit 7). It honors -f (exit 22 on a status of 400 or more,
+  # no body), -o and -w (it prints the status: readers ask only for %{http_code}), so a reader that drops an error body fails here as live.
   mkdir -p "$SANDBOX/feeds"
   cat > "$SANDBOX/bin/curl" <<CURL
 #!/usr/bin/env bash
 url="\${*: -1}"; host="\${url#https://}"; host="\${host%%/*}"
-cat "$SANDBOX/feeds/\$host.json" 2>/dev/null
+out="" w="" f=0
+while [ \$# -gt 1 ]; do
+  case "\$1" in -o) out="\$2"; shift ;; -w) w="\$2"; shift ;; --*) ;; -*f*) f=1 ;; esac
+  shift
+done
+body="$SANDBOX/feeds/\$host.json"
+[ -f "\$body" ] || { [ -n "\$w" ] && printf 000; exit 7; }
+code="\$(cat "$SANDBOX/feeds/\$host.code" 2>/dev/null || echo 200)"
+[ "\$f" = 1 ] && [ "\$code" -ge 400 ] && exit 22
+if [ -n "\$out" ]; then cat "\$body" > "\$out"; else cat "\$body"; fi
+[ -z "\$w" ] || printf '%s' "\$code"
 CURL
   chmod +x "$SANDBOX/bin/curl"
   export PROVIDER_STATUS_ROSTER="$REPO_ROOT/.config/provider-status/providers.tsv"
@@ -55,8 +67,11 @@ hi() { printf '{"id":%s,"uuid":"u%s","titleEn":"%s","incidentState":"%s","incide
 # ts <incidents json array>: Tailscale's incident.io summary; ti <name> <impact> <components>: one incident
 ts() { printf '{"ongoing_incidents":%s,"in_progress_maintenances":[]}' "$1" > "$SANDBOX/feeds/status.tailscale.com.json"; }
 ti() { printf '{"name":"%s","current_worst_impact":"%s","url":"https://status.tailscale.com/incidents/1","affected_components":[%s]}' "$@"; }
-# fj <host> <status>: Forgejo's /api/healthz answer on that host
-fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SANDBOX/feeds/$1.json"; }
+# fj <host> <status> [<http code>]: Forgejo's /api/healthz answer on that host (fail is HTTP 424)
+fj() {
+  printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SANDBOX/feeds/$1.json"
+  printf '%s' "${3:-200}" > "$SANDBOX/feeds/$1.code"
+}
 
 @test "no incidents anywhere is all clear" {
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -265,12 +280,12 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   refute_line --partial 'UNREACHABLE GitHub'
 }
 
-@test "the page line ranks a trip: urgent for a critical incident, high for less, normal for a dead page" {
-  feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}')]"
+@test "the page line ranks a trip: urgent for a major outage, high for a partial one, normal for less or a dead page" {
+  # a degradation (minor) or an incident with no impact pages normal, as before this level existed
+  feed www.githubstatus.com "[$(inc 'Actions delayed' minor '{"name":"Actions"}'),$(inc 'Webhooks note' none '{"name":"Webhooks"}')]"
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
-  assert_line 'page: high'
-  refute_line 'page: urgent'
+  assert_line 'page: normal'
 
   # a partial outage (Statuspage's major) pages high, a major outage (critical) urgent
   feed status.claude.com "[$(inc 'API errors' major '{"name":"Claude API (api.anthropic.com)"}')]"
@@ -318,6 +333,16 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   run "$REPO_ROOT/.local/bin/provider-status" --json Hetzner
   jq -e '.[0].incidents[0] | .url == "https://status.hetzner.com/incident/u7" and .components == ["HEL1-DC2","HEL1","Locations"]' <<<"$output"
 
+  # an outage naming no system, or one the page's tree does not hold, may be ours: it counts
+  hz "[$(hi 11 'Unknown system fault' in_progress outage 999)]"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Hetzner: Unknown system fault (major)'
+  hz '[{"id":12,"uuid":"u12","titleEn":"Platform-wide outage","incidentState":"in_progress","incidentType":"outage","system":null}]'
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Hetzner: Platform-wide outage (major)'
+
   # a page that no longer embeds its data is unreachable, never clear
   printf '<html><body>maintenance</body></html>\n' > "$SANDBOX/feeds/status.hetzner.com.json"
   run "$REPO_ROOT/.local/bin/provider-status"
@@ -330,13 +355,27 @@ fj() { printf '{"status":"%s","description":"Forgejo Git Server"}' "$2" > "$SAND
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Forgejo: forge.test health: warn (minor)'
-  assert_line 'page: high'
+  assert_line 'page: normal'
 
-  fj forge.test fail
+  # Forgejo answers fail with HTTP 424: the body is still read
+  fj forge.test fail 424
   run "$REPO_ROOT/.local/bin/provider-status"
   assert_failure 1
   assert_line 'Forgejo: forge.test health: fail (critical)'
   assert_line 'page: urgent'
+
+  # a proxy's error page in front of a dead Forgejo is an answered failure, but a 2xx with no
+  # health status is not proof of one
+  printf '<html>Bad Gateway</html>' > "$SANDBOX/feeds/forge.test.json"; printf 502 > "$SANDBOX/feeds/forge.test.code"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: HTTP 502 (critical)'
+  assert_line 'page: urgent'
+  printf 200 > "$SANDBOX/feeds/forge.test.code"
+  run "$REPO_ROOT/.local/bin/provider-status"
+  assert_failure 1
+  assert_line 'Forgejo: forge.test health: no health status (major)'
+  assert_line 'page: high'
 
   # every listed host is read, and a host that does not answer is down, never unreachable
   fj forge.test pass
