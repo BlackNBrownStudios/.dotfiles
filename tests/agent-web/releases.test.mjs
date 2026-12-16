@@ -536,7 +536,7 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   const days = Array.from({ length: 90 }, (_, i) => (i < 80 ? day(i, 0, 0, "No data") : i === 85 ? day(i, 287, 1, "99.65%") : day(i, 288, 0, "100%")));
   status = {
     app: "binks", groups: ["binks", "binks-chat", "binks-beta"], unchecked: ["binks", "binks-beta"], banner: { role: "note", text: "Partial outage: chat" }, level: "bad", newest: at - 60,
-    context: [{ label: "Firing", text: "binks-chat-spend", link: "#alerts/binks-chat-spend", warn: true }],
+    context: [{ label: "Firing", text: { role: "note", text: "binks-chat-spend" }, link: "#alerts/binks-chat-spend", warn: true }],
     checks: [{ name: "chat", group: "binks-chat", state: "Down", level: "bad", uptime: [["24h", "50%"], ["7d", "99.9%"]], days, latency: [[at - 7200, 120.5], [at - 3600, 80]], latency_text: { role: "note", text: "p50 80ms, p95 120ms" } }],
     monitor: "https://status.example", errors: [], at,
     tables: { incidents: served([{ check: "chat", from: at - 600, to: null, fails: 3, text: { role: "note", text: "3 failed" } }], ["check", "from", "to", "fails"], "check", ["from", "to"]) },
