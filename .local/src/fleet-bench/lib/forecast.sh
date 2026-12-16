@@ -329,7 +329,7 @@ cmd_flow() {
 # tail jq made, never parsed here: a parse to wrap it and another to slurp the lines were 0.18 s of
 # a page's read (ar-10008). notes writes it as one compact line, so its newline is all tr drops.
 epic_projects() {
-  local stats name profile dir ideas head tail rmf f c rpid= rc=0 rrc=0 files
+  local stats name profile dir ideas head tail rmf f rpid= rc=0 rrc=0 files
   rmf=$(mktemp) || return 1
   # a named project's roadmap is read beside the stats, not after them (ar-8853)
   if [ -n "${1:-}" ]; then
@@ -355,10 +355,8 @@ epic_projects() {
                ",\"ideas\":\($i),\"briefs\":\($ARGS.positional | map({file: ., epic: ($e[.] // "")}) | tojson)}"' \
             --args "${files[@]}")
     if [ -z "$rpid" ]; then rrc=0; $BENCH_ROADMAP_CMD "$name" --json >"$rmf" 2>/dev/null || rrc=1; fi
-    c=
-    [ "$rrc" -eq 0 ] && IFS= read -r -n 1 c <"$rmf"
-    # a roadmap is a JSON array; anything else is a read that failed
-    if [ "$c" = "[" ] && [ -n "$tail" ]; then
+    # a roadmap is a JSON array, checked whole (50 ms on 2 MB): a cut-off one spliced in would fail every project's read
+    if [ "$rrc" -eq 0 ] && [ -n "$tail" ] && jq -e 'type == "array"' <"$rmf" >/dev/null 2>&1; then
       printf '%s' "$head"; tr -d '\n' <"$rmf"; printf '%s\n' "$tail"
     else
       say "epics: no roadmap for $name"

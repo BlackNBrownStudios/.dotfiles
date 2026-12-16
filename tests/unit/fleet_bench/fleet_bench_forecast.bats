@@ -590,6 +590,18 @@ epics_fixture() {
   assert_output '[2]'
 }
 
+@test "epics leaves out a project whose roadmap read is cut off and keeps the others (ar-10008)" {
+  epics_fixture
+  jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
+  printf '#!/usr/bin/env bash\ncase "$1" in game) cat "%s" ;; other) printf "[{\\"id\\":\\"x\\"" ;; esac\n' "$RM" > "$SANDBOX/bin/roadmap-stub"
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run --separate-stderr "$SUBJECT" epics --json
+  assert_success
+  run jq -c '[.projects[] | {project, epics: (.epics | length)}]' <<<"$output"
+  assert_output '[{"project":"game","epics":3}]'
+  [[ "$stderr" == *"epics: no roadmap for other"* ]]
+}
+
 @test "forecast_items - lets go of the queue read's lock before it writes, so a reader of the same read beside it never waits on it for good (ar-10008)" {
   epics_fixture
   # 6000 open items of 300 bytes, 2 MB: a pipe and jq held 0.34 MB and not 0.7 MB on the workstation. The reader takes the first line, so the
