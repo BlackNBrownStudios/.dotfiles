@@ -43,6 +43,7 @@ render() {
     local tmp; tmp="$(mktemp -d)"
     # The scratch goes however render_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
     # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+    # The `||` turns set -e off inside it; this script runs without it (set -u), so nothing changes.
     local rc=0
     render_into || rc=$?
     rm -rf "$tmp"

@@ -627,6 +627,7 @@ held_pr_now() {
   CACHE="$(mktemp -d)"
   # The scratch goes however held_pr_now_read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
   # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; fleet-sessions runs without it (set -uo pipefail), so nothing changes.
   local rc=0
   held_pr_now_read || rc=$?
   rm -rf "$CACHE"

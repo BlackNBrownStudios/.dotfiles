@@ -12,7 +12,7 @@
 # function, so no repo script may set a RETURN trap of its own (tests/lint.sh rule 8): it would
 # replace this one, and under functrace it fires on each nested return. Limits: a process started
 # with a cleared environment (env -i, which the map builder marks the test for), a copy of a repo
-# script outside the repo, a script run by sh or zsh, or a subshell ended by set -e or a signal rather
+# script outside the repo that sandbox_split_tool did not make (PICK_TRACE_COPIES), a script run by sh or zsh, or a subshell ended by set -e or a signal rather
 # than `exit` is not recorded. A path outside the repo is resolved here (a link in a sandbox); a link or `..`
 # inside it by the map builder. Each function is written once a process. It lives in a directory of
 # its own so run-bats.sh can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
@@ -36,7 +36,7 @@ _pick_trace() {
       *)
         # `|| :`: a frame whose directory the test removed fails readlink, and as the last command of
         # an || list that failure would end a set -e process the untraced run lets go on (validation).
-        [ -n "${_PICK_TRACE_REAL[$_pt_s]+x}" ] || _PICK_TRACE_REAL[$_pt_s]=$(readlink -f -- "$_pt_s" 2>/dev/null) || :
+        [ -n "${_PICK_TRACE_REAL[$_pt_s]+x}" ] || _PICK_TRACE_REAL[$_pt_s]=$(_pick_trace_real "$_pt_s") || :
         _pt_s=${_PICK_TRACE_REAL[$_pt_s]}
         ;;
     esac
@@ -47,6 +47,21 @@ _pick_trace() {
   done
   # At exit the file is made even when empty: tests/fn-trace.sh reads a test with no file as not run.
   [ -z "$_pt_out" ] && [ -n "${2-}" ] || printf '%s' "$_pt_out" >>"$PICK_TRACE_DIR/${_pt_t//\//%}.trace" 2>/dev/null || :
+}
+# _pick_trace_real <path outside the repo>: the file it is, and a file of a copy of a repo directory
+# (PICK_TRACE_COPIES, `<copy>/\t<repo dir>/` lines, set by sandbox_split_tool) as the repo file it copies:
+# a test that runs agent-queue from $SANDBOX/src recorded none of its calls (validation of P5).
+# No here-string: it can need TMPDIR, which a test may have removed.
+_pick_trace_real() {
+  local _pt_r _pt_m=${PICK_TRACE_COPIES-} _pt_l
+  _pt_r=$(readlink -f -- "$1" 2>/dev/null) || :
+  while [ -n "$_pt_m" ]; do
+    _pt_l=${_pt_m%%$'\n'*}
+    if [ "$_pt_l" = "$_pt_m" ]; then _pt_m=; else _pt_m=${_pt_m#*$'\n'}; fi
+    case $_pt_l in *$'\t'*) ;; *) continue ;; esac
+    case $_pt_r in "${_pt_l%%$'\t'*}"*) _pt_r=${_pt_l#*$'\t'}${_pt_r#"${_pt_l%%$'\t'*}"}; break ;; esac
+  done
+  printf '%s' "$_pt_r"
 }
 set -T
 # The trap's own text passes over a function this process has seen return, so each one costs a call

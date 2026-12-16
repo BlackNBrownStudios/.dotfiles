@@ -112,6 +112,29 @@ EOF
   assert_output after
 }
 
+@test "the hook records a frame of a sandbox_split_tool copy as the repo file it copies; an unmapped copy records nothing" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf 'aq() {\n  :\n}\n' >"$FIX/.local/src/agent-queue/core.sh"
+  # As a traced test's setup runs it (fleet_dispatch/common.bash copies agent-queue so), in a subshell so this
+  # file's own run, when traced, keeps its environment. Two tools, so the hook walks past a line that is not its copy.
+  (
+    . "$BATS_TEST_DIRNAME/../helpers/sandbox.bash"
+    REPO_ROOT=$FIX SANDBOX="$BATS_TEST_TMPDIR/sb space"
+    export PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE PICK_TRACE_COPIES= BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash"
+    sandbox_split_tool agent-queue
+    sandbox_split_tool fleet-dispatch
+    sandbox_split_tool fleet-dispatch
+    [ "$(printf '%s' "$PICK_TRACE_COPIES" | wc -l)" -eq 2 ]
+    BATS_TEST_FILENAME="$FIX/tests/unit/copy.bats" "$SANDBOX/bin/fleet-dispatch" run --land
+    PICK_TRACE_COPIES= BATS_TEST_FILENAME="$FIX/tests/unit/nocopy.bats" "$SANDBOX/bin/fleet-dispatch" run --land
+  )
+  run cat "$TRACE/unit%copy.bats.trace"
+  assert_line ".local/src/fleet-dispatch/lib/start.sh"$'\t'"land_brief"
+  assert_line ".local/src/fleet-dispatch/fleet-dispatch"$'\t'"cmd_run"
+  [ -f "$TRACE/unit%nocopy.bats.trace" ] && [ ! -s "$TRACE/unit%nocopy.bats.trace" ]
+}
+
 @test "the map has each traced test's calls, each scope function's sum, and marks a test it cannot see into" {
   fix_init
   printf '@test "e" {\n  env -i fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/blind.bats"

@@ -4,7 +4,8 @@
 
 # scratch_run <dir> <fn> -- run <fn> (it sees the caller's locals), then remove the scratch <dir> however it ended, with <fn>'s
 # status. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace one
-# would fire on every nested return (tests/lint.sh rule 8).
+# would fire on every nested return (tests/lint.sh rule 8). The `||` turns set -e off inside <fn>; fleet-dispatch runs
+# without it (set -uo pipefail), so <fn> runs as it did under the trap.
 scratch_run() {
   local _scratch_rc=0
   "$2" || _scratch_rc=$?
