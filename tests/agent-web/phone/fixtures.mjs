@@ -55,11 +55,11 @@ const home = {
   health: [{ name: "dispatch", tone: "ok" }, { name: "shepherd", tone: "warn" }, { name: "sentinel", tone: "ok" }],
   vitals: null,
   table: table(NEEDS, ["rank", "kind", "project", "waited", "holds", "what"], ["all", "Plan to approve", "Question", "Permission", "Your turn", "Blocked", "To do", "Failing", "Stopped"], { project: PROJECTS.slice(0, 3) }),
-  needs: rows(NEEDS, (i) => ({ kind: i % 2 ? "ask" : "session", id: `need-${i}`, need: pick(NEED, i), label: pick(NEED_LABELS, i), holds: `${3 - (i % 3)} waiting`, holds_line: `holds ${3 - (i % 3)}, ${i % 2 ? "high" : "normal"}`, what: "", rank: i + 1, project: pick(PROJECTS, i), since: ago(25 + i * 37), score: { holds: 3 - (i % 3), priority: i % 2 ? "high" : "normal" }, text: pick(TEXT, i), target: `agent-${i}` })),
+  needs: rows(NEEDS, (i) => ({ kind: i % 2 ? "ask" : "session", id: `need-${i}`, need: pick(NEED, i), label: pick(NEED_LABELS, i), holds: `${3 - (i % 3)} waiting`, holds_line: `holds ${3 - (i % 3)}, ${i % 2 ? "high" : "normal"}`, what: "", rank: i + 1, project: pick(PROJECTS, i), since: ago(25 + i * 37), score: { holds: 3 - (i % 3), priority: i % 2 ? "high" : "normal" }, text: shown("note", pick(TEXT, i)), target: `agent-${i}` })),
   proposals: rows(PROPOSALS, (i) => ({ id: `prop-${i}`, stream: pick(["dream", "docs-cleanup", "sentinel"], i), project: pick(PROJECTS, i), title: shown("name", pick(TEXT, i + 2)), created: iso(ago(120 + i * 60)), error: null, why: pick(TEXT, i), evidence: "", does: "queue", expires: null, verb: "queue" })),
   // One row per stream (hub_core::proposals::by_stream), what the page draws of the proposals.
   streams: ["dream", "docs-cleanup", "sentinel"].map((stream, i) => ({ stream, project: pick(PROJECTS, i), count: PROPOSALS / 3, newest: NOW - 600 * (i + 1), oldest: NOW - 86400 * (i + 1) })),
-  proposals_head: `${PROPOSALS} from 3 streams`, proposals_failed: false,
+  proposals_head: shown("sub", `${PROPOSALS} from 3 streams`), proposals_failed: false,
   proposals_table: table(PROPOSALS, ["stream", "project", "proposal", "created", "verb"], ["all", "queue", "row", "mem0", "none"], { stream: ["dream", "docs-cleanup"], project: PROJECTS.slice(0, 2) }),
 };
 // The streams are a shared table of their own (hub_core::proposals::StreamRow, the `t` keys).
@@ -294,7 +294,7 @@ const infra = {
 };
 const jobs = {
   table: table(7, ["state", "source", "name", "runs", "started", "took", "result", "host", "detail"], ["all", "running", "queued", "done", "failed"], { source: ["forgejo", "github", "local"], result: ["ok", "failed"] }),
-  jobs: rows(7, (i) => ({ state: pick(["running", "done", "failed"], i), source: pick(["forgejo", "github", "local"], i), name: `Tests (EditMode) ${SLUGS[i]}`, started: ago(10 + i * 11), finished: i % 3 ? ago(i * 3) : null, secs: 240 + i * 90, result: pick(["", "ok", "failed"], i), ok: i % 3 === 1, host: pick(["workstation", "asus-laptop", "mac-mini"], i), runs: 1, next: null, url: "https://github.com/Kblack0610-lab/.dotfiles/actions/runs/1", log: null, detail: TEXT[i] })),
+  jobs: rows(7, (i) => ({ state: pick(["running", "done", "failed"], i), source: pick(["forgejo", "github", "local"], i), name: `Tests (EditMode) ${SLUGS[i]}`, started: ago(10 + i * 11), finished: i % 3 ? ago(i * 3) : null, secs: 240 + i * 90, result: pick(["", "ok", "failed"], i), ok: i % 3 === 1, host: pick(["workstation", "asus-laptop", "mac-mini"], i), runs: 1, next: null, url: "https://github.com/Kblack0610-lab/.dotfiles/actions/runs/1", log: null, detail: shown("note", TEXT[i]) })),
   window_secs: 86400, at: NOW, ci: { level: "ok", says: "CI green" }, errors: [],
 };
 // Runners: hub_core::ci's head and its tables, each under its view as infra.rs renders them.
@@ -325,7 +325,7 @@ const log = {
 // Log's sessions with a time record: hub_core::log_bench, the rows the day's record lists, served apart from it.
 const logBench = {
   table: table(3, ["name", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost"], ["all", "merged", "stalled", "red"], { phase: ["2/4"] }),
-  rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: TEXT[i].slice(0, 48), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
+  rows: rows(3, (i) => ({ target: `lab/unity-core-playground-agent-${i}:1`, plan: SLUGS[i], name: shown("name", TEXT[i].slice(0, 48)), phase: "2/4", working_h: 1.5, waiting_h: 0.2, stalled_h: 0, prs_merged: 2, ci_reds: 1, peak_k: 310, cost_usd: 12.5 })),
 };
 for (const c of logBench.table.columns) c.role = c.key === "name" ? "lead" : ["phase", "prs", "working"].includes(c.key) ? "glance" : "";
 const logHistory = rows(5, (i) => ({ date: `2026-11-0${5 - i}`, merged: 40 - i * 3, repos: 4, areas: { "agent-web": 9, hub: 7 } }));
@@ -361,9 +361,9 @@ const logIntake = {
   rows: rows(INTAKE_SHOWN, (i) => {
     const state = pick(INTAKE_STATES, i);
     const refused = state === "refused";
-    const steps = refused ? [{ phase: "gate", word: "turned away by the daily cap", tone: "bad", n: 2, at: ago(30 + i * 40), last: ago(20 + i * 40), why: "demo has taken its 10 new agent rows for today", by: "fleet-bench", link: null }]
-      : INTAKE_TRAIL.slice(0, state === "landed" ? 10 : 3 + (i % 6)).map(([phase, word, tone], k) => ({ phase, word, tone: tone || null, n: 1, at: ago(30 + i * 40 - k), last: ago(30 + i * 40 - k), why: null, by: "inbox-triage", link: k > 3 ? "#queue?q=de-1" : null }));
-    return { id: `de-${i}`, line: TEXT[i % TEXT.length], project: pick(PROJECTS, i), state, reached: steps[steps.length - 1].phase, when: ago(30 + i * 40), stopped: refused ? "turned away by the daily cap: demo has taken its 10 new agent rows for today" : null, steps };
+    const steps = refused ? [{ phase: "gate", word: shown("note", "turned away by the daily cap"), tone: "bad", n: 2, at: ago(30 + i * 40), last: ago(20 + i * 40), why: shown("note", "demo has taken its 10 new agent rows for today"), by: "fleet-bench", link: null }]
+      : INTAKE_TRAIL.slice(0, state === "landed" ? 10 : 3 + (i % 6)).map(([phase, word, tone], k) => ({ phase, word: shown("note", word), tone: tone || null, n: 1, at: ago(30 + i * 40 - k), last: ago(30 + i * 40 - k), why: null, by: "inbox-triage", link: k > 3 ? "#queue?q=de-1" : null }));
+    return { id: `de-${i}`, line: shown("note", TEXT[i % TEXT.length]), project: pick(PROJECTS, i), state, reached: steps[steps.length - 1].phase, when: ago(30 + i * 40), stopped: refused ? shown("note", "turned away by the daily cap: demo has taken its 10 new agent rows for today") : null, steps };
   }),
   errors: [],
 };
@@ -704,14 +704,14 @@ const builds = {
 // and WINDOWS, which a change there must follow.
 const LANE_KEYS = ["green", "red", "running", "queued", "other"];
 const seg = (i, key, a, b) => ({ a, b, key, title: shown("note", `${key} ${TEXT[i % TEXT.length].slice(0, 40)}`), link: "#infra/runs", n: 1 + (i % 3) });
-const flowLane = (label, sub, n, keyOf) => ({ label, sub, segs: rows(n, (i) => { const a = NOW - 7 * 86400 + Math.round(((i + 0.5) * 7 * 86400) / n); return seg(i, keyOf(i), a, a + 1200); }) });
+const flowLane = (label, sub, n, keyOf) => ({ label: shown("name", label), sub: shown("sub", sub), segs: rows(n, (i) => { const a = NOW - 7 * 86400 + Math.round(((i + 0.5) * 7 * 86400) / n); return seg(i, keyOf(i), a, a + 1200); }) });
 const lanes = {
-  project: PROJECTS[0], window: "7d", keep_days: 30, clipped: "", t0: NOW - 7 * 86400, t1: NOW,
+  project: PROJECTS[0], window: "7d", keep_days: 30, clipped: shown("note", ""), t0: NOW - 7 * 86400, t1: NOW,
   projects: [...new Set(PROJECTS)].sort(), windows: ["24h", "7d", "30d"],
   keys: [["red", "failed"], ["running", "running"], ["queued", "queued"], ["reached", "reached the channel"], ["tag", "tagged"], ["green", "passed"], ["other", "cancelled or skipped"]],
   ci: rows(6, (i) => flowLane(pick(["tests", "lint", "rust", "release", "nightly", "other workflows"], i), `${8 + i} runs, ${i % 3} red`, 8 + i, (j) => pick(LANE_KEYS, i + j))),
   release: [flowLane("agent-web", "", 3, (j) => pick(["tag", "green", "reached"], j)), flowLane("agent-web", "beta", 2, () => "reached")],
-  ci_empty: "", release_empty: "", errors: [],
+  ci_empty: shown("note", ""), release_empty: shown("note", ""), errors: [],
 };
 // Pipelines: hub_core::pipelines rows, one per workflow of each repo.
 const PIPE_STATE = ["red", "amber", "ok", "off"];

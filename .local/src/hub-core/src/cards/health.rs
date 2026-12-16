@@ -14,8 +14,9 @@ pub fn health(i: &crate::infra::Infra) -> Card {
             "Health",
             COUNTED,
             i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
+                .as_ref()
+                .map_or("Prometheus did not answer", Shown::full)
+                .to_string(),
         );
     }
     let (d_down, d_warn, d_up) = i.domains();
@@ -56,7 +57,7 @@ pub fn health(i: &crate::infra::Infra) -> Card {
         .health()
         .into_iter()
         .filter(|d| d.level == Level::Red)
-        .map(|d| row(d.name, "domain down", Level::Red, None));
+        .map(|d| row(d.domain, "domain down", Level::Red, None));
     c.first(machines.chain(domains).collect::<Vec<_>>())
 }
 

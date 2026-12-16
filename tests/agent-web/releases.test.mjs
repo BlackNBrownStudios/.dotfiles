@@ -565,15 +565,17 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   await settled();
 });
 
+// hub_core::lanes::Flow as served: its words are Shown (lane label a name, sub a sub, the rest notes).
+const note = (text) => ({ role: "note", text });
 test("Flow reads /api/releases/lanes only while it shows, draws CI and Release lanes whose segments open their records, and a pick re-reads", async () => {
   const T = 1_800_000_000;
   const seg = (a, key, link) => ({ a, b: a + 120, key, title: { role: "note", text: `${key} run` }, link, n: 1 });
   lanes = {
-    project: "unity-core-playground", window: "7d", clipped: "", keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
+    project: "unity-core-playground", window: "7d", clipped: note(""), keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
     keys: [["red", "failed"], ["green", "passed"], ["tag", "tagged"], ["reached", "reached the channel"]],
-    ci: [{ label: "Checks", sub: "2 runs, 1 red", segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
-    release: [{ label: "dodginballs-steam-development", sub: "alpha", segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
-    ci_empty: "", release_empty: "", errors: [],
+    ci: [{ label: { role: "name", text: "Checks" }, sub: { role: "sub", text: "2 runs, 1 red" }, segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
+    release: [{ label: { role: "name", text: "dodginballs-steam-development" }, sub: { role: "sub", text: "alpha" }, segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
+    ci_empty: note(""), release_empty: note(""), errors: [],
   };
   body = data();
   run("st.tab = 'releases'; st.arg = ''; st.page = ''");
@@ -599,7 +601,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   await settled();
   assert.deepEqual(asked, ["/api/releases/lanes?project=unity-core-playground&window=24h"]);
   // A day pair picked reads that pair; the answer says what it clipped, and fills the pickers.
-  lanes = { ...lanes, window: "2026-10-01..2026-11-10", clipped: "the ledger keeps 30 days, drawn from 2026-10-22" };
+  lanes = { ...lanes, window: "2026-10-01..2026-11-10", clipped: note("the ledger keeps 30 days, drawn from 2026-10-22") };
   asked.length = 0;
   const day = (attr, value) => ({ target: { value, closest: (sel) => (sel === `[data-flow-${attr}]` ? { value } : null) } });
   fire("change", day("from", "2026-10-01"));
@@ -612,11 +614,11 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.match(h, /data-flow-to value="2026-11-10"/);
   assert.ok(!/class="on" data-flow-win/.test(h), "no named window is on for a pair");
   // Back to a named window: the pickers empty.
-  lanes = { ...lanes, window: "24h", clipped: "" };
+  lanes = { ...lanes, window: "24h", clipped: note("") };
   fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flow-win]" ? { dataset: { flowWin: "24h" } } : null) } });
   await settled();
   assert.match(box.innerHTML, /data-flow-from value="" min=/);
-  lanes = { ...lanes, project: "trader", ci: [], release: [], ci_empty: "no CI runs in 24h", release_empty: "no release joins" };
+  lanes = { ...lanes, project: "trader", ci: [], release: [], ci_empty: note("no CI runs in 24h"), release_empty: note("no release joins") };
   asked.length = 0;
   fire("change", { target: { closest: (sel) => (sel === "select.rel-flow" ? { value: "trader" } : null) } });
   await settled();

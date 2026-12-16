@@ -416,7 +416,7 @@ fn health_line(chips: &[Chip], p: Palette, w: usize) -> Line<'static> {
     } else {
         for c in &bad {
             let (style, word) = p.status(status(c.level));
-            strip.push(Span::styled(format!(" {} {word} ", c.name), style));
+            strip.push(Span::styled(format!(" {} {word} ", c.domain), style));
             strip.push(Span::raw(" "));
         }
         strip.push(Span::styled(

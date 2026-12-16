@@ -36,8 +36,8 @@ impl Details {
             return;
         }
         let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-        for j in runs.iter().filter(|j| j.name != SELF) {
-            *count.entry(j.name.as_str()).or_default() += 1;
+        for j in runs.iter().filter(|j| j.job != SELF) {
+            *count.entry(j.job.as_str()).or_default() += 1;
         }
         let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
         for c in i.calls.iter().flatten() {

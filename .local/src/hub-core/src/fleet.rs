@@ -1036,7 +1036,7 @@ pub fn workers(
     let mut out: Vec<Worker> = confs
         .into_iter()
         .map(|c| {
-            let mine: Vec<&Job> = runs.iter().filter(|j| j.name == c.runner).collect();
+            let mine: Vec<&Job> = runs.iter().filter(|j| j.job == c.runner).collect();
             let mut w = Worker {
                 instructed: c.instructed(),
                 next: timers

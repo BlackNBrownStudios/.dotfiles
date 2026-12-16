@@ -199,7 +199,7 @@ pub fn unkept(l: &Line) -> Option<String> {
     if l.off {
         return Some(format!(
             "{}: no sweep reads it",
-            l.held.as_deref().unwrap_or("inbox off")
+            l.held.as_ref().map_or("inbox off", |h| h.full())
         ));
     }
     l.hash
@@ -263,7 +263,7 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         })
     };
     let rows = Field {
-        value: l.text.clone(),
+        value: l.written().to_string(),
         ..Field::new("rows", "rows to file", true)
     };
     let mut out: Vec<Entry> = [
@@ -284,24 +284,26 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
     .flatten()
     .collect();
     if outbox(l) {
-        out.extend(row("outbox-move", &[("target", &l.raw)]).map(|mut e| {
+        out.extend(row("outbox-move", &[("target", &l.raw_line)]).map(|mut e| {
             e.fields = vec![Field::new(
                 "project",
                 format!("project ({})", r.projects.join(" ")),
                 true,
             )];
             if l.off {
-                e = e.off(l.held.clone().unwrap_or_else(|| "inbox off".into()));
+                e = e.off(l.held.as_ref().map_or("inbox off", |h| h.full()));
             }
             e
         }));
-        out.extend(row("outbox-drop", &[("target", &l.raw)]));
+        out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
     } else {
         let lane = l.lane.as_deref().unwrap_or_default();
-        out.extend(row(
-            "inbox-drop",
-            &[("target", &l.raw), ("project", &l.from), ("lane", lane)],
-        ));
+        let at = [
+            ("target", l.raw_line.as_str()),
+            ("project", &l.from),
+            ("lane", lane),
+        ];
+        out.extend(row("inbox-drop", &at));
     }
     out
 }
@@ -477,8 +479,8 @@ mod tests {
         Line {
             from: from.into(),
             lane: lane.map(Into::into),
-            raw: "- raw".into(),
-            text: "a want".into(),
+            raw_line: "- a want".into(),
+            text: hub_core::display::Shown::note("a want"),
             source: "human".into(),
             since: None,
             held: None,

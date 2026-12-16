@@ -714,7 +714,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
 /// `name`'s finished runs among `jobs`.
 fn runs_of(jobs: &[Job], name: &str) -> Vec<Run> {
     jobs.iter()
-        .filter(|j| j.name == name && j.state == State::Done)
+        .filter(|j| j.job == name && j.state == State::Done)
         .map(|j| Run {
             at: j.finished.or(j.started),
             result: j.result.clone(),
@@ -757,7 +757,7 @@ fn agentctl_rows(
         .filter(|c| {
             !c.schedule.is_empty()
                 || (c.enabled
-                    && (faulted.contains_key(&c.runner) || runs.iter().any(|j| j.name == c.runner)))
+                    && (faulted.contains_key(&c.runner) || runs.iter().any(|j| j.job == c.runner)))
         })
         .map(|c| {
             let unit = format!("agentctl@{}.service", c.runner);
@@ -992,7 +992,7 @@ fn k8s_rows(c: &Cron, runs: &[Job], at: i64, off: i32, local: &str) -> Vec<Sched
                 };
                 let running = runs
                     .iter()
-                    .any(|j| j.name == row.name && j.state == State::Running);
+                    .any(|j| j.job == row.name && j.state == State::Running);
                 verdict_of_start(&mut row, at_of(&c.last), at_of(&c.passed), running);
             }
             row

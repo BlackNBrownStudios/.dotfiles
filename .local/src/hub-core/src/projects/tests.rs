@@ -264,7 +264,7 @@ fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
         slug: slug.into(),
         title: crate::display::Shown::name(&format!("work {slug}")),
         project: "focus".into(),
-        row: Some("ar-1".into()),
+        row_id: Some("ar-1".into()),
         ..Default::default()
     };
     let mut c = Card {

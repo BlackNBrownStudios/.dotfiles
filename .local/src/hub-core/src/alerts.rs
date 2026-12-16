@@ -482,7 +482,7 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
 /// A domain's line: its chip's level and `why`, or no data when it has no chip, saying why and
 /// keeping `why` when it comes from a read of its own.
 fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
-    let missing = match a.health.iter().find(|c| c.name == name) {
+    let missing = match a.health.iter().find(|c| c.domain == name) {
         Some(c) => return pulse_line(name, c.level, why.as_deref().unwrap_or_default()),
         None if a.health.is_empty() => "no status: Prometheus did not answer".to_string(),
         None => format!("no {name} status in Prometheus"),
@@ -971,7 +971,7 @@ pub fn join(
     if !infra_ok {
         errors.push(format!(
             "prometheus: {}",
-            infra.error.as_deref().unwrap_or("no answer")
+            infra.error.as_ref().map_or("no answer", |e| e.full())
         ));
     }
     let watches = watches

@@ -6,7 +6,7 @@ fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {
         .iter()
         .enumerate()
         .map(|(i, r)| Case {
-            name: format!("test {i}"),
+            test: format!("test {i}"),
             result: r.to_string(),
             ..Default::default()
         })

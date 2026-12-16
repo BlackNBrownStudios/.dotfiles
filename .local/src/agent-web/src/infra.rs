@@ -216,7 +216,7 @@ impl Cache {
         let read = async { off(hub_core::infra::gather).await.map(with_base) };
         self.0.get((), read).await.unwrap_or_else(|e| {
             Arc::new(with_base(Infra {
-                error: Some(e),
+                error: Some(hub_core::display::Shown::note(&e)),
                 ..Default::default()
             }))
         })
@@ -453,7 +453,7 @@ mod tests {
                 services: vec!["nfs-server".into()],
                 sessions: vec![hub_core::host_now::Session {
                     project: "dotfiles".into(),
-                    tests: "bats 1.20".into(),
+                    tests: hub_core::display::Shown::note("bats 1.20"),
                     ..Default::default()
                 }],
                 inventory: true,

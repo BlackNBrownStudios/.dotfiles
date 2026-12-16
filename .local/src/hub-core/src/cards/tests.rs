@@ -659,7 +659,7 @@ fn the_old_infra_id_still_names_its_card_now_health() {
 fn health_that_did_not_answer_is_no_data_with_why() {
     let i = crate::infra::Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let c = health(&i);
@@ -1030,7 +1030,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     assert_ne!(health(&i).level, Level::Red);
     // A reader that did not answer is no data with why, never a green zero.
     i.ok = false;
-    i.error = Some("timeout".into());
+    i.error = Some(Shown::note("timeout"));
     let c = ci(&i);
     assert_eq!(
         (c.big.as_str(), c.level, c.error.as_deref()),
@@ -1089,13 +1089,13 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
-        item: None,
+        queue_item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
         ask: None,
         project: ".dotfiles".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: text.into(),
         target: None,
         since,
