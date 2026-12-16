@@ -1009,7 +1009,7 @@ test("an opened waiting item draws its Needs you rows' answer cards, Answer and 
     run(`st.waiting = null`);
     assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
     // The rows Home lists for it (GET /api/home/need): each ask draws its card, Answer and Park.
-    const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: "Ship it?", options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
+    const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: { role: "note", text: "Ship it?" }, options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
     asked = [];
     reply = (url) => (url.startsWith("/api/home/need") ? [{ kind: "ask", label: "Question", ask }, { kind: "ask", label: "Question", ask: { ...ask, id: "A2" } }] : {});
     run("readNeed()");

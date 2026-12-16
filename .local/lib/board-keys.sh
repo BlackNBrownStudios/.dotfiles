@@ -38,8 +38,8 @@
 #
 #   board_key_rows <board>   the board's open agent rows on every version (path, line, text, raw,
 #                   cause, origin; the version column cut, the text's leading #tags, as a writer's
-#                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, empty on a
-#                   row with none), so a keyed row aimed at a later release is still its key's row. Read
+#                   `#from/<writer>`, cut, and the cause and origin read off the row's marker, both empty on a
+#                   row without both), so a keyed row aimed at a later release is still its key's row. Read
 #                   without --all it was missing, board_upsert's add of the key was refused as its twin,
 #                   and every triage pass read FAILED (2026-11-29, ar-5747). Fails as the read does;
 #                   ${BENCH_NOTES_CMD:-notes} is the notes command.
@@ -86,7 +86,9 @@ board_key_rows() {
   # the leading #tags are cut from the text column, so a reader of its title sees its words (ar-8618: 11 twins).
   cut -f1-4 <<<"$rows" | awk -F'\t' -v OFS='\t' -v tags="$BOARD_TAGS_ERE" '
     function token(m, k) { return match(m, "(<!--| )" k ":[^ ]+") ? substr(m, RSTART + length(k) + 2, RLENGTH - length(k) - 2) : "" }
-    { sub(tags, "", $3); m = match($4, /<!--.*-->/) ? substr($4, RSTART, RLENGTH) : ""; print $1, $2, $3, $4, token(m, "cause"), token(m, "origin") }'
+    { sub(tags, "", $3); m = match($4, /<!--.*-->/) ? substr($4, RSTART, RLENGTH) : ""; c = token(m, "cause"); o = token(m, "origin")
+      if (c == "" || o == "") c = o = ""   # a cause is the pair (notes Cause::of), and a lone origin would shift a tab read
+      print $1, $2, $3, $4, c, o }'
 }
 
 # The longest cause notes takes (notes-cli project_tasks/cause.rs MAX_LEN).
@@ -106,7 +108,9 @@ cause_esc() {
 }
 
 key_cause() {
-  local k=${1,,} ok='abcdefghijklmnopqrstuvwxyz0123456789-' c
+  local LC_ALL=C k
+  k=${1,,}   # in the C locale, as cause_esc reads it, so every process gives one key one cause
+  local ok='abcdefghijklmnopqrstuvwxyz0123456789-' c
   [[ $k =~ ^([^\(]+)\(([^\)]+)\):\ (.*)$ ]] || return 1
   c="$(cause_esc "${BASH_REMATCH[1]}" "$ok").$(cause_esc "${BASH_REMATCH[2]}" "$ok"):$(cause_esc "${BASH_REMATCH[3]}" "$ok._:/@ ")"
   [ ${#c} -le "$CAUSE_MAX" ] || return 1

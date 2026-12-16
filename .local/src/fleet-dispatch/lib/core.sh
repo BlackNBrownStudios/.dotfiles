@@ -652,7 +652,7 @@ item_pinned() {
 # One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
 # while another item holds that area (area_holders), and of several such items of one free area only the first in
 # agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it.
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852).
 # Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
 # fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
@@ -665,10 +665,8 @@ runnable() {
   holders=$(area_holders) || return 1
   # bounded: one line per active item that holds an area
   jq -sc --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ"'
-    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
-    def area_bound: (any(.branch, .pr, .open_pr; words | length > 0) | not)
-      and (.area // "" | IN("", "-") | not) and (.tags | words | index("red")) == null;
+    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$AREA_JQ"'
+    def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
     def akey: "\(.project)/\(.area)" | ascii_downcase;
     map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
     | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
