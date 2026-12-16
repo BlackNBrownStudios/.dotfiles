@@ -275,3 +275,19 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   run grep -c 'agent-queue' "$CALLS"
   assert_output 0
 }
+
+# ar-10006: an unknown epic verdict skips file_chain, so it must still log a chain_note and tell the session the chain was not queued.
+@test "an epic: new chain with an unknown verdict logs a chain_note and tells the session the chain was not queued" {
+  chaining "$HUMAN"
+  proposing 0 'unused'
+  printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  LOG_FAIL='notes: index locked' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'could not read whether it already was'
+  assert_output --partial 'was not queued'
+  run grep -c 'ptask\|agent-queue' "$CALLS"
+  assert_output 0
+  run jq -c '[.outcome, .open, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["epic unknown",2,"agame","s-1"]'
+}
