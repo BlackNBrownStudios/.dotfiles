@@ -453,12 +453,7 @@ mod tests {
         // A missing surface dir is no unreadable source either: nothing reads it.
         std::fs::remove_dir_all(comms.join("surface")).unwrap();
         let mut s = json!({"unreadable": []});
-        join(
-            &mut s,
-            &p,
-            &Ntfy(Err("curl: (6) could not resolve".into())),
-            now,
-        );
+        join(&mut s, &p, &Ntfy(Err("curl: (6) no host".into())), now);
         assert_eq!(s["janitor"], json!([]));
         assert_eq!(s["unreadable"], json!(["ntfy"]));
         // No topic configured reads as unreadable too, never as all clear.
