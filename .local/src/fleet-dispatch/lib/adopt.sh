@@ -498,7 +498,8 @@ dispatch_land() {
 
 # adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
-# one adoption a probe keeps this to the watch's cadence with no timer of its own.
+# one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
+# adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
   local w="$ADOPT_WATCH_DIR/$ADOPT_WATCH"
   [ "$(cat "$w.state" 2>/dev/null)" = TRIP ] && [ "$w.lastrun" -nt "$DIR/adopt-prs" ]
