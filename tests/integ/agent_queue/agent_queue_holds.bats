@@ -907,6 +907,22 @@ p6 "
   assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 2
 }
 
+@test "a failed background refresh keeps the stale open-PR list and renews its date (negative control: a plain list caches unread)" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; echo MERGED"
+  legacy held "tags: pr:Org/game#1" --project game "a"
+  mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  "$AQ" list --json --cached >/dev/null
+  flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
+  [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  "$AQ" list --json >/dev/null
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
+}
+
 @test "a pr: tag on a PR closed unmerged holds and says it never releases" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""

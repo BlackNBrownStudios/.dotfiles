@@ -17,19 +17,19 @@ pr_listed_open() {
   l="$AQ_PR_CACHE/_open_${repo//\//_}"
   if [ ! -f "$l" ] || [ $(( $(date +%s) - $(stat -c %Y "$l") )) -ge "$AQ_PR_TTL" ]; then
     mkdir -p "$AQ_PR_CACHE" || return 1
-    if [ -f "$l" ] && [ -n "${AQ_PR_STALE_OK:-}" ]; then pr_list_refresh_bg "$repo" "$l"
+    if [ -f "$l" ] && [ -n "${AQ_PR_STALE_OK:-}" ] && command -v flock >/dev/null 2>&1; then pr_list_refresh_bg "$repo" "$l"
     else pr_list_refresh "$repo" "$l" || return 1; fi
   fi
   grep -qx "${ref##*#}" "$l" && printf '%s\n' "$l"
 }
 
-# pr_list_refresh <owner/repo> <list file> -> rewrite the repo's open-PR list from gh (a failed read caches "unread").
+# pr_list_refresh <owner/repo> <list file> [keep] -> rewrite the repo's open-PR list from gh (a failed read caches "unread"; with `keep` and a list already there, it keeps that list and renews its date instead).
 pr_list_refresh() {
   local tmp
   tmp="$(mktemp "$2.XXXXXX")" || return 1
-  gh pr list -R "$1" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null \
-    || echo unread > "$tmp"
-  mv -f "$tmp" "$2"
+  if gh pr list -R "$1" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null; then mv -f "$tmp" "$2"
+  elif [ -n "${3:-}" ] && [ -f "$2" ]; then rm -f "$tmp"; touch "$2"   # background: keep the last good list for another TTL, not "unread" (every PR read alone)
+  else echo unread > "$tmp"; mv -f "$tmp" "$2"; fi
 }
 
 # pr_list_refresh_bg <owner/repo> <list file> -> the same refresh, detached, one at a time per list (flock -n): a page read
@@ -37,7 +37,7 @@ pr_list_refresh() {
 # its fds closed so a caller reading our stdout through a pipe never waits on gh. Why: a cold list was 7.9 s of a project page
 # that opens in under 2 s (ar-9980).
 pr_list_refresh_bg() {
-  ( flock -n 9 || exit 0; pr_list_refresh "$1" "$2" ) 9>"$2.lock" >/dev/null 2>&1 </dev/null &
+  ( flock -n 9 || exit 0; pr_list_refresh "$1" "$2" keep ) 9>"$2.lock" >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null || :
 }
 
