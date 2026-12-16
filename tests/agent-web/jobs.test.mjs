@@ -95,7 +95,7 @@ test("an opened log is headed Log, with the job it is from as a fact in its pane
 test("a job not started reads waiting in STATE, the word its chip and legend use", () => {
   run("st.tab = 'infra'");
   const waiting = job("gate", { state: "queued", ok: null, result: "", secs: 90 });
-  Object.assign(jst, { data: { ...data, jobs: [waiting], table: { ...table, legend: "waiting: the job has not started" } }, err: null, hist: null, log: null });
+  Object.assign(jst, { data: { ...data, jobs: [waiting], table: { ...table, legend: { role: "note", text: "waiting: the job has not started" } } }, err: null, hist: null, log: null });
   run("jst.render()");
   const h = box.innerHTML;
   assert.match(h, /<td><span class="cchip state">Waiting<\/span><\/td><td class="muted">ci<\/td>/, "STATE is a grey pill (ui.md rule 4)");

@@ -75,6 +75,7 @@ key ci
 key ci_url
 key class
 key claude_session
+key clear_q # a facet query with its column terms taken out (table.rs)
 key clock_mode # the mode name a clock part runs in, as full or quiet (settings_live.rs)
 key clock_range
 key close
@@ -126,6 +127,7 @@ key evidence_ref
 key exit
 key expires
 key extras_block
+key facet_value # a dropdown value as the rows hold it, the word a tick adds to the query (table.rs)
 key failed
 key failed_jobs
 key failure_log
@@ -253,6 +255,7 @@ key pod
 key pool
 key pools
 key pr
+key pr_ref # a PR as repo#N, then +N for each other one (tasks.rs)
 key pr_state
 key pr_url
 key prev
@@ -274,6 +277,7 @@ key provenance
 key provider
 key prs
 key prs_from
+key q # a table query as typed, sent back to filter (table.rs)
 key queue
 key queue_item
 key r#ref
@@ -305,6 +309,7 @@ key route_model
 key route_transport
 key row_id
 key row_ids
+key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
 key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
 key run
 key run_type
@@ -460,47 +465,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open stages.rs check 1
-open stages.rs error 1
-open stages.rs filed_says 1
-open stages.rs filer_says 1
-open stages.rs gate_says 1
-open stages.rs kinds_says 1
-open stages.rs met_says 1
-open stages.rs name 1
-open stages.rs owns 1
-open stages.rs projects_says 1
-open stages.rs question 1
-open stages.rs requirement 1
-open stages.rs requirements_says 1
-open table.rs clear 1
-open table.rs legend 1
-open table.rs means 1
-open table.rs name 1
-open table.rs q 3
-open table.rs value 1
-open tasks.rs answer 1
-open tasks.rs blocked 1
-open tasks.rs hold 1
-open tasks.rs item 1
-open tasks.rs pr_label 1
-open tasks.rs raw 1
-open tasks.rs section 1
-open tasks.rs start 1
-open tasks.rs text 1
-open tasks.rs today 1
-open tasks.rs why 1
-open tasks.rs words 1
-open tasks/sprints.rs cut 1
-open tasks/sprints.rs done 1
-open tasks/sprints.rs finish 1
-open tasks/sprints.rs left 1
-open text.rs head 1
-open text.rs rest 1
-open text.rs text 1
-open timeline.rs line 1
-open timeline.rs notes 2
-open timeline.rs subject 1
 open tokens.rs gateway_error_line 1
 open tokens.rs name 2
 open tokens.rs tool_error_line 1

@@ -35,10 +35,11 @@ fn is_kind(word: &str) -> bool {
     COMMIT_TYPES.contains(&word) || kinds().contains_key(word)
 }
 
-/// A text with everything that is not its words taken out, and what came out.
+/// A text with everything that is not its words taken out, and what came out. The cleaner's raw
+/// output, never sent: a page shows its words through a `Shown`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clean {
-    pub text: String,
+    text: String,
     /// `fix` of `fix(hub): ...`.
     pub kind: Option<String>,
     /// `hub` of `fix(hub): ...`.
@@ -48,6 +49,11 @@ pub struct Clean {
 }
 
 impl Clean {
+    /// The words left once the rest is out; empty when the text was nothing but ids.
+    pub fn words(&self) -> &str {
+        &self.text
+    }
+
     /// The words, or the ids when the text was nothing but ids (`fix(x): ar-186`), so a cell is
     /// never blank.
     pub fn shown(self) -> String {
@@ -230,11 +236,23 @@ pub fn clean(text: &str) -> Clean {
 /// cleaner's raw split, never sent: `Shown::title` and `tasks` make the shown words from it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Title {
-    pub(crate) head: String,
-    pub(crate) rest: String,
+    head: String,
+    rest: String,
     pub kind: Option<String>,
     pub area: Option<String>,
     pub ids: Vec<String>,
+}
+
+impl Title {
+    /// The title's words, empty when the text was only ids.
+    pub(crate) fn head(&self) -> &str {
+        &self.head
+    }
+
+    /// (title, what it leaves out), the cleaner's split.
+    pub(crate) fn split(self) -> (String, String) {
+        (self.head, self.rest)
+    }
 }
 
 /// A row's text as the few words a table leads with, and what the title leaves out: the summary

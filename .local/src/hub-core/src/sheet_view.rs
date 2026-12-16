@@ -60,7 +60,7 @@ fn epic_text(e: &projects::EpicRollup, rows: &[&Row]) -> String {
         .collect();
     s += &format!(", {} open", kids.len());
     if let Some(k) = kids.first() {
-        let title = Shown::title(&k.text);
+        let title = Shown::title(&k.row_text);
         s += &format!(", next {} {title}", k.id.as_deref().unwrap_or(""));
     }
     s
@@ -76,12 +76,12 @@ pub fn hints(feed: &Feed, stats: &[Stats]) -> Vec<Hint> {
         let mut words: Vec<String> = Vec::new();
         // A forecast is drawn on Next up only: Now is under way, and Board's and Backlog's
         // are far guesses.
-        let next = r.section.as_deref() == Some("next");
+        let next = r.section_id.as_deref() == Some("next");
         let when = r.when_with(r.forecast.as_deref().filter(|_| next));
         if !when.is_empty() {
             words.push(when);
         }
-        if r.section.as_deref() == Some("epics") {
+        if r.section_id.as_deref() == Some("epics") {
             let e = stats
                 .iter()
                 .filter(|s| {
@@ -124,7 +124,7 @@ pub fn heads(feed: &Feed, cards: &[Card]) -> Vec<Head> {
 
 /// The day a feed was read, what its forecasts count from.
 pub(crate) fn today_of(feed: &Feed) -> chrono::NaiveDate {
-    chrono::NaiveDate::parse_from_str(&feed.today, "%Y-%m-%d")
+    chrono::NaiveDate::parse_from_str(&feed.day, "%Y-%m-%d")
         .unwrap_or_else(|_| chrono::Local::now().date_naive())
 }
 
@@ -196,7 +196,7 @@ pub fn gather() -> Value {
     )
     .cards;
     json!({
-        "today": feed.today,
+        "today": feed.day,
         "heads": heads(&feed, &cards),
         "hints": hints(&feed, &stats),
         "errors": feed.errors,
@@ -281,8 +281,8 @@ mod tests {
             project: Some("db".into()),
             lane: "agent".into(),
             id: Some(id.into()),
-            text: format!("row {id} #size/s"),
-            section: Some(section.into()),
+            row_text: format!("row {id} #size/s"),
+            section_id: Some(section.into()),
             rank,
             weight,
             sheet: "/n/db/agent/README.md".into(),

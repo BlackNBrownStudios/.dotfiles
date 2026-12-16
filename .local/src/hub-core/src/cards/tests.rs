@@ -213,14 +213,14 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some(section.into()),
+        section_id: Some(section.into()),
         rank,
         ..Default::default()
     };
     // The big number and doing are the feed's `totals` (notes' one count), never a recount
     // of the rows the card ranks.
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 5,
             doing: 1,
@@ -334,13 +334,13 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("next".into()),
+        section_id: Some("next".into()),
         requested: true,
         due: Some("2026-11-17".into()),
         ..Default::default()
     };
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 1,
             ..Default::default()
@@ -1462,19 +1462,19 @@ fn the_board_card_ranks_only_the_rows_open_counts() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("board".into()),
+        section_id: Some("board".into()),
         ..Default::default()
     };
     let mut parked = row("db-2");
     parked.parked = true;
     parked.requested = true;
     let mut epic = row("db-3");
-    epic.section = Some("epics".into());
+    epic.section_id = Some("epics".into());
     epic.due = Some("2026-11-17".into());
     let mut asked = row("db-4");
     asked.requested = true;
     let f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 2,
             agent: 2,

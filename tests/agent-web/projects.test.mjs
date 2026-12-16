@@ -207,9 +207,9 @@ const page = {
   next_rows: [{ stage: "beta", result: "FAIL", requirement: shown("note", "a soak test") }, { stage: "beta", result: "HUMAN", requirement: shown("note", "sign off") }, { stage: "beta", result: "TODO", requirement: shown("note", "a playtest") }],
   shipped_says: shown("sub", "none yet"), shipped: [], errors: [],
   release_tab: { versions: [], apps: [], legacy_versions: [], legacy_apps: [], line_text: shown("note", "no app releases under this project, so no line"), legacy_says: shown("note", "0 versions, 0 apps"), elsewhere: [], errors: [] },
-  timeline: { says: shown("note", "7d: 1 commit (1 red on CI), 1 PR"), older: 3, notes: ["PRs: the origin is not GitHub"], lines: [
-    { line: "2h  commit  fix the menu  CI red", level: "bad", url: "https://ci.example/run/1" },
-    { line: "3h  PR      #7 opened: <menu>", level: "ok", url: "javascript:alert(1)" },
+  timeline: { says: shown("note", "7d: 1 commit (1 red on CI), 1 PR"), older: 3, notes: [shown("note", "PRs: the origin is not GitHub")], lines: [
+    { line: shown("note", "2h  commit  fix the menu  CI red"), level: "bad", url: "https://ci.example/run/1" },
+    { line: shown("note", "3h  PR      #7 opened: <menu>"), level: "ok", url: "javascript:alert(1)" },
   ] },
 };
 // The pane of inner tab `id` in the drawn page.
@@ -479,8 +479,8 @@ const sprSum = (keys, n, lead, o = {}) => ({ q: "", state: "", sort: "", dir: ""
   columns: keys.map((key) => ({ key, role: key === lead ? "lead" : "", sort: null, next_sort: key, next_dir: "desc" })), ...o });
 // hub_core::tasks::SprintRow as /api/sprints sends it: the `sw` table, a row per window, and its heads.
 const SPR_HEADS = { project: "PROJECT", version: "VERSION", started: "STARTED", cut: "CUT", left: "LEFT", done: "DONE", finish: "FINISH (7d rate)", build: "BUILD" };
-const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: "49m", done: "0/2", finish: "~15:40", late: false, build: "none", ...o });
-const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: "queued", done: "0/1" });
+const sprRow = (o) => ({ profile: "bnb", project: "demo", version: "v0.3.0", queued: false, started: "11-19 14:25", cut: "11-19 15:59", left: shown("chip", "49m"), done: shown("chip", "0/2"), finish: shown("chip", "~15:40"), late: false, build: "none", ...o });
+const sprQueued = () => sprRow({ version: "v0.3.1", queued: true, started: "11-19 15:59", cut: "11-20 15:59", left: shown("chip", "queued"), done: shown("chip", "0/1") });
 // The other tables' heads ride the same read (hub_core::project_sprints PAST_HEADS, LAST_HEADS, sprint_page::GROUP_HEAD).
 const SPR_PAST_HEADS = { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" };
 const SPR_LAST_HEADS = { project: "PROJECT", version: "VERSION", line: "SCORE" };
@@ -513,7 +513,7 @@ test("Board shows rows only: the windows are the Sprints tab's", async () => {
 });
 
 test("Projects > Sprints is the windows' shared table, its version a link to its page, then each project's last score", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: "over", finish: "~11-20 09:00", late: true }), sprQueued()], sprLastOf([{ profile: "bnb", project: "demo", version: "v0.2.0", line: shown("note", "delivered 3 of 4") }])) };
+  ctx.answers = { "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({}), sprRow({ project: "late", left: shown("chip", "over"), finish: shown("chip", "~11-20 09:00"), late: true }), sprQueued()], sprLastOf([{ profile: "bnb", project: "demo", version: "v0.2.0", line: shown("note", "delivered 3 of 4") }])) };
   vm.runInContext(`sprst.data = null; queryStale("/api/sprints"); st.tab = "projects"; st.arg = "sprints"; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
   assert.match(box("p-sprints").innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-sprints">Sprints <span class="n">3<\/span><\/h2><\/div><div id="p-sw-all"><\/div>.*Last score <span class="n">1<\/span>.*<div id="p-sl"><\/div>/s);
@@ -917,19 +917,19 @@ const ladTable = (cols, total, states) => ({
 });
 const ladder = (o = {}) => ({
   rows: [
-    { name: "busy", profile: "bnb", type: "game", stage: "dev", next: shown("next", "alpha"), met: 3, total: 5, fail: 2, todo: 4, human: 1, filed_open: 2, filed_closed: 1, error: null, state: "failing", met_says: "3/5", filed_says: "2/1" },
-    { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: "no such stage", state: "not read", met_says: "", filed_says: "" },
+    { name: "busy", profile: "bnb", type: "game", stage: "dev", next: shown("next", "alpha"), met: 3, total: 5, fail: 2, todo: 4, human: 1, filed_open: 2, filed_closed: 1, error: null, state: "failing", met_says: shown("chip", "3/5"), filed_says: shown("chip", "2/1") },
+    { name: "odd", profile: "personal", type: null, stage: "beta", next: shown("next", ""), met: 0, total: 0, fail: 0, todo: 0, human: 0, filed_open: 0, filed_closed: 0, error: shown("note", "no such stage"), state: "not read", met_says: shown("chip", ""), filed_says: shown("chip", "") },
   ],
-  says: "", gate_says: "report only until 2026-11-19 (in 6 days)", gate_level: "warn",
-  filer_says: "nightly, last 04:30 today: 2 filed", filer_level: "bad", kinds_says: "on fix feat; off legal", kinds_level: "",
+  says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days)"), gate_level: "warn",
+  filer_says: shown("note", "nightly, last 04:30 today: 2 filed"), filer_level: "bad", kinds_says: shown("note", "on fix feat; off legal"), kinds_level: "",
   failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
   table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
   ...o,
 });
 const reqs = () => ({
-  rows: [{ stage: "dev", applies: ["base"], requirement: "CI runs on <every> PR", check: "`ci-green`", kind: "predicate", skills: ["fix-ci"], check_kind: "test" },
-    { stage: "prod", applies: ["game", "store"], requirement: "Store page signed off", check: "human", kind: "human", skills: [], check_kind: "human" }],
-  says: "", table: ladTable(["stage", "applies", "requirement", "check", "by"], 2, [{ name: "all", n: 2 }]),
+  rows: [{ stage: "dev", applies: ["base"], requirement: shown("note", "CI runs on <every> PR"), check: shown("note", "`ci-green`"), kind: "predicate", skills: ["fix-ci"], check_kind: "test" },
+    { stage: "prod", applies: ["game", "store"], requirement: shown("note", "Store page signed off"), check: shown("note", "human"), kind: "human", skills: [], check_kind: "human" }],
+  says: shown("note", ""), table: ladTable(["stage", "applies", "requirement", "check", "by"], 2, [{ name: "all", n: 2 }]),
 });
 const drawLadder = async (l) => {
   ctx.answers = { "/api/stages": l, "/api/stages/requirements": reqs(), "/api/projects": list() };
@@ -1136,7 +1136,7 @@ const coverage = () => ({
   ],
   head: "1 red cell  |  2 amber cells  |  8 off cells", says: [], red: 1, amber: 2, off: 8, failing: 1,
   departments: [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]],
-  table: { ...listTable([]), total: 2, shown: 2, legend: "red: a required department has a gap", links: [{ project: "#projects/bnb%2Fdemo", legal: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { project: "#projects/personal%2Fhome-config" }],
+  table: { ...listTable([]), total: 2, shown: 2, legend: shown("note", "red: a required department has a gap"), links: [{ project: "#projects/bnb%2Fdemo", legal: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { project: "#projects/personal%2Fhome-config" }],
     columns: ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })) },
 });
 

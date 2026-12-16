@@ -157,7 +157,7 @@ const coverageCells = (i) => {
   return { cells: Object.fromEntries(picked.map(([d, [w]]) => [d, w])), tones: Object.fromEntries(picked.map(([d, [, t]]) => [d, t])) };
 };
 const coverage = {
-  table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" },
+  table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: { role: "note", text: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" } },
   rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), ...coverageCells(i) })),
   head: "2 red cells  |  14 off cells", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
 };
@@ -166,15 +166,15 @@ const coverage = {
 const STAGES = ["idea", "dev", "alpha", "beta", "prod"];
 const stages = {
   table: table(5, ["project", "type", "stage", "next", "met", "failing", "filed"], ["all", "failing", "met", "not read"], { type: ["game", "app", "infra"], stage: STAGES.slice(1) }),
-  rows: rows(5, (i) => ({ name: pick(PROJECTS, i), profile: pick(["personal", "bnb"], i), type: pick(["game", "app", "infra"], i), stage: STAGES[1 + (i % 4)], next: shown("next", STAGES[Math.min(4, 2 + (i % 4))]), met: 4 + i, total: 9, fail: i < 3 ? 3 - i : 0, todo: 2, human: 1, filed_open: 3 - (i % 3), filed_closed: i, error: i === 4 ? "project-stage-check: no stage beta-2 in stages.md" : null, state: i === 4 ? "not read" : i < 3 ? "failing" : "met", met_says: i === 4 ? "" : `${4 + i}/9`, filed_says: `${3 - (i % 3)}/${i}` })),
-  says: "", gate_says: "report only until 2026-11-19 (in 6 days), then a failing row blocks a stage move", gate_level: "warn",
-  filer_says: "nightly, last 04:30 today: 6 filed, 1 met and closed, 0 epics opened", filer_level: "",
-  kinds_says: "on fix feat chore docs; off legal store", kinds_level: "", failing: 4, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
+  rows: rows(5, (i) => ({ name: pick(PROJECTS, i), profile: pick(["personal", "bnb"], i), type: pick(["game", "app", "infra"], i), stage: STAGES[1 + (i % 4)], next: shown("next", STAGES[Math.min(4, 2 + (i % 4))]), met: 4 + i, total: 9, fail: i < 3 ? 3 - i : 0, todo: 2, human: 1, filed_open: 3 - (i % 3), filed_closed: i, error: i === 4 ? shown("note", "project-stage-check: no stage beta-2 in stages.md") : null, state: i === 4 ? "not read" : i < 3 ? "failing" : "met", met_says: shown("chip", i === 4 ? "" : `${4 + i}/9`), filed_says: shown("chip", `${3 - (i % 3)}/${i}`) })),
+  says: shown("note", ""), gate_says: shown("note", "report only until 2026-11-19 (in 6 days), then a failing row blocks a stage move"), gate_level: "warn",
+  filer_says: shown("note", "nightly, last 04:30 today: 6 filed, 1 met and closed, 0 epics opened"), filer_level: "",
+  kinds_says: shown("note", "on fix feat chore docs; off legal store"), kinds_level: "", failing: 4, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
 };
 const stageReqs = {
   table: table(6, ["stage", "applies", "requirement", "check", "by"], ["all", "test", "human", "not yet"], { stage: STAGES, applies: ["base", "game", "store"], check: ["test", "human", "not yet"] }),
-  rows: rows(6, (i) => ({ stage: STAGES[i % 5], applies: i % 3 ? ["game", "store"] : ["base"], requirement: TEXT[i], check: pick(["`test -f README.md`", "human", "not yet: a store check"], i), kind: pick(["predicate", "human", "not-yet"], i), skills: i % 2 ? ["fix-ci"] : [], check_kind: pick(["test", "human", "not yet"], i) })),
-  says: "",
+  rows: rows(6, (i) => ({ stage: STAGES[i % 5], applies: i % 3 ? ["game", "store"] : ["base"], requirement: shown("note", TEXT[i]), check: shown("note", pick(["`test -f README.md`", "human", "not yet: a store check"], i)), kind: pick(["predicate", "human", "not-yet"], i), skills: i % 2 ? ["fix-ci"] : [], check_kind: pick(["test", "human", "not yet"], i) })),
+  says: shown("note", ""),
 };
 
 // A project page (hub_core::page) as big as unity-core-playground's on 2026-11-12, which read
@@ -201,7 +201,7 @@ const bigPage = {
   systems_says: "16 systems, 30 open epics",
   systems: SYSTEMS.map((id, i) => ({ id, percent: 5 + i * 6, features: 2 + i % 3, features_done: i % 2, standing: 1, open_rows: 40 + i * 7, behind: i % 3, criteria_met: i % 5, criteria_total: 5, wave: { title: shown("title", TEXT[i % TEXT.length]), percent: 30 + i, more: i % 4 } })),
   shipped_says: "3 versions", shipped: ["0.4.0 (Nov 10)", "0.3.2 (Oct 28)", "0.3.1 (Oct 14)"],
-  timeline: { says: "40 events in 14 days", notes: [], lines: rows(40, (i) => ({ line: `11-${String(12 - (i % 12)).padStart(2, "0")} ${TEXT[i % TEXT.length]}`, url: "", level: pick(["ok", "ok", "warn"], i) })), older: 160 },
+  timeline: { says: "40 events in 14 days", notes: [], lines: rows(40, (i) => ({ line: shown("note", `11-${String(12 - (i % 12)).padStart(2, "0")} ${TEXT[i % TEXT.length]}`), url: "", level: pick(["ok", "ok", "warn"], i) })), older: 160 },
   release_tab: bigReleases,
 };
 
@@ -239,7 +239,7 @@ const tasks = {
 // then each project's last score (hub_core::project_sprints::LastScore, `last_table`).
 const SPRINT_COLS = ["project", "version", "started", "cut", "left", "done", "finish", "build"];
 const sprints = {
-  rows: PROJECTS.slice(0, 6).map((project, i) => ({ profile: "personal", project, version: `v0.${i + 1}.0`, queued: i % 3 === 2, started: "11-19 14:25", cut: "11-20 15:59", left: i % 3 === 2 ? "queued" : "6h", done: `${i}/5`, finish: "~15:40", late: false, build: "none" })),
+  rows: PROJECTS.slice(0, 6).map((project, i) => ({ profile: "personal", project, version: `v0.${i + 1}.0`, queued: i % 3 === 2, started: "11-19 14:25", cut: "11-20 15:59", left: shown("chip", i % 3 === 2 ? "queued" : "6h"), done: shown("chip", `${i}/5`), finish: shown("chip", "~15:40"), late: false, build: "none" })),
   table: { ...table(6, SPRINT_COLS, ["all", "open", "queued", "late"], { project: PROJECTS.slice(0, 5), build: ["none", "held"] }), links: PROJECTS.slice(0, 6).map((project, i) => ({ version: `#projects/personal%2F${project}/sprint/v0.${i + 1}.0` })) },
   heads: Object.fromEntries(SPRINT_COLS.map((k) => [k, k.toUpperCase()])),
   past_heads: { version: "VERSION", opened: "OPENED", cut: "CUT", committed: "COMMITTED", delivered: "DELIVERED", carried: "CARRIED", dropped: "DROPPED", interrupted: "INTERRUPTED", timing: "TIMING" },

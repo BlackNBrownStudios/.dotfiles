@@ -281,7 +281,12 @@ mod tests {
         let all = shown(&windowed(), None, at(2), &Q::new());
         let row = &all["rows"][0];
         assert_eq!(
-            (&row["project"], &row["done"], &row["left"], &row["build"]),
+            (
+                &row["project"],
+                &row["done"]["text"],
+                &row["left"]["text"],
+                &row["build"]
+            ),
             (
                 &json!("demo"),
                 &json!("1/2"),

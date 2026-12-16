@@ -254,8 +254,8 @@ const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c)
 const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The Timeline fold: its notes, then one line per event newest first, colored by its level,
 // linked to its PR, run or deploy when it has one, then how many older ones the cap left out.
-const pTimeline = (t) => pLines(t.notes, "muted") + t.lines.map((l) => {
-  const text = /^https?:\/\//.test(l.url || "") ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.line)}</a>` : esc(l.line);
+const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((l) => {
+  const text = /^https?:\/\//.test(l.url || "") ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.line))}</a>` : esc(shownFull(l.line));
   return `<div class="ptl${l.level === "ok" ? "" : ` ${esc(l.level)}`}">${text}</div>`;
 }).join("") + older(t.older);
 

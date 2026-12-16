@@ -199,7 +199,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.match(quiet, /<div>team low lazer-pool \$228\/\$50\.00 AT CAP per 1mo<\/div><div>aliases: fast -&gt; gpt-oss-120b; fallbacks: gpt-oss-120b -&gt; gemini-flash<\/div>/);
   assert.match(quiet, /pri: the priority its conf declares/);
   const red = consumers({ level: "bad", head: sh("1 MISMATCH | 2 consumers: must 2"), rows: [consumer({ consumer: "nightly-thing", budget: sh("lazer-pool (key claude-reserve)"), status: "MISMATCH: lazer-pool is low priority", mismatch: true, level: "bad" })] });
-  red.table = { ...red.table, total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "mismatch", n: 1, tone: "warn", means: "a runner on a budget of another priority" }] };
+  red.table = { ...red.table, total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "mismatch", n: 1, tone: "warn", means: sh("a runner on a budget of another priority") }] };
   const h = show(board({ consumers: red }));
   assert.match(h, /data-k="consumers" id="sec-consumers" open><summary><h2 class="sec bad">Consumers <span class="n">1<\/span><\/h2><\/summary>/);
   assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="mismatch" title="a runner on a budget of another priority"><span class="tl">mismatch<\/span><span class="tv">1<\/span><\/button>/, "a mismatch is its table's amber tile");

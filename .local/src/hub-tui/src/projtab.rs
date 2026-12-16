@@ -1228,7 +1228,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         .view
         .states(&pr.cards)
         .iter()
-        .find(|c| c.name == "in flight")
+        .find(|c| c.state == "in flight")
         .map_or(0, |c| c.n);
     let mut out = vec![clip_line(
         Line::from(vec![

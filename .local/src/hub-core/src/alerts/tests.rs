@@ -872,7 +872,7 @@ fn the_chips_filter_the_firing_rows() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].what, "echo");
     assert!(
-        s.states.iter().any(|c| c.name == "trip" && c.n == 1),
+        s.states.iter().any(|c| c.state == "trip" && c.n == 1),
         "{:?}",
         s.states
     );
@@ -924,7 +924,10 @@ fn a_firing_row_takes_its_watchs_project_else_its_fix_items_and_the_facet_filter
         .find(|f| f.key == "project")
         .expect("a project facet");
     assert!(
-        facet.values.iter().any(|x| x.value == "agent-runtime"),
+        facet
+            .values
+            .iter()
+            .any(|x| x.facet_value == "agent-runtime"),
         "{:?}",
         facet.values
     );
@@ -967,7 +970,11 @@ fn a_firing_row_takes_its_watchs_system_and_the_facet_filters_on_it() {
         .iter()
         .find(|f| f.key == "system")
         .expect("a system facet");
-    let values: Vec<&str> = facet.values.iter().map(|x| x.value.as_str()).collect();
+    let values: Vec<&str> = facet
+        .values
+        .iter()
+        .map(|x| x.facet_value.as_str())
+        .collect();
     assert!(
         values.contains(&"unity") && values.contains(&"fleet"),
         "{values:?}"
@@ -1046,7 +1053,7 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
         rows[0].watch, "board-open",
         "no sort keeps the reader's order, worst first"
     );
-    let tone = |name: &str| s.states.iter().find(|c| c.name == name).unwrap().tone;
+    let tone = |name: &str| s.states.iter().find(|c| c.state == name).unwrap().tone;
     assert_eq!(
         (tone("trip"), tone("error"), tone("ok"), tone("new")),
         (Some(Level::Bad), Some(Level::Bad), Some(Level::Ok), None)

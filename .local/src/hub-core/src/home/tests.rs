@@ -1026,7 +1026,7 @@ fn sheet(id: &str, lane: &str, ty: &str, priority: &str, since: &str) -> Row {
         state: "open".into(),
         priority: priority.into(),
         id: Some(id.into()),
-        text: format!("{ty}(markets): do {id} #{priority}"),
+        row_text: format!("{ty}(markets): do {id} #{priority}"),
         since: Some(since.into()),
         ..Row::default()
     }
@@ -1137,7 +1137,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
     mail.project = Some("agent-runtime".into());
-    mail.text = "check(mail): answer \"Security alert\" from google #high".into();
+    mail.row_text = "check(mail): answer \"Security alert\" from google #high".into();
     let feed = |m: &Row| {
         Ok(Feed {
             rows: vec![m.clone()],
@@ -1290,8 +1290,12 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names =
-        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
+    let names = |v: &View| -> Vec<String> {
+        v.states(&rows)
+            .iter()
+            .map(|c| c.state.to_string())
+            .collect()
+    };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");

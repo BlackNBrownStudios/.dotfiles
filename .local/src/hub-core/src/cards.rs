@@ -1150,7 +1150,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
-    let today = f.today.as_str();
+    let today = f.day.as_str();
     let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
@@ -1162,7 +1162,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
             None
         } else if r.requested {
             Some(Level::Warn)
-        } else if matches!(r.section.as_deref(), Some("now" | "next")) {
+        } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
             Some(Level::Ok)
         } else {
             None
@@ -1225,7 +1225,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
         head,
         look.into_iter().map(|(r, level)| {
             let place = r.project.as_deref().unwrap_or(&r.profile);
-            let section = crate::tasks::section_title(r.section.as_deref()).to_lowercase();
+            let section = crate::tasks::section_title(r.section_id.as_deref()).to_lowercase();
             let due = r
                 .due
                 .as_deref()

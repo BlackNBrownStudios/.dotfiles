@@ -248,11 +248,14 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
         out.push(Line::raw(""));
         out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
         for n in &t.notes {
-            out.extend(wrapped("  ", n, p.dim(), p, w));
+            out.extend(wrapped("  ", n.full(), p.dim(), p, w));
         }
         for l in &t.lines {
             out.push(clip_line(
-                Line::styled(format!("  {}", l.line), crate::releases::alert(l.level, p)),
+                Line::styled(
+                    format!("  {}", l.line.full()),
+                    crate::releases::alert(l.level, p),
+                ),
                 w,
             ));
         }

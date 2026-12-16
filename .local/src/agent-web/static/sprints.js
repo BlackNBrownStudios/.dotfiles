@@ -107,10 +107,12 @@ function sprWindows(d) {
   const t = d.table, labels = sprLabels(d.heads), cols = tblCols(t, labels);
   const cell = (s, i, k) => {
     if (k === "version" || k === "project") return `<td>${tblLink(tblLinks(t, i)[k], s[k])}</td>`;
-    if (k === "finish" && s.late) return `<td class="warn">${esc(s.finish)} late</td>`;
-    if (k === "left" && s.left === "over") return `<td class="warn">over</td>`;
-    if (k === "left" && s.left === "queued") return `<td class="muted">queued</td>`;
-    return `<td>${pDash(k === "build" && s.build === "none" ? "" : s[k])}</td>`;
+    if (k === "finish" && s.late) return `<td class="warn">${esc(shownFull(s.finish))} late</td>`;
+    if (k === "left" && shownFull(s.left) === "over") return `<td class="warn">over</td>`;
+    if (k === "left" && shownFull(s.left) === "queued") return `<td class="muted">queued</td>`;
+    // left, done and finish are a Shown chip (an object); the rest of a window's cells are plain words.
+    const v = s[k] && typeof s[k] === "object" ? shownFull(s[k]) : s[k];
+    return `<td>${pDash(k === "build" && s.build === "none" ? "" : v)}</td>`;
   };
   return d.rows.length
     ? tblPanel(tblHead(t, labels), d.rows.map((s, i) => `<tr>${cols.map((c) => cell(s, i, c.key)).join("")}</tr>`))

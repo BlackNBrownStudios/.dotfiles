@@ -73,7 +73,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
         layout::page_rows("tasks"),
     );
     if let Some(first) = table.states.first_mut() {
-        first.name = FIRST_CHIP.into();
+        first.state = FIRST_CHIP.into();
     }
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
@@ -86,7 +86,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
         .collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
-        "today": r.feed.today,
+        "today": r.feed.day,
         "count": count,
         "rows": rows,
         "errors": r.errors,
@@ -147,7 +147,7 @@ impl Got {
         Got {
             feed,
             blank: Feed {
-                today: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                day: chrono::Local::now().format("%Y-%m-%d").to_string(),
                 ..Feed::default()
             },
             items,
@@ -225,7 +225,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
-    tasks::stage_counts(&rows_of(&r), &r.feed.today)
+    tasks::stage_counts(&rows_of(&r), &r.feed.day)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -264,7 +264,7 @@ fn staged(
         s if sel_row.is_some() => (s, ""),
         s => (s, arg("only")),
     };
-    let today = r.feed.today.as_str();
+    let today = r.feed.day.as_str();
     let base = tasks::preset(stage, today)?;
     let keys = table::Keys::of(q, prefix(stage));
     let mut rows = rows_of(r);
@@ -309,7 +309,7 @@ type Slugs<'a> = HashMap<&'a str, (usize, &'a QueueRow<'a>)>;
 fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
     rows.sort_by_cached_key(|t| match stage {
         "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
-        _ => (t.item.as_deref())
+        _ => (t.queue_item.as_deref())
             .and_then(|s| by_slug.get(s))
             .map_or(usize::MAX, |&(n, _)| n),
     });
@@ -356,7 +356,8 @@ fn paged(
         _ => layout::page_rows(&format!("flow/{}", hub_core::flow::STATE_TABLE)),
     };
     let page = keys.pg.parse().unwrap_or_else(|_| {
-        let pos = (kept.iter()).position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
+        let pos =
+            (kept.iter()).position(|t| !sel.is_empty() && t.queue_item.as_deref() == Some(sel));
         pos.map_or(1, |n| n / per + 1)
     });
     table::page(kept, table, page, per);
@@ -377,12 +378,12 @@ fn rows_out(
         .map(|t| {
             let mut v = row_json(r, t);
             v["held"] = json!(t.held());
-            let item = t.item.as_deref().and_then(|s| by_slug.get(s));
+            let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
                 v["detail"] = crate::queue::row_view(x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
-                if let Some(l) = lines.get(&(from, t.raw.as_str())) {
+                if let Some(l) = lines.get(&(from, t.raw_line.as_str())) {
                     v["detail"] = json!(l);
                     // The line as written, tags kept: what the File prompt starts from.
                     v["detail"]["written"] = json!(l.written());
@@ -497,8 +498,8 @@ mod tests {
                     lane: "agent".into(),
                     state: "open".into(),
                     id: Some("ar-1".into()),
-                    text: "fix(x): one".into(),
-                    raw: "- [ ] one".into(),
+                    row_text: "fix(x): one".into(),
+                    raw_line: "- [ ] one".into(),
                     ..Row::default()
                 },
                 Row {
@@ -506,12 +507,12 @@ mod tests {
                     lane: "human".into(),
                     state: "open".into(),
                     id: Some("ar-2".into()),
-                    text: "fix(x): two".into(),
-                    raw: "- [ ] two".into(),
+                    row_text: "fix(x): two".into(),
+                    raw_line: "- [ ] two".into(),
                     ..Row::default()
                 },
             ],
-            today: "2026-12-07".into(),
+            day: "2026-12-07".into(),
             ..Feed::default()
         };
         let items = [Item {
@@ -648,13 +649,13 @@ mod tests {
             lane: lane.into(),
             state: "open".into(),
             id: Some(id.into()),
-            text: format!("fix(x): {id}"),
-            raw: format!("- [ ] {id}"),
+            row_text: format!("fix(x): {id}"),
+            raw_line: format!("- [ ] {id}"),
             ..Row::default()
         };
         let feed = Feed {
             rows: vec![row("ar-1", "agent"), row("ar-2", "human")],
-            today: "2026-12-07".into(),
+            day: "2026-12-07".into(),
             ..Feed::default()
         };
         let all = hub_queue::parse(queue);
@@ -850,6 +851,6 @@ mod tests {
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"
         );
-        assert_eq!(i["rows"][0]["answer"], "file it");
+        assert_eq!(i["rows"][0]["answer"]["text"], "file it");
     }
 }

@@ -310,11 +310,11 @@ fn board_parts(
                 let epic = r.parent.as_deref().map(|e| {
                     let title = f
                         .row(project, e)
-                        .map(|x| format!(" \"{}\"", cap(&x.text, TITLE_MAX)))
+                        .map(|x| format!(" \"{}\"", cap(&x.row_text, TITLE_MAX)))
                         .unwrap_or_default();
                     Part::new("Epic", format!("{e}{title}")).link(Link::to(Kind::Row, e))
                 });
-                let text = format!("{named} \"{}\" ({})", cap(&r.text, TITLE_MAX), r.state);
+                let text = format!("{named} \"{}\" ({})", cap(&r.row_text, TITLE_MAX), r.state);
                 (Part::new(label, text), epic)
             }
             None => (

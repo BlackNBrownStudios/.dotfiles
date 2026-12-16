@@ -407,9 +407,9 @@ pub(crate) mod tests {
                 let title = format!("{}{}", id[..1].to_uppercase(), &id[1..]);
                 Department {
                     id: id.to_string(),
-                    question: format!("Is {title} in hand?"),
+                    question: Shown::sub(&format!("Is {title} in hand?")),
                     title: hub_core::display::Shown::name(&title),
-                    owns: String::new(),
+                    owns: Shown::default(),
                 }
             })
             .collect()
@@ -420,7 +420,7 @@ pub(crate) mod tests {
         Dept {
             id: d.id,
             title: Shown::title(d.title.full()),
-            question: Shown::sub(&d.question),
+            question: d.question,
             cell,
             ..Default::default()
         }

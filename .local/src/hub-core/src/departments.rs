@@ -790,7 +790,7 @@ fn dept(
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
-        question: Shown::sub(&d.question),
+        question: d.question.clone(),
         cell,
         due_at: due.map(|i| LADDER[i].to_string()),
         required,
