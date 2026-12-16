@@ -252,8 +252,8 @@ stamp_workflow_scope() {
 
 # pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
 # merge between the pass's read of it and the escalation's filing: #5147 merged at 09:26:17Z and its row was filed at 09:30:37Z
-# (ar-8797). A PR no longer open at this head, or one gh cannot read, files nothing: the next pass settles the merge or
-# the push, and a row filed on a guess is the fault.
+# (ar-8797). A PR no longer open at this head, or one gh cannot read, asks nothing: the next pass settles the merge or
+# the push, and an ask posted on a guess is the fault.
 pr_open_at_filing() {
   local live lstate lhead
   live=$(item_pr_state "$1" "$2" 2>/dev/null) || live=''
@@ -342,22 +342,21 @@ pr_snap_live() {
 # (ar-3741: a stalled session's window closes onto its PR). It goes back to
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
-# the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one agent row tagged
-# #red #escalate (file_row escalate: fix-red's root-cause pass, not a third try of the same brief; no
-# human-sheet row and no page since ar-4765, unless the agent board's valve refuses the row (ar-8163),
-# and fleet-triage triage queues one final item if that does not
-# hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
-# moves after that row (a push) starts the count again. The stamp quiets only the owners it
-# names, so a head whose fix-ci row was escalated and that later reads green still gets a lander,
+# the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one ask (ask_stuck, keyed by the
+# item's cause, else the PR, so a second item on that cause joins it) parks the item in waiting/ until the human
+# answers, and the answer requeues it with the decision; dispatch files no row about its own item (ar-9811). The
+# item is stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
+# moves after that ask (a push) starts the count again. The stamp quiets only the owners it
+# names, so a head whose fix-ci tries were spent and that later reads green still gets a lander,
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
-# The escalation row is filed only when pr_open_at_filing's live gh read still finds the PR open at that head.
+# The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc open pr project note where why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
@@ -385,10 +384,10 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
-    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 0
+    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { [ -n "$(jq -r '.ask // ""' <<<"$it")" ] && open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}"); } || return 0
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
@@ -408,17 +407,17 @@ own_parked_pr() {
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
-  # The agent row (file_row): pr_open_at_filing's live read comes first, then the stamp, so a failed write never files the row twice; a
-  # board that refuses the row is said on stderr (file_row) and in the item's note, and the stamp goes
-  # back to what it was, so the next pass files it again.
+  # The ask (ask_stuck): pr_open_at_filing's live read comes first, then the stamp, so a failed write never asks
+  # twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
-  local title="fix(ci): PR $pr is $color at ${head:0:12} after $tries fix-ci tries; fix it"
-  [ "$owner" = fix ] || title="chore(review): PR $pr is $color at ${head:0:12} after $tries land tries; land it"
-  where=$(file_row escalate "$it" "$title or close it (queue item $slug) #red #escalate #size/s")
-  agent-queue set "$slug" "note=PR $pr $color at ${head:0:12} after $tries $verb tries; $where" >/dev/null
-  case "$where" in "not filed"*) agent-queue set "$slug" "fix_human=$human" >/dev/null ;; esac
-  logline "queue item $slug: PR $pr $color at ${head:0:12} after $tries $verb tries, $where"
-  echo "agent row for queue item $slug (PR $pr $color after $tries $verb tries, $where)"
+  local repo=${pr%%#*} park said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
+  if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said"); then
+    agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
+  fi
+  # Parked on it at once (park_on_ask: waiting/, its PR stays with it); one the move refused stays in review for settle_item.
+  park=$(park_on_ask "$slug" "$said; $where" review) || { agent-queue set "$slug" "note=$said; $where" >/dev/null; park="left in review"; }
+  logline "queue item $slug: $said, $where, $park"
+  echo "asked about queue item $slug ($said, $where, $park)"
 }
 
 # adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
@@ -557,7 +556,7 @@ unpark_pr_waits() {
 
 # partial_own_open_pr <slug> <session> <item json> -- settle_partial's parked item with a PR still open is a
 # parked PR like any other: own_parked_pr gives it fix-ci on a red and a lander on a green or a conflict, then
-# its own escalation row. The open PR is the first of partial_waits_on's list that reads OPEN (agent-land
+# its one ask (ask_stuck). The open PR is the first of partial_waits_on's list that reads OPEN (agent-land
 # --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its PR in open_pr:).
 # own_parked_pr rewrites the note, so partial_parked (that list, partial_owned) is what holds the item parked.
 # own_parked_pr reads pr: from the item it is given, so it gets a view with pr: set to the open ref; the
