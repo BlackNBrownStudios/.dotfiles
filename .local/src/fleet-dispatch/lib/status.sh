@@ -576,12 +576,7 @@ cmd_requested_stalled() {
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # The scratch goes however the read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns
-  # that trap, and under its functrace one would fire on every nested return (tests/lint.sh rule 8).
-  local rc=0
-  requested_stalled_rows || rc=$?
-  rm -rf "$facts"
-  return "$rc"
+  scratch_run "$facts" requested_stalled_rows
 }
 
 # requested_stalled_rows -- cmd_requested_stalled's read past its scratch dir $facts, in cmd_requested_stalled's locals.
@@ -884,12 +879,7 @@ cmd_row_state() {
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
-  # The scratch goes however the read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns
-  # that trap, and under its functrace one would fire on every nested return (tests/lint.sh rule 8).
-  local rc=0
-  row_state_report || rc=$?
-  rm -rf "$facts"
-  return "$rc"
+  scratch_run "$facts" row_state_report
 }
 
 # row_state_report -- cmd_row_state's read past its scratch dir $facts, in cmd_row_state's locals.
@@ -1315,12 +1305,7 @@ kick_lag() {
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
   dir=$(mktemp -d) || return 1
-  # The scratch goes however the read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns
-  # that trap, and under its functrace one would fire on every nested return (tests/lint.sh rule 8).
-  local rc=0
-  kick_lag_read || rc=$?
-  rm -rf "$dir"
-  return "$rc"
+  scratch_run "$dir" kick_lag_read
 }
 
 # kick_lag_read -- kick_lag's read past its scratch dir $dir, in kick_lag's locals.
