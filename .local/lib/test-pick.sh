@@ -1299,19 +1299,14 @@ _test_pick_trace_tests() {
     END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
 }
 
-# _TEST_PICK_TOP_AWK: a file's top-level code as statements, one sum each, for _test_pick_trace_sums.
-# A top-level statement is a line less its comment (comment and blank lines are none), with the
-# lines that go on it (after one ending in `\`, `|`, `&&` or `||`, or inside a quote, heredoc or
-# `$( )` it opened). Its text is the first lines of the statements that open the blocks around it
-# (each one less indented above it, up to one at its own indent; keep() names the lines at an
-# opener's indent that stay in its block), then its own, so a changed `if` or `case` line changes
-# the sum of every statement inside it. A sum ends in `!` when its own lines name exit, return,
-# exec, break, continue or set, which change whether or how what follows runs
-# (_test_pick_trace_read). Why: plan ci-queue-run-pick P7.
-# top(f) writes file f's lines after span(): a function's to its id's file (sid), each top-level
-# statement's to t<f>.<n>, with one index line a statement. keep(o, s): a line s at the indent of
-# the block opener o stays inside it: `then`, `do`, `else` and `elif` after their `if` or loop, a
-# pattern of a `case` before its `esac`.
+# _TEST_PICK_TOP_AWK: top(f) writes file f's lines after span(), a function's to its id's file (sid)
+# and each top-level statement's to t<f>.<n>, with one index line a statement (_test_pick_trace_sums).
+# A statement is a line less its comment, with the lines that go on it (after one ending in `\`,
+# `|`, `&&` or `||`, or inside a quote, heredoc or `$( )` it opened), led by the first lines of the
+# blocks around it (each opener less indented above it, and one at its indent keep() says the line
+# stays in), so a changed `if` or `case` line changes the sum of each statement inside it. A sum
+# ends in `!` when its own lines name exit, return, exec, break, continue or set, which change
+# whether what follows runs (_test_pick_trace_read). Why: plan ci-queue-run-pick P7.
 _TEST_PICK_TOP_AWK='
   function keep(o, s) {
     if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
@@ -1404,9 +1399,8 @@ _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
   (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
-    # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks, each
-    # sum counted (two equal statements are two); all of them when one that can stop the script
-    # changed, or <map sums> is a whole-top sum of a map from before P7, which matches none.
+    # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks (counted:
+    # two equal statements are two); all when one ending in `!` changed, or the map predates P7.
     function topnew(ms, hs, hi,   cnt, a, b, m, j, r, stp) {
       m = split(ms, a, ","); for (j = 1; j <= m; j++) cnt[a[j]]++
       m = split(hs, a, ","); split(hi, b, ",")
