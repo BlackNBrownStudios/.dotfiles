@@ -810,7 +810,7 @@ fn status(
     for part in &s.context {
         let style = if part.warn { p.warn() } else { p.dim() };
         out.push(clip_line(
-            Line::styled(format!("    {}  {}", part.label, part.text), style),
+            Line::styled(format!("    {}  {}", part.label, part.text.full()), style),
             w,
         ));
     }

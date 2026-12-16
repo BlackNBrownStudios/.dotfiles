@@ -25,7 +25,7 @@ fn by_needs(rows: &[SessionRow]) -> Card {
 fn live(bucket: &str, task: &str) -> SessionRow {
     SessionRow {
         bucket: bucket.into(),
-        task: task.into(),
+        task: crate::display::Shown::name(task),
         project: "p".into(),
         target: format!("hub/{task}:1"),
         source: Source::Live,

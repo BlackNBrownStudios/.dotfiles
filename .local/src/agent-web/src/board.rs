@@ -376,7 +376,7 @@ pub async fn write(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|f| match f.kind {
-        Fail::Failed => bad(StatusCode::CONFLICT, f.words),
+        Fail::Failed => bad(StatusCode::CONFLICT, f.words().to_string()),
         _ => failed(f),
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.

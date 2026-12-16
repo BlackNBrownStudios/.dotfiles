@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# `sessions prompts`, behind ctrl-t in prefix R: one row per prompt the human typed, oldest
+# `sessions prompts`, behind ctrl-t in `sessions search`: one row per prompt the human typed, oldest
 # first, with tool results, meta records and harness wrappers left out; a slash command
 # shows as its name. Piped, it prints the plain list. `_jump`, enter on a row, goes to the live
 # pane in copy mode at that prompt, or reads the session in less when it is open nowhere.

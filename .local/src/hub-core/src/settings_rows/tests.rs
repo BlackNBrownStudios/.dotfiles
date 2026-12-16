@@ -59,7 +59,7 @@ fn a_by_term_and_a_bare_word_find_holds() {
 
 fn watch(name: &str, state: &str, system: &str, paused: bool, quarantined: bool) -> WatchRow {
     WatchRow {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: if state == "TRIP" { "high" } else { "low" }.into(),
         system: system.into(),
@@ -85,7 +85,7 @@ fn watches() -> Vec<WatchRow> {
 
 #[test]
 fn red_is_a_live_watch_that_trips_and_paused_and_quarantined_keep_theirs() {
-    let name = |w: &WatchRow| w.name.clone();
+    let name = |w: &WatchRow| w.watch.clone();
     let v = View::new::<WatchRow>("", "red", "", "");
     assert_eq!(
         names(&v, &watches(), name),
@@ -100,7 +100,7 @@ fn red_is_a_live_watch_that_trips_and_paused_and_quarantined_keep_theirs() {
 
 #[test]
 fn a_system_term_and_a_bare_word_find_watches() {
-    let name = |w: &WatchRow| w.name.clone();
+    let name = |w: &WatchRow| w.watch.clone();
     let v = View::new::<WatchRow>("system:ci", "", "", "");
     assert_eq!(names(&v, &watches(), name), ["ci-red", "old-probe"]);
     let v = View::new::<WatchRow>("runner fix", "", "", "");

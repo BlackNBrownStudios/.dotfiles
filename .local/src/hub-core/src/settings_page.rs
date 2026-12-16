@@ -342,6 +342,23 @@ fn source_of(k: &Setting, unreadable: bool) -> &'static str {
     }
 }
 
+/// A setting's label, else its key less the group prefix.
+fn label_of(k: &Setting) -> String {
+    k.label.as_ref().map_or_else(
+        || {
+            k.key
+                .split_once('.')
+                .map_or(k.key.clone(), |(_, n)| n.to_string())
+        },
+        |l| l.full().to_string(),
+    )
+}
+
+/// The whole words of an optional registry text, empty when the registry has none.
+fn full_or_empty(s: Option<&Shown>) -> String {
+    s.map_or("", Shown::full).to_string()
+}
+
 fn item(s: &Settings, k: &Setting) -> Item {
     let held = holder(s, k);
     let locked = k.locked();
@@ -357,11 +374,7 @@ fn item(s: &Settings, k: &Setting) -> Item {
     let (level, note) = health(s, k, unreadable, stale);
     Item {
         key: k.key.clone(),
-        label: k.label.clone().unwrap_or_else(|| {
-            k.key
-                .split_once('.')
-                .map_or(k.key.clone(), |(_, n)| n.to_string())
-        }),
+        label: label_of(k),
         kind: k.kind.clone(),
         value: k.value.clone(),
         value_text: text(&k.value),
@@ -377,15 +390,15 @@ fn item(s: &Settings, k: &Setting) -> Item {
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
         range: range(k),
-        description: k.description.clone().unwrap_or_default(),
+        description: full_or_empty(k.description.as_ref()),
         detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
-        why: k.why.clone().unwrap_or_default(),
+        why: full_or_empty(k.why.as_ref()),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
-        rule: k.rule.clone().unwrap_or_default(),
+        rule: k.rule_id.clone().unwrap_or_default(),
         file: k.file.clone().unwrap_or_default(),
-        reason: k.reason.clone().unwrap_or_default(),
+        reason: full_or_empty(k.reason.as_ref()),
         level: level.into(),
         note: Shown::note(&note),
         overridden: matches!(k.source.as_str(), "override" | "window"),
@@ -406,7 +419,7 @@ fn sections_of(s: &Settings) -> Vec<Group> {
         let group = if k.locked() {
             "locked"
         } else {
-            k.group.as_str()
+            k.group_id.as_str()
         };
         let (id, title, at) = section(group);
         let rank = rank_in(&id, group);
@@ -570,7 +583,7 @@ fn group_of(s: &crate::settings::Settings, key: &str) -> Result<String, String> 
     s.settings
         .iter()
         .find(|k| k.key == key)
-        .map(|k| k.group.clone())
+        .map(|k| k.group_id.clone())
         .ok_or_else(|| format!("{key} is not a registry key"))
 }
 
@@ -1014,7 +1027,7 @@ mod tests {
         let r = Store(RefCell::new(vec![]), RefCell::new(5));
         let req = crate::settings::Set {
             key: "pace.PACE_SLACK_PCT".into(),
-            value: "12".into(),
+            to: "12".into(),
             ..Default::default()
         };
         let it = set_item(&r, &req).unwrap();

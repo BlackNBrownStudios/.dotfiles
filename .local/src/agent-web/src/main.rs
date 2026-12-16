@@ -198,7 +198,7 @@ fn failed(f: Failure) -> (StatusCode, String) {
         Fail::Failed | Fail::NotRun => StatusCode::BAD_GATEWAY,
         Fail::TimedOut => StatusCode::GATEWAY_TIMEOUT,
     };
-    (code, f.words)
+    (code, f.words().to_string())
 }
 
 /// The state every handler shares, over one event channel. Its own function so a test builds the

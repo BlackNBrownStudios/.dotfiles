@@ -184,7 +184,7 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
     let rows: Vec<(&str, &str, bool)> = w
         .rows
         .iter()
-        .map(|r| (r.name.as_str(), r.state.as_str(), r.paused))
+        .map(|r| (r.watch.as_str(), r.state.as_str(), r.paused))
         .collect();
     assert_eq!(rows, [("a-live", "TRIP", false), ("b-off", "OK", true)]);
     assert_eq!((w.tripped, w.paused), (1, 1));
@@ -271,7 +271,7 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
         .iter()
         .map(|r| {
             (
-                r.name.as_str(),
+                r.watch.as_str(),
                 r.quarantine.as_ref().map(|q| q.owner.as_str()),
             )
         })
@@ -295,7 +295,7 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
 
 fn red(name: &str) -> WatchRow {
     WatchRow {
-        name: name.into(),
+        watch: name.into(),
         state: "TRIP".into(),
         can_quarantine: true,
         ..WatchRow::default()
@@ -308,12 +308,12 @@ fn a_quarantine_names_a_red_watch_a_listed_span_and_what_it_waits_on() {
         rows: vec![
             red("disk"),
             WatchRow {
-                name: "calm".into(),
+                watch: "calm".into(),
                 state: "OK".into(),
                 ..WatchRow::default()
             },
             WatchRow {
-                name: "off".into(),
+                watch: "off".into(),
                 paused: true,
                 ..red("off")
             },
@@ -321,9 +321,9 @@ fn a_quarantine_names_a_red_watch_a_listed_span_and_what_it_waits_on() {
         ..Watches::default()
     };
     let req = |n: &str, h: u32, why: &str| QuarantineReq {
-        name: n.into(),
+        watch: n.into(),
         hours: h,
-        why: why.into(),
+        why_text: why.into(),
     };
     assert_eq!(
         quarantine_argv(&w, &req("disk", 24, "  waits  on the\nvendor "), NOW)
@@ -366,7 +366,7 @@ fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
         ],
         ..Watches::default()
     };
-    let req = |n: &str| UnquarantineReq { name: n.into() };
+    let req = |n: &str| UnquarantineReq { watch: n.into() };
     assert_eq!(
         unquarantine_argv(&w, &req("held")).unwrap(),
         ["watch-companion-loop", "unquarantine", "held"]
@@ -384,7 +384,7 @@ fn a_hold_is_for_a_listed_span_or_until_released() {
     let req = |r: &str, h: u32| HoldReq {
         resource: r.into(),
         hours: Some(h),
-        reason: "  deploy   now ".into(),
+        reason_text: "  deploy   now ".into(),
         ..HoldReq::default()
     };
     let kept = HoldReq {
@@ -405,7 +405,7 @@ fn a_hold_is_for_a_listed_span_or_until_released() {
     );
     // The reason is one argv element after `--`, so it cannot add a flag, and a leading dash is no flag.
     let flag = HoldReq {
-        reason: "--by agent".into(),
+        reason_text: "--by agent".into(),
         ..req("dispatch", 1)
     };
     let a = hold_argv(&flag, NOW).unwrap();
@@ -420,12 +420,12 @@ fn a_hold_is_for_a_listed_span_or_until_released() {
     // Negative controls: a span not offered, a reason over the cap.
     assert!(hold_argv(&req("dispatch", 48), NOW).is_err());
     let long = HoldReq {
-        reason: "x".repeat(REASON_MAX + 1),
+        reason_text: "x".repeat(REASON_MAX + 1),
         ..req("dispatch", 1)
     };
     assert!(hold_argv(&long, NOW).is_err());
     let blank = HoldReq {
-        reason: String::new(),
+        reason_text: String::new(),
         ..req("dispatch", 1)
     };
     assert_eq!(
@@ -496,7 +496,7 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
     // A verb is not a mode, even if a modes file listed one.
     let mut odd = mode();
     odd.modes.push(ModeRow {
-        name: "hours".into(),
+        mode: "hours".into(),
         level: "low".into(),
     });
     assert!(mode_argv(&odd, &req("hours")).is_err());
@@ -508,11 +508,11 @@ fn a_watch_pause_names_a_watch_in_the_opposite_state() {
     let w = Watches {
         rows: vec![
             WatchRow {
-                name: "live".into(),
+                watch: "live".into(),
                 ..WatchRow::default()
             },
             WatchRow {
-                name: "off".into(),
+                watch: "off".into(),
                 paused: true,
                 ..WatchRow::default()
             },
@@ -520,7 +520,7 @@ fn a_watch_pause_names_a_watch_in_the_opposite_state() {
         ..Watches::default()
     };
     let req = |n: &str, p: bool| WatchReq {
-        name: n.into(),
+        watch: n.into(),
         paused: p,
     };
     assert_eq!(

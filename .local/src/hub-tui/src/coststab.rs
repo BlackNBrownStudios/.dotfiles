@@ -617,12 +617,20 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
+/// Why the Allowance section has no allowance to show.
+fn pace_error(v: &settings::View) -> String {
+    v.error
+        .as_ref()
+        .map_or("no pace config", Shown::full)
+        .to_string()
+}
+
 /// The Allowance section: the burn allowance in force, and what it lets through.
 /// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
+        let why = pace_error(v);
         return vec![
             clip_line(
                 Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),

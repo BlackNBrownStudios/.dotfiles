@@ -408,7 +408,7 @@ mod tests {
             ..HoldRow::default()
         };
         let watch = |name: &str, state: &str| WatchRow {
-            name: name.into(),
+            watch: name.into(),
             state: state.into(),
             system: "fleet".into(),
             ..WatchRow::default()

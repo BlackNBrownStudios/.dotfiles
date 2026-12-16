@@ -55,6 +55,7 @@ key call_json
 key called_by
 key caller
 key cancelled_by
+key card_md # a session's outcome card, markdown drawn whole in a pre (session_page.rs)
 key case
 key category
 key cause_id
@@ -72,6 +73,7 @@ key ci
 key ci_url
 key class
 key claude_session
+key clock_mode # the mode name a clock part runs in, as full or quiet (settings_live.rs)
 key clock_range
 key close
 key closed
@@ -145,10 +147,12 @@ key git_ref
 key github
 key glob
 key grafana
+key group_id # a settings group's id (settings.rs)
 key groups
 key harness
 key harnesses
 key hash
+key head_id # a session page's target, short id or queue item (session_page.rs)
 key header_text
 key held_kind
 key held_until
@@ -269,6 +273,7 @@ key raw_line
 key read
 key reader
 key ready
+key reason_text # a hold reason as typed, checked before it is used (settings_live.rs)
 key reasons
 key receivers
 key recommended
@@ -291,6 +296,7 @@ key route_model
 key route_transport
 key row_id
 key row_ids
+key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
 key run
 key run_type
 key runbook_url
@@ -315,6 +321,7 @@ key severity
 key sha
 key shard
 key sheet
+key short_target # a tmux target less its server (session_table/live.rs)
 key sid
 key since
 key site
@@ -331,6 +338,7 @@ key stamp
 key started
 key started_at
 key state
+key state_fact # a live session's fact, sent back as is on a mark (session_page.rs)
 key states
 key status
 key status_date
@@ -369,6 +377,7 @@ key uncovered
 key undo_at
 key unit
 key unpriced
+key unread_hosts # the hosts the sessions pass could not read (session_table/count.rs)
 key until
 key updated
 key updated_at
@@ -387,6 +396,7 @@ key watch
 key weight
 key when
 key who
+key why_text # what a quarantined red waits on, as typed (settings_live.rs)
 key window
 key window_id
 key worker
@@ -439,37 +449,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open session_actions.rs items 1
-open session_actions.rs words 1
-open session_page.rs fact 1
-open session_page.rs idle 1
-open session_page.rs name 1
-open session_page.rs outcome 1
-open session_page.rs task 1
-open session_page.rs text 1
-open session_table.rs activity 1
-open session_table.rs item 1
-open session_table.rs reason 1
-open session_table.rs task 1
-open session_table/count.rs unread 1
-open session_table/live.rs ask 2
-open session_table/live.rs items 1
-open session_table/live.rs short 1
-open settings.rs default 1
-open settings.rs description 1
-open settings.rs error 1
-open settings.rs group 1
-open settings.rs in_force 1
-open settings.rs label 1
-open settings.rs reason 1
-open settings.rs rule 1
-open settings.rs value 1
-open settings.rs why 1
-open settings_live.rs clock_mode 1
-open settings_live.rs error 3
-open settings_live.rs name 5
-open settings_live.rs reason 1
-open settings_live.rs why 1
 open settings_page.rs default_text 1
 open settings_page.rs description 1
 open settings_page.rs error 2

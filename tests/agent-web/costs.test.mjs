@@ -74,7 +74,7 @@ const burn = (o = {}) => ({
 const pace = (o = {}) => ({
   error: null,
   allowance: {
-    key: "pace.BURN_OVER_PCT", in_force: "400%", source: "window to Tue 22:00", default: "200%", level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
+    key: "pace.BURN_OVER_PCT", in_force: { role: "chip", text: "400%" }, source: "window to Tue 22:00", default: { role: "chip", text: "200%" }, level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
     note: sh("Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own."),
   },
   ...o,
@@ -987,7 +987,7 @@ test("Costs no longer holds the pace config table, the schedule or the form: tho
 });
 
 test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {
-  const h = show(board({ pace: { error: "settings: cannot read the settings registry", allowance: null } }));
+  const h = show(board({ pace: { error: sh("settings: cannot read the settings registry"), allowance: null } }));
   assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="kb-card err">settings: cannot read the settings registry/);
   const old = show(board({ pace: undefined }));
   assert.doesNotMatch(old, /sec-allowance/);

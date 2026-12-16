@@ -66,10 +66,13 @@ chain_note() {
       + (if $rc == "" then {} else {rc: ($rc | tonumber)} end) + (if $secs == "" then {} else {secs: ($secs | tonumber)} end)' \
     >> "$chain_log" 2>/dev/null || true
 }
+open_phases() {
+  declare -F plan_phase_list >/dev/null || return 1
+  plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open" and (.n | type) == "number") | .n] | "\(length) \(first // "")"' 2>/dev/null
+}
 file_chain() {
-  declare -F plan_phase_list >/dev/null || return 0
   local open count first keep='' out rc=0 t0 secs
-  open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open" and (.n | type) == "number") | .n] | "\(length) \(first // "")"' 2>/dev/null) || return 0
+  open=$(open_phases) || return 0
   read -r count first <<<"$open"
   [ "${count:-0}" -gt 1 ] || { chain_note "not a chain" "${count:-0}"; return 0; }
   if declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
@@ -101,7 +104,12 @@ title=$(plan_epic_new "$plan")
 [ -n "$title" ] || { file_chain; exit 0; }
 case "$(plan_epic_verdict "$plan")" in
   none) ;;
-  unknown) tell "epic: new $title was not proposed: notes log --trace could not read whether it already was. Check notes, then file it with notes ptask <board> add."; exit 0 ;;
+  unknown)
+    count=0
+    open=$(open_phases) && read -r count _ <<<"$open" || true
+    chain_note "epic unknown" "${count:-0}"
+    tell "epic: new $title was not proposed: notes log --trace could not read whether it already was$([ "${count:-0}" -gt 1 ] && echo ", so the chain of $(basename "$plan") was not queued"). Check notes, file the epic with notes ptask <board> add and write its id on the plan's epic: line$([ "${count:-0}" -gt 1 ] && echo ", then run agent-queue add --plan $plan --project $project")."
+    exit 0 ;;
   *) exit 0 ;;
 esac
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"

@@ -298,7 +298,8 @@ function when(t) {
 const pageRow = (label, html, warn) => `<div class="pgrow"><span class="pgk">${esc(label)}</span><span class="pgv${warn ? " capwarn" : ""}">${html}</span></div>`;
 function pagePart(p) {
   const out = p.link && !p.link.startsWith("#") ? ' target="_blank" rel="noopener"' : "";
-  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${esc(p.text)}</a>` : esc(p.text), p.warn);
+  const text = esc(shownFull(p.text));
+  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${text}</a>` : text, p.warn);
 }
 // A time (epoch seconds, or an ISO string) as epoch milliseconds, NaN when it is neither.
 const tms = (t) => new Date(typeof t === "number" ? t * 1e3 : t).getTime();

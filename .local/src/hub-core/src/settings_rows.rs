@@ -179,7 +179,7 @@ impl Row for WatchRow {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "watch" => cell(&self.name),
+            "watch" => cell(&self.watch),
             "state" => cell(&self.state),
             "severity" => cell(&self.severity),
             "system" => cell(&self.system),
@@ -204,7 +204,7 @@ impl Row for WatchRow {
     fn text(&self) -> String {
         let q = self.quarantine.as_ref();
         [
-            self.name.as_str(),
+            self.watch.as_str(),
             &self.severity,
             &self.system,
             self.what.full(),
