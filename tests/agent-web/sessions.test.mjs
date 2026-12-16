@@ -559,7 +559,7 @@ test("the Shepherd inner tab draws its chat, pass and due lines only while it sh
   assert.match(html, /<div class="rd-body muted">last 24h: 1 passes/);
   run(`shst.data = Object.assign({}, shst.data, { pass: null, pass_error: "exit 1" }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /fleet-shepherd stats gave nothing: exit 1\./, "a failed read is named, never a page of zeros");
-  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: [note("stuck"), note("2 unhandled, 3 checks in a row")], why: note("no pass for 3h"), now: note("no pass on record"), attach: "", last: note("no verdict on record"), totals: note("t") }, pass_error: null }); renderShepherd()`);
+  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: [{ role: "note", text: "stuck" }, { role: "note", text: "2 unhandled, 3 checks in a row" }], why: { role: "note", text: "no pass for 3h" }, now: { role: "note", text: "no pass on record" }, attach: "", last: { role: "note", text: "no verdict on record" }, totals: { role: "note", text: "t" } }, pass_error: null }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /<div class="pills"><span class="pill ask">stuck<\/span><span class="pill ask">2 unhandled, 3 checks in a row<\/span><\/div><div class="rd-body">no pass for 3h<\/div>/);
 });
 
