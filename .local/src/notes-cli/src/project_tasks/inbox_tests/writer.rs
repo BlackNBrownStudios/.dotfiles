@@ -195,6 +195,16 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
 }
 
 #[test]
+fn the_walk_makes_its_item_slug_from_walk_item() {
+    // The walk's slug and WALK_ITEM change together: a walk item named another way would wait in
+    // the outbox and the walk would refuse setup.
+    let walk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/agent_web_walk.py");
+    let src = std::fs::read_to_string(&walk).unwrap();
+    let line = format!("slug = slug or \"{WALK_ITEM}\" + time.strftime(");
+    assert!(src.contains(&line), "{} makes its slug without {WALK_ITEM}", walk.display());
+}
+
+#[test]
 fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
     // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());

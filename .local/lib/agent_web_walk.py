@@ -14,7 +14,7 @@ cancelled if still active and its row, when it has one, dropped.
 
 Either caller's add files its story row on the board at once. A session's row would wait in the
 outbox for inbox-triage (ar-7422), where the walk could neither tag it nor take it back, so notes'
-intake admits agent-queue's story row of an item whose slug starts WALK_ITEM past the outbox
+intake admits agent-queue's story row of an item whose slug starts `aw-walk-` past the outbox
 (admission.json row notes-admit-walk, ask HyR3Vo; notes-cli self_filing.rs inboxes_row). An item with
 no row is refused at setup.
 
@@ -55,9 +55,6 @@ import time
 
 # The hold that keeps the walk's item from ever starting: a moment far past any run of it.
 WALK_HOLD = "at:2099-01-01T00:00"
-# The slug prefix of the walk's item: notes' intake files its story row at once by it (WALK_ITEM in
-# notes-cli src/project_tasks/self_filing.rs, admission row notes-admit-walk).
-WALK_ITEM = "aw-walk-"
 WALK_PROJECT = "agent-runtime"
 WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"
@@ -661,7 +658,9 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     """Make the record, park and unpark the walk's own claude, drive each item control, print each
     line, check the audit, undo the claude and the record. Returns the exit code: 1 when any
     control failed or the claude could not be removed."""
-    slug = slug or WALK_ITEM + time.strftime("%y%m%d-%H%M%S")
+    # notes' intake files the story row of an `aw-walk-` item at once (notes-cli self_filing.rs WALK_ITEM,
+    # whose test pins this line)
+    slug = slug or "aw-walk-" + time.strftime("%y%m%d-%H%M%S")
     rec, claude = Record(slug, run), Claude(slug, host_run)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
