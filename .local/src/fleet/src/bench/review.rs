@@ -640,8 +640,14 @@ fn owners(
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        if !str_at(i, "pr_owner").is_empty() {
-            who.put("pr_owner", i.at("pr_owner").clone());
+        // the human merges it: stamped pr_owner human, or a legal-pr item whatever its pr_owner, as
+        // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
+        if str_at(i, "pr_owner") == "human"
+            || str_at(i, "tags")
+                .split_whitespace()
+                .any(|t| t == "legal-pr")
+        {
+            who.put("human_merges", Value::Bool(true));
         }
         if let Some(on) = stacked_on(i, items, forgejo, open) {
             who.put("stacked", Value::Str(on));
@@ -730,10 +736,10 @@ fn class_pr(
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
-    // watch read their running item as the owner at work. One the human merges (pr_owner: human) waits on them.
+    // watch read their running item as the owner at work. One the human merges waits on them.
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
-        && p.at("owner").at("pr_owner").as_str() != Some("human");
+        && *p.at("owner").at("human_merges") != Value::Bool(true);
     let stuck = matches!(checks, Some("PENDING" | "EXPECTED"))
         || unlanded
         || !worked
@@ -1096,7 +1102,7 @@ mod tests {
         let running = r#"{"slug":"i","state":"running","pr":"o/a#1"}"#;
         // idle 5h, past blocked_h: a live item is no proof anyone lands it
         assert_eq!(class(running, 1_796_688_000), Value::Str("blocked".into()));
-        // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human PR
+        // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human or legal-pr PR
         assert_eq!(
             class(running, 1_796_688_000 - 7_200),
             Value::Str("none".into())
@@ -1111,6 +1117,14 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"human"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        // a legal-pr item's pr_owner reads fix after a fix-ci run: the tag alone says the human merges it
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"legal-pr agent"}"#,
                 1_796_688_000
             ),
             Value::Str("none".into())

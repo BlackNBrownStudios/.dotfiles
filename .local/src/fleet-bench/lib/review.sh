@@ -296,7 +296,7 @@ prs_branches() {
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
 # still pending (CI that never started or hung, whoever owns it), green with a running item that has not
 # landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
-# outage, every watch reading their item as at work; a pr_owner: human PR waits on the human), or red checks
+# outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr item, waits on the human), or red checks
 # or a conflict with no running or queued item on it (a queued one is the fix waiting its turn); else
 # aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
@@ -328,7 +328,7 @@ prs_json() {
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (no running, queued or waiting item names it in pr:/open_pr: or lands it as a land step, and no review item
-# is stacked on a live one: review.rs owners), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
+# is stacked on a live one: review.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
