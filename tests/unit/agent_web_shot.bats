@@ -526,17 +526,18 @@ PY
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, skips tag with no row, and removes it" {
-  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_AUDIT=$ALL_AUDITED run walk
+@test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, tags its story row, and removes both" {
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_AUDIT=$ALL_AUDITED run walk
   assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
   # with no Claude session id, so session outcomes never join the caller to the throwaway item
   # agent-web draws Return to board on a queued item only, and the move drops the session
   assert_line "run: agent-queue move aw-walk-t queued --if running"
-  # its row is in intake, so tag is skipped and the other four run on the item alone
-  assert_line "$(printf "skip tag: the item has no story row: a session's add files it through intake (ar-7422)\t")"
+  # notes files the walk item's story row at once (notes-admit-walk), so tag runs on it like the human's
+  assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
-  refute_line --partial "run: notes"
+  refute_line --partial "skip tag"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
   assert_line "left: "
 }
@@ -560,12 +561,18 @@ PY
   refute_line --partial "run: notes"
 }
 
-@test "agent-web-shot --walk cancels an item whose add filed no row, and drops nothing" {
+@test "agent-web-shot --walk cancels an item whose add filed no row, from either caller, and drops nothing" {
   WALK_ROW= run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   refute_line --partial "run: notes"
   assert_line "left: "
+  # a session's row the outbox kept is refused the same way, before any control runs
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  refute_line --partial "ok bump"
+  refute_line --partial "run: notes"
 }
 
 @test "agent-web-shot --walk fails the open when agent-web never shows its item, and still removes it" {

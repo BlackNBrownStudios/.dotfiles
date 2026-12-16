@@ -12,10 +12,11 @@ agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
 cancelled if still active and its row, when it has one, dropped.
 
-A session's add files its story row through notes' one intake path (ar-7422, notes-cli intake.rs):
-the line waits in the outbox for inbox-triage, so the item has no row while the walk runs. The tag
-control then prints `skip`, and the other four run on the item alone. The walk cannot take that line
-back: inbox-triage reads it after the item closed and drops it (ask EGQ53u: file it at once instead).
+Either caller's add files its story row on the board at once. A session's row would wait in the
+outbox for inbox-triage (ar-7422), where the walk could neither tag it nor take it back, so notes'
+intake admits agent-queue's story row of an item whose slug starts WALK_ITEM past the outbox
+(admission.json row notes-admit-walk, ask HyR3Vo; notes-cli self_filing.rs inboxes_row). An item with
+no row is refused at setup.
 
 Park and unpark exit and resume a live claude (claude-acct park|unpark), so they run only on a claude
 the walk starts itself. agent-web plans a session action against the sessions of its own host
@@ -35,8 +36,8 @@ The controls, in the order they run (return with a why closes the item, so it ru
                  says "Actions not read" with a Retry, and the Retry after the restore draws its buttons
   return-why     Return to board with a why: ok on the bar's "done."
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
-`ok`, `refused` (the page refused and said why), `skip` (not driven: no row to drive it on, no
-screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
+`ok`, `refused` (the page refused and said why), `skip` (not driven: the control it needs did not
+run, no screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
 write has no line naming the item or row in actions.jsonl of agent-web's audit store (store_dir audit, read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
@@ -54,6 +55,9 @@ import time
 
 # The hold that keeps the walk's item from ever starting: a moment far past any run of it.
 WALK_HOLD = "at:2099-01-01T00:00"
+# The slug prefix of the walk's item: notes' intake files its story row at once by it (WALK_ITEM in
+# notes-cli src/project_tasks/self_filing.rs, admission row notes-admit-walk).
+WALK_ITEM = "aw-walk-"
 WALK_PROJECT = "agent-runtime"
 WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"
@@ -147,9 +151,8 @@ class Record:
 
     def make(self):
         """Add the item and read its row (`<board>:<id>`). Exits, having written nothing, when the caller
-        is neither the human nor a session in tmux; exits after undoing the add when the human's item has no
-        row (a session's has none yet: its row goes through intake, and the tag control skips). A session's
-        running record is moved back to queued, held, as the human's is added."""
+        is neither the human nor a session in tmux; exits after undoing the add when the item has no row. A
+        session's running record is moved back to queued, held, as the human's is added."""
         rc, out, _ = self.run(["agent-panel", "caller", "--json"])
         try:
             kind = json.loads(out).get("kind") if rc == 0 else None
@@ -188,9 +191,10 @@ class Record:
             sys.exit(f"agent-web-shot: --walk: refused setup: {e}")
         if not i:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add wrote no active item {self.slug}")
-        if not i.get("row") and kind == "human":
-            sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox)")
-        self.row = i.get("row") or None
+        if not i.get("row"):
+            sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox:"
+                     " is admission row notes-admit-walk on?)")
+        self.row = i["row"]
 
     def undo(self):
         """Cancel the item if still active and drop its row; each step that fails is said on stderr
@@ -657,7 +661,7 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     """Make the record, park and unpark the walk's own claude, drive each item control, print each
     line, check the audit, undo the claude and the record. Returns the exit code: 1 when any
     control failed or the claude could not be removed."""
-    slug = slug or "aw-walk-" + time.strftime("%y%m%d-%H%M%S")
+    slug = slug or WALK_ITEM + time.strftime("%y%m%d-%H%M%S")
     rec, claude = Record(slug, run), Claude(slug, host_run)
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _exit_on_signal)
@@ -675,12 +679,9 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
         if not shown:
             print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
-        rid = (rec.row or "").partition(":")[2]
+        rid = rec.row.partition(":")[2]
         for control, audit in CONTROLS:
-            if control == "tag" and not rec.row:
-                r, png = {"skip": "the item has no story row: a session's add files it through intake (ar-7422)"}, ""
-            else:
-                r, png = drive(walk, control.replace("-", "_"))
+            r, png = drive(walk, control.replace("-", "_"))
             word, reason = judge(r, audit, item_target(slug, rid), f"{slug} or {rid}", host_run, since)
             fails += word == "fail"
             print(walk_line(word, control, reason, png), flush=True)

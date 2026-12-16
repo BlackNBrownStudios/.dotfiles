@@ -50,6 +50,9 @@ pub const CAUSE_STAGE: &str = "notes-cause-stage";
 pub const CAUSE_CREDIT: &str = "notes-cause-credit";
 /// The cause door: comms's critical mail rows on the human sheet, which the human closes.
 pub const CAUSE_MAIL: &str = "notes-cause-mail";
+/// The outbox: agent-queue's story row of an `agent-web-shot --walk` item, filed at once so the walk
+/// tags it and drops it before it ends.
+pub const ADMIT_WALK: &str = "notes-admit-walk";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -106,6 +109,7 @@ mod tests {
             CAUSE_STAGE,
             CAUSE_CREDIT,
             CAUSE_MAIL,
+            ADMIT_WALK,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }
