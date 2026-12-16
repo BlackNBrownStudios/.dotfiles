@@ -87,7 +87,7 @@ on_holder() { env "${lease_env[@]}" AGENT_STORE_DIR="$scratch" FLEET_HOST="$HOLD
 on_me() { env "${lease_env[@]}" "$LEASE_BIN" "$@"; }
 
 "$NOTIFY" -p high -d "fleet-lease-drill:$lease" -t "Drill: an urgent lease page follows" \
-  "fleet-lease-page-drill on $ME: an urgent page '$title' follows within $((DRILL_BUDGET_S / 60)) min and clears itself. It drills the scratch lease $lease; the fleet lease is not touched. No action." >/dev/null 2>&1
+  "Drill from $ME, no action needed. An urgent page '$title' follows within $((DRILL_BUDGET_S / 60)) min and clears itself; it drills the scratch lease $lease and leaves the fleet lease alone." >/dev/null 2>&1
 start=$(date +%s)
 
 # 2. The holder takes the lease, and origin must name it live before anything waits on its lapse.
