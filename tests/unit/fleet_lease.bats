@@ -169,7 +169,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_line --partial "fleet-lease: cleared the holder-down page"
 }
 
-@test "no holder-down page when no remote answers, or for a lease that is not pinned" {
+@test "no holder-down page when no remote answers, when only backup answers, or for a lease that is not pinned" {
   on a fleet-dispatch 2>/dev/null
   export FLEET_LEASE_NOW=$((T0 + 3600))
   # This machine cut off from both remotes cannot tell the holder is down, so it says nothing.
@@ -177,6 +177,12 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run on b renew
   assert_success
   [ ! -e "$SANDBOX/notify.log" ] || fail "paged with no remote: $(cat "$SANDBOX/notify.log")"
+  # Backup alone is written best effort, so an old expiry there is no proof the holder is down.
+  conf "$R/gone.git"
+  run on b renew
+  assert_success
+  assert_line --partial "the fleet lease is pinned to a"
+  [ ! -e "$SANDBOX/notify.log" ] || fail "paged off backup alone: $(cat "$SANDBOX/notify.log")"
   # An unpinned lease that lapses is taken, not paged.
   conf "$ORIGIN"
   FLEET_LEASE_PINNED='' run on b renew
@@ -187,6 +193,10 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   export FLEET_LEASE_NOW=$((T0 + 7200))
   run on a renew
   assert_line --partial "fleet-lease: paged urgent: b stopped"
+  # With no agent-notify the renew still says so in the journal, and does not fail.
+  FLEET_LEASE_NOTIFY="$SANDBOX/no-notify" run on a renew
+  assert_success
+  assert_line --partial "b stopped renewing the pinned fleet lease, and no agent-notify at $SANDBOX/no-notify pages it"
 }
 
 @test "pin moves the holder on both remotes, and the old holder's next renew stops its singletons" {
