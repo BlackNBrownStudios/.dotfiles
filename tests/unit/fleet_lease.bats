@@ -25,11 +25,9 @@ setup() {
   printf 'KIND=persistent\nSCOPE=every-node\n' > "$AGENTCTL_CONF_DIR/local-watch.conf"
   T0=1800000000
   export FLEET_LEASE_NOW=$T0
-  # fleet-node, as a stub: `home` is the real one on the lease's clock, reading the records in the machine's
-  # store; `tools` exits 0 on a machine with a tools-ok file in its store, else one lack.
+  # fleet-node, as a stub: `tools` exits 0 on a machine with a tools-ok file in its store, else one lack.
   cat > "$SANDBOX/node-stub" <<EOS
 #!/bin/sh
-[ "\$1" != home ] || FLEET_NODE_NOW=\$FLEET_LEASE_NOW exec "$REPO_ROOT/.local/bin/fleet-node" "\$@"
 [ -e "\$AGENT_STORE_DIR/tools-ok" ] || { echo "rbw is locked: rbw unlock"; exit 1; }
 EOS
   chmod +x "$SANDBOX/node-stub"
@@ -45,6 +43,11 @@ peer() { mkdir -p "$SANDBOX/$1/.sync"; echo joined > "$SANDBOX/$1/.sync/peer"; }
 
 # on <name> <args...>: fleet-lease as that machine, with its own store and Sentinel state.
 on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" SENTINEL_STATE="${SENTINEL_STATE:-$SANDBOX/$m/watch-companion}" "$BIN" "$@"; }
+
+# human <name> <args...>: `on`, as a hand run with no agent session's variable (SETTINGS_AGENT_ENV); agent
+# <VAR=value> <name> <args...>: as an agent session that sets VAR. The suite itself may run inside one.
+human() { (unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM; on "$@"); }
+agent() { (unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM; export "${1?}"; shift; on "$@"); }
 
 # holder <bare repo> -> the holder its lease branch names.
 holder() { git -C "$1" show lease/fleet:lease | sed -n 's/^holder=//p'; }
@@ -68,7 +71,9 @@ holder() { git -C "$1" show lease/fleet:lease | sed -n 's/^holder=//p'; }
 @test "two machines that take a free lease at once: exactly one runs, every round" {
   local round rc_a rc_b
   for round in 1 2 3 4 5; do
-    export FLEET_LEASE_NOW=$((T0 + round * 1000))   # every earlier lease has lapsed
+    # A store with no lease yet, the one a pinned lease is taken from.
+    git -C "$ORIGIN" update-ref -d refs/heads/lease/fleet 2>/dev/null || :
+    git -C "$BACKUP" update-ref -d refs/heads/lease/fleet 2>/dev/null || :
     rm -f "$SANDBOX"/[ab]/.sync/lease-fleet
     on a fleet-dispatch 2>/dev/null & local pa=$!
     on b fleet-dispatch 2>/dev/null & local pb=$!
@@ -95,16 +100,68 @@ EOF
   assert_equal "$(holder "$ORIGIN")" a
 }
 
-@test "a holder that stops renewing loses the lease when it lapses, to the next machine that asks" {
+@test "a non-holder never takes a lapsed fleet lease: it stays pinned and the holder renews it on its return" {
   on a fleet-dispatch 2>/dev/null
+  export FLEET_LEASE_NOW=$((T0 + 3600))
   run -1 on b fleet-dispatch
-  export FLEET_LEASE_NOW=$((T0 + 301))
+  assert_output --partial "the fleet lease is pinned to a, whose lease lapsed at"
+  run on b renew
+  assert_line --partial "fleet-lease: the fleet lease is pinned to a"
+  assert_equal "$(holder "$ORIGIN")" a
+  run -2 on b held
+  run on b status
+  assert_line --partial "origin: pinned to a, whose lease lapsed at"
+  # a comes back: it renews its own lapsed lease.
+  run on a fleet-dispatch
+  assert_success
+  assert_equal "$(holder "$ORIGIN")" a
+  # The negative control: an unpinned lease that lapses goes to the next machine that asks.
+  export FLEET_LEASE_NOW=$((T0 + 7200)) FLEET_LEASE_PINNED=''
   run on b fleet-dispatch
   assert_success
   assert_output --partial "b took the fleet lease"
   assert_equal "$(holder "$ORIGIN")" b
+}
+
+@test "pin moves the holder on both remotes, and the old holder's next renew stops its singletons" {
+  systemctl_stub
+  touch "$SANDBOX/active.a.agentctl@sentinel.service"
+  on a renew >/dev/null
+  assert_equal "$(holder "$ORIGIN")" a
+  # The negative control: with no pin, a's renew far from expiry keeps the lease and its units.
+  export FLEET_LEASE_NOW=$((T0 + 20))
+  run on a renew
+  refute_output --partial "stops its singletons"
+  # fleet_host_run's roster has neither sandbox machine, so the pin's own renews fail and say so.
+  run human b pin b
+  assert_success
+  assert_line "fleet-lease: pinned the fleet lease to b (was a)"
+  assert_line --partial "renew on a did not run"
+  assert_equal "$(holder "$ORIGIN")" b
+  assert_equal "$(holder "$BACKUP")" b
+  git -C "$ORIGIN" log -1 --format=%s lease/fleet | grep -q "pinned by b" || fail "the pin commit does not say who pinned"
+  # a's own record still says a, its lease far from expiry: its renew reads origin and stops.
+  export FLEET_LEASE_NOW=$((T0 + 30))
+  run on a renew
+  assert_line "fleet-lease: origin names b as the holder of the fleet lease, so a stops its singletons"
+  assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
   run -1 on a fleet-dispatch
   assert_output --partial "b holds the fleet lease"
+  run on b renew
+  run on b held
+  assert_success
+}
+
+@test "an agent session is refused pin, and the lease stays where it is" {
+  on a fleet-dispatch 2>/dev/null
+  run -1 agent CLAUDECODE=1 b pin b
+  assert_output --partial "an agent session (CLAUDECODE=1) never moves the fleet lease"
+  assert_equal "$(holder "$ORIGIN")" a
+  run -1 agent AGENT_QUEUE_ITEM=x b pin b
+  assert_equal "$(holder "$ORIGIN")" a
+  run -2 human b pin
+  assert_output --partial "usage: fleet-lease pin <host>"
+  run -2 human b pin 'b;rm'
 }
 
 @test "the holder passes the gate with no remote at all until its lease nears expiry" {
@@ -169,8 +226,9 @@ EOF
   assert_output ""
   export FLEET_LEASE_NOW=$((T0 + 320))
   run -1 on b fleet-dispatch
-  # a goes quiet; once its renewed lease lapses b takes it, and a's next renew stops its units.
+  # a goes quiet and the human pins the lease to b: b renews it, and a's next renew stops its units.
   export FLEET_LEASE_NOW=$((T0 + 600))
+  human b pin b >/dev/null 2>&1
   on b renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" b
   # A start leaves no stop reason; each stop leaves its own for the unit's stop hook (agent-web-exit, ar-9578).
@@ -192,8 +250,6 @@ systemctl_stub() {
 echo "\$FLEET_HOST \$*" >> "$SANDBOX/systemctl.log"
 case "\$2" in
   is-enabled) exit 0 ;;
-  # show prints the unit's RuntimeMaxUSec from \$SANDBOX/cap.<unit>, nothing without one.
-  show) cat "$SANDBOX/cap.\${@: -1}" 2>/dev/null ;;
   # The file's line is the unit's state (empty: active); without -q it is printed, as systemctl does.
   is-active) f="$SANDBOX/active.\$FLEET_HOST.\${@: -1}" s=inactive
     [ ! -e "\$f" ] || s=\$(cat "\$f"); s=\${s:-active}
@@ -594,7 +650,7 @@ EOS
   assert_line "fleet-lease: removed fleet_bench.prom: b does not hold the fleet lease"
 }
 
-# homes <host>...: the fleet lease's home order, first choice first.
+# homes <host>...: the hosts the human pins the fleet lease to, the usual pin first.
 homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE"; }
 
 @test "homes prints the lease homes in order, with no comment line" {
@@ -604,362 +660,8 @@ homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE";
   assert_output $'b\na'
 }
 
-# record <machine> <host> <ready> <at, seconds past T0>: <host>'s lease-ready record as <machine>'s store has it.
-record() {
-  mkdir -p "$SANDBOX/$1/lease-ready"
-  jq -cn --arg h "$2" --argjson r "$3" --argjson at "$((T0 + $4))" '{host: $h, at: $at, candidate: true, ready: $r, needs: []}' \
-    > "$SANDBOX/$1/lease-ready/$2"
-}
-
-# renew_until <machine> <from> <to>: that machine's renew every 4 minutes from <from> seconds past T0, and once
-# at <to>, as its timer would run it, leaving FLEET_LEASE_NOW at <to> and the last run's output in $output.
-renew_until() {
-  local t
-  for ((t = $2; t < $3; t += 240)); do
-    export FLEET_LEASE_NOW=$((T0 + t))
-    on "$1" renew >/dev/null
-  done
-  export FLEET_LEASE_NOW=$((T0 + $3))
-  run on "$1" renew
-}
-
-@test "the fleet holder hands the lease to the first ready home ahead of it, and that home keeps it" {
+@test "a holder that retakes its own lapsed lease keeps its tenure; a lease pinned to another starts one there" {
   systemctl_stub
-  touch "$SANDBOX/a/tools-ok" "$SANDBOX/b/tools-ok" "$SANDBOX/active.a.agentctl@sentinel.service"
-  homes b a
-  on a renew >/dev/null
-  # No record from b yet: a keeps it.
-  export FLEET_LEASE_NOW=$((T0 + 60))
-  run on a renew
-  refute_output --partial handed
-  record a b true 90
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line "fleet-lease: handed the fleet lease to b: it is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE"
-  assert_line "fleet-lease: stopped agentctl@sentinel.service: a does not hold the fleet lease"
-  assert_equal "$(holder "$ORIGIN")" b
-  assert_equal "$(holder "$BACKUP")" b
-  run -1 on a fleet-dispatch
-  assert_output --partial "b holds the fleet lease"
-  # The tools lease does not move with it.
-  run on a held --lease tools
-  assert_success
-  # b takes it as its own and, first in the order, keeps it while a stays ready: no flapping.
-  record b a true 100
-  record b b true 100
-  renew_until b 120 2000
-  refute_output --partial handed
-  run on b held
-  assert_success
-  run on a renew
-  refute_output --partial handed
-  assert_equal "$(holder "$ORIGIN")" b
-}
-
-@test "a home that is not ready, stale, or published before this tenure is passed over for the next ready one" {
-  systemctl_stub
-  homes b c a
-  on a renew >/dev/null
-  record a b false 10
-  record a c true -10
-  export FLEET_LEASE_NOW=$((T0 + 60))
-  run on a renew
-  refute_output --partial handed
-  # c published inside this tenure, but its record goes stale (40 minutes) before a dispatch pass ends.
-  record a c true 10
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 60 2500
-  refute_output --partial handed
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 2500 2700
-  refute_output --partial handed
-  assert_equal "$(holder "$ORIGIN")" a
-  # The negative control: a fresh, ready c inside this tenure takes it; b is still not ready.
-  record a c true 2690
-  export FLEET_LEASE_NOW=$((T0 + 2760))
-  run on a renew
-  assert_line --partial "handed the fleet lease to c"
-  assert_equal "$(holder "$ORIGIN")" c
-}
-
-@test "the fallback takes a dead home's lapsed lease, keeps it past that home's last record, and hands it back on a new one" {
-  systemctl_stub
-  homes b a
-  on b renew >/dev/null
-  record a b true -100
-  record a a true -100
-  # b stops renewing; a takes the lapsed lease, and b's record, fresh but older than a's tenure, does not pull it back.
-  renew_until a 301 1500
-  refute_output --partial handed
-  assert_equal "$(holder "$ORIGIN")" a
-  assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" $((T0 + 301))
-  # b comes back and publishes: a hands it home, and b keeps it.
-  record a b true 1500
-  export FLEET_LEASE_NOW=$((T0 + 1560))
-  run on a renew
-  assert_line --partial "handed the fleet lease to b"
-  run on b renew
-  refute_output --partial handed
-  run on b held
-  assert_success
-}
-
-@test "with no home order, or a running pass, the fleet lease stays where it is" {
-  systemctl_stub
-  record a b true 10
-  on a renew >/dev/null
-  renew_until a 60 2000
-  refute_output --partial handed
-  # A dispatch pass running here, or one in its gate (activating), holds the handover until it ends.
-  homes b a
-  record a b true 2000
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 2000 2200
-  refute_output --partial handed
-  echo activating > "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  renew_until a 2240 2400
-  refute_output --partial handed
-  assert_equal "$(holder "$ORIGIN")" a
-  run on a held
-  assert_success
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 2460))
-  run on a renew
-  assert_line --partial "handed the fleet lease to b"
-  assert_equal "$(holder "$ORIGIN")" b
-}
-
-@test "a holder whose passes run back to back drains: it starts no fleet lane until the running one ends, then hands over (ar-8726)" {
-  systemctl_stub
-  touch "$SANDBOX/a/tools-ok"
-  printf 'KIND=oneshot\nSCOPE=singleton\nLEASE=tools\n' > "$AGENTCTL_CONF_DIR/comms.conf"
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  # A dispatch pass is running at every renew: the next starts the second the last ends, so no tick sees a gap.
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line "fleet-lease: b is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE, so a starts no fleet lane until fleet-dispatch ends (at most 40 min) and then hands it over"
-  refute_output --partial handed
-  # The next pass's gate skips, so the running one is the last here. A tools lane, a persistent lane, a unit
-  # outside agentctl and an every-node lane still start: busy() waits on none of them.
-  run -1 on a fleet-dispatch
-  assert_output --partial "a is handing the fleet lease to b once its running lane ends, so it skips fleet-dispatch"
-  local l
-  for l in comms sentinel fleet-state tmp-gc; do
-    run on a "$l"
-    assert_success
-  done
-  # Renews while it runs keep the lease and the drain, and say it once.
-  renew_until a 180 1000
-  refute_output --partial "first lease-ready"
-  refute_output --partial handed
-  assert_equal "$(holder "$ORIGIN")" a
-  run on a status
-  assert_line "handing it to b: no fleet lane starts here until the running one ends"
-  run on a status --json
-  assert_equal "$(jq -r '[.held, .draining] | @tsv' <<<"$output")" "$(printf 'true\tb')"
-  # The pass ends: the next renew hands it over, and b keeps it.
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 1060))
-  run on a renew
-  assert_line --partial "handed the fleet lease to b"
-  assert_equal "$(holder "$ORIGIN")" b
-  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
-  run -1 on a fleet-dispatch
-  assert_output --partial "b holds the fleet lease"
-  on b renew >/dev/null
-  run on b held
-  assert_success
-}
-
-@test "a drain lapses after FLEET_LEASE_DRAIN_S, rests as long before the next, and ends when no other home is first (ar-8726)" {
-  systemctl_stub
-  export FLEET_LEASE_DRAIN_S=600
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends (at most 10 min)"
-  run -1 on a fleet-dispatch
-  # A lane that outlasts the drain: at 10 minutes lanes start again, and no new drain begins in the rest.
-  renew_until a 180 720
-  refute_output --partial "first lease-ready"
-  run on a fleet-dispatch
-  assert_success
-  export FLEET_LEASE_NOW=$((T0 + 1260))
-  run on a renew
-  refute_output --partial "first lease-ready"
-  run on a fleet-dispatch
-  assert_success
-  # The rest over, a new drain begins.
-  export FLEET_LEASE_NOW=$((T0 + 1320))
-  run on a renew
-  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends"
-  run -1 on a fleet-dispatch
-  # b stops being ready: the drain ends, lanes start again, and the lease stays.
-  record a b false 1330
-  export FLEET_LEASE_NOW=$((T0 + 1380))
-  run on a renew
-  refute_output --partial handed
-  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
-  run on a fleet-dispatch
-  assert_success
-  assert_equal "$(holder "$ORIGIN")" a
-}
-
-@test "a drain waits out a fleet-dispatch-kick run past 40 minutes and hands over in the first pass (ar-9093)" {
-  systemctl_stub
-  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
-  echo 4h > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line "fleet-lease: b is the first lease-ready machine in $FLEET_LEASE_HOMES_FILE, so a starts no fleet lane until fleet-dispatch-kick ends (at most 250 min) and then hands it over"
-  # The kick runs 56 minutes: at its end the drain still holds, so no dispatch pass started in between. b
-  # republishes its record every 30 minutes (FLEET_READY_REFRESH_S), so it stays the ready home throughout.
-  renew_until a 180 1800
-  record a b true 1800
-  renew_until a 1860 3480
-  refute_output --partial "first lease-ready"
-  refute_output --partial handed
-  run -1 on a fleet-dispatch
-  assert_output --partial "a is handing the fleet lease to b once its running lane ends, so it skips fleet-dispatch"
-  run on a status --json
-  assert_equal "$(jq -r '[.held, .draining] | @tsv' <<<"$output")" "$(printf 'true\tb')"
-  # The kick ends: the next renew hands the lease over, no second drain needed.
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
-  export FLEET_LEASE_NOW=$((T0 + 3540))
-  run on a renew
-  assert_line --partial "handed the fleet lease to b"
-  assert_equal "$(holder "$ORIGIN")" b
-}
-
-@test "a drain lasts the longest cap among its running lanes, plus slack, when agentctl's default bounds it (ar-9093)" {
-  systemctl_stub
-  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
-  echo 30min > "$SANDBOX/cap.agentctl@fleet-dispatch.service"
-  echo '1h 30min' > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service" "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  # Both lanes are named, in the order the conf dir lists them, and kick's hour and a half sets the length.
-  assert_line --regexp "until (fleet-dispatch, fleet-dispatch-kick|fleet-dispatch-kick, fleet-dispatch) ends \\(at most 100 min\\)"
-}
-
-@test "a lane capped past agentctl's default, or with no cap read, drains for FLEET_LEASE_DRAIN_S (ar-9093)" {
-  systemctl_stub
-  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/game-build.conf"
-  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/fleet-dispatch-kick.conf"
-  echo 8h > "$SANDBOX/cap.agentctl@game-build.service"
-  echo infinity > "$SANDBOX/cap.agentctl@fleet-dispatch-kick.service"
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@game-build.service" "$SANDBOX/active.a.agentctl@fleet-dispatch-kick.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line --partial "(at most 40 min)"
-  # It holds for 40 minutes and lapses then, so an 8-hour lane does not hold the rest.
-  renew_until a 180 1800
-  record a b true 1800
-  renew_until a 1860 2460
-  run -1 on a fleet-dispatch
-  export FLEET_LEASE_NOW=$((T0 + 2580))
-  run on a renew
-  refute_output --partial "first lease-ready"
-  run on a fleet-dispatch
-  assert_success
-}
-
-@test "a drain ends with the running lane even when the handover then fails, so lanes start again (ar-8726)" {
-  systemctl_stub
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  run on a renew
-  assert_line --partial "so a starts no fleet lane until fleet-dispatch ends"
-  run -1 on a fleet-dispatch
-  # The pass ends while no remote answers: the handover fails, a keeps the lease, and its lanes start again.
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$R/gone.git" "$R/gone2.git" > "$STORE_SYNC_CONF"
-  export FLEET_LEASE_NOW=$((T0 + 180))
-  run on a renew
-  refute_output --partial handed
-  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
-  run on a fleet-dispatch
-  assert_success
-  run on a status --json
-  assert_equal "$(jq -r '[.held, .draining // "none"] | @tsv' <<<"$output")" "$(printf 'true\tnone')"
-}
-
-@test "a drain belongs to its tenure: a holder that loses the lease skips nothing for it, and a new tenure starts with none (ar-8726)" {
-  systemctl_stub
-  homes b a
-  on a renew >/dev/null
-  record a b true 60
-  touch "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 120))
-  on a renew >/dev/null
-  assert [ -e "$SANDBOX/a/.sync/handover-fleet" ]
-  # a stops renewing and b takes the lapsed lease: a's drain file says nothing there.
-  export FLEET_LEASE_NOW=$((T0 + 500))
-  on b fleet-dispatch 2>/dev/null
-  run -1 on a fleet-dispatch
-  refute_output --partial "handing"
-  run on a status
-  refute_output --partial "handing it to"
-  # b lapses in turn and a takes the lease back: a new tenure, with no drain left from the last.
-  rm "$SANDBOX/active.a.agentctl@fleet-dispatch.service"
-  export FLEET_LEASE_NOW=$((T0 + 900))
-  run on a fleet-dispatch
-  assert_success
-  assert [ ! -e "$SANDBOX/a/.sync/handover-fleet" ]
-}
-
-@test "a drain dated ahead of the clock counts as none (ar-8726)" {
-  systemctl_stub
-  homes b a
-  on a renew >/dev/null
-  printf 'b %s\n' $((T0 + 7200)) > "$SANDBOX/a/.sync/handover-fleet"
-  run on a fleet-dispatch
-  assert_success
-}
-
-sigpipe_ignored() { trap '' PIPE; "$@"; }
-
-@test "busy reads every oneshot lane before it answers, so a running first lane leaves no Broken pipe (ar-8536)" {
-  systemctl_stub
-  printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/aaa-first.conf"
-  # Several lanes after the running one keep lanes() writing when busy would have returned.
-  for n in 1 2 3 4 5; do printf 'KIND=oneshot\nSCOPE=singleton\n' > "$AGENTCTL_CONF_DIR/zzz-last$n.conf"; done
-  record a b true 10
-  on a renew >/dev/null
-  homes b a
-  record a b true 2000
-  touch "$SANDBOX/active.a.agentctl@aaa-first.service"
-  export FLEET_LEASE_NOW=$((T0 + 2460))
-  # A systemd unit ignores SIGPIPE (IgnoreSIGPIPE=yes), so a write to a closed pipe is reported, not fatal.
-  run --separate-stderr sigpipe_ignored on a renew
-  refute_output --partial handed
-  refute_regex "$stderr" 'Broken pipe'
-  assert_equal "$(holder "$ORIGIN")" a
-}
-
-@test "a holder that retakes its own lapsed lease keeps its tenure; a lease taken from another, or handed over, starts one" {
-  systemctl_stub
-  homes a
   on a renew >/dev/null
   assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" "$T0"
   # The renewer stalled past the TTL and no one took it: the same tenure goes on.
@@ -967,8 +669,9 @@ sigpipe_ignored() { trap '' PIPE; "$@"; }
   on a renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" a
   assert_equal "$(cat "$SANDBOX/a/.sync/since-fleet")" "$T0"
-  # The negative control: b takes the lease a let lapse, so its tenure starts at the take.
+  # The negative control: the human pins it to b, so b's tenure starts at its first renew after the pin.
   export FLEET_LEASE_NOW=$((T0 + 800))
+  human a pin b >/dev/null 2>&1
   on b renew >/dev/null
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(cat "$SANDBOX/b/.sync/since-fleet")" $((T0 + 800))
