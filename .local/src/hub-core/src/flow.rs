@@ -1289,6 +1289,7 @@ impl Ctx<'_> {
     /// paused link's stop already, so it is not said twice. Returns the lines that name neither.
     fn seat_said(&self, nodes: &mut [Node], links: &mut [Link], gate: Option<&str>) -> Vec<Said> {
         let mut unplaced = vec![];
+        let gate = gate.map(|g| Shown::note(&format!("Paused: {g}")));
         let (Some(q), Some(v)) = (self.queue, self.queue.and_then(|q| q.verdict.as_ref())) else {
             return unplaced;
         };
@@ -1300,9 +1301,7 @@ impl Ctx<'_> {
                 run: l.run,
             };
             if let Some(k) = links.iter_mut().find(|k| k.key == l.node) {
-                let gate_line = gate.is_some_and(|g| {
-                    k.state == LinkState::Paused && l.text == Shown::note(&format!("Paused: {g}"))
-                });
+                let gate_line = k.state == LinkState::Paused && gate.as_ref() == Some(&l.text);
                 if !gate_line {
                     k.said.push(said);
                 }

@@ -51,10 +51,10 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
     let (Some(g), Some(i)) = (gate, item) else {
         return (exceptions.to_vec(), false);
     };
-    let mut folded = false;
+    let (gate, mut folded) = (Shown::note(g), false);
     let shown = exceptions
         .iter()
-        .map(|e| match e.text.full() == Shown::note(g).full() {
+        .map(|e| match e.text.full() == gate.full() {
             true => {
                 folded = true;
                 Line {

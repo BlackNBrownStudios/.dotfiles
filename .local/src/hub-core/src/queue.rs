@@ -657,8 +657,8 @@ impl Item {
     pub fn recorded_reason(&self) -> Option<&str> {
         self.cancel_why
             .as_ref()
+            .filter(|s| !s.is_empty())
             .map(Shown::full)
-            .filter(|s| !s.trim().is_empty())
     }
 
     /// Its reason, or that none was recorded.

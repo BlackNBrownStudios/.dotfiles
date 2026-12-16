@@ -151,7 +151,7 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let Some(c) = cands.get(&lower(p, id)) else {
         return;
     };
-    r.why = Some(c.why.full().to_string()).filter(|s| !s.is_empty());
+    r.why = (!c.why.is_empty()).then(|| c.why.full().to_string());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.iter().map(|b| b.full().to_string()).collect();
     r.order = Some(c.rank as u64);

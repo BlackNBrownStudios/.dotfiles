@@ -114,12 +114,12 @@ fn level_of(days_left: i64) -> Level {
     }
 }
 
-/// Days left as a row draws them, a chip: `ended`, else `Nd`.
-fn left_of(days_left: i64) -> Shown {
+/// Days left as a row draws them: `ended`, else `Nd`.
+fn left_of(days_left: i64) -> String {
     if days_left <= 0 {
-        Shown::chip("ended")
+        "ended".into()
     } else {
-        Shown::chip(&format!("{days_left}d"))
+        format!("{days_left}d")
     }
 }
 
@@ -128,7 +128,7 @@ impl OwnerRow {
         level_of(self.days_left)
     }
 
-    pub fn left(&self) -> Shown {
+    pub fn left(&self) -> String {
         left_of(self.days_left)
     }
 }
@@ -208,7 +208,7 @@ impl Lane {
             out.push_str(&format!(
                 ", next end {} ({})",
                 short_day(&next.ends),
-                next.left().full()
+                next.left()
             ));
         }
         out.push_str("; ");
@@ -265,7 +265,7 @@ impl Entry {
             owner: t.owner.clone(),
             ends: t.ends.clone(),
             days_left: t.days_left,
-            left: left_of(t.days_left),
+            left: Shown::chip(&left_of(t.days_left)),
             level: level_of(t.days_left),
             nightly: match seen {
                 None => "unread",
@@ -406,7 +406,6 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
     let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {
         if let Some(e) = &l.error {
-            // A Shown note is one line, so a traceback's newlines never split it on stderr.
             unreadable.push(format!(
                 "unreadable: {}: the last read failed ({})",
                 l.repo,
@@ -513,7 +512,7 @@ mod tests {
         assert_eq!(l.level(), Level::Bad);
         let levels: Vec<Level> = l.rows().iter().map(OwnerRow::level).collect();
         assert_eq!(levels, [Level::Bad, Level::Warn, Level::Ok]);
-        let left: Vec<Shown> = l.rows().iter().map(OwnerRow::left).collect();
+        let left: Vec<String> = l.rows().iter().map(OwnerRow::left).collect();
         assert_eq!(left, ["ended", "2d", "19d"]);
         assert!(
             l.says().contains(
