@@ -204,7 +204,10 @@ mod tests {
         let t = text(&v, 80);
         assert_eq!(t[0], "DAILY 2026-11-05  2 open, 1 done  o outbox");
         assert!(t.contains(&"URGENT  2".to_string()), "{t:?}");
-        assert!(t.contains(&"  [ ] fix the menu #c1105".to_string()));
+        assert!(
+            t.contains(&"  [ ] fix the menu".to_string()),
+            "a task reads as a note: its #tags go"
+        );
         assert!(
             t.contains(&"    [ ] a child".to_string()),
             "a child is indented under its parent"
