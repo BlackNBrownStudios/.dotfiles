@@ -515,8 +515,9 @@ case "$method $path" in
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
-# fj.search.bad400: a 400; fj.search.timeout: the page it names (1 when empty) gets no answer in time, curl's --max-time exit 28 with no body
-'GET issues/search'*) if [ -f "$F/fj.search.timeout" ] && [ "${path##*page=}" = "$(grep . "$F/fj.search.timeout" || echo 1)" ]; then
+# fj.search.bad400: a 400; fj.search.timeout: a search whose query holds the field it names (page=1 when empty; owner=me, page=2)
+# gets no answer in time, curl's --max-time exit 28 with no body
+'GET issues/search'*) if [ -f "$F/fj.search.timeout" ] && [[ "$path&" == *"$(grep . "$F/fj.search.timeout" || echo page=1)&"* ]]; then
     echo 'curl: (28) Operation timed out after 30002 milliseconds with 0 bytes received' >&2; exit 28
   fi
   [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
