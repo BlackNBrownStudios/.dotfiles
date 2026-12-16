@@ -107,12 +107,12 @@ close_start_kpi() {
 }
 
 # close_log_here -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
-# fleet lease, or no holder is known (fleet-lease held rc 2), as fleet-dispatch's reads_here. Off the holder the
+# fleet lease, or no holder is known (fleet-hosts.sh fleet_lease_here). Off the holder the
 # log is this machine's last tenure's, or none, and a worker cannot reach the holder's over ssh (hp-victus holds no
 # login there, ar-9136), so kpi --check says unreadable (close_unreadable) and never reads a stale or empty log as clear.
 close_log_here() {
-  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1
-  [ $? != 1 ]
+  declare -F fleet_lease_here >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
+  fleet_lease_here
 }
 
 # close_unreadable <kpi json> -- an `unreadable:` line and rc 2 when <kpi json> holds close_to_start_p90_s and this
