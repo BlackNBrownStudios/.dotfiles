@@ -104,7 +104,7 @@
 #                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
 #                                the human (NEEDS) in the newest sample has waited, unbroken, past
 #                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
-#                                sampler, no bound or one not under the window (stalled too);
+#                                sampler or no bound (stalled too); a run older than the window reads whole;
 #                                --check low-water (the queue-low-water watch) says the queue's hours under
 #                                DISPATCH_LOW_WATER over the last 24h on every pass and exits 1 past
 #                                low_water_hours_max, 2 on no bound or no dispatch series;
