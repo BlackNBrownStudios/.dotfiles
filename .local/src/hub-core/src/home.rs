@@ -1229,7 +1229,7 @@ pub fn build(
     {
         let what = match u {
             "agent-ask" => "no asks are shown",
-            "notes" => "no janitor lines are shown",
+            "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
             _ => continue,
