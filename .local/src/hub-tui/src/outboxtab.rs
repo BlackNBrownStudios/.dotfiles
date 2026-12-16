@@ -111,7 +111,7 @@ mod tests {
         );
         assert!(got.contains("HANDLED TODAY  1 filed"), "{got}");
         assert!(
-            got.contains("14:01 filed db-51 in dodginballs: fix(audio): gun shot late"),
+            got.contains("14:01 filed db-51 in dodginballs: gun shot late"),
             "{got}"
         );
     }

@@ -872,7 +872,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("refused", "gate", "check watch pool tripped"),
+                ("refused", "gate", "pool tripped"),
                 ("left", "triage", "where is it"),
                 ("landed", "pr", "de-1"),
             ],
