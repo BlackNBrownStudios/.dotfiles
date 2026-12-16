@@ -30,6 +30,20 @@ The keys and what each sends are in `.termux/termux.properties`, with a comment 
 
 Before landing an edit to the profile, `tests/unit/termux_profile.bats` loads it the way Termux does: a property Termux does not read, a value out of range, an unknown key name or an extra-keys row that does not parse fails it. On the phone each of those is silent: Termux skips the property or shows the stock row.
 
+## The fleet lease from the phone
+
+Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `lease-status` shows who holds it (`fleet-lease status`). `lease-pin` moves it (`fleet-lease pin <host>`), and it is meant for emergencies: the lease stays where it is pinned until the human moves it (`docs/operations/fleet-failover.md`). The phone has no store, so each shortcut sshes to the first host on its list that answers and runs `fleet-lease` there. A host that does not answer within 6 s is skipped, and the output names the host that answered.
+
+Install them once, from the clone:
+
+```
+~/.dotfiles/.local/bin/termux-lease install
+```
+
+It writes `~/.shortcuts/lease-status` and `~/.shortcuts/lease-pin`, and asks for the ssh destinations to try, in order: the workstation, then razer-laptop. They are kept in `~/.config/termux-lease/hosts`, one a line. Each host must accept this phone's key (`~/.ssh/id_ed25519.pub` in its `authorized_keys`). The shortcuts run the clone's script, so `git pull` updates them. Re-run `install` to change the list.
+
+`lease-pin` lists the hosts from `fleet-lease homes`, plus `o` to type another name. After a y/N it runs `fleet-lease pin`, then shows the new status. `fleet-lease pin` applies its own refusals (a host with no lease-ready record, or one that never holds the lease) and says which one. The agent-session refusal does not apply here, because the phone is the human's.
+
 ## Reach the phone from the workstation
 
 `ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
@@ -44,3 +58,6 @@ Before landing an edit to the profile, `tests/unit/termux_profile.bats` loads it
 | `termux-style` ran but the row is stock; `ls -l ~/.termux` shows `termux.properties ->` a link | Termux 0.119 and later reads `termux.properties` only as a regular file and silently ignores a symlink; `termux-style` linked it before ar-7771 | Pull, then run `~/.dotfiles/.local/bin/termux-style`: it replaces the link with a copy <!-- skill-drift: ignore --> |
 | ssh to port 8022 refused | `sshd` not running (Termux killed, or Termux:Boot missing) | `sshd` on the phone; install Termux:Boot from the same source as Termux |
 | ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |
+| `lease-status` says `no host answered (...)` | The phone is off the tailnet, or every host on the list is asleep or off | Connect Tailscale. Then check `ssh <host> true` for each host in `~/.config/termux-lease/hosts`, and add a host that is up with `termux-lease install` |
+| `lease-status` skips a host that is up | That host refuses the phone's key: the shortcut uses BatchMode, so it never asks for a password | Add the phone's `~/.ssh/id_ed25519.pub` to `~/.ssh/authorized_keys` on that host |
+| `lease-status` says `no host list` | `termux-lease install` never ran on this phone | `~/.dotfiles/.local/bin/termux-lease install` |
