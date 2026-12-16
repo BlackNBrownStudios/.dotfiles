@@ -1223,17 +1223,10 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # The crate builds agent-core and project-map, which have registry dependencies: the rust job's
-      # cargo cache supplies them, and the build has the network for what it lacks. --locked holds it
-      # to the committed Cargo.lock.
-      - name: Restore cargo
-        if: steps.bin.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cargo-cache
-        with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
-          registry: ${{ vars.CI_REGISTRY }}
-          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # No cargo cache: the rust job's holds debug-profile artifacts and this build is --release, so
+      # every crate compiled anyway and the restore was 34 s (p90 42 s) of the gate's critical chain
+      # for nothing (ar-9862). The 11 registry crates download over the build's network and compile
+      # in about 15 s; --locked holds them to the committed Cargo.lock.
       - name: Build the fronts
         if: steps.bin.outputs.cache-hit != 'true'
         env:
@@ -1305,14 +1298,7 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      - name: Restore cargo
-        uses: ./.github/actions/cargo-cache
-        with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
-          registry: ${{ vars.CI_REGISTRY }}
-          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # Into the restored target dir, so only the local crates compile.
+      # No cargo cache, as in queue-bin: a --release build reuses none of its debug artifacts.
       - name: Build the merge base's fronts
         id: build
         continue-on-error: true

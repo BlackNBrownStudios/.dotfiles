@@ -112,15 +112,34 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
 # cargo_keys <wf>: the cargo cache key every job restores, one a line
 cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
 
-@test "the rust, queue-bin, queue-bin-base and notes jobs restore the same cargo cache key" {
+@test "the rust and notes jobs restore the same cargo cache key" {
   run cargo_keys "$WF"
   assert_success
-  [ "$(wc -l <<<"$output")" -eq 4 ] || fail "want the rust, queue-bin, queue-bin-base and notes restores: $output"
+  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust and notes restores: $output"
   [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
   # Negative control: a notes key that drifted is named.
   sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
   run cargo_keys "$BATS_TEST_TMPDIR/drift.yml"
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
+}
+
+# release_cached <wf>: each job that restores the cargo cache and also builds --release, one a line
+release_cached() {
+  awk '/^  [a-z][a-z-]*:$/ { if (c && r) print job; job = $1; c = r = 0 }
+    /^ +key: cargo-target-/ { c = 1 } /cargo build --release/ { r = 1 }
+    END { if (c && r) print job }' "$1"
+}
+
+@test "no job restores the debug cargo cache for a --release build" {
+  # The rust job saves debug-profile artifacts, so a --release build behind its restore compiled
+  # every crate anyway: queue-bin paid 34 s a run for it on the critical chain (ar-9862).
+  run release_cached "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: a release build added to the notes job is named.
+  sed 's/run: tests\/docker.sh --run cargo build --locked --manifest-path .local\/src\/notes-cli/run: tests\/docker.sh --run cargo build --release --locked --manifest-path .local\/src\/notes-cli/' "$WF" >"$BATS_TEST_TMPDIR/rel.yml"
+  run release_cached "$BATS_TEST_TMPDIR/rel.yml"
+  assert_output 'notes:'
 }
 
 # rust_job <wf>: the whole rust job's text, to the next job
@@ -455,7 +474,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base restores and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
