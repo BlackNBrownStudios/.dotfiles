@@ -1206,3 +1206,16 @@ counts_one() {
   assert_success
   assert_output $'release_overdue=0\nversion_tag_drift=0'
 }
+
+@test "chain: one count lists the queue once, but for lead_time_json's month of headers (ar-9440)" {
+  chain_fixture
+  unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD PLAN_QUEUE_CMD
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo "$*" >> %q\nexit 0\n' "$SANDBOX/lists" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  BENCH_NOW=$T0 run "$SUBJECT" chain --json
+  assert_success
+  run grep -v -- --keys "$SANDBOX/lists"
+  assert_output "list --json --state all --since $(date -d "@$((T0 - 8 * 86400))" +%F)"
+  # NEGATIVE CONTROL: the month of headers still lists on its own
+  grep -q -- '--keys' "$SANDBOX/lists"
+}
