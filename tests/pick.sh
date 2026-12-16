@@ -395,14 +395,15 @@ picked=$(
   cd "$DIR"
   if [ -n "$trace" ]; then
     # A test that names a changed file reads it as text or sources it, which no trace shows: its own
-    # code or a helper beside it (a .bash file it may load), comments left out.
+    # code or a helper beside it (a .bash file it may load), comments left out. Not grep -q: it would stop
+    # reading, and under pipefail the writer's SIGPIPE reads as no match.
     named_dirs=
     for d in $(printf '%s\n' $all | sed 's#/[^/]*$##' | sort -u); do
-      ! compgen -G "$d/*.bash" >/dev/null || ! cat "$d"/*.bash | uncomment | grep -qE "$_TEST_PICK_TRACE_NAMED" || named_dirs+=$d$'\n'
+      ! compgen -G "$d/*.bash" >/dev/null || ! cat "$d"/*.bash | uncomment | grep -E "$_TEST_PICK_TRACE_NAMED" >/dev/null || named_dirs+=$d$'\n'
     done
     for t in $all; do
       grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && continue
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || uncomment <"$t" | grep -qE "$_TEST_PICK_TRACE_NAMED"; then
+      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || uncomment <"$t" | grep -E "$_TEST_PICK_TRACE_NAMED" >/dev/null; then
         echo "$t"
       elif [ -n "$_TEST_PICK_TRACE_REST" ] && test_picked "$_TEST_PICK_TRACE_REST" "tests/$t" <"$t"; then
         echo "$t"

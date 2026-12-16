@@ -11,7 +11,8 @@ fix_commit() { git -C "$FIX" -c user.name=t -c user.email=t@t commit -qam "$1"; 
 # The fixture: five tests, two that run `fleet-dispatch run` (only run_land.bats reaches land_brief),
 # one that runs `status`, one that reads the libs as text (doc.bats, as dispatch_doc.bats greps them for
 # verbs), one that runs nothing and names start.sh only in a comment; and its traced run, as
-# tests/run-bats.sh FN_TRACE sets it up.
+# tests/run-bats.sh FN_TRACE sets it up. With FIX_BIG set, a helper beside the fleet_dispatch tests names
+# start.sh on its first line of 120 KB.
 fix_init() {
   local t
   FIX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/repo" TRACE="$BATS_TEST_TMPDIR/trace"
@@ -41,6 +42,7 @@ EOF
   printf '@test "s" {\n  run fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/status.bats"
   printf '@test "d" {\n  grep -h "^  run)" "$BATS_TEST_DIRNAME"/../../../.local/src/fleet-dispatch/lib/*.sh\n}\n' >"$FIX/tests/unit/fleet_dispatch/doc.bats"
   printf '# start.sh is not read here\n@test "o" {\n  run true\n}\n' >"$FIX/tests/unit/other.bats"
+  [ -z "${FIX_BIG-}" ] || { echo 'lib=start.sh'; printf ': pad\n%.0s' {1..20000}; } >"$FIX/tests/unit/fleet_dispatch/big.bash"
   git -C "$FIX" init -q -b main
   git -C "$FIX" add -A
   git -C "$FIX" -c user.name=t -c user.email=t@t commit -qm base
@@ -128,4 +130,18 @@ EOF
   assert_success
   assert_line unit/fleet_dispatch/run_plain.bats
   [[ "$stderr" == *"cannot speak for this change (land_more in .local/src/fleet-dispatch/lib/start.sh is not in the map)"* ]]
+}
+
+@test "a helper bigger than a pipe buffer that names the changed file early still picks its directory's tests" {
+  # grep -q on a pipe stops reading at line 1, and under pipefail the writer's SIGPIPE read as no match
+  # (code-review on ar-9956).
+  FIX_BIG=1 fix_init
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/fleet_dispatch/run_plain.bats
+  assert_line unit/fleet_dispatch/status.bats
+  refute_line unit/other.bats
 }
