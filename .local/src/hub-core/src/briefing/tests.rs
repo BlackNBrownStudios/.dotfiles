@@ -1,5 +1,5 @@
 use super::*;
-use crate::display::grader;
+use crate::display::{grader, Shown};
 use crate::jobs::{Source, State as JobState};
 use serde_json::json;
 
@@ -833,21 +833,19 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
                 amount: 7.0,
             }]),
             sales: 2,
-            titles: vec![crate::display::Shown::name("Shape City")],
+            titles: vec![Shown::name("Shape City")],
             ..Default::default()
         },
         Source {
             account: "Google Play".into(),
             kind: "charged".into(),
-            error: Some(crate::display::Shown::note("no rbw entry store_sales_play")),
+            error: Some(Shown::note("no rbw entry store_sales_play")),
             ..Default::default()
         },
         Source {
             account: "Steam".into(),
             kind: "net".into(),
-            error: Some(crate::display::Shown::note(
-                "no rbw entry store_sales_steam",
-            )),
+            error: Some(Shown::note("no rbw entry store_sales_steam")),
             ..Default::default()
         },
     ]);
@@ -874,7 +872,7 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
         Source {
             account: "Kalshi paper league".into(),
             kind: crate::money::PNL.into(),
-            error: Some(crate::display::Shown::note("no data at 2026-11-13 00:00")),
+            error: Some(Shown::note("no data at 2026-11-13 00:00")),
             ..Default::default()
         },
     ]);

@@ -39,13 +39,7 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
     let got: Vec<_> = p
         .need_groups()
         .into_iter()
-        .map(|g| {
-            (
-                g.kind,
-                g.says,
-                g.items.iter().map(|i| i.full().to_string()).collect(),
-            )
-        })
+        .map(|g| (g.kind, g.says, g.items))
         .collect();
     assert_eq!(
         got,
@@ -53,12 +47,12 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
             (
                 "dept:legal".into(),
                 crate::display::Shown::note("Legal: 2"),
-                vec!["no privacyUrl".to_string(), "no terms".into()]
+                Shown::notes(["no privacyUrl", "no terms"])
             ),
             (
                 "dept:marketing".into(),
                 crate::display::Shown::note("Marketing: 1"),
-                vec!["post waited 9 days".to_string()]
+                Shown::notes(["post waited 9 days"])
             ),
         ],
         "red before amber, worst need first; an ok need and an empty department add no group"

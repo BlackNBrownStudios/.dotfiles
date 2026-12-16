@@ -80,9 +80,7 @@ fn a_page() -> Page {
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: Shown::note(
-                        "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  behind",
-                    ),
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
                     behind: true,
                 }],
                 closed: "+1 closed, 1 verified".into(),

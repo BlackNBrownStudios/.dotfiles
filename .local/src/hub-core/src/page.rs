@@ -700,18 +700,20 @@ pub fn read_with(
         p.systems = systems(c, &criteria, &in_open, now);
     }
     close_needs(&mut p);
-    let open_epics: usize = p.systems.iter().map(|s| s.epics.len()).sum();
-    let mut systems_says = format!("{} systems, {open_epics} open epics", p.systems.len());
-    if let Some(n) = chain
-        .as_ref()
-        .map(|c| c.unlinked.row_ids.len())
-        .filter(|n| *n > 0)
-    {
-        systems_says += &format!(" ({n} rows with no epic)");
-    }
-    p.systems_says = Shown::sub(&systems_says);
+    let unlinked = chain.as_ref().map_or(0, |c| c.unlinked.row_ids.len());
+    p.systems_says = systems_says(&p.systems, unlinked);
     p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
     p
+}
+
+/// The SYSTEMS head: how many systems and open epics, and the rows that sit in no epic.
+fn systems_says(systems: &[System], unlinked: usize) -> Shown {
+    let open_epics: usize = systems.iter().map(|s| s.epics.len()).sum();
+    let mut says = format!("{} systems, {open_epics} open epics", systems.len());
+    if unlinked > 0 {
+        says += &format!(" ({unlinked} rows with no epic)");
+    }
+    Shown::sub(&says)
 }
 
 /// The Activity tab's count of shipped versions in words.

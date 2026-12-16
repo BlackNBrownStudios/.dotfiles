@@ -56,14 +56,7 @@ pub fn page(
         Some(Ok(m)) => m,
     };
     let mut out = vec![clip_line(
-        page_head(
-            &page.host,
-            page.head.text(),
-            page.at as i64,
-            PAGE_KEYS,
-            now,
-            p,
-        ),
+        page_head(&page.host, &page.head, page.at as i64, PAGE_KEYS, now, p),
         w,
     )];
     for e in &page.errors {

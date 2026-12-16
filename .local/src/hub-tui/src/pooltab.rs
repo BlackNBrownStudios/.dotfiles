@@ -35,7 +35,7 @@ pub fn page(
     };
     let mut out = vec![page_head(
         &page.pool,
-        page.head.text(),
+        &page.head,
         page.at as i64,
         PAGE_KEYS,
         now,
