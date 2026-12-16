@@ -210,7 +210,7 @@ cmd_item_end() {
 
 # cmd_record_end <slug> <harness> <session id>... -- cmd_item_end, written to the item's end_reason: the one record
 # of why a run ended, which the canary tail's score reads (fleet-bench canary_score). An end no record gives
-# leaves the item as it is.
+# leaves the item as it is (it keeps no default; backfill-end gives the failed ones `stopped`).
 cmd_record_end() {
   local slug=${1:-} why
   [ -n "$slug" ] || { say "record-end: no item"; return 2; }
