@@ -453,7 +453,7 @@ fn released_text(
     builds: &[AppBuild],
     none: &str,
     waiting: &str,
-) -> String {
+) -> Shown {
     let made = history.first().map(|h| {
         let tag = if line == Some("release") && !h.version.is_empty() {
             format!("v{}", h.version)
@@ -473,10 +473,10 @@ fn released_text(
         (Some(m), Some(b)) => format!("{m}; {b}"),
         (m, b) => m.or(b).unwrap_or_else(|| none.into()),
     };
-    match waiting {
+    Shown::note(&match waiting {
         Some(w) => format!("{text}; {w}"),
         None => text,
-    }
+    })
 }
 
 /// One app's checks badge from [`crate::app_status::badges`]: its banner, `no check` when no
@@ -537,13 +537,13 @@ impl Releases {
                 .map(|(r, rel)| app_build(r, &rel.tag))
                 .collect();
             let line = Some(a.tag_line.as_str());
-            a.released_text = Shown::note(&released_text(
+            a.released_text = released_text(
                 line,
                 &a.history,
                 &a.builds,
                 a.no_release,
                 a.waiting_text.full(),
-            ));
+            );
         }
     }
 }
@@ -1124,13 +1124,7 @@ fn app(
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
         others_text: Shown::note(&others.join("; ")),
         lead,
-        released_text: Shown::note(&released_text(
-            kind,
-            &history,
-            &[],
-            no_release,
-            &waiting_text,
-        )),
+        released_text: released_text(kind, &history, &[], no_release, &waiting_text),
         waiting_text: Shown::note(&waiting_text),
         tag_line: line.map_or("none".into(), |l| l.line.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),

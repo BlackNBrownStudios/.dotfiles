@@ -1,6 +1,7 @@
 //! What the briefing says shipped and what moved: landed changes, projects, builds, the overnight runs and the money lines.
 
 use super::*;
+use crate::reading::NOT_READ;
 
 /// A task title without its trailing "(id)" or "(#123)": the id goes last, and in the overview
 /// not at all. Only an id-shaped token goes; "(again)" or "(beta)" is the title's own.
@@ -304,10 +305,7 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
                             "{} {}: live is {} but {} is pinned.",
                             r.project,
                             r.channel,
-                            r.live
-                                .version
-                                .as_deref()
-                                .unwrap_or(crate::reading::NOT_READ),
+                            r.live.version.as_deref().unwrap_or(NOT_READ),
                             r.pinned.version.as_deref().unwrap_or("nothing")
                         ),
                         ITEM_MAX,

@@ -811,20 +811,16 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     assert_eq!(a.builds[0].ended_text, "-");
     assert_eq!(a.builds[2].started_text.full().len(), "11-11 00:16".len());
     assert!(a.builds[2].url.ends_with("/runs/10"));
+    let said = a.released_text.full();
     assert!(
-        a.released_text
-            .full()
-            .contains("; building v0.5.0-game8 (Release builds 10m"),
-        "{}",
-        a.released_text
+        said.contains("; building v0.5.0-game8 (Release builds 10m"),
+        "{said}"
     );
     // A newer builds read replaces the runs rather than adding to them.
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 3);
-    assert_eq!(
-        r.apps[0].released_text.full().matches("building").count(),
-        1
-    );
+    let said = r.apps[0].released_text.full();
+    assert_eq!(said.matches("building").count(), 1);
     // negative control: no ledger is no builds, and the cell names no build.
     std::fs::remove_dir_all(&dir).unwrap();
     let b = builds::read(&paths, Some(join()), now.timestamp());
