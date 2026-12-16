@@ -142,7 +142,7 @@ pub fn page(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 Span::styled(r.label.to_uppercase(), p.head()),
-                Span::styled(format!("  {}", r.text), p.dim()),
+                Span::styled(format!("  {}", r.text.full()), p.dim()),
             ]),
             w,
         ));
@@ -269,7 +269,7 @@ mod tests {
         assert!(!text(&v, 60).iter().any(|l| l.starts_with("REFS")));
         v.reports = Some(hub_core::reports::DayLine {
             label: "Refs",
-            text: "2 reports, 1 unread, 1 note".into(),
+            text: hub_core::display::Shown::note("2 reports, 1 unread, 1 note"),
             link: hub_core::links::Link::to(hub_core::links::Kind::Report, "2026-11-05"),
         });
         let t = text(&v, 60);

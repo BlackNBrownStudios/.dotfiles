@@ -346,13 +346,19 @@ impl ReleasesView {
             format!("    {} of {}", self.shown(s).len(), s.apps.len()),
             p.dim(),
         ));
-        let mut out = vec![Line::styled(s.question.clone(), p.head()), Line::from(head)];
+        let mut out = vec![
+            Line::styled(s.question.full().to_string(), p.head()),
+            Line::from(head),
+        ];
         if !s.gaps.is_empty() {
-            out.push(Line::styled(s.gaps.clone(), p.warn()));
+            out.push(Line::styled(s.gaps.full().to_string(), p.warn()));
         }
         out.push(Line::from(spans));
         if !s.coverage.is_empty() {
-            out.push(Line::styled(format!("coverage: {}", s.coverage), p.dim()));
+            out.push(Line::styled(
+                format!("coverage: {}", s.coverage.full()),
+                p.dim(),
+            ));
         }
         out.extend(crate::fmt::unread(&s.errors, p));
         out
@@ -406,9 +412,9 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
         l => cell(text.to_string(), level(l, p)),
     };
     let channels = if a.unread > 0 {
-        cell(a.channels_text.clone(), p.warn())
+        cell(a.channels_text.full().to_string(), p.warn())
     } else {
-        a.channels_text.clone().into()
+        a.channels_text.full().to_string().into()
     };
     vec![
         a.project.clone().into(),
@@ -417,8 +423,8 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
         } else {
             tinted(&a.stage, a.stage_level)
         },
-        a.live_text.clone().into(),
-        cell(a.status_text.clone(), level(a.level, p)),
+        a.live_text.full().to_string().into(),
+        cell(a.status_text.full().to_string(), level(a.level, p)),
         // `no check` is the blank; `not read` is a failed read and keeps its amber.
         if a.checks.says == "no check" {
             cell(a.checks.says.text(), p.dim())
@@ -426,8 +432,8 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
             tinted(a.checks.says.text(), a.checks.level)
         },
         channels,
-        cell(a.released_text.clone(), p.dim()),
-        tinted(&a.last_deploy_text, a.deploy_level),
+        cell(a.released_text.full().to_string(), p.dim()),
+        tinted(a.last_deploy_text.full(), a.deploy_level),
     ]
 }
 
@@ -438,7 +444,7 @@ fn side(s: &hub_core::releases::Side, text: &str) -> String {
         out += &format!(", image {i}");
     }
     if let Some(e) = &s.error {
-        out += &format!(": {e}");
+        out += &format!(": {}", e.full());
     }
     out
 }
@@ -455,7 +461,7 @@ fn deploy_line(d: &Deploy, now: i64) -> String {
 /// One channel in the pane: its label and status, then each part that has anything to say,
 /// indented under it and wrapped to `w`.
 fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut status = r.status_text.clone();
+    let mut status = r.status_text.full().to_string();
     if let Some(t) = r.drift_since {
         status += &format!(" since {}", clock(t, now));
     }
@@ -464,7 +470,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     }
     let mut out = vec![clip_line(
         Line::from(vec![
-            Span::styled(format!("  {}  ", r.label), p.head()),
+            Span::styled(format!("  {}  ", r.label.full()), p.head()),
             Span::styled(status, level(r.level, p)),
         ]),
         w,
@@ -473,13 +479,17 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         out.extend(wrapped(&format!("    {label:<LABEL$} "), text, style, p, w));
     };
     let plain = Style::default();
-    part("Pinned", &side(&r.pinned, &r.pinned_text), plain);
-    part("Live", &side(&r.live, &r.live_text), plain);
+    part("Pinned", &side(&r.pinned, r.pinned_text.full()), plain);
+    part("Live", &side(&r.live, r.live_text.full()), plain);
     if let Some(t) = &r.tag {
         part("Tag", t, plain);
     }
     if let Some(e) = &r.deploys.error {
-        part("Deploys", &format!("{e} ({})", r.deploys.source), p.warn());
+        part(
+            "Deploys",
+            &format!("{} ({})", e.full(), r.deploys.source),
+            p.warn(),
+        );
     }
     if let Some(v) = &r.deploys.prev {
         part("Prev", v, plain);
@@ -488,7 +498,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         let style = if d.failed() { p.warn() } else { plain };
         part("Deploy", &deploy_line(d, now), style);
     }
-    if let Some(t) = &r.place {
+    if let Some(t) = &r.location {
         part("Where", t, plain);
     }
     for t in &r.telemetry {
@@ -502,7 +512,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         );
     }
     if !r.deps.is_empty() {
-        part("Deps", &r.deps_text, plain);
+        part("Deps", r.deps_text.full(), plain);
     }
     out
 }
@@ -577,10 +587,10 @@ pub fn detail(
     cl: Option<&Result<Changelog, String>>,
     st: Option<&Result<AppStatus, String>>,
 ) -> Vec<Line<'static>> {
-    let says = if hub_core::releases::blank(&a.live_text) {
-        a.status_text.clone()
+    let says = if hub_core::releases::blank(a.live_text.full()) {
+        a.status_text.full().to_string()
     } else {
-        format!("{}, {}", a.live_text, a.status_text)
+        format!("{}, {}", a.live_text.full(), a.status_text.full())
     };
     let mut out = vec![
         clip_line(
@@ -591,12 +601,12 @@ pub fn detail(
             w,
         ),
         clip_line(
-            Line::styled(format!("  channels {}", a.channels_text), p.dim()),
+            Line::styled(format!("  channels {}", a.channels_text.full()), p.dim()),
             w,
         ),
         clip_line(
             Line::styled(
-                format!("  stage {}", a.stage_text),
+                format!("  stage {}", a.stage_text.full()),
                 match a.stage_level {
                     Level::Ok => p.dim(),
                     l => level(l, p),
@@ -607,7 +617,7 @@ pub fn detail(
     ];
     if !a.coverage_text.is_empty() {
         out.push(clip_line(
-            Line::styled(format!("  coverage {}", a.coverage_text), p.dim()),
+            Line::styled(format!("  coverage {}", a.coverage_text.full()), p.dim()),
             w,
         ));
     }
@@ -628,7 +638,7 @@ pub fn detail(
                 ),
                 p.head(),
             ),
-            Span::styled(format!("  {}", a.others_text), p.dim()),
+            Span::styled(format!("  {}", a.others_text.full()), p.dim()),
         ];
         out.push(clip_line(Line::from(spans), w));
         if others {
@@ -649,7 +659,7 @@ pub fn detail(
             w,
         ));
     } else {
-        let kind = match a.line.as_str() {
+        let kind = match a.tag_line.as_str() {
             "build" => "build tags (no release tag yet)",
             _ => "release tags",
         };
@@ -691,20 +701,20 @@ pub fn detail(
                 "Changelog",
                 &format!(
                     "{} ({}, from {}{place}); [ older, ] newer",
-                    c.tag, c.range, c.source
+                    c.tag, c.tag_range, c.source
                 ),
                 plain,
             );
-            if c.text.is_empty() {
+            if c.changelog_md.is_empty() {
                 out.extend(wrapped(
                     "    ",
-                    &format!("no merged PRs in {}", c.range),
+                    &format!("no merged PRs in {}", c.tag_range),
                     p.dim(),
                     p,
                     w,
                 ));
             }
-            for line in c.text.lines() {
+            for line in c.changelog_md.lines() {
                 if line.trim().is_empty() {
                     out.push(Line::raw(""));
                 } else {
@@ -725,7 +735,11 @@ fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
     for b in a.builds.iter().take(BUILD_LINES) {
         let line = format!(
             "    {}  {}  {}  {} - {}",
-            b.tag, b.workflow, b.state_text, b.started_text, b.ended_text
+            b.tag,
+            b.workflow,
+            b.state_text.full(),
+            b.started_text.full(),
+            b.ended_text.full()
         );
         out.push(clip_line(Line::styled(line, level(b.level, p)), w));
     }

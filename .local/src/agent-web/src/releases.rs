@@ -125,9 +125,9 @@ impl From<ViewQuery> for Query {
 #[derive(Serialize)]
 struct Shown<'a> {
     at: i64,
-    gaps: &'a str,
+    gaps: &'a hub_core::display::Shown,
     /// `Releases::coverage`: how full each history column is, over every app.
-    coverage: &'a str,
+    coverage: &'a hub_core::display::Shown,
     /// `Releases::state`: whether the snapshot is older than the collector's cadence.
     reading: hub_core::reading::State,
     rows: Vec<&'a App>,
@@ -503,10 +503,10 @@ mod tests {
     fn sample() -> Releases {
         Releases {
             at: 300,
-            question: "What is deployed where?".into(),
+            question: hub_core::display::Shown::sub("What is deployed where?"),
             summary: hub_core::display::Shown::sub("2 apps: 1 drift, 1 ok"),
-            gaps: "1 channel not read: steam 403 (1)".into(),
-            coverage: "prev 2/2, deployed 1/2".into(),
+            gaps: hub_core::display::Shown::note("1 channel not read: steam 403 (1)"),
+            coverage: hub_core::display::Shown::note("prev 2/2, deployed 1/2"),
             apps: vec![
                 app("game", releases::Level::Bad),
                 app("site", releases::Level::Ok),
@@ -534,8 +534,8 @@ mod tests {
             "nothing folded: the green app shows too"
         );
         assert!(v.get("fold").is_none());
-        assert_eq!(v["gaps"], "1 channel not read: steam 403 (1)");
-        assert_eq!(v["coverage"], "prev 2/2, deployed 1/2");
+        assert_eq!(v["gaps"]["text"], "1 channel not read: steam 403 (1)");
+        assert_eq!(v["coverage"]["text"], "prev 2/2, deployed 1/2");
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(
             v["reading"]["state"], "stale",

@@ -59,6 +59,7 @@ key category
 key cause_id
 key causes_from
 key chain_step
+key changelog_md
 key channel
 key channels
 key check_groups
@@ -325,6 +326,8 @@ key synced_at
 key system
 key tag
 key tag_glob
+key tag_line
+key tag_range
 key tags
 key takes
 key target
@@ -557,37 +560,6 @@ open release_page.rs vs_text 1
 open release_page.rs wait_text 3
 open release_page.rs wall_text 1
 open release_page.rs wall_vs_text 1
-open releases.rs channels_text 1
-open releases.rs coverage 1
-open releases.rs coverage_text 1
-open releases.rs deps_text 1
-open releases.rs ended_text 1
-open releases.rs error 2
-open releases.rs gaps 1
-open releases.rs label 1
-open releases.rs last_deploy_text 2
-open releases.rs line 1
-open releases.rs live_text 2
-open releases.rs others_text 1
-open releases.rs pinned_text 1
-open releases.rs place 1
-open releases.rs prev_text 1
-open releases.rs question 1
-open releases.rs range 1
-open releases.rs reason 1
-open releases.rs released_text 1
-open releases.rs stage_text 1
-open releases.rs stages_error 1
-open releases.rs started_text 1
-open releases.rs state_text 1
-open releases.rs status_text 2
-open releases.rs telemetry_text 1
-open releases.rs text 1
-open releases.rs value 1
-open releases.rs waiting_text 1
-open reports.rs moved 1
-open reports.rs text 1
-open reports.rs today 1
 open run_detail.rs conclusion 4
 open run_detail.rs cost_text 2
 open run_detail.rs coverage 1
