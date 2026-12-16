@@ -497,7 +497,7 @@ not json"#;
             got,
             [
                 "inbox-triage moved outbox -> apo: bigger text (why: model: names the dialog)",
-                "inbox-triage filed apo apo-128: bigger text => feat(ui): larger text (why: model: names the dialog)",
+                "inbox-triage filed apo apo-128: bigger text => larger text (why: model: names the dialog)",
                 "intake left outbox: a thought (why: not a task)",
                 "dd2bc7aa added outbox: a capture",
                 "inbox-triage sweep outbox: inbox sweep (why: moved 1 from the outbox, filed 1)",

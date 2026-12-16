@@ -618,7 +618,7 @@ mod tests {
         let waits = Default::default();
         let rail = crate::flow::tests::rail::fixture();
         let trader = vec![crate::money::Source {
-            name: "Alpaca (paper)".into(),
+            account: "Alpaca (paper)".into(),
             made: Some(vec![]),
             ..Default::default()
         }];
@@ -732,7 +732,7 @@ mod tests {
             Card::reading("infra", "Infra"),
             crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
             crate::cards::trader(&[crate::money::Source {
-                name: "Alpaca (paper)".into(),
+                account: "Alpaca (paper)".into(),
                 made: Some(vec![crate::money::Amount {
                     currency: "USD".into(),
                     amount: -3.1,

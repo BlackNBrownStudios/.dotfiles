@@ -244,7 +244,7 @@ fn texts(p: &Phone, head: &str) -> Vec<String> {
     p.rows
         .iter()
         .filter(|r| r.head == head)
-        .map(|r| r.text.clone())
+        .map(|r| r.text.full().to_string())
         .collect()
 }
 
@@ -524,7 +524,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let done = ph.rows.iter_mut().find(|r| r.head == "done").unwrap();
     // The old Projects card's count: shipped over the lab projects only.
-    done.text = "Done today: 1 shipped, 1 check".into();
+    done.text = crate::display::Shown::note("Done today: 1 shipped, 1 check");
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -533,7 +533,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let proj = ph.rows.iter_mut().find(|r| r.head == "projects").unwrap();
     let of = format!("of {}", projects.cards.len());
-    proj.text = proj.text.replacen(&of, &format!("{of}0"), 1);
+    proj.text = crate::display::Shown::note(&proj.text.full().replacen(&of, &format!("{of}0"), 1));
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -816,7 +816,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
     let p = phone(&s, Some(&q), Some(&inf));
     assert_eq!(p.state, "ok");
     assert_eq!(
-        p.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        p.rows.iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         [
             "Needs you: nothing",
             "Done today: 0 shipped, 0 checks, 85 PRs merged",
@@ -906,7 +906,10 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         [Level::Ok, Level::Warn, Level::Ok],
         "a row wears its state's hue"
     );
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -952,7 +955,10 @@ fn projects_with_nothing_in_flight_is_one_line_and_no_cards_is_none() {
         cards: vec![card("idle", None, 0, 0)],
         ..Projects::default()
     };
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(rows, vec!["Projects: nothing in flight of 1"]);
     assert!(projects(&Projects::default()).is_empty());
 }
@@ -1009,7 +1015,7 @@ fn the_rows_pass_the_phone_channel() {
     let rows: Vec<String> = phone(&s, Some(&q), Some(&inf))
         .rows
         .into_iter()
-        .map(|r| r.text)
+        .map(|r| r.text.full().to_string())
         .collect();
     assert!(lint(&rows), "{rows:#?}");
     // Negative control: a line past the budget fails, so the pass above means something.

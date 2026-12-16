@@ -70,17 +70,17 @@ fn a_page() -> Page {
         alerts: None,
         checks: None,
         check_groups: vec![],
-        flow_line: Some(
-            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0".into(),
-        ),
+        flow_line: Some(Shown::note(
+            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
+        )),
         systems: vec![
             hub_core::page::System {
                 id: "ui".into(),
-                head: "ui  25%  1 feature, 0 done  criteria 5 of 7".into(),
+                head: Shown::sub("ui  25%  1 feature, 0 done  criteria 5 of 7"),
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  behind".into(),
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
                     behind: true,
                 }],
                 closed: "+1 closed, 1 verified".into(),
@@ -89,24 +89,24 @@ fn a_page() -> Page {
             },
             hub_core::page::System {
                 id: "ci".into(),
-                head: "ci  criteria 1 of 2".into(),
+                head: Shown::sub("ci  criteria 1 of 2"),
                 ..Default::default()
             },
         ],
-        systems_says: "2 systems, 1 open epics (2 rows with no epic)".into(),
-        next_says: "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet".into(),
+        systems_says: Shown::sub("2 systems, 1 open epics (2 rows with no epic)"),
+        next_says: Shown::sub("beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet"),
         gate: None,
         next_rows: vec![hub_core::page::Requirement {
             stage: "beta".into(),
             result: "FAIL".into(),
-            requirement: "a soak test".into(),
+            requirement: Shown::note("a soak test"),
         }],
-        shipped_says: "none yet".into(),
+        shipped_says: Shown::sub("none yet"),
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
             says: hub_core::display::Shown::note("1 epic landed with no live proof"),
-            items: vec!["Saves (4 of 4 rows landed)".into()],
+            items: vec![Shown::note("Saves (4 of 4 rows landed)")],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
@@ -142,7 +142,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert_eq!(l[0], "Projects > garden  on track  personal, alpha");
     assert_eq!(l[2], "  goal     the human can see where each project is");
     assert!(l[3].starts_with("  flow     ideas 3 | briefs 1"), "{l:?}");
-    assert!(l[4].starts_with("  next     beta  4 of 12 met"), "{l:?}");
+    assert!(l[4].starts_with("  next     beta 4 of 12 met"), "{l:?}");
     assert_eq!(l[5], "  project-stage-check --systems: exited 2");
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(

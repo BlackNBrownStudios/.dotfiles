@@ -21,15 +21,15 @@ pub fn trader(sources: &[Source]) -> Card {
             (Some(made), None) => {
                 let d: f64 = made.iter().map(|a| a.amount).sum();
                 sum += d;
-                c = c.part(&s.name, signed(d), Level::Ok);
+                c = c.part(&s.account, signed(d), Level::Ok);
             }
             (_, e) => {
                 unread.push(format!(
                     "{}: {}",
-                    s.name,
-                    e.as_deref().unwrap_or("no amount")
+                    s.account,
+                    e.as_ref().map_or("no amount", |e| e.full())
                 ));
-                c = c.part(&s.name, NO_DATA, Level::Nodata);
+                c = c.part(&s.account, NO_DATA, Level::Nodata);
             }
         }
     }

@@ -159,7 +159,7 @@ function rankedBody(d) {
     const open = ost.open === r.session_id;
     const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
     return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
-      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
+      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(shownFull(r.why))}</td></tr>${card}`;
   }));
 }
 // Read when the section opens, and again when a link changed the view while it sat unread; the
