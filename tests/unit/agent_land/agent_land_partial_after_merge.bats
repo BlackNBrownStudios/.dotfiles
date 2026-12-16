@@ -619,6 +619,25 @@ EOF
   assert_line 'item: ship done with pr:o/r#42'
 }
 
+@test "a Forgejo issues/search that times out, on its first page or a later one, refuses the full landing with a non-zero exit (ar-9877)" {
+  # NEGATIVE CONTROL: agent-land 5902 was read as landed after a split search timeout (2026-12-15). No PR names the
+  # item here, so a timeout read as an empty list (or a later page's dropped) would land and exit 0.
+  forgejo
+  jq -nc '[range(50) | {number: (. + 100), repository: {full_name: "o/p"}, body: "Item: other"}]' >"$NOTES_FIXTURE/fj.search.json"
+  for page in '' 2; do
+    printf '%s' "$page" >"$NOTES_FIXTURE/fj.search.timeout"
+    : >"$LOG"
+    run "$LAND" 42 --item ship
+    assert_failure 2
+    assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: curl: (28) Operation timed out'
+    refute_output --partial 'item: ship done'
+    run grep -c "^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=${page:-1}\$" "$LOG"
+    assert_output 1
+    run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+    assert_failure
+  done
+}
+
 @test "a public dotfiles landing also searches the private repo's Forgejo owner, so its open private PR refuses a full landing (ar-8414)" {
   # NEGATIVE CONTROL: before ar-8414 the split search read only the PR's own owner, the public repo's GitHub org,
   # so public #5212 and #5221 closed merry-wondering-gizmo P4 and P6 while private #332 and #333, held by the
