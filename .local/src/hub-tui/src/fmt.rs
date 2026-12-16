@@ -172,7 +172,7 @@ pub fn rows_beyond(
 /// and its own keys, dimmed.
 pub fn page_head(
     name: &str,
-    says: &str,
+    says: &hub_core::display::Shown,
     at: i64,
     keys: &str,
     now: i64,
@@ -180,7 +180,7 @@ pub fn page_head(
 ) -> ratatui::text::Line<'static> {
     heading(
         &name.to_uppercase(),
-        format!("  {says}  read {}  {keys}", clock(at, now)),
+        format!("  {}  read {}  {keys}", says.text(), clock(at, now)),
         p,
     )
 }

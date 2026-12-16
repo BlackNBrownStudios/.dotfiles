@@ -5,7 +5,7 @@
 #   pick.sh rust [<base rev>]          the crates instead, one repo-relative dir a line
 #   pick.sh notes [<base rev>]         the files of tests.yml's notes job it picks; none: skip the job
 #   pick.sh ui [<base rev>]            the ui tier's files it picks; none: tests.yml skips the ui job,
-#                                      any: the job runs the whole tier
+#                                      any: the job runs those files (UI_FILES)
 #
 # With no base (the schedule, a manual run) it is every file of the tier: the three-hourly schedule is
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights and picks jobs) it is the files .local/lib/test-pick.sh says

@@ -14,6 +14,7 @@ setup() {
   W="$BATS_TEST_TMPDIR/w"
   CALLS="$BATS_TEST_TMPDIR/calls"
   : >"$CALLS"
+  export DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR/machine.env" # no role file: a personal machine
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
   export CARGO_TARGET_DIR="$BATS_TEST_TMPDIR/target"
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
@@ -24,6 +25,7 @@ setup() {
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
+  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -121,6 +123,17 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) FAILED"* && "$stderr" == *"launch with no PIPELINES.md row: x"* ]]
   run cat "$CALLS"
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+}
+
+@test "ledger: a work machine, which builds no fleet, skips it" {
+  mkrepo; stubs
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  echo DOTFILES_ROLE=work >"$DOTFILES_MACHINE_ENV"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_success
+  ! grep -q fleet-bench "$CALLS"
 }
 
 @test "the push range is read from stdin: a new branch is checked against main, a delete and another ref are not" {

@@ -588,7 +588,7 @@ fn o_on_daily_toggles_the_outbox_and_hub_tab_outbox_opens_it() {
     assert!(a.daily_outbox);
     let doc = hub_core::outbox::Doc {
         path: "/vault/outbox.md".into(),
-        text: "- call the vet\n".into(),
+        body_md: "- call the vet\n".into(),
         waiting: 1,
         ..Default::default()
     };

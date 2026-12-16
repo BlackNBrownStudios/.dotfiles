@@ -109,20 +109,6 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
   assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
 }
 
-# cargo_keys <wf>: the cargo cache key every job restores, one a line
-cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
-
-@test "the rust, queue-bin, queue-bin-base and notes jobs restore the same cargo cache key" {
-  run cargo_keys "$WF"
-  assert_success
-  [ "$(wc -l <<<"$output")" -eq 4 ] || fail "want the rust, queue-bin, queue-bin-base and notes restores: $output"
-  [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
-  # Negative control: a notes key that drifted is named.
-  sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  run cargo_keys "$BATS_TEST_TMPDIR/drift.yml"
-  [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
-}
-
 # rust_job <wf>: the whole rust job's text, to the next job
 rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 
@@ -455,7 +441,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base restores and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -902,8 +888,8 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
   STUB_EMPTY_PICK=ui run run_step "$WF" picks jobs schedule
-  run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
-  assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
+  run grep -E '^(ui|ui_files|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'ui=' 'ui_files=' 'idle=["ui","fail-before"]')"
   # The ui job waits on picks and skips on its pick; negative control: the old job, which ran on
   # every pull request.
   run ui_skips "$WF"
@@ -911,6 +897,32 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.picks.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
   run ui_skips "$BATS_TEST_TMPDIR/always.yml"
   assert_failure
+}
+
+# ar-9862: the ui job ran all 202 tests of its tier for a pick of one file of 28.
+@test "the ui job runs the files the picks job picked for it, not the whole tier" {
+  run run_step "$WF" picks jobs schedule
+  assert_success
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 'ui_files=ui/a.bats'
+  run ui_files_env "$WF"
+  assert_output '${{ needs.picks.outputs.ui_files }}'
+  # Negative controls: a picks job that writes no ui_files, and a ui step that does not pass them.
+  sed '/echo "ui_files=/d' "$WF" >"$BATS_TEST_TMPDIR/noout.yml"
+  run run_step "$BATS_TEST_TMPDIR/noout.yml" picks jobs schedule
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_failure
+  sed '/UI_FILES: ${{ needs.picks.outputs.ui_files }}/d' "$WF" >"$BATS_TEST_TMPDIR/noenv.yml"
+  run ui_files_env "$BATS_TEST_TMPDIR/noenv.yml"
+  assert_output ''
+}
+
+# ui_files_env <wf>: the UI_FILES the ui job's tier step passes, empty when it passes none.
+ui_files_env() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["ui"]["steps"]
+step = next(s for s in steps if "test-ui-inner" in s.get("run", ""))
+print(step.get("env", {}).get("UI_FILES", ""))' "$1"
 }
 
 # ui_skips <wf>: succeeds when the ui job needs picks and runs only on its pick.

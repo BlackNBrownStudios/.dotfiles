@@ -113,9 +113,10 @@ release_kpis() {
 
 # chain_counts <now> -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
 # Its sections read on their own, so they run at once and print in this order; one read cache
-# serves the queue and board reads they share.
+# serves the queue and board reads they share, and every queue view is cut from one listing (chain_share).
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
+  [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
   local t=$1 PAR PAR_PIDS s
   par_open || return 1
   par_go links chain_links "$t"
@@ -605,6 +606,7 @@ chain_json() {
 # so a watch with its own fix watermark counts only these (chain_snapshot).
 chain_fix_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
+  [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_fix_counts "$@"; return; }
   local t=$1 PAR PAR_PIDS
   par_open || return 1
   par_go links chain_links "$t"

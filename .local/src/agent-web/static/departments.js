@@ -20,7 +20,7 @@ function cRow(r, i, t, depts) {
   const l = tblLinks(t, i);
   return `<tr class="jr" tabindex="0" data-open="${esc(r.key)}"><td>${tblLink(l.project, r.name)}</td>` +
     `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td>` +
-    depts.map(([d]) => { const w = r.cells[d] || "off", c = levelClass(r.tones?.[d] || "neutral"); return `<td${c ? ` class="${c}"` : ""}>${tblLink(l[d], w)}</td>`; }).join("") + `</tr>`;
+    depts.map(([d]) => { const p = statePill(r.cells[d] || "off", r.tones?.[d] || "neutral"); return `<td>${l[d] ? `<a class="tl" href="${esc(l[d])}">${p}</a>` : p}</td>`; }).join("") + `</tr>`;
 }
 
 function cBody(d) {
@@ -66,8 +66,8 @@ const D_LISTS = {
       kind: (i) => `<td>${esc(i.kind)}</td>`,
       item: (i) => `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>`,
       review: (i) => `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>`,
-      state: (i) => `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td>`,
-      result: (i) => `<td>${pDash(i.results)}</td>`,
+      state: (i) => `<td>${statePill(i.state, i.state === "sent" ? "ok" : i.state === "review" ? "warn" : "neutral")}</td>`,
+      result: (i) => `<td>${pDash(shownFull(i.results))}</td>`,
     },
   },
   checks: {
@@ -75,7 +75,7 @@ const D_LISTS = {
     labels: { item: ["item"], state: ["state"], says: ["says"], evidence: ["evidence"] },
     cells: {
       item: (c) => `<td>${esc(shownFull(c.item))}</td>`,
-      state: (c) => `<td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>`,
+      state: (c) => `<td>${statePill(c.state, c.level)}</td>`,
       says: (c) => `<td>${pDash(shownFull(c.says))}</td>`,
       evidence: (c) => `<td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td>`,
     },
@@ -88,7 +88,7 @@ const D_LISTS = {
       kind: (p) => `<td>${esc(p.kind)}</td>`,
       for: (p) => `<td class="muted">${p.shared ? "every product" : "this one"}</td>`,
       last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(shownFull(p.last_says))}</td>`,
-      verdict: (p) => `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td>`,
+      verdict: (p) => `<td>${statePill(p.verdict, p.level)}</td>`,
       record: (p) => `<td class="wrap">${pDash(p.record)}</td>`,
     },
   },
@@ -96,7 +96,7 @@ const D_LISTS = {
 
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
-    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
+    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${levelClass(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div data-plist="outbound"></div>`

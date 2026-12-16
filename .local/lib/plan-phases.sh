@@ -323,11 +323,13 @@ plan_epic_board() {
 # the tags' shared prefix `#plan/`, whose events hold every one of theirs, and each verdict reads only the
 # events whose words hold its own tag. A trace per plan was 0.47 s each, ten of them on every fleet-bench epics
 # read (ar-7871). One awk pass finds the plans with that line (plan_epic_new's test), not a fork per plan.
-# --board <file>: plan_epic_board's.
+# --board <file>: plan_epic_board's. --log <file>, after it: the `notes log --trace '#plan/' --json` read a caller
+# started earlier (epic_plans, ar-9942); a file that is not there is a record that could not be read.
 plan_epic_verdicts() {
-  local f have=() files=() tags=() rest=() restags=() board=() trace log i t id
+  local f have=() files=() tags=() rest=() restags=() board=() trace log i t id logf=
   local -A filed=()
   if [ "${1:-}" = --board ]; then board=(--board "$2"); shift 2; fi
+  if [ "${1:-}" = --log ]; then logf=$2; shift 2; fi
   for f; do [ ! -f "$f" ] || have+=("$f"); done
   [ "${#have[@]}" -gt 0 ] || return 0
   mapfile -t files < <(awk 'FNR == 1 { fc = 0 } /^```/ { fc = !fc; next } !fc && /^epic:[[:space:]]*new[[:space:]]+epic\(/ { print FILENAME; nextfile }' "${have[@]}")
@@ -340,7 +342,8 @@ plan_epic_verdicts() {
   done
   [ "${#rest[@]}" -gt 0 ] || return 0
   if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
-  if ! log=$(notes log --trace "$trace" --json 2>/dev/null); then
+  # a record read the caller started earlier holds the prefix's events, which every plan's own filter reads alike
+  if { [ -n "$logf" ] && [ -f "$logf" ] && log=$(cat -- "$logf"); } || { [ -z "$logf" ] && log=$(notes log --trace "$trace" --json 2>/dev/null); }; then :; else
     for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
     return 0
   fi
@@ -403,23 +406,38 @@ plan_epic_propose() {
 : "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
-# the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
+# the colon-separated PLAN_DIRS, each store read once (a link inside a store is skipped by `-type f`; the linked dirs are PLAN_DIRS entries of their own).
 # fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. Each parser makes one
 # pass over every plan (_PLAN_SUP_AWK, _EPIC_LINE_AWK, _PLAN_PHASES_AWK) and one jq numbers every phase
 # list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
 # Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
   # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
-  local d f dirs files=() noid=() board=() tmp bpid= rc=0
-  local -A seen=()
+  local d f r e dirs files=() noid=() board=() tmp bpid= lpid= rc=0 excl=() real=()
+  local -A seen=() scanned=()
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
+    # ~/.claude/plans and ~/.claude-personal/plans are links to ~/.agent/plans/_live, which ~/.agent/plans holds too:
+    # a store read once is not read again by the dir that links or holds it, 2 of the 3 greps over 9300 files (ar-9942)
+    r=$(readlink -f -- "$d") || continue
+    [ -z "${scanned["$r"]+x}" ] || continue
+    scanned["$r"]=1
+    # a store inside one already read is read in full by that read
+    for e in "${real[@]}"; do
+      case $r in "$e"/*) continue 2 ;; esac
+    done
+    # a store held inside this one is pruned by its path, not its name: _archive/_live is another store
+    excl=()
+    for e in "${real[@]}"; do
+      case $e in "$r"/*) excl+=(-path "$(printf '%s' "${d%/}/${e#"$r"/}" | sed 's/[][*?\\]/\\&/g')" -prune -o) ;; esac
+    done
+    real+=("$r")
     while IFS= read -r f; do
       [ -z "${seen["${f##*/}"]+x}" ] || continue
       seen["${f##*/}"]=1
       files+=("$f")
-    done < <(grep -rl --include='*.md' '^epic:' "$d" 2>/dev/null | sort)
+    done < <(find -H "$d" "${excl[@]}" -type f -name '*.md' -print0 2>/dev/null | xargs -0 -r grep -l '^epic:' 2>/dev/null | sort)
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   tmp=$(mktemp -d) || return 1
@@ -428,6 +446,10 @@ epic_plans() {
   if grep -qE '^epic:[[:space:]]*new[[:space:]]+epic\(' "${files[@]}" 2>/dev/null; then
     notes board --json --epics >"$tmp/board" 2>/dev/null &
     bpid=$!
+    # and the record read their verdicts fall back to, 0.36 s of the section when it ran after the board (ar-9942):
+    # a read no verdict uses costs a fork's CPU, never a wrong answer
+    ( notes log --trace '#plan/' --json >"$tmp/log" 2>/dev/null || rm -f -- "$tmp/log" ) &
+    lpid=$!
   fi
   awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"
   awk -v k=epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}" >"$tmp/epic"
@@ -436,7 +458,7 @@ epic_plans() {
   mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -v ef="$tmp/epic" \
     'BEGIN { while ((getline l < ef) > 0) { split(l, a, "\t"); id[a[1]] = 1 } } !($0 in id)')
   awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
-  if [ -n "$bpid" ]; then wait "$bpid"; board=(--board "$tmp/board"); fi
+  if [ -n "$bpid" ]; then wait "$bpid" "$lpid"; board=(--board "$tmp/board" --log "$tmp/log"); fi
   plan_epic_verdicts "${board[@]}" "${noid[@]}" \
     | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
   printf '%s\n' "${files[@]}" | jq -cRn --rawfile ep "$tmp/epic" --rawfile ph "$tmp/phases" "$PHASE_LIST_JQ"'
@@ -638,7 +660,7 @@ _plans_loose() {
     _plans_loose_ledger "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
-  agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
+  $PLAN_QUEUE_CMD --state all > "$tmp/items.raw" 2>/dev/null || return 1
   jq -sc 'reduce .[] as $i ({by_base: {}, row: {}};
       ([($i.plan // "" | split("/") | last // "")] + [($i.task // "") | match("/plans/(?:[^/\\s]+/)*([^/\\s]+\\.md)"; "g").captures[0].string]
         | map(select(. != "")) | unique) as $bs
@@ -831,6 +853,8 @@ plan_phase_list() {
 # (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.
 PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
+: "${PLAN_QUEUE_CMD:=agent-queue list --json}"   # mechanism: the queue read of plans_loose and plans_orphaned, given --state; fleet-bench reads it through queue_view, so a chain count lists the queue once (ar-9440)
+
 # Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
 # chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
 # report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out, so no loose row of theirs is counted or taken. Once every such approval is
@@ -871,7 +895,7 @@ plans_orphaned() {
   [ -n "$unheld" ] || return 0
   # The queue goes in by file: as an argument it passes ARG_MAX and jq dies before it looks.
   items=$(mktemp) || return 1
-  if ! agent-queue list --json --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
+  if ! $PLAN_QUEUE_CMD --state active >"$items" 2>/dev/null || ! jq empty "$items" 2>/dev/null; then
     rm -f "$items"; return 1
   fi
   # two lines a plan, its path raw and its ledger line compact: @tsv would escape the line's backslashes

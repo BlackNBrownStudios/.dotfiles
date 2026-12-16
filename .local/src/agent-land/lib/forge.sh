@@ -18,12 +18,29 @@ gh_read() {
 # gh: gh with its stderr held back unless it fails. The steps capture 2>&1 so a failure's last line
 # names the error, and gh 2.105 writes an "event listen" hint to stderr on a SUCCESSFUL pr view and
 # api call, which read into the PR fields and the attributed file list (2026-11-19).
+# A checkout reaped under a running landing leaves no cwd, and every sh or bash started there prints a
+# "shell-init: ... getcwd" warning: the gh wrapper's helpers after gh's own error, so a step's lastline
+# named the warning and a network error was never read again, and the rm below (Claude's rm-guard is a
+# sh script) on a success too, into a caller's 2>&1 and on to jq (ar-9819). So the whole call runs from
+# / (off_reaped).
 gh() {
+  pwd -P >/dev/null 2>&1 || { (off_reaped gh "$@"); return; }
   local err rc=0
   err=$(mktemp) || return
   command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
   rm -f "$err"
   return "$rc"
+}
+
+# off_reaped CMD...: CMD, run in a subshell. A cwd reaped under the landing is left for /, with the PR's
+# repo in GH_REPO for CMD, as the checkout named it before (pr_ref, from the PR's URL); -R, when R
+# carries it, still wins. A cwd that is still there runs CMD as it is.
+off_reaped() {
+  if ! pwd -P >/dev/null 2>&1; then
+    cd / 2>/dev/null || return
+    [[ "${pr_ref:-}" != */*#* ]] || [ -n "${GH_REPO:-}" ] || local -x GH_REPO="${pr_ref%#*}"
+  fi
+  "$@"
 }
 
 fj_detect() {
@@ -490,7 +507,8 @@ pr_checks_watch() {
     left=$(($1 - $(land_waited) + t0))
     [ "$left" -gt 0 ] || return 124
     rc=0
-    out=$(timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
+    # timeout runs the gh on PATH, not the gh() above, so it leaves a reaped cwd itself.
+    out=$(off_reaped timeout "$left" gh pr checks "$pr" "${R[@]}" 2>&1) || rc=$?
     [ "$rc" -eq 8 ] || { printf '%s\n' "$out"; return "$rc"; }
     sleep "$((left < CHECKS_PENDING_POLL ? left : CHECKS_PENDING_POLL))"
   done

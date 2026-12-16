@@ -611,10 +611,10 @@ pub fn ingest(text: &str, cut: bool, at: i64) -> Extras {
             continue;
         };
         oldest = oldest.min(t);
-        if t < at - WEEK || !INTAKE.contains(&s.action.as_str()) {
+        if t < at - WEEK || !INTAKE.contains(&s.verb.as_str()) {
             continue;
         }
-        *counts_7d.entry(s.action.clone()).or_default() += 1;
+        *counts_7d.entry(s.verb.clone()).or_default() += 1;
         steps.push(s);
     }
     steps.reverse();
@@ -1077,7 +1077,7 @@ mod tests {
                     [("filed", 1), ("left", 1), ("moved", 1)]
                 );
                 assert_eq!(
-                    steps.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+                    steps.iter().map(|s| s.text.full()).collect::<Vec<_>>(),
                     ["two", "one", "one"]
                 );
                 assert!(!partial);

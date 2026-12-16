@@ -233,7 +233,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     "review" => p.warn(),
                     _ => p.dim(),
                 };
-                let review = [i.verdict.as_str(), i.reviewed_by.as_str()]
+                let review = [i.verdict.as_str(), i.reviewer.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
                     .copied()
@@ -249,7 +249,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     i.title.text().into(),
                     dash(&review).into(),
                     cell(i.state.as_ref(), style),
-                    dash(&i.results).into(),
+                    dash(i.results.text()).into(),
                     dash(&i.url).into(),
                 ]
             })
@@ -497,9 +497,9 @@ pub(crate) mod tests {
                 channel: "bluesky".into(),
                 title: hub_core::display::Shown::name("clip"),
                 verdict: "hand".into(),
-                reviewed_by: "human".into(),
+                reviewer: "human".into(),
                 url: "https://bsky.app/x".into(),
-                results: "9 wishlist adds 7d".into(),
+                results: hub_core::display::Shown::note("9 wishlist adds 7d"),
                 state: "sent".into(),
                 sent: Some(1_794_650_000),
                 ..Default::default()
