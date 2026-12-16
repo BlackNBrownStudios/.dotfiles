@@ -38,9 +38,11 @@ for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).fi
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
 
-const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off target: Outcome", all_ok: false, rows: [
-  { question: "Cost", tone: "ok", parts: ["$12.54 per merged item"] },
-  { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
+// A vitals row as hub_core::vitals sends it: a named question and its clauses as notes.
+const row = (question, tone, parts) => ({ question: { role: "title", text: question }, tone, parts: parts.map((text) => ({ role: "note", text })) });
+const vitals = (o = {}) => ({ head: { role: "sub", text: "1 of 2 off target" }, line: { role: "note", text: "1 of 2 off target: Outcome" }, all_ok: false, rows: [
+  row("Cost", "ok", ["$12.54 per merged item"]),
+  row("Outcome", "warn", ["Oldest request 340h, limit 72h", "12 unverified, limit 0"]),
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
 const card = (tab, title, o = {}) => ({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
@@ -99,7 +101,7 @@ test("the Overview's vitals are one line under the Agents heading, linking to th
   const h = await draw(answer(vitals()));
   assert.match(h, /id="sec-agents">.*<div class="cline warn"><a href="#agents\/vitals">vitals: 1 of 2 off target -&gt;<\/a><\/div>.*id="sec-ops"/);
   assert.doesNotMatch(h, /sec-vitals|cline vital/, "the rows are the root's");
-  assert.match(await draw(answer(vitals({ head: "2 of 2 on target", all_ok: true }))), /<div class="cline"><a href="#agents\/vitals">vitals: 2 of 2 on target -&gt;/, "on target is not amber");
+  assert.match(await draw(answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true }))), /<div class="cline"><a href="#agents\/vitals">vitals: 2 of 2 on target -&gt;/, "on target is not amber");
 });
 
 test("the Agents root draws the vitals whole, the off rows open, then only its own cards", async () => {
@@ -115,12 +117,12 @@ test("the Agents root draws the vitals whole, the off rows open, then only its o
 });
 
 test("an unread vital is dim, so it never looks like a healthy row", async () => {
-  const rows = [{ question: "Cost", tone: "neutral", parts: ["? per merged item"] }];
+  const rows = [row("Cost", "neutral", ["? per merged item"])];
   assert.match(await drawRoot("agents", answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
 test("vitals all on target are one green line, and the trend is one click away", async () => {
-  const h = await drawRoot("agents", answer(vitals({ head: "2 of 2 on target", all_ok: true })));
+  const h = await drawRoot("agents", answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true })));
   assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
   assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
   assert.match(await drawRoot("agents", answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");

@@ -55,9 +55,9 @@ function kpis(list = []) {
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
   const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
-  const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
+  const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
   // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
+  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile({ ...s, value: shownFull(s.value), sub: shownFull(s.sub) })).join("")}</div>${done}` +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 

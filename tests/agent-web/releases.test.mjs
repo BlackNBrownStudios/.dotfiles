@@ -701,16 +701,16 @@ test("a version's page draws its status, the rows bar and table, then each app's
     workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: { role: "note", text: "11-19" }, state: "red", level: "bad", results: [], reached_text: { role: "note", text: "" }, prs_text: { role: "note", text: "" }, href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
     prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
   verpage = { errors: [], page: {
-    project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: "v0.5.3-dodginballs5 11-19", opened_text: "2026-11-18", due_text: "2026-11-19",
-    bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: "", errors: ["notes: slow"], project_href: "#projects/ucp",
+    project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: { role: "sub", text: "v0.5.3-dodginballs5 11-19" }, opened_text: { role: "sub", text: "2026-11-18" }, due_text: { role: "sub", text: "2026-11-19" },
+    bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: { role: "note", text: "" }, errors: ["notes: slow"], project_href: "#projects/ucp",
   } };
   const rows = [
       { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
       { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
   ];
   verpage.page.apps = [
-      { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: "", fixing: "", href: "", page: null },
-      { app: "dodginballs", state: "red", level: "bad", tag: "v0.5.3-dodginballs5", reached_text: "", fixing: "agent-31", href: "#releases/apps/dodginballs%2F0.5.3", page: pipe },
+      { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: { role: "note", text: "" }, fixing: "", href: "", page: null },
+      { app: "dodginballs", state: "red", level: "bad", tag: "v0.5.3-dodginballs5", reached_text: { role: "note", text: "" }, fixing: "agent-31", href: "#releases/apps/dodginballs%2F0.5.3", page: pipe },
   ];
   // The lists the server serves beside the page: an app row without its page, every app's cuts.
   verpage.tables = {

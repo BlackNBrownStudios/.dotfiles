@@ -608,14 +608,16 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 
 // hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
 // under tables.space.
+// A Space head figure (workload::Stat): its value a note, its unit a sub.
+const stat = (name, value, sub, warn = false) => ({ name, value: sh(value), sub: { role: "sub", text: sub }, warn });
 const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  stats: [{ name: "CORES", value: "54 of 236", sub: "busy", warn: false }, { name: "MEM", value: "310 of 640G", sub: "", warn: false },
-    { name: "DISK", value: "3.1 of 9.8T", sub: "free", warn: false }, { name: "READ", value: "17 of 19", sub: "machines", warn: false },
-    { name: "OTHER", value: "12%", sub: "of busy", warn: true }],
-  no_split_note: "no split: openwrt-router (no node inventory there)",
-  no_owner_note: "no owner reading: mac-mini (other names no process there)",
-  notes: "agents: run units 6 of 16",
+  stats: [stat("CORES", "54 of 236", "busy"), stat("MEM", "310 of 640G", ""),
+    stat("DISK", "3.1 of 9.8T", "free"), stat("READ", "17 of 19", "machines"),
+    stat("OTHER", "12%", "of busy", true)],
+  no_split_note: sh("no split: openwrt-router (no node inventory there)"),
+  no_owner_note: sh("no owner reading: mac-mini (other names no process there)"),
+  notes: sh("agents: run units 6 of 16"),
   done: 759, done_link: "#infra",
   labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
   columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
@@ -668,8 +670,8 @@ test("Space's other share is a plain tile under its bound and says no data befor
   const calm = { ...space, stats: space.stats.map((x) => ({ ...x, warn: false })) };
   assert.match(spaceOf(calm, spaceRows), /--c:var\(--b-working\)"><span class="tl">OTHER<\/span>/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const unread = (name) => ({ name, value: "no data", sub: "", warn: false });
-  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: "", stats: [unread("CORES"), unread("MEM"), unread("DISK"), { name: "READ", value: "0 of 0", sub: "machines", warn: false }], done: 0 }, []);
+  const unread = (name) => stat(name, "no data", "");
+  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: sh(""), stats: [unread("CORES"), unread("MEM"), unread("DISK"), stat("READ", "0 of 0", "machines")], done: 0 }, []);
   assert.match(bare, /<span class="tl">CORES<\/span><span class="tv">no data<\/span>/);
   assert.match(bare, /<span class="tv">0 of 0<\/span><span class="ts1">machines<\/span>/);
   assert.match(bare, /No machine reports its cores\./);

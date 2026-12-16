@@ -627,8 +627,8 @@ test("the fold keeps what paint remembered, fresh or stale, under one key", () =
 // What Langfuse sees: the newest snapshot's `.langfuse`, open until the reader folds it.
 const lfFigures = () => ({
   tools: [{ tool: "Bash", calls: 35243, p50_ms: 99, p95_ms: 17487, total_s: 224341 }],
-  tool_executions: 38947, tool_errors: 854, tool_error_share: 0.0219, tool_error_classes: [{ name: "ShellError", n: 781 }], tool_error_line: "ShellError 781",
-  gateway_calls: 194, gateway_errors: 26, gateway_error_share: 0.134, gateway_error_classes: [{ name: "invalid_key", n: 16 }], gateway_error_line: "invalid_key 16",
+  tool_executions: 38947, tool_errors: 854, tool_error_share: 0.0219, tool_error_classes: [{ name: "ShellError", n: 781 }], tool_error_line: { role: "note", text: "ShellError 781" },
+  gateway_calls: 194, gateway_errors: 26, gateway_error_share: 0.134, gateway_error_classes: [{ name: "invalid_key", n: 16 }], gateway_error_line: { role: "note", text: "invalid_key 16" },
   gateway_cost_usd: 3.59, gateway_tokens: 2271863, gateway_models: [{ model: "claude-sonnet-5.5", calls: 33, errors: 0, cost_usd: 3.45 }], gateway_other_models: 14, truncated: false,
 });
 const lfTail = (t) => { const f = run("cost"); f.open = {}; return ctx.langfuseSection({ tokens: servedTokens(t) }); };
@@ -651,7 +651,7 @@ test("open, it draws the slowest tools, the error classes and the dearest models
 });
 
 test("no figures is an amber head that says why; a stale snapshot is amber too; a fold the reader closed stays closed", () => {
-  const none = lfTail(tokens({ langfuse: { figures: null, why: "no key (rbw langfuse-api)" } }));
+  const none = lfTail(tokens({ langfuse: { figures: null, why: { role: "note", text: "no key (rbw langfuse-api)" } } }));
   assert.match(none, /data-k="langfuse" id="sec-langfuse" open>/);
   assert.match(none, /<h2 class="sec warn">What Langfuse sees<\/h2><\/summary><div class="cline warn">no figures in snapshot 2026-11-05<\/div>/);
   assert.match(none, /no key \(rbw langfuse-api\)/);

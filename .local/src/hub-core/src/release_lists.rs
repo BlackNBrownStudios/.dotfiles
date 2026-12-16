@@ -263,7 +263,7 @@ impl Row for version_page::Row {
                 &self
                     .prs
                     .iter()
-                    .map(|p| p.text.as_str())
+                    .map(|p| p.pr_ref.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
@@ -289,8 +289,8 @@ impl Row for AppRelease {
             "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
             "state" => Val::word(&self.state),
-            "reached" => Val::word(&self.reached_text),
-            "fixing" => Val::word(&self.fixing),
+            "reached" => Val::word(self.reached_text.full()),
+            "fixing" => Val::word(&self.fixers),
             "cuts" => Val::Num(self.page.as_ref().map_or(0, |p| p.cuts.len()) as f64),
             _ => Val::None,
         }

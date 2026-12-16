@@ -138,6 +138,7 @@ key filed
 key finished
 key firing
 key fixer
+key fixers # the agent sessions fixing a red cut, joined (version_page.rs)
 key flag
 key flow_id # a Flows table row's name, which the flow and picture routes find it by (stack.rs)
 key focus_until
@@ -293,6 +294,7 @@ key recommended
 key record
 key red_key
 key reference
+key register_url # the https URL the widget app registers for pushes at (widget_doc.rs)
 key rel
 key release_from
 key repo
@@ -465,27 +467,3 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open tokens.rs gateway_error_line 1
-open tokens.rs name 2
-open tokens.rs tool_error_line 1
-open tokens.rs why 1
-open transcript.rs name 1
-open transcript.rs text 1
-open version_page.rs cut_text 1
-open version_page.rs due_text 1
-open version_page.rs fixing 1
-open version_page.rs opened_text 1
-open version_page.rs reached_text 1
-open version_page.rs rows_note 1
-open version_page.rs text 2
-open vitals.rs head 1
-open vitals.rs line 1
-open vitals.rs parts 1
-open vitals.rs question 1
-open widget_doc.rs register 1
-open workload.rs head 1
-open workload.rs no_split_note 1
-open workload.rs notes 1
-open workload.rs other_line 1
-open workload.rs sub 1
-open workload.rs value 1

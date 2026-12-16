@@ -636,9 +636,9 @@ function versionPage() {
   if (!p) return head(esc(version)) + down + (vrst.err ? "" : `<div class="empty">reading...</div>`);
   const b = p.bar, total = b.done + b.doing + b.open + b.dropped;
   const bar = total ? `<div class="kbar">${VER_BAR.map(([k, c]) => (b[k] ? `<i class="${c}" style="flex:${b[k]}" title="${b[k]} ${k}"></i>` : "")).join("")}</div>` : "";
-  const facts = `<div class="panel"><div class="cline"><b>Cut</b> ${esc(p.cut_text)} <b>Opened</b> ${esc(p.opened_text)} <b>Due</b> ${esc(p.due_text)}</div>${bar}` +
+  const facts = `<div class="panel"><div class="cline"><b>Cut</b> ${esc(shownFull(p.cut_text))} <b>Opened</b> ${esc(shownFull(p.opened_text))} <b>Due</b> ${esc(shownFull(p.due_text))}</div>${bar}` +
     `<div class="cline muted">${VER_BAR.map(([k]) => `${b[k]} ${k}`).join(", ")}</div></div>`;
-  const rows = secHead("", "Rows", relN("rows")) + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") + relList("rows", "No row names this version.");
+  const rows = secHead("", "Rows", relN("rows")) + (shownFull(p.rows_note) ? `<div class="cline muted">${esc(shownFull(p.rows_note))}</div>` : "") + relList("rows", "No row names this version.");
   const apps = secHead("", "Apps", relN("apps")) + relList("apps", "No app has a cut of it.");
   // Each app's cut as its release page draws it: the pipeline; every app's cuts are one table above.
   const pipes = p.apps.filter((a) => a.page).map((a) => secHead("", `${a.app} ${a.tag}`, undefined, a.level) + relPipeline(a.page, "h3")).join("");
@@ -659,7 +659,7 @@ const REL_APP_CELLS = {
   app: (a) => td("", a.href ? `<a href="${esc(a.href)}">${esc(a.app)}</a>` : esc(a.app)),
   tag: (a) => td("", esc(a.tag || "-")),
   state: (a) => td("", statePill(a.state, a.level)),
-  reached: (a) => td("wrap muted", esc(a.reached_text || "-")),
+  reached: (a) => td("wrap muted", esc(shownFull(a.reached_text) || "-")),
   fixing: (a) => td("", a.fixing ? esc(a.fixing) : `<span class="muted">-</span>`),
   cuts: (a) => td("n", vrst.data?.page?.apps.find((x) => x.app === a.app)?.page?.cuts.length || 0),
 };

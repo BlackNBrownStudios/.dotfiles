@@ -378,30 +378,31 @@ impl Row for HostSpace {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Stat {
     pub name: &'static str,
-    pub value: String,
-    pub sub: String,
+    pub value: Shown,
+    /// The value's unit (`busy`, `free`), empty when the name says it.
+    pub sub: Shown,
     pub warn: bool,
 }
 
 impl Stat {
-    fn new(name: &'static str, value: String, sub: &str) -> Stat {
+    fn new(name: &'static str, value: &str, sub: &str) -> Stat {
         Stat {
             name,
-            value,
-            sub: sub.into(),
+            value: Shown::note(value),
+            sub: Shown::sub(sub),
             warn: false,
         }
     }
 
     /// A figure with no reading: `no data` and no unit.
     fn unread(name: &'static str) -> Stat {
-        Stat::new(name, NO_DATA.into(), "")
+        Stat::new(name, NO_DATA, "")
     }
 
     /// `cores 54 of 236 busy`: the name, the value, then its unit.
     fn words(&self) -> String {
         let name = self.name.to_lowercase();
-        [name.as_str(), &self.value, &self.sub]
+        [name.as_str(), self.value.text(), self.sub.text()]
             .into_iter()
             .filter(|w| !w.is_empty())
             .collect::<Vec<_>>()
@@ -453,17 +454,18 @@ pub struct Space {
     /// (`Space::words`), so the web does not get them; the no-split note, the no-owner note and the
     /// line of column notes, each its own line under the table.
     #[serde(skip)]
-    pub head: String,
+    pub head: Shown,
     /// The head as typed figures: cores, memory, disk, the machines read and other's share.
     pub stats: Vec<Stat>,
     #[serde(skip)]
-    pub other_line: String,
+    pub other_line: Shown,
     #[serde(skip)]
     pub other_warn: bool,
-    pub no_split_note: String,
-    #[serde(serialize_with = "crate::display::as_text")]
+    pub no_split_note: Shown,
     pub no_owner_note: Shown,
-    pub notes: String,
+    /// Each column's note led by its class (`apps: media 0.6`), kept as written: the cleaning
+    /// would take a class for a `type:` head and drop it.
+    pub notes: Shown,
 }
 
 impl Space {
@@ -493,19 +495,19 @@ impl Space {
     /// process there)`, each empty when no machine is in it, and the column notes.
     fn words(&mut self) {
         let [cores, mem, disk, read] = self.head_stats();
-        self.head = format!(
+        self.head = Shown::note(&format!(
             "{}, {}, {}, {} {} read",
             cores.words(),
             mem.words(),
             disk.words(),
             read.value,
             read.sub
-        );
+        ));
         self.stats = vec![cores, mem, disk, read];
         if let Some(s) = self.other_share {
-            let mut other = Stat::new("OTHER", format!("{}%", whole(s * 100.0)), "of busy");
+            let mut other = Stat::new("OTHER", &format!("{}%", whole(s * 100.0)), "of busy");
             other.warn = s >= OTHER_HIGH;
-            self.other_line = other.words();
+            self.other_line = Shown::note(&other.words());
             self.other_warn = other.warn;
             self.stats.push(other);
         }
@@ -513,38 +515,41 @@ impl Space {
             [] => String::new(),
             _ => format!("{name}: {} ({why})", hosts.join(", ")),
         };
-        self.no_split_note = note(&self.no_split, "no split", "no node inventory there");
+        self.no_split_note =
+            Shown::note(&note(&self.no_split, "no split", "no node inventory there"));
         self.no_owner_note = Shown::note(&note(
             &self.no_owner,
             "no owner reading",
             "other names no process there",
         ));
-        self.notes = self
-            .columns
-            .iter()
-            .filter(|c| !c.note.is_empty())
-            .map(|c| format!("{}: {}", c.class, c.note.text()))
-            .collect::<Vec<_>>()
-            .join("; ");
+        self.notes = Shown::note_kept(
+            &self
+                .columns
+                .iter()
+                .filter(|c| !c.note.is_empty())
+                .map(|c| format!("{}: {}", c.class, c.note.text()))
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
     }
 
     /// Cores busy, memory, disk free and the machines read, each `no data` without its reading.
     fn head_stats(&self) -> [Stat; 4] {
         let cores = match (self.cores_busy, self.cores) {
             (Some(b), Some(c)) => {
-                Stat::new("CORES", format!("{} of {}", short(b), whole(c)), "busy")
+                Stat::new("CORES", &format!("{} of {}", short(b), whole(c)), "busy")
             }
             _ => Stat::unread("CORES"),
         };
         let mem = match (self.mem_used, self.mem_total) {
-            (Some(u), Some(t)) => Stat::new("MEM", pair(u, t, " of "), ""),
+            (Some(u), Some(t)) => Stat::new("MEM", &pair(u, t, " of "), ""),
             _ => Stat::unread("MEM"),
         };
         let disk = match (self.disk_avail, self.disk_size) {
-            (Some(a), Some(s)) => Stat::new("DISK", pair(a, s, " of "), "free"),
+            (Some(a), Some(s)) => Stat::new("DISK", &pair(a, s, " of "), "free"),
             _ => Stat::unread("DISK"),
         };
-        let read = Stat::new("READ", format!("{} of {}", self.read, self.of), "machines");
+        let read = Stat::new("READ", &format!("{} of {}", self.read, self.of), "machines");
         [cores, mem, disk, read]
     }
 }
@@ -1008,7 +1013,7 @@ mod tests {
         let tiles: Vec<(&str, &str, &str)> = s
             .stats
             .iter()
-            .map(|t| (t.name, t.value.as_str(), t.sub.as_str()))
+            .map(|t| (t.name, t.value.text(), t.sub.text()))
             .collect();
         assert_eq!(
             tiles[..4],
@@ -1081,7 +1086,7 @@ mod tests {
         assert!((other.cores.unwrap() - (0.3 + 0.2 + 0.8 + 0.5)).abs() < 1e-9);
         // victus' other cell holds its own other plus the folded apps
         assert_eq!(s.host("victus").unwrap().cells["other"], "1.0");
-        assert!(s.notes.contains("other: also holds apps, agents"));
+        assert!(s.notes.full().contains("other: also holds apps, agents"));
     }
 
     #[test]
@@ -1125,7 +1130,11 @@ mod tests {
         assert_eq!(r.cells["disk"], "410G/1.8T");
         assert_eq!(r.cells["top"], "agents 0.5");
         assert_eq!(s.host("mini").unwrap().cells["mem"], NO_DATA);
-        assert!(s.head.contains("disk 410G of 1.8T free"), "{}", s.head);
+        assert!(
+            s.head.full().contains("disk 410G of 1.8T free"),
+            "{}",
+            s.head
+        );
     }
 
     #[test]
@@ -1137,7 +1146,7 @@ mod tests {
         assert!(s.other_warn);
         let other = s.stats.last().unwrap();
         assert_eq!(
-            (other.name, other.value.as_str(), other.warn),
+            (other.name, other.value.text(), other.warn),
             ("OTHER", "28%", true)
         );
         let mut r = rows();
@@ -1195,7 +1204,10 @@ mod tests {
         cc.retain(|s| !(s.label("__name__") == "cc:host_inventory" && s.label("host") == "victus"));
         let (machines, _) = crate::machines::build(&i);
         let s = build(&i, &machines);
-        assert_eq!(s.head.rsplit(", ").next().unwrap(), "1 of 3 machines read");
+        assert_eq!(
+            s.head.full().rsplit(", ").next().unwrap(),
+            "1 of 3 machines read"
+        );
         assert_eq!(s.no_split, ["mini", "victus"]);
         assert!(s.host("victus").unwrap().in_state("no split"));
     }
