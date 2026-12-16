@@ -224,7 +224,7 @@ const PROV_KEYS = ["provider", "state", "incident"];
 const providers = (o = {}) => ({
   level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
   rows: [
-    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
+    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: { role: "title", text: "Actions down" }, impact: "critical", url: "https://stspg.io/x" }] },
     { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
   ],
   table: { ...tbl([{}, {}], PROV_KEYS).table, links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },

@@ -1088,7 +1088,7 @@ pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
 
 /// The lab project an item belongs to, by the rules in the module doc.
 fn owner(i: &Item, labs: &[&str]) -> Option<String> {
-    let row = i.row.as_deref().and_then(|r| r.split(':').next());
+    let row = i.row_id.as_deref().and_then(|r| r.split(':').next());
     [row, Some(i.project.as_str())]
         .into_iter()
         .flatten()

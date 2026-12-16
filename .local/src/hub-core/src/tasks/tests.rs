@@ -186,7 +186,7 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     f.rows[1].id = Some("de-2".into());
     f.rows[2].id = Some("de-1".into());
     let item = |row: &str, state| crate::queue::Item {
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         state,
         ..Default::default()
     };

@@ -1300,7 +1300,7 @@ fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
 fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
     let mut q = crate::flow::tests::queue();
     q.verdict = Some(crate::queue_verdict::Verdict {
-        paused: Some("load 37 is over its cap of 36".into()),
+        paused: Some(crate::display::Shown::note("load 37 is over its cap of 36")),
         ..Default::default()
     });
     let c = queue(&q, None, 1000);

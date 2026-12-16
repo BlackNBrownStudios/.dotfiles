@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::links::Link;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
@@ -24,10 +25,12 @@ pub const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own ca
 /// One open incident on a component we use, as provider-status names it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Incident {
-    pub name: String,
-    /// minor, major or critical (Statuspage's words; AWS's status mapped onto them).
-    #[serde(default)]
-    pub impact: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub name: Shown,
+    /// minor, major or critical (Statuspage's words; AWS's status mapped onto them), sent as
+    /// `impact`.
+    #[serde(default, rename = "impact")]
+    pub severity: String,
     #[serde(default)]
     pub url: Option<String>,
 }
@@ -35,7 +38,9 @@ pub struct Incident {
 /// One roster row's verdict.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Provider {
-    pub name: String,
+    /// The roster's name for it (`GitHub`), sent as `name`.
+    #[serde(rename = "name")]
+    pub provider: String,
     #[serde(default)]
     pub kind: String,
     /// The provider's status page.
@@ -57,7 +62,7 @@ impl Provider {
                 if self
                     .incidents
                     .iter()
-                    .any(|i| matches!(i.impact.as_str(), "major" | "critical")) =>
+                    .any(|i| matches!(i.severity.as_str(), "major" | "critical")) =>
             {
                 Level::Bad
             }
@@ -72,10 +77,10 @@ impl Provider {
             "incident" if !self.incidents.is_empty() => self
                 .incidents
                 .iter()
-                .map(|i| format!("{}: {} ({})", self.name, i.name, i.impact))
+                .map(|i| format!("{}: {} ({})", self.provider, i.name.full(), i.severity))
                 .collect(),
-            "unreachable" => vec![format!("{}: feed not read", self.name)],
-            s => vec![format!("{}: {s}", self.name)],
+            "unreachable" => vec![format!("{}: feed not read", self.provider)],
+            s => vec![format!("{}: {s}", self.provider)],
         }
     }
 }
@@ -102,12 +107,12 @@ impl Row for Provider {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "provider" => Val::Text(self.name.clone()),
+            "provider" => Val::Text(self.provider.clone()),
             "state" => Val::Text(self.state.clone()),
             "incident" => Val::Text(
                 self.incidents
                     .iter()
-                    .map(|i| format!("{} ({})", i.name, i.impact))
+                    .map(|i| format!("{} ({})", i.name.full(), i.severity))
                     .collect::<Vec<_>>()
                     .join("; "),
             ),
@@ -136,16 +141,20 @@ pub struct Providers {
     /// When provider-status answered, unix seconds; 0 when it did not.
     pub at: i64,
     /// Why there are no rows: provider-status could not run, or printed no roster.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub error: Option<Shown>,
     pub rows: Vec<Provider>,
 }
 
 impl Providers {
     /// No answer, and why.
-    pub fn failed(e: impl Into<String>) -> Self {
+    pub fn failed(e: impl AsRef<str>) -> Self {
         Self {
-            error: Some(e.into()),
+            error: Some(Shown::note(e.as_ref())),
             ..Default::default()
         }
     }
@@ -171,7 +180,7 @@ impl Providers {
     /// feed, or why nothing was read. Empty when every provider is ok.
     pub fn says(&self) -> Vec<String> {
         match &self.error {
-            Some(e) => vec![format!("provider-status not read: {e}")],
+            Some(e) => vec![format!("provider-status not read: {}", e.full())],
             None if self.rows.is_empty() => vec!["provider-status not read".into()],
             None => self.rows.iter().flat_map(Provider::says).collect(),
         }
@@ -299,7 +308,7 @@ mod tests {
     #[test]
     fn an_incident_leads_and_names_itself() {
         let p = parse(1, OUT, 100);
-        let names: Vec<_> = p.rows.iter().map(|r| r.name.as_str()).collect();
+        let names: Vec<_> = p.rows.iter().map(|r| r.provider.as_str()).collect();
         assert_eq!(names, ["GitHub", "AWS", "Claude"]);
         assert_eq!(p.level(), Level::Bad);
         assert_eq!(p.doc()["level"], "bad");

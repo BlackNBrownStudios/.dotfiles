@@ -897,8 +897,8 @@ fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
         slug: slug.into(),
         state,
         project: project.into(),
-        task: format!("Do {slug}."),
-        row: row.map(String::from),
+        item_text: format!("Do {slug}."),
+        row_id: row.map(String::from),
         ..Default::default()
     }
 }
@@ -986,10 +986,10 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     let ago = |h: i64| (now - chrono::Duration::hours(h)).to_rfc3339();
     // Queued 50h ago, released from its hold 30h ago: it has been ready 30h.
     let mut ready_old = item("r1", State::Queued, "trader", None);
-    ready_old.queued = Some(ago(50));
+    ready_old.filed = Some(ago(50));
     ready_old.ready = Some(ago(30));
     let mut ready_new = item("r2", State::Queued, "trader", None);
-    ready_new.queued = Some(ago(2));
+    ready_new.filed = Some(ago(2));
     let mut today = item("t", State::Done, "trader", None);
     // An older minute stamp, no seconds and no zone, still reads as UTC.
     today.finished = Some(
@@ -999,7 +999,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     );
     today.status = Some("ok".into());
     today.merged = Some("abc123".into());
-    today.outcome = Some("landed".into());
+    today.result = Some("landed".into());
     // Closed today too: a check (ok, no merge) and a failed run with a merge, which counts
     // in neither.
     let mut check = item("k", State::Done, "trader", None);
@@ -1007,7 +1007,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     let mut failed = item("f", State::Done, "trader", None);
     (failed.finished, failed.status) = (Some(ago(0)), Some("failed".into()));
     failed.merged = Some("def456".into());
-    failed.outcome = Some("failed".into());
+    failed.result = Some("failed".into());
     let mut before = item("y", State::Done, "trader", None);
     before.finished = Some(ago(48));
     let q = Queue {

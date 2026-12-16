@@ -103,7 +103,7 @@ mod tests {
             slug: slug.into(),
             state: State::Done,
             project: project.into(),
-            task: format!("fix(x): {slug}"),
+            item_text: format!("fix(x): {slug}"),
             finished: Some(at.into()),
             status: Some(status.into()),
             ..Item::default()

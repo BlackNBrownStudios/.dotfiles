@@ -518,7 +518,7 @@ mod tests {
             slug: "s1".into(),
             state: State::Running,
             project: "dotfiles".into(),
-            row: Some("dotfiles:ar-1".into()),
+            row_id: Some("dotfiles:ar-1".into()),
             ..Item::default()
         }];
         let inbox = [Line {

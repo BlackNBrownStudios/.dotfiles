@@ -437,6 +437,11 @@ pub mod read {
         with_opt(d, Role::Title, Shown::name)
     }
 
+    /// [`sub`] for an optional field, read as `note_opt` is.
+    pub fn sub_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Sub, Shown::sub)
+    }
+
     /// [`next`] for an optional field, read as `note_opt` is.
     pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Next, Shown::next)

@@ -1236,13 +1236,13 @@ impl App {
         std::thread::spawn(move || {
             let add = hub_core::queue::Add {
                 project: fix.project.into(),
-                task: fix.item_text,
+                item_text: fix.item_text,
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
             queuedue::forget_memo(runner.as_ref());
             audited(
-                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.task })),
+                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
                 &r,
             );
             let _ = tx.send(Msg::FixQueued(name, r));

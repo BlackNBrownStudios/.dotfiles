@@ -805,7 +805,7 @@ pub(crate) fn tmux_name(s: &str) -> &str {
 /// The board row a queue item works, `<project>:<id>`: its ledger `row`, else its `from:
 /// board:<project>:<id>`.
 fn item_row(i: &Item) -> Option<&str> {
-    i.row
+    i.row_id
         .as_deref()
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
 }

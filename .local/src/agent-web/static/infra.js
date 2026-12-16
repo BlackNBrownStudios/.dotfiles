@@ -396,7 +396,7 @@ const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incide
 const PROV_CELLS = {
   provider: (r, l) => td("", tblLink(l.provider, r.name)),
   state: (r) => td("", statePill(r.state, r.level)),
-  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
+  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${shownFull(i.name)} (${i.impact})`).join("; "))),
 };
 const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");
 function providersSection(p) {

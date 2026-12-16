@@ -206,7 +206,7 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     let open = |slug: &str, state, task: &str| queue::Item {
         slug: slug.into(),
         state,
-        task: task.into(),
+        item_text: task.into(),
         ..Default::default()
     };
     i.queue.as_mut().unwrap().items = vec![
@@ -733,7 +733,7 @@ fn item(slug: &str, row: &str, priority: &str) -> Item {
     Item {
         slug: slug.into(),
         priority: priority.into(),
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         ..Default::default()
     }
 }
@@ -1198,7 +1198,7 @@ fn overnight_says_who_cancelled_how_many_and_how_many_the_human_asked_for() {
         it.state = State::Done;
         it.status = Some("cancelled".into());
         it.cancelled_by = by.map(Into::into);
-        it.cancel_why = why.map(Into::into);
+        it.cancel_why = why.map(crate::display::Shown::note);
         it.from = Some(from.into());
         it
     };

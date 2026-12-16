@@ -276,10 +276,10 @@ fn trip(at: &str, w: &str) -> String {
 fn fix(slug: &str, red: &str, queued: &str, finished: Option<&str>, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
-        red: red.into(),
-        queued: Some(queued.into()),
+        red_key: red.into(),
+        filed: Some(queued.into()),
         finished: finished.map(String::from),
-        outcome: outcome.into(),
+        result: outcome.into(),
         ..Red::default()
     }
 }
@@ -422,11 +422,11 @@ fn item(slug: &str, from: Option<&str>, queued: &str, finished: Option<&str>) ->
         slug: slug.into(),
         project: "dotfiles".into(),
         from: from.map(String::from),
-        queued: Some(queued.into()),
+        filed: Some(queued.into()),
         started: Some(queued.into()),
         finished: finished.map(String::from),
         status: finished.map(|_| "ok".into()),
-        task: "Do the thing\nmore".into(),
+        item_text: "Do the thing\nmore".into(),
         ..Item::default()
     }
 }

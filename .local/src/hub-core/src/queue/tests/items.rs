@@ -63,7 +63,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
         priority: "normal".into(),
         tags: "night".into(),
         run: run.into(),
-        task: task.into(),
+        item_text: task.into(),
         ..Add::default()
     };
     let args = add_argv(&job("game-build  cut 0.5.6 abc1234", "")).unwrap();
@@ -90,7 +90,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
 #[test]
 fn add_holds_after_items() {
     let mut a = add_of("dotfiles", "", "", "", "x");
-    a.after = "ar-7149, 20261130-fix-x".into();
+    a.deps = "ar-7149, 20261130-fix-x".into();
     let args = add_argv(&a).unwrap();
     assert_eq!(
         args[args.len() - 6..],
@@ -103,7 +103,7 @@ fn add_holds_after_items() {
             "x"
         ]
     );
-    a.after = "ar-1 --force".into();
+    a.deps = "ar-1 --force".into();
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
@@ -192,7 +192,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
     let i = Item {
         slug: "ops-center-p6".into(),
         project: "dotfiles".into(),
-        row: Some("agent-runtime:ar-1726".into()),
+        row_id: Some("agent-runtime:ar-1726".into()),
         session: Some("lab:dotfiles-agent-21".into()),
         pr: Some("Kblack0610-lab/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
         ..Item::default()
@@ -200,7 +200,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
     let got: Vec<(&str, String, String)> = i
         .links()
         .into_iter()
-        .map(|l| (l.what, l.text, l.link.href()))
+        .map(|l| (l.what, l.text.full().to_string(), l.link.href()))
         .collect();
     let want = |w, t: &str, h: &str| (w, t.to_string(), h.to_string());
     assert_eq!(
@@ -337,8 +337,8 @@ fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
 #[test]
 fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
     let item = |title: &str, task: &str| Item {
-        header: title.into(),
-        task: task.into(),
+        header_text: title.into(),
+        item_text: task.into(),
         ..Item::default()
     };
     assert_eq!(item("Fix the page", "long task").title(), "Fix the page");
@@ -379,14 +379,17 @@ fn a_parsed_plan_items_title_is_capped_and_an_untitled_one_uses_its_task() {
             "plan": plan.to_str().unwrap(), "task": "Sixth thing. Read the plan."});
     let bare = parse(&bare.to_string()).remove(0);
     assert_eq!(
-        (bare.title(), bare.plan_label.as_deref()),
+        (bare.title(), bare.plan_label.as_ref().map(Shown::full)),
         ("Sixth thing".into(), Some("Systems you can see P6")),
         "an item with no title header is titled by its task, its plan and phase beside it"
     );
     let long = serde_json::json!({"slug": "p5", "state": "queued", "phases": "5",
             "plan": plan.to_str().unwrap(), "title": "word ".repeat(40)});
     let long = parse(&long.to_string()).remove(0);
-    assert_eq!(long.plan_label.as_deref(), Some("Systems you can see P5"));
+    assert_eq!(
+        long.plan_label.as_ref().map(Shown::full),
+        Some("Systems you can see P5")
+    );
     let long = long.title();
     assert!(
         long.starts_with("word") && long.chars().count() <= TITLE_MAX + 3,
@@ -800,10 +803,10 @@ fn the_board_row_is_the_items_row_else_the_row_it_was_promoted_from() {
         ..Default::default()
     };
     assert_eq!(i.board_row(), Some(("trader", "tr-9")));
-    i.row = Some("agent-runtime:ar-1".into());
+    i.row_id = Some("agent-runtime:ar-1".into());
     assert_eq!(i.board_row(), Some(("agent-runtime", "ar-1")));
     // An empty row falls back; a promotion from anything but a board row is no row.
-    i.row = Some(String::new());
+    i.row_id = Some(String::new());
     i.from = Some("ask:abc".into());
     assert_eq!(i.board_row(), None);
     i.from = Some("board:tr-9".into());

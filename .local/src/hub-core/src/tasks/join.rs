@@ -98,7 +98,7 @@ fn put_item(r: &mut Row, i: &Item) {
     r.started = i.started.clone().filter(|s| !s.is_empty());
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
-    r.plan = i.plan_label.clone();
+    r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
     if let Some((label, url)) = i.pr_link() {
@@ -151,9 +151,9 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let Some(c) = cands.get(&lower(p, id)) else {
         return;
     };
-    r.why = Some(c.why.clone()).filter(|s| !s.is_empty());
+    r.why = Some(c.why.full().to_string()).filter(|s| !s.is_empty());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
-    r.blocked = c.blocked.clone();
+    r.blocked = c.blocked.iter().map(|b| b.full().to_string()).collect();
     r.order = Some(c.rank as u64);
     r.start = Some(c.start_label()).filter(|s| !s.is_empty());
 }
@@ -173,14 +173,14 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             .kind
             .clone()
             .filter(|k| !k.is_empty())
-            .or_else(|| crate::text::clean(&i.task).kind),
+            .or_else(|| crate::text::clean(&i.item_text).kind),
         area: i.area.clone(),
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
         size: i.size.clone(),
         points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
-        text: i.task.clone(),
+        text: i.item_text.clone(),
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
@@ -375,8 +375,8 @@ mod tests {
             slug: slug.into(),
             state,
             project: "dotfiles".into(),
-            row: row.map(|r| format!("dotfiles:{r}")),
-            task: format!("task {slug}"),
+            row_id: row.map(|r| format!("dotfiles:{r}")),
+            item_text: format!("task {slug}"),
             ..Item::default()
         }
     }
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
 
         let wired = Item {
-            row: Some("dotfiles:ar-2".into()),
+            row_id: Some("dotfiles:ar-2".into()),
             ..solo
         };
         let sent = Row {
@@ -595,10 +595,10 @@ mod tests {
         use crate::worklog::Window;
         let f = feed(vec![], vec![]);
         let mut i = item("shipped", State::Done, None);
-        i.task = "fix(hub): the jump arc".into();
+        i.item_text = "fix(hub): the jump arc".into();
         i.finished = Some("2026-12-03T08:30:00Z".into());
         i.status = Some("failed".into());
-        i.plan_label = Some("a-plan P2".into());
+        i.plan_label = Some(crate::display::Shown::sub("a-plan P2"));
         i.cost_usd = Some(1.5);
         i.pr = Some("Kblack0610-lab/.dotfiles#12, #13".into());
         let all_done = all(&Sources {
@@ -698,7 +698,7 @@ mod tests {
         let c = Candidate {
             project: "dotfiles".into(),
             key: "ar-1".into(),
-            why: "stale".into(),
+            why: crate::display::Shown::note("stale"),
             ..Candidate::default()
         };
         let running = [item("a", State::Running, Some("ar-1"))];
@@ -712,9 +712,9 @@ mod tests {
         let c = Candidate {
             project: "Dotfiles".into(),
             key: "ar-1".into(),
-            why: "due today".into(),
+            why: crate::display::Shown::note("due today"),
             verdict: "pick".into(),
-            blocked: vec!["no worker covers trader".into()],
+            blocked: vec![crate::display::Shown::note("no worker covers trader")],
             ..Candidate::default()
         };
         let rows = run(&f, &[], &[], &[c]);

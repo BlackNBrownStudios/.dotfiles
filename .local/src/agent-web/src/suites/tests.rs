@@ -410,7 +410,7 @@ fn quarantined_builds() -> Builds {
     let held = |test: &str, row: &str, days_left: i64| Held {
         test: test.into(),
         ends: "2026-11-20".into(),
-        row: row.into(),
+        row_id: row.into(),
         owner: format!("{row} fix: it"),
         days_left,
     };
@@ -421,7 +421,7 @@ fn quarantined_builds() -> Builds {
             report: Some(Report {
                 entries: 3,
                 rows: vec![OwnerRow {
-                    row: "ucp-2".into(),
+                    row_id: "ucp-2".into(),
                     entries: 1,
                     ends: "2026-11-11".into(),
                     days_left: -1,

@@ -472,10 +472,10 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         });
         out.push(clip_line(
             Line::from(vec![
-                Span::styled(format!("  {:<11}", f.outcome.to_uppercase()), style),
+                Span::styled(format!("  {:<11}", f.result.to_uppercase()), style),
                 Span::raw(format!(
                     "  {}{}  {}{pr}  ",
-                    f.red,
+                    f.red_key,
                     if f.project.is_empty() {
                         String::new()
                     } else {
@@ -483,7 +483,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                     },
                     // The ticket, the board row the fix works as, then the queue item `i` opens
                     // when its slug differs; the slug alone when it names no row.
-                    match f.row.as_deref().filter(|r| *r != f.slug) {
+                    match f.row_id.as_deref().filter(|r| *r != f.slug) {
                         Some(row) => format!("{row} ({})", f.slug),
                         None => f.slug.clone(),
                     }

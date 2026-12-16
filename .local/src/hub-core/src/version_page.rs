@@ -660,7 +660,7 @@ mod tests {
     fn item(slug: &str, row: &str, state: State, session: Option<&str>, pr: Option<&str>) -> Item {
         Item {
             slug: slug.into(),
-            row: Some(row.into()),
+            row_id: Some(row.into()),
             state,
             session: session.map(String::from),
             pr: pr.map(String::from),

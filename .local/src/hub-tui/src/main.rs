@@ -796,7 +796,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            r.repo, r.row, r.entries, r.ends, r.days_left
+            r.repo, r.row_id, r.entries, r.ends, r.days_left
         );
     }
     for e in soon.stderr() {

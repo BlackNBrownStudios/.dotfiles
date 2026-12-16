@@ -8,7 +8,7 @@ fn running_item(slug: &str, title: &str) -> Item {
         slug: slug.into(),
         state: State::Running,
         project: "p".into(),
-        task: format!("Do {slug}."),
+        item_text: format!("Do {slug}."),
         title: crate::display::Shown::name(title),
         ..Default::default()
     }

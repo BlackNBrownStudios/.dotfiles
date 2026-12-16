@@ -535,8 +535,8 @@ fn watch(name: &str, state: &str) -> Watch {
 fn red(slug: &str, what: &str, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
-        red: what.into(),
-        outcome: outcome.into(),
+        red_key: what.into(),
+        result: outcome.into(),
         ..Default::default()
     }
 }

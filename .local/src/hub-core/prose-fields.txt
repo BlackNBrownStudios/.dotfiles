@@ -146,6 +146,7 @@ key groups
 key harness
 key harnesses
 key hash
+key header_text
 key held_kind
 key held_until
 key host
@@ -223,6 +224,7 @@ key pane
 key parent
 key parked_until
 key part
+key partial_flag
 key path
 key paths
 key pattern_keys
@@ -267,6 +269,7 @@ key reasons
 key receivers
 key recommended
 key record
+key red_key
 key reference
 key rel
 key release_from
@@ -430,37 +433,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open providers.rs error 1
-open providers.rs impact 1
-open providers.rs name 2
-open quarantine.rs error 1
-open quarantine.rs left 1
-open quarantine.rs row 4
-open queue.rs after 1
-open queue.rs cancel_why 1
-open queue.rs header 1
-open queue.rs outcome 1
-open queue.rs partial 1
-open queue.rs plan_label 1
-open queue.rs queued 1
-open queue.rs row 1
-open queue.rs task 1
-open queue.rs text 1
-open queue/candidates.rs blocked 1
-open queue/candidates.rs text 1
-open queue/candidates.rs why 1
-open queue/sessions.rs reason 1
-open queue/write.rs after 1
-open queue/write.rs task 1
-open queue_verdict.rs act 1
-open queue_verdict.rs error 1
-open queue_verdict.rs paused 1
-open queue_verdict.rs text 1
-open reds.rs cause 1
-open reds.rs outcome 1
-open reds.rs queued 1
-open reds.rs red 1
-open reds.rs row 1
 open release_graph.rs at_text 1
 open release_graph.rs error 6
 open release_graph.rs head 1

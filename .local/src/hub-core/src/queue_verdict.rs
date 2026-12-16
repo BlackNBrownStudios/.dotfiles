@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
@@ -53,11 +54,11 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
     let mut folded = false;
     let shown = exceptions
         .iter()
-        .map(|e| match e.text == g {
+        .map(|e| match e.text.full() == Shown::note(g).full() {
             true => {
                 folded = true;
                 Line {
-                    text: format!("{g}. {i}"),
+                    text: Shown::note(&format!("{g}. {i}")),
                     ..e.clone()
                 }
             }
@@ -206,13 +207,13 @@ pub struct Verdict {
     /// Every exception in the order raised; `head` is the worst of them.
     pub exceptions: Vec<Line>,
     /// The gate that held the last pass in words, when one did.
-    pub paused: Option<String>,
+    pub paused: Option<Shown>,
     /// Each account with no room and why, when the account gate held the pass.
     pub accounts: Vec<(String, String)>,
     /// The source host's facts by `<kind>.<key>`: counts, 0/1s and epochs, and the load and its cap.
     pub facts: BTreeMap<String, f64>,
     /// Why Prometheus could not be read; the verdict is then that one line.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
 }
 
 /// A line of the verdict as a surface draws it, an exception among them: the text, its Do (empty
@@ -220,8 +221,9 @@ pub struct Verdict {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub level: Level,
-    pub text: String,
-    pub act: String,
+    pub text: Shown,
+    /// Its Do, as a next; empty for none.
+    pub act: Shown,
     /// The page that shows the cause, a `#tab/section` link; empty for none.
     pub to: String,
     /// The runner whose Run now answers the line ([`run`]); empty for none.
@@ -245,8 +247,8 @@ impl Line {
     fn of(level: Level, text: String, key: &str) -> Line {
         Line {
             level,
-            text,
-            act: act(key).into(),
+            text: Shown::note(&text),
+            act: Shown::next(act(key)),
             to: to(key).into(),
             run: run(key),
             node: node(key),
@@ -257,8 +259,8 @@ impl Line {
     fn plain(level: Level, text: String) -> Line {
         Line {
             level,
-            text,
-            act: String::new(),
+            text: Shown::note(&text),
+            act: Shown::default(),
             to: String::new(),
             run: "",
             node: "",
@@ -267,9 +269,9 @@ impl Line {
 
     /// The line as one sentence with its Do after it, as the Queue tabs draw it.
     pub fn said(&self) -> String {
-        match self.act.as_str() {
-            "" => format!("{}.", self.text),
-            act => format!("{}. {act}.", self.text),
+        match self.act.full() {
+            "" => format!("{}.", self.text.full()),
+            act => format!("{}. {act}.", self.text.full()),
         }
     }
 }
@@ -280,7 +282,7 @@ impl Verdict {
         match crate::prom::base().and_then(|b| crate::prom::instant(&b, &query())) {
             Ok(s) => Verdict::from_series(&s, now),
             Err(e) => Verdict {
-                error: Some(e),
+                error: Some(Shown::note(&e)),
                 ..Verdict::default()
             },
         }
@@ -473,7 +475,7 @@ impl Verdict {
         }
         Verdict {
             exceptions: ex,
-            paused,
+            paused: paused.map(|p| Shown::note(&p)),
             accounts: accounts_of,
             ..v
         }
@@ -503,7 +505,10 @@ impl Verdict {
         ready: impl FnOnce() -> R,
     ) -> Vec<Line> {
         if let Some(e) = &self.error {
-            return vec![Line::plain(Level::Warn, format!("No flow verdict: {e}"))];
+            return vec![Line::plain(
+                Level::Warn,
+                format!("No flow verdict: {}", e.full()),
+            )];
         }
         let head = self.head();
         let starved = self.starved_dispatch();
@@ -534,22 +539,23 @@ impl Verdict {
                 out.push(Line {
                     to: UP_NEXT.into(),
                     node: "dispatch",
-                    ..Line::plain(Level::Warn, format!("Paused: {p}"))
+                    ..Line::plain(Level::Warn, format!("Paused: {}", p.full()))
                 });
             }
         }
-        // An account name stays as it is written.
+        // An account name stays as it is written: a clean takes a lead like `max-2:` for an id.
         out.extend(self.accounts.iter().map(|(a, why)| Line {
+            text: Shown::note_led(a, Shown::note(&format!("no room, {why}")).full()),
             to: "#costs/limits".into(),
             node: "dispatch",
-            ..Line::plain(Level::Nodata, format!("{a}: no room, {why}"))
+            ..Line::plain(Level::Nodata, String::new())
         }));
         out
     }
 
     /// The line `from_series` raised for a gate pause that starved the queue (no hold), when one did.
     fn gate_starve(&self) -> Option<String> {
-        let gate = self.paused.as_deref();
+        let gate = self.paused.as_ref().map(Shown::full);
         gate.filter(|_| self.starved_dispatch() && self.held() == 0)
             .map(gate_pause)
     }
@@ -733,9 +739,9 @@ pub(crate) mod tests {
             .iter()
             .map(|l| {
                 if l.act.is_empty() {
-                    l.text.clone()
+                    l.text.full().to_string()
                 } else {
-                    format!("{} | {}", l.text, l.act)
+                    format!("{} | {}", l.text.full(), l.act.full())
                 }
             })
             .collect()
@@ -817,7 +823,7 @@ pub(crate) mod tests {
             "Run agentctl start fleet-dispatch, then read its verdicts"
         );
         assert_eq!(
-            (l[1].level, l[1].text.as_str()),
+            (l[1].level, l[1].text.full()),
             (Level::Red, "High item waiting 2h15m: fix(waybar): art")
         );
     }
@@ -910,10 +916,10 @@ pub(crate) mod tests {
         let l = twin.lines(Ready::default);
         let t = l
             .iter()
-            .find(|l| l.text.contains("two active files"))
+            .find(|l| l.text.full().contains("two active files"))
             .unwrap_or_else(|| panic!("{l:?}"));
         assert_eq!(
-            (t.level, t.act.as_str(), t.node, t.to.as_str()),
+            (t.level, t.act.full(), t.node, t.to.as_str()),
             (
                 Level::Red,
                 "Run fleet-dispatch starved",
@@ -922,7 +928,8 @@ pub(crate) mod tests {
             )
         );
         assert!(
-            !l.iter().any(|l| l.text.contains("does not say on what")),
+            !l.iter()
+                .any(|l| l.text.full().contains("does not say on what")),
             "{l:?}"
         );
     }
@@ -936,7 +943,7 @@ pub(crate) mod tests {
         ]);
         let l = fill.lines(Ready::default);
         assert_eq!(
-            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (l[0].text.full(), l[0].act.full(), l[0].node),
             (
                 "The fill held pass after pass on a board behind origin, with rows to pick",
                 "Run store-sync, which says why the store cannot reach origin",
@@ -955,7 +962,7 @@ pub(crate) mod tests {
         ]);
         let l = f.lines(Ready::default);
         assert_eq!(
-            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (l[0].text.full(), l[0].act.full(), l[0].node),
             (
                 "Dispatch starts are failing: more failed than started in the window",
                 "Run agentctl logs fleet-dispatch",
@@ -975,10 +982,10 @@ pub(crate) mod tests {
         let l = s.lines(Ready::default);
         let t = l
             .iter()
-            .find(|l| l.text.contains("STALLED"))
+            .find(|l| l.text.full().contains("STALLED"))
             .unwrap_or_else(|| panic!("{l:?}"));
         assert_eq!(
-            (t.level, t.act.as_str(), t.node, t.to.as_str()),
+            (t.level, t.act.full(), t.node, t.to.as_str()),
             (
                 Level::Red,
                 "Run fleet-sessions close",
@@ -987,7 +994,8 @@ pub(crate) mod tests {
             )
         );
         assert!(
-            !l.iter().any(|l| l.text.contains("does not say on what")),
+            !l.iter()
+                .any(|l| l.text.full().contains("does not say on what")),
             "{l:?}"
         );
     }
@@ -1001,7 +1009,7 @@ pub(crate) mod tests {
         ]);
         let l = rs.lines(Ready::default);
         assert_eq!(
-            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (l[0].text.full(), l[0].act.full(), l[0].node),
             (
                 "The row-state record failed to write on every pass, so no stuck row can be named",
                 "Run fleet-dispatch row-state --dry-run",
@@ -1020,7 +1028,7 @@ pub(crate) mod tests {
         let low = judge(&[kv[0], "summary_dispatch.starve_low=1"]);
         let l = low.lines(Ready::default);
         assert_eq!(
-            (l[0].text.as_str(), l[0].act.as_str(), l[0].node),
+            (l[0].text.full(), l[0].act.full(), l[0].node),
             (
                 "Up next ran low with rows to pick and no start",
                 "Run fleet-dispatch headroom",
@@ -1138,7 +1146,7 @@ pub(crate) mod tests {
     #[test]
     fn prometheus_unread_is_one_amber_line_never_flowing() {
         let v = Verdict {
-            error: Some("CC_PROM_URL is not set".into()),
+            error: Some(Shown::note("CC_PROM_URL is not set")),
             ..Verdict::default()
         };
         assert_eq!(v.level(), Level::Warn);
@@ -1208,7 +1216,7 @@ pub(crate) mod tests {
         assert_eq!(node("shepherd"), "running");
         assert_eq!(judge(&[]).lines(Ready::default)[0].node, "");
         let unread = Verdict {
-            error: Some("down".into()),
+            error: Some(Shown::note("down")),
             ..Verdict::default()
         };
         assert_eq!(unread.lines(Ready::default)[0].node, "");

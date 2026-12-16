@@ -61,8 +61,8 @@ fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
 fn red(slug: &str, key: &str, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
-        red: key.into(),
-        outcome: outcome.into(),
+        red_key: key.into(),
+        result: outcome.into(),
         ..Default::default()
     }
 }

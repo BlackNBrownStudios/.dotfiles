@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::releases::Level;
 use crate::table::{Row, Val};
@@ -31,7 +32,8 @@ pub struct File {
 pub struct Lane {
     pub repo: String,
     /// Why the last read failed; the lane keeps the numbers of the read before it.
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub report: Option<Report>,
     /// None until a finished nightly on the base uploaded its summary.
     pub nightly: Option<Nightly>,
@@ -56,8 +58,9 @@ pub struct Held {
     /// The NUnit fullname, as a results file names the test-case.
     pub test: String,
     pub ends: String,
-    /// The board row id that owns the fix (`ucp-1450`).
-    pub row: String,
+    /// The board row id that owns the fix (`ucp-1450`), sent as `row`.
+    #[serde(rename = "row")]
+    pub row_id: String,
     /// The owner field as the quarantine file has it, the row id and its title.
     pub owner: String,
     pub days_left: i64,
@@ -66,8 +69,9 @@ pub struct Held {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct OwnerRow {
-    /// The board row that owns the fix, as the quarantine file names it.
-    pub row: String,
+    /// The board row that owns the fix, as the quarantine file names it, sent as `row`.
+    #[serde(rename = "row")]
+    pub row_id: String,
     pub entries: u64,
     /// The ISO date the entries stop being quarantined.
     pub ends: String,
@@ -110,12 +114,12 @@ fn level_of(days_left: i64) -> Level {
     }
 }
 
-/// Days left as a row draws them: `ended`, else `Nd`.
-fn left_of(days_left: i64) -> String {
+/// Days left as a row draws them, a chip: `ended`, else `Nd`.
+fn left_of(days_left: i64) -> Shown {
     if days_left <= 0 {
-        "ended".into()
+        Shown::chip("ended")
     } else {
-        format!("{days_left}d")
+        Shown::chip(&format!("{days_left}d"))
     }
 }
 
@@ -124,7 +128,7 @@ impl OwnerRow {
         level_of(self.days_left)
     }
 
-    pub fn left(&self) -> String {
+    pub fn left(&self) -> Shown {
         left_of(self.days_left)
     }
 }
@@ -204,7 +208,7 @@ impl Lane {
             out.push_str(&format!(
                 ", next end {} ({})",
                 short_day(&next.ends),
-                next.left()
+                next.left().full()
             ));
         }
         out.push_str("; ");
@@ -222,7 +226,7 @@ impl Lane {
             None => "no finished nightly with a summary".into(),
         });
         if let Some(e) = &self.error {
-            out.push_str(&format!("; last read failed: {e}"));
+            out.push_str(&format!("; last read failed: {}", e.full()));
         }
         out
     }
@@ -233,11 +237,12 @@ impl Lane {
 pub struct Entry {
     pub test: String,
     pub repo: String,
-    pub row: String,
+    #[serde(rename = "row")]
+    pub row_id: String,
     pub owner: String,
     pub ends: String,
     pub days_left: i64,
-    pub left: String,
+    pub left: Shown,
     pub level: Level,
     /// `failing` when the last nightly marked it KNOWN, `now passing` when it passed it, `not
     /// run` when it did neither (a UI mutes it), `unread` when no nightly kept the logs to tell.
@@ -256,7 +261,7 @@ impl Entry {
         Entry {
             test: t.test.clone(),
             repo: project_map::canonical(&lane.repo),
-            row: t.row.clone(),
+            row_id: t.row_id.clone(),
             owner: t.owner.clone(),
             ends: t.ends.clone(),
             days_left: t.days_left,
@@ -300,7 +305,7 @@ impl Row for Entry {
         match col {
             "test" => text(&self.test),
             "repo" => text(&self.repo),
-            "row" => text(&self.row),
+            "row" => text(&self.row_id),
             "ends" => text(&self.ends),
             "left" => Val::Num(self.days_left as f64),
             "nightly" => text(&self.nightly),
@@ -323,7 +328,7 @@ impl Row for Entry {
     /// The row opens the board at it, the repo its project.
     fn link(&self, col: &str) -> Option<Link> {
         match col {
-            "row" if !self.row.is_empty() => Some(Link::to(Kind::Row, &self.row)),
+            "row" if !self.row_id.is_empty() => Some(Link::to(Kind::Row, &self.row_id)),
             "repo" => Some(Link::to(Kind::Project, &self.repo)),
             _ => None,
         }
@@ -356,7 +361,7 @@ pub fn entries(lanes: &[Lane]) -> Vec<Entry> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ending {
     pub repo: String,
-    pub row: String,
+    pub row_id: String,
     pub entries: u64,
     pub ends: String,
     pub days_left: i64,
@@ -401,11 +406,11 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
     let (mut out, mut errors, mut unreadable) = (vec![], vec![], vec![]);
     for l in lanes {
         if let Some(e) = &l.error {
-            // one line: a traceback's newlines would split it on stderr
-            let e = e.split_whitespace().collect::<Vec<_>>().join(" ");
+            // A Shown note is one line, so a traceback's newlines never split it on stderr.
             unreadable.push(format!(
-                "unreadable: {}: the last read failed ({e})",
-                l.repo
+                "unreadable: {}: the last read failed ({})",
+                l.repo,
+                e.full()
             ));
             continue;
         }
@@ -413,7 +418,7 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
             let Ok(end) = chrono::NaiveDate::parse_from_str(&r.ends, "%Y-%m-%d") else {
                 errors.push(format!(
                     "{}: row {} ends {:?}, not a date",
-                    l.repo, r.row, r.ends
+                    l.repo, r.row_id, r.ends
                 ));
                 continue;
             };
@@ -421,7 +426,7 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
             if is_soon(days_left) {
                 out.push(Ending {
                     repo: l.repo.clone(),
-                    row: r.row.clone(),
+                    row_id: r.row_id.clone(),
                     entries: r.entries,
                     ends: r.ends.clone(),
                     days_left,
@@ -429,7 +434,7 @@ pub fn ending(lanes: &[Lane], today: chrono::NaiveDate) -> Soon {
             }
         }
     }
-    out.sort_by(|a, b| (a.days_left, &a.repo, &a.row).cmp(&(b.days_left, &b.repo, &b.row)));
+    out.sort_by(|a, b| (a.days_left, &a.repo, &a.row_id).cmp(&(b.days_left, &b.repo, &b.row_id)));
     Soon {
         rows: out,
         undated: errors,
@@ -451,7 +456,7 @@ mod tests {
 
     fn row(row: &str, entries: u64, ends: &str, days_left: i64) -> OwnerRow {
         OwnerRow {
-            row: row.into(),
+            row_id: row.into(),
             entries,
             ends: ends.into(),
             days_left,
@@ -489,7 +494,7 @@ mod tests {
         let lanes = parse(text).unwrap();
         assert_eq!(lanes.len(), 1);
         let l = &lanes[0];
-        assert_eq!(l.rows()[1].row, "ucp-2");
+        assert_eq!(l.rows()[1].row_id, "ucp-2");
         assert_eq!(l.level(), Level::Ok);
         assert_eq!(
             l.says(),
@@ -508,7 +513,7 @@ mod tests {
         assert_eq!(l.level(), Level::Bad);
         let levels: Vec<Level> = l.rows().iter().map(OwnerRow::level).collect();
         assert_eq!(levels, [Level::Bad, Level::Warn, Level::Ok]);
-        let left: Vec<String> = l.rows().iter().map(OwnerRow::left).collect();
+        let left: Vec<Shown> = l.rows().iter().map(OwnerRow::left).collect();
         assert_eq!(left, ["ended", "2d", "19d"]);
         assert!(
             l.says().contains(
@@ -526,7 +531,7 @@ mod tests {
     #[test]
     fn a_failed_read_is_red_and_keeps_its_last_numbers() {
         let mut l = lane(vec![row("ucp-1", 1, "2026-11-30", 19)]);
-        l.error = Some("gh: HTTP 502".into());
+        l.error = Some(Shown::note("gh: HTTP 502"));
         assert_eq!(l.level(), Level::Bad);
         assert!(l.says().starts_with("playground: 1 quarantined"));
         assert!(l.says().ends_with("; last read failed: gh: HTTP 502"));
@@ -549,7 +554,7 @@ mod tests {
         Held {
             test: test.into(),
             ends: "2026-11-20".into(),
-            row: row.into(),
+            row_id: row.into(),
             owner: format!("{row} fix(yard): stand the games up"),
             days_left,
         }
@@ -567,7 +572,7 @@ mod tests {
         assert_eq!(e[0].test, "P.Yard.Each(\"a\")");
         assert_eq!(e[0].repo, project_map::canonical("acme/yard"));
         assert_eq!(
-            (e[0].left.as_str(), e[0].nightly.as_str()),
+            (e[0].left.text(), e[0].nightly.as_str()),
             ("8d", "now passing")
         );
         assert_eq!(e[0].link("row"), Some(Link::to(Kind::Row, "db-265")));
@@ -583,7 +588,7 @@ mod tests {
         let rows = entries(std::slice::from_ref(&l));
         let order: Vec<(&str, &str, &str)> = rows
             .iter()
-            .map(|r| (r.test.as_str(), r.left.as_str(), r.nightly.as_str()))
+            .map(|r| (r.test.as_str(), r.left.text(), r.nightly.as_str()))
             .collect();
         assert_eq!(
             order,
@@ -657,7 +662,7 @@ mod tests {
         assert!(unreadable.is_empty(), "{unreadable:?}");
         let got: Vec<(&str, u64, i64)> = out
             .iter()
-            .map(|e| (e.row.as_str(), e.entries, e.days_left))
+            .map(|e| (e.row_id.as_str(), e.entries, e.days_left))
             .collect();
         assert_eq!(got, [("ucp-4", 1, 1), ("ucp-2", 3, 3)], "soonest first");
         assert_eq!(out[1].repo, "Org/playground");
@@ -667,20 +672,20 @@ mod tests {
         );
         // negative control: 10 days out stays quiet, and so does the day it ends
         let far = ending(std::slice::from_ref(&l), day("2026-11-14")).rows;
-        assert!(far.iter().all(|e| e.row != "ucp-2"), "{far:?}");
+        assert!(far.iter().all(|e| e.row_id != "ucp-2"), "{far:?}");
         let gone = ending(&[l], day("2026-11-24")).rows;
-        assert!(gone.iter().all(|e| e.row != "ucp-2"), "{gone:?}");
+        assert!(gone.iter().all(|e| e.row_id != "ucp-2"), "{gone:?}");
     }
 
     #[test]
     fn a_lane_whose_last_read_failed_is_unreadable_and_its_old_rows_are_not_ending() {
         let day = chrono::NaiveDate::parse_from_str("2026-11-21", "%Y-%m-%d").unwrap();
         let mut stale = lane(vec![row("ucp-1", 2, "2026-11-22", 1)]);
-        stale.error = Some("quarantine.py report:\n  ModuleNotFoundError".into());
+        stale.error = Some(Shown::note("quarantine.py report:\n  ModuleNotFoundError"));
         let mut fresh = lane(vec![row("ucp-2", 3, "2026-11-23", 2)]);
         fresh.repo = "Org/other".into();
         let got = ending(&[stale, fresh], day);
-        let rows: Vec<&str> = got.rows.iter().map(|e| e.row.as_str()).collect();
+        let rows: Vec<&str> = got.rows.iter().map(|e| e.row_id.as_str()).collect();
         assert_eq!(
             rows,
             ["ucp-2"],

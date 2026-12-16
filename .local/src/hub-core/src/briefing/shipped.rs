@@ -46,7 +46,7 @@ pub(super) fn changes<'a>(i: &'a Inputs, rec: &'a Value) -> Vec<Change<'a>> {
     let items: Vec<&Item> = i.landed_items.iter().flatten().collect();
     let carrier = |id: &str| {
         items.iter().copied().find(|it| {
-            it.slug == id || it.row.as_deref().and_then(|r| r.rsplit(':').next()) == Some(id)
+            it.slug == id || it.row_id.as_deref().and_then(|r| r.rsplit(':').next()) == Some(id)
         })
     };
     rec["merged"]

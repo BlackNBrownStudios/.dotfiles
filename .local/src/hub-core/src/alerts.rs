@@ -716,7 +716,7 @@ fn owner(a: &mut Alert, key: Option<&str>, fixes: Option<&[Red]>, now: i64) {
         }
         return;
     };
-    let o = fix_owner(fixes, |r| key == Some(r.red.as_str()), now);
+    let o = fix_owner(fixes, |r| key == Some(r.red_key.as_str()), now);
     a.owner = o.owner;
     a.fixer = o.fixer;
     if let Some(r) = o.fix {

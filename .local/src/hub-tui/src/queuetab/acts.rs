@@ -133,7 +133,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
 /// A backlog candidate's menu: the board row's Start (`fleet-dispatch promote`), one release
 /// Sooner or Later, its Priority and Drop, the writes agent-web's backlog row makes.
 pub fn candidate(c: &Candidate) -> Menu {
-    let raw = || c.text.clone();
+    let raw = || c.raw_line.clone();
     let mut start = plain(
         "Start",
         "queue the row now: fleet-dispatch promotes it and adds its item",
@@ -463,7 +463,7 @@ mod tests {
         let c = Candidate {
             project: "lab".into(),
             key: "lab-3".into(),
-            text: "- [ ] x".into(),
+            raw_line: "- [ ] x".into(),
             held: true,
             area: "web".into(),
             ..Candidate::default()

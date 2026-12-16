@@ -1294,14 +1294,14 @@ impl Ctx<'_> {
         };
         for l in v.lines(|| crate::bar::ready(q, self.now)) {
             let said = Said {
-                line: Shown::note(&l.said()),
+                line: Shown::note_led("", &l.said()),
                 tone: Level::from(l.level),
                 to: l.to,
                 run: l.run,
             };
             if let Some(k) = links.iter_mut().find(|k| k.key == l.node) {
                 let gate_line = gate.is_some_and(|g| {
-                    k.state == LinkState::Paused && l.text == format!("Paused: {g}")
+                    k.state == LinkState::Paused && l.text == Shown::note(&format!("Paused: {g}"))
                 });
                 if !gate_line {
                     k.said.push(said);
@@ -1390,7 +1390,7 @@ impl Rail {
         let unseated = cx.seat_moves(&mut nodes);
         let gate = queue
             .and_then(|q| q.verdict.as_ref())
-            .and_then(|v| v.paused.clone());
+            .and_then(|v| v.paused.as_ref().map(|p| p.full().to_string()));
         let mut links: Vec<Link> = stages
             .rows
             .iter()
