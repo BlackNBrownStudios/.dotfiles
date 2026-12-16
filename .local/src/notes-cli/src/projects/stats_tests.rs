@@ -174,3 +174,17 @@ fn a_project_with_no_sheet_reports_zeros_and_its_front_page() {
     assert_eq!(cols[10], dir.join("summary.md").display().to_string());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stats_with_a_name_reads_only_that_project() {
+    assert!(wanted(None, "agent-runtime"), "no name reads every project");
+    assert!(wanted(Some("agent-runtime"), "agent-runtime"));
+    assert!(
+        !wanted(Some("agent-runtime"), "home-config"),
+        "another project is not read"
+    );
+    assert!(
+        !wanted(Some("agent"), "agent-runtime"),
+        "the name is whole, not a prefix"
+    );
+}
