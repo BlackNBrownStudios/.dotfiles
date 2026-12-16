@@ -47,7 +47,7 @@ watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
 # store-sync), never beside a machine's watch state: Sentinel runs on whichever machine holds the
 # fleet lease, and a copy kept on the old holder was lost at each handover (ar-7628).
 # <name>.quarantine is one line `UNTIL OWNER AT WHY...` (UNTIL and AT epochs), <name>.quarantine.covers
-# the evidence it was taken on; an empty file is no quarantine (an end truncates it, since a delete on
+# the evidence it was taken on and <name>.quarantine.taken the epoch it was last taken; an empty file is no quarantine (an end truncates it, since a delete on
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
