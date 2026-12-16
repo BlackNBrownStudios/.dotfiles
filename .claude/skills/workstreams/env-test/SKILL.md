@@ -17,7 +17,7 @@ Take every open PR of mine from "pushed" to "running on my env, proven, with a p
 
 - "get all my PRs onto my env", "everything ready on kendev with latest develop", "have a card for me to flash", "full test pass on my env".
 - Any repo, any machine: read the repo's own rules for the names.
-- Not for landing PRs (that is `ingest-prs` / the repo's merge rules) and not for prod.
+- Not for landing PRs (the repo's merge rules own that) and not for prod.
 
 ## Rule zero: decide, do not ask
 
@@ -36,7 +36,7 @@ Read `AGENTS.md`, `AGENTS.local.md`, `CLAUDE.md` and the runbooks they link. Wri
 | deployed-env smoke check | a smoke command that takes `--env` |
 | physical artifact build (if any) | an SD card / image build runbook, its profiles, where builds must run |
 
-If the repo has no env loader, rebuild the env by hand: start from the base, merge each PR head, push as a fast-forward merge. Never force push. Never merge an old PR copy that is already on the env (that uses a stale base).
+If the repo has no env loader, rebuild the env by hand: check out the existing env branch, merge the base into it, then merge each PR head, and push (a fast-forward of the env tip). When the old env history must go, cut a new env branch name instead. Never force push. Never merge an old PR copy that is already on the env (that uses a stale base).
 
 ## Step 2 - scope
 
@@ -60,7 +60,7 @@ Run the env loader as a dry run first. Read its output: what each PR contributes
 
 ## Step 5 - deploy
 
-Find the deploy run for the pushed SHA and wait on it (`gh run watch <id> --exit-status`). That is the signal. Never use a sleep. If it goes red, fix it from the logs (`fix-red` / `fix-ci`), then go back to step 4.
+Find the deploy run for the pushed SHA and wait on it (`gh run watch <id> --exit-status`). That is the signal. Never use a sleep. If it goes red, read the failed run's logs (`gh run view <id> --log-failed`), fix the root cause on the PR that caused it (step 3), then go back to step 4.
 
 ## Step 6 - prove it on the env
 
