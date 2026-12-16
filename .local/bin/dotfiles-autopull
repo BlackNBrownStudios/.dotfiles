@@ -70,6 +70,7 @@ DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
+MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
@@ -119,7 +120,8 @@ log_report() {
 # changed a binary (attach_all). A failure's report goes to the log.
 attach_missing() {
   local out rc n m what
-  [ -x "$DEPLOY" ] || return 0
+  # The manager check needs no deploy, so a host without one still reloads a stale unit.
+  [ -x "$DEPLOY" ] || { attach_manager ''; return 0; }
   out=$(capped "$DEPLOY_SECS" "$DEPLOY" --apply --missing 2>&1)
   rc=$?
   n=$(printf '%s\n' "$out" | grep -c '^  linked ')
@@ -153,22 +155,24 @@ attach_manager() {
     [ -n "$stale" ] || return 0
     why="a loaded user unit changed on disk ($stale)"
   fi
-  if systemctl --user daemon-reload 2>/dev/null; then
+  if capped "$MANAGER_SECS" systemctl --user daemon-reload 2>/dev/null; then
     announce "~: $why, reloaded systemd --user"
   else
     announce "~: $why, and systemctl --user daemon-reload failed; run it by hand"
   fi
 }
 
-# stale_units -> the loaded user units whose file or drop-in changed since systemd read it, space
-# separated; nothing when none did or there is no user manager. One `show` call over every loaded unit,
-# read per blank-line block so the order systemctl prints the two properties in does not matter.
+# stale_units -> the loaded user units whose file or drop-in changed since systemd read it: the first
+# three, space separated, then "and N more" (a template edit marks every instance); nothing when none
+# did or there is no user manager. One `show` call over every loaded unit, read per blank-line block
+# so the order systemctl prints the two properties in does not matter.
 stale_units() {
-  systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
-    /^$/ { if (s && id != "") out = out (out == "" ? "" : " ") id; id = ""; s = 0; next }
+  capped "$MANAGER_SECS" systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
+    function flush() { if (s && id != "") { n++; if (n <= 3) out = out (out == "" ? "" : " ") id } id = ""; s = 0 }
+    /^$/ { flush(); next }
     $1 == "Id" { id = $2 }
     $1 == "NeedDaemonReload" && $2 == "yes" { s = 1 }
-    END { if (s && id != "") out = out (out == "" ? "" : " ") id; printf "%s", out }'
+    END { flush(); if (n > 3) out = out " and " n - 3 " more"; printf "%s", out }'
 }
 
 # attach_skills -> one line when it changed a link or failed, nothing otherwise. Idempotent and quiet,

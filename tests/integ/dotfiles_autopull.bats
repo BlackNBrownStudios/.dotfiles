@@ -126,6 +126,8 @@ head_of() { git -C "$1" rev-parse HEAD; }
 }
 
 @test "a pass reloads systemd --user when a loaded unit changed on disk, naming it, whichever checkout moved" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
   printf 'Id=agent-web.service\nNeedDaemonReload=no\n\nNeedDaemonReload=yes\nId=agentctl@fleet-dispatch.service\n\nId=agentctl@triage.service\nNeedDaemonReload=yes\n' \
     >"$NOTES_FIXTURE/systemctl.show-all"
   merge priv v2
@@ -139,6 +141,16 @@ head_of() { git -C "$1" rev-parse HEAD; }
   assert_success
   refute_line --partial 'reloaded systemd --user'
   assert_not_called 'systemctl --user daemon-reload'
+}
+
+@test "a host with no dotfiles-deploy still reloads a stale unit, and a long stale list names three and counts the rest" {
+  export DOTFILES_DEPLOY="$SANDBOX/no-such-deploy"
+  : >"$NOTES_FIXTURE/systemctl.show-all"
+  for u in a b c d e; do printf 'Id=agentctl@%s.service\nNeedDaemonReload=yes\n\n' "$u" >>"$NOTES_FIXTURE/systemctl.show-all"; done
+  run "$PULL" --now "$PRIV"
+  assert_success
+  assert_line '~: a loaded user unit changed on disk (agentctl@a.service agentctl@b.service agentctl@c.service and 2 more), reloaded systemd --user'
+  assert_called 'systemctl --user daemon-reload'
 }
 
 @test "a failed attach after a fast-forward is named on the line, and the pull still succeeds" {
