@@ -640,6 +640,9 @@ fn owners(
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
+        if !str_at(i, "pr_owner").is_empty() {
+            who.put("pr_owner", i.at("pr_owner").clone());
+        }
         if let Some(on) = stacked_on(i, items, forgejo, open) {
             who.put("stacked", Value::Str(on));
         }
@@ -725,7 +728,14 @@ fn class_pr(
     let orphan = *p.at("owner") == Value::Null || state == "review" && !stacked;
     let worked = matches!(state, "running" | "queued") || stacked;
     let checks = p.at("checks").as_str();
+    // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
+    // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
+    // watch read their running item as the owner at work. One the human merges (pr_owner: human) waits on them.
+    let unlanded = checks == Some("SUCCESS")
+        && state == "running"
+        && p.at("owner").at("pr_owner").as_str() != Some("human");
     let stuck = matches!(checks, Some("PENDING" | "EXPECTED"))
+        || unlanded
         || !worked
             && (matches!(checks, Some("FAILURE" | "ERROR"))
                 || p.at("mergeable").as_str() == Some("CONFLICTING"));
@@ -1068,6 +1078,46 @@ mod tests {
 {"repo":"o/a","branch":"new","sha":"t","commit":"2026-12-07T23:00:00Z","kind":"salvage"}"#;
 
     #[test]
+    fn a_green_pr_its_running_item_never_lands_is_blocked_unless_the_human_merges_it() {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let class = |items: &str, at: i64| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            prs(at, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        let running = r#"{"slug":"i","state":"running","pr":"o/a#1"}"#;
+        // idle 5h, past blocked_h: a live item is no proof anyone lands it
+        assert_eq!(class(running, 1_796_688_000), Value::Str("blocked".into()));
+        // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human PR
+        assert_eq!(
+            class(running, 1_796_688_000 - 7_200),
+            Value::Str("none".into())
+        );
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"queued","pr":"o/a#1"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"human"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+    }
+
+    #[test]
     fn prs_class_each_open_pr_and_keep_the_idle_branches() {
         let r = PrsIn {
             prs: vals(PRS),
@@ -1079,7 +1129,7 @@ mod tests {
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
-            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"none"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}]}"#
+            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"blocked"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}]}"#
         );
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
@@ -1163,7 +1213,8 @@ mod tests {
             [
                 r#"o/a#1 {"slug":"land-1","state":"queued"} none"#,
                 r#"o/a#2 {"slug":"s2","state":"review","stacked":"b3"} none"#,
-                r#"o/a#3 {"slug":"b3","state":"running"} none"#,
+                // the stack's head, green and idle past blocked_h with its running item: the one red
+                r#"o/a#3 {"slug":"b3","state":"running"} blocked"#,
                 // stacked on s2, a review item whose own PR is open: the red is s2's, if any
                 r#"o/a#4 {"slug":"s4","state":"review","stacked":"s2"} none"#,
                 // NEGATIVE CONTROLS: a blocker in review with no open PR, or closed, holds nothing
@@ -1205,7 +1256,7 @@ mod tests {
         let j = prs(1_796_688_000, &r).unwrap();
         assert_eq!(
             classes(&j),
-            ["h/o/a#4 none", "o/a#4 mirror", "o/b#4 stranded"]
+            ["h/o/a#4 blocked", "o/a#4 mirror", "o/b#4 stranded"]
         );
         assert_eq!(canon_ref("O/A#4", &r.forgejo), "h/o/a#4");
         assert_eq!(canon_ref("h/o/a#4", &r.forgejo), "h/o/a#4");
@@ -1218,7 +1269,7 @@ mod tests {
         let j = prs(1_796_688_000, &r).unwrap();
         assert_eq!(
             classes(&j),
-            ["h/o/a#4 stranded", "o/a#4 none", "o/b#4 stranded"]
+            ["h/o/a#4 stranded", "o/a#4 blocked", "o/b#4 stranded"]
         );
     }
 

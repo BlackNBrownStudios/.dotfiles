@@ -294,9 +294,11 @@ prs_branches() {
 # furthest along: running, queued, waiting), and its class, at most one each: stranded (no running,
 # waiting or queued item owns it, so nobody will land it; a review item's session has ended, so review
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
-# still pending (CI that never started or hung, whoever owns it), or red checks or a conflict with no
-# running or queued item on it (a running one's stall is the shepherd's, a queued one is the fix waiting
-# its turn); else aged: a draft, or a PR opened before the last pr_window_d days, that no running or
+# still pending (CI that never started or hung, whoever owns it), green with a running item that has not
+# landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
+# outage, every watch reading their item as at work; a pr_owner: human PR waits on the human), or red checks
+# or a conflict with no running or queued item on it (a queued one is the fix waiting its turn); else
+# aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
 # A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and
 # pr-blocked never name it (ar-7109). A GitHub PR of a repo whose canonical forge is Forgejo is class mirror:
