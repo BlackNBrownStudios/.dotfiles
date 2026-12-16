@@ -164,7 +164,7 @@ impl Live {
     pub fn joined(&self, items: &[Item]) -> Vec<Session> {
         let mut sessions: Vec<Session> = self.rows.iter().map(|r| r.session.clone()).collect();
         for s in &mut sessions {
-            s.items.clear();
+            s.item_ids.clear();
         }
         actions::with_items(&mut sessions, items);
         sessions
@@ -182,12 +182,12 @@ impl Live {
                     .into_iter()
                     .map(actions::Action::name)
                     .collect(),
-                items: s.items,
+                item_ids: s.item_ids,
                 account: a.account.clone(),
                 attached: a.attached,
                 parked: a.parked,
                 plan: a.plan_slug.clone(),
-                ask: a.ask.clone(),
+                ask_id: a.ask.clone(),
                 need: r
                     .question
                     .as_ref()
@@ -195,7 +195,7 @@ impl Live {
                 question: r.question.clone(),
                 wrote: r.wrote,
                 target: a.target.clone(),
-                short: a.short_target.clone(),
+                short_target: a.short_target.clone(),
                 project: a.project.clone(),
                 repo: a.repo_full.clone(),
                 status: a.status.clone(),
@@ -215,7 +215,9 @@ impl Live {
 #[derive(Clone, Serialize)]
 pub struct Sidebar {
     pub target: String,
-    pub short: String,
+    /// The target less its tmux server, as the side list shows it.
+    #[serde(rename = "short")]
+    pub short_target: String,
     pub project: String,
     pub repo: String,
     pub status: String,
@@ -234,11 +236,13 @@ pub struct Sidebar {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phases: Option<Phases>,
     /// The pending ask this session filed.
-    pub ask: Option<String>,
+    #[serde(rename = "ask")]
+    pub ask_id: Option<String>,
     /// The action table's session rows (`POST /api/action/<name>`) that apply to it now.
     pub actions: Vec<&'static str>,
     /// The agent-queue items in this pane (`with_items`).
-    pub items: Vec<String>,
+    #[serde(rename = "items")]
+    pub item_ids: Vec<String>,
     /// The open question a `waiting` agent has, from its transcript (`agent_core::transcript::
     /// open_question_at`): a dialog, a permission prompt, or closing text that asks. A message
     /// that hands the turn back without asking is none.
@@ -265,7 +269,7 @@ impl Sidebar {
         let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
         let target = s("target");
         Sidebar {
-            short: target
+            short_target: target
                 .split_once('/')
                 .map_or(target.clone(), |(_, t)| t.to_string()),
             project: s("project"),
@@ -282,9 +286,9 @@ impl Sidebar {
             parked: r["parked"].as_bool().unwrap_or(false),
             plan: s("plan"),
             phases: None,
-            ask: r["ask"].as_str().map(str::to_string),
+            ask_id: r["ask"].as_str().map(str::to_string),
             actions: Vec::new(),
-            items: Vec::new(),
+            item_ids: Vec::new(),
             question: None,
             need: None,
             wrote: None,
@@ -305,8 +309,8 @@ pub struct RowAgent {
     /// The fleet worker it runs on, for the side list's `@host`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ask: Option<String>,
+    #[serde(rename = "ask", skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrote: Option<u64>,
 }
@@ -327,7 +331,7 @@ pub fn join_agents(agents: &[Sidebar], rows: &mut [SessionRow]) {
                 attached: a.attached,
                 parked: a.parked,
                 host: a.host.clone(),
-                ask: a.ask.clone(),
+                ask_id: a.ask_id.clone(),
                 wrote: a.wrote,
             });
     }
@@ -362,7 +366,7 @@ mod tests {
         };
         let one = parse(r#"{"slug":"x","session":"lab:a","state":"running"}"#);
         let two = parse(r#"{"slug":"y","session":"lab:b","state":"running"}"#);
-        let items = |s: Vec<Session>| s.into_iter().map(|s| s.items).collect::<Vec<_>>();
+        let items = |s: Vec<Session>| s.into_iter().map(|s| s.item_ids).collect::<Vec<_>>();
         assert_eq!(items(live.joined(&one)), [vec!["x"], vec![]]);
         assert_eq!(
             items(live.joined(&two)),
@@ -370,7 +374,7 @@ mod tests {
             "a queue change shows with no new read of the sessions"
         );
         assert!(
-            live.rows[0].session.items.is_empty(),
+            live.rows[0].session.item_ids.is_empty(),
             "the read is not written to"
         );
     }
@@ -455,7 +459,7 @@ mod tests {
         let a = Sidebar::of_worker(&r);
         assert_eq!(a.host.as_deref(), Some("razer-laptop"));
         assert_eq!(a.target, "razer-laptop@lab/dotfiles-agent-1:1");
-        assert_eq!(a.short, "dotfiles-agent-1:1");
+        assert_eq!(a.short_target, "dotfiles-agent-1:1");
         assert_eq!((a.status.as_str(), a.session.as_str()), ("busy", "abc"));
         assert!(a.actions.is_empty(), "no session action reaches a worker");
         let j = serde_json::to_value(&a).unwrap();
@@ -496,7 +500,7 @@ mod tests {
         join_agents(&agents, &mut rows);
         let a = rows[0].agent.as_ref().unwrap();
         assert_eq!(
-            (a.session.as_str(), a.ask.as_deref()),
+            (a.session.as_str(), a.ask_id.as_deref()),
             ("w1", Some("ask-1"))
         );
         assert!(a.attached && !a.parked);

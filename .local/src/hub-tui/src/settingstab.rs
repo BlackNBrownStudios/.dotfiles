@@ -388,7 +388,7 @@ pub(crate) fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
 /// The machine mode, and what the clock wants when it was set by hand.
 fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.mode.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.text(), p, w));
     } else {
         let m = &l.mode;
         let by = if m.by == "hand" {
@@ -425,7 +425,7 @@ fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
 /// The holds: one row each, or none held.
 fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.holds.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.text(), p, w));
     } else if l.holds.rows.is_empty() {
         out.push(clip_line(Line::raw("none held"), w));
     } else {
@@ -459,7 +459,7 @@ fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
 fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     let ws = &l.watches;
     if let Some(e) = &ws.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.text(), p, w));
     } else {
         out.extend(
             Table {
@@ -476,7 +476,7 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
                     .iter()
                     .map(|r| {
                         vec![
-                            cell(r.name.clone(), p.head()),
+                            cell(r.watch.clone(), p.head()),
                             cell(r.state.clone(), p.hue(r.level)),
                             r.severity.clone().into(),
                             cell(r.system.clone(), p.dim()),
@@ -834,7 +834,7 @@ mod tests {
             },
             watches: Watches {
                 rows: vec![WatchRow {
-                    name: "disk-full".into(),
+                    watch: "disk-full".into(),
                     state: "TRIP".into(),
                     severity: "high".into(),
                     paused: true,

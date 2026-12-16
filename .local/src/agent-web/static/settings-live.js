@@ -114,7 +114,7 @@ const settingsToast = () => slive.toast
 const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
-  return errPanel(`${NOT_READ}: ${what}: ${err}`, { card: true });
+  return errPanel(`${NOT_READ}: ${what}: ${errText(err)}`, { card: true });
 }
 
 // The machine mode and the fleet lease, two setrow.js rows: the switch, its control, what is in force.

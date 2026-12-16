@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::boards;
+use crate::display::Shown;
 use crate::home::str_of;
 use crate::links::{Kind, Link};
 use crate::outcomes;
@@ -35,7 +36,8 @@ const COUNTED: usize = 4;
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
     pub label: &'static str,
-    pub text: String,
+    /// The fact, kept as written: it names ids and paths a reader acts on.
+    pub text: Shown,
     /// Where the fact has its home, drawn as its href (`hub_core::links`).
     pub link: Option<Link>,
     /// It needs attention, so it shows amber.
@@ -46,7 +48,7 @@ impl Part {
     pub fn new(label: &'static str, text: impl Into<String>) -> Part {
         Part {
             label,
-            text: text.into(),
+            text: Shown::note_kept(&text.into()),
             ..Part::default()
         }
     }
@@ -66,18 +68,21 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SessionPage {
     /// The session's name on its head: its target, else a short id or its item.
-    pub name: String,
+    #[serde(rename = "name")]
+    pub head_id: String,
     pub session_id: String,
     pub target: String,
     pub bucket: String,
-    pub task: String,
+    pub task: Shown,
     /// `3m idle` while it lives, else how it ended.
-    pub idle: String,
+    pub idle: Shown,
     pub parts: Vec<Part>,
-    /// The outcome card or `NO_CARD`; empty while the session lives.
-    pub outcome: String,
+    /// The outcome card as written (markdown, drawn whole), or `NO_CARD`; empty while the
+    /// session lives.
+    #[serde(rename = "outcome")]
+    pub card_md: String,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<crate::display::Shown>,
+    pub errors: Vec<Shown>,
     /// What the page's session actions read from the fleet state, flat beside the rest.
     #[serde(flatten)]
     pub now: Now,
@@ -89,8 +94,9 @@ pub struct Now {
     /// Whether it is live (in the state document), and so takes the session rows of the action
     /// table; an ended one takes only a resume.
     pub live: bool,
-    /// Its fact, which a mark or an escalation is checked against.
-    pub fact: String,
+    /// Its fact, which a mark or an escalation is checked against: a page sends it back as is.
+    #[serde(rename = "fact")]
+    pub state_fact: String,
     /// Its labels (`fleet-sessions label`), in the order set.
     pub labels: Vec<String>,
 }
@@ -103,7 +109,7 @@ impl Now {
         };
         Now {
             live: true,
-            fact: known(&s["fact"]).unwrap_or("").to_string(),
+            state_fact: known(&s["fact"]).unwrap_or("").to_string(),
             labels: s["labels"]
                 .as_array()
                 .into_iter()
@@ -139,7 +145,7 @@ pub fn find<'a>(rows: &'a [SessionRow], id: &str) -> Option<&'a SessionRow> {
     }
     rows.iter()
         .find(|r| r.session_id == id || r.key == id)
-        .or_else(|| rows.iter().find(|r| r.target == id || r.item == id))
+        .or_else(|| rows.iter().find(|r| r.target == id || r.slug == id))
 }
 
 /// A session past the table's window has no row, but its outcome card still names it.
@@ -147,7 +153,7 @@ fn old_row(id: &str, card: &str) -> SessionRow {
     SessionRow {
         key: id.to_string(),
         bucket: "DONE".into(),
-        task: headline(card).0,
+        task: Shown::name(&headline(card).0),
         session_id: id.to_string(),
         ended: "ended".into(),
         source: Source::Outcome,
@@ -181,9 +187,9 @@ pub fn read(
     });
     let mut errors = vec![];
     let mut fail = |source: &str, why: String| errors.push(format!("{source}: {why}"));
-    let item = (!row.item.is_empty())
+    let item = (!row.slug.is_empty())
         .then(|| {
-            queue::show(runner, &row.item)
+            queue::show(runner, &row.slug)
                 .map_err(|e| fail("agent-queue", e))
                 .ok()
         })
@@ -215,7 +221,7 @@ pub fn read(
             None => Part::new("Project", "-"),
         },
         board.unwrap_or_else(|| match &item {
-            None if !row.item.is_empty() => Part::new("Board row", "could not be read").warn(true),
+            None if !row.slug.is_empty() => Part::new("Board row", "could not be read").warn(true),
             _ => Part::new("Board row", "no board row"),
         }),
         epic.unwrap_or_else(|| Part::new("Epic", "no epic")),
@@ -236,15 +242,15 @@ pub fn read(
     }
     let outcome = outcome_text(card, ended, &mut fail);
     Some(SessionPage {
-        name: name(&row),
+        head_id: name(&row),
         session_id: row.session_id.clone(),
         target: row.target.clone(),
         bucket: row.bucket.clone(),
         task: row.task.clone(),
-        idle: idle(&row),
+        idle: Shown::sub(&idle(&row)),
         parts,
-        outcome,
-        errors: crate::display::Shown::notes(errors),
+        card_md: outcome,
+        errors: Shown::notes(errors),
         now: Now::of(live),
     })
 }
@@ -252,8 +258,8 @@ pub fn read(
 fn name(r: &SessionRow) -> String {
     if !r.target.is_empty() {
         r.target.clone()
-    } else if !r.item.is_empty() {
-        r.item.clone()
+    } else if !r.slug.is_empty() {
+        r.slug.clone()
     } else {
         r.session_id.chars().take(8).collect()
     }
@@ -272,10 +278,10 @@ fn idle(r: &SessionRow) -> String {
 fn item_part(r: &SessionRow, item: Option<&Item>, live: Option<&Value>) -> Part {
     let label = "Queue item";
     let Some(i) = item else {
-        return if r.item.is_empty() {
+        return if r.slug.is_empty() {
             Part::new(label, "no queue item")
         } else {
-            Part::new(label, format!("{} (could not be read)", r.item)).warn(true)
+            Part::new(label, format!("{} (could not be read)", r.slug)).warn(true)
         };
     };
     let state = serde_json::to_value(i.state).ok();
@@ -689,8 +695,8 @@ mod tests {
         SessionRow {
             key: "lab/dotfiles-agent-6:1".into(),
             bucket: "WORKING".into(),
-            task: "the task".into(),
-            item: "the-item".into(),
+            task: Shown::name("the task"),
+            slug: "the-item".into(),
             target: "lab/dotfiles-agent-6:1".into(),
             session_id: SID.into(),
             pr: Some("12".into()),
@@ -712,7 +718,7 @@ mod tests {
 
     fn text<'a>(p: &'a SessionPage, label: &str) -> &'a str {
         let found = p.parts.iter().find(|x| x.label == label);
-        found.map_or("", |x| x.text.as_str())
+        found.map_or("", |x| x.text.text())
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -857,7 +863,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            (p.name.as_str(), p.idle.as_str()),
+            (p.head_id.as_str(), p.idle.text()),
             ("lab/dotfiles-agent-6:1", "3m idle")
         );
         assert_eq!(text(&p, "Queue item"), "the-item (running, high)");
@@ -910,14 +916,14 @@ mod tests {
             .unwrap()
             .iter()
             .any(|x| x["link"] == "#flow/the-item"));
-        assert_eq!(p.outcome, "", "a live session has no card to show");
+        assert_eq!(p.card_md, "", "a live session has no card to show");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 
     #[test]
     fn a_session_with_no_item_says_so_and_reads_no_item_tools() {
         let row = SessionRow {
-            item: String::new(),
+            slug: String::new(),
             pr: None,
             pr_state: String::new(),
             ..live_row()
@@ -959,9 +965,9 @@ mod tests {
         t.0[0].1 = Ok(done.to_string());
         let d = no_ledger();
         let p = read(&t, &d, "the-item", &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.name, "the-item");
+        assert_eq!(p.head_id, "the-item");
         assert_eq!(p.idle, "ended");
-        assert_eq!(p.outcome, "Its title (6f296b73)\n  Time  1h");
+        assert_eq!(p.card_md, "Its title (6f296b73)\n  Time  1h");
         assert_eq!(text(&p, "Queue item"), "the-item (done, high)");
         assert_eq!(
             text(&p, "Board row"),
@@ -987,7 +993,7 @@ mod tests {
     fn an_ended_session_with_no_card_yet_says_the_nightly_run_writes_it() {
         let row = SessionRow {
             source: Source::Outcome,
-            item: String::new(),
+            slug: String::new(),
             ..live_row()
         };
         let no_card = Fake(vec![
@@ -999,7 +1005,7 @@ mod tests {
         ]);
         let d = no_ledger();
         let p = read(&no_card, &d, SID, &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.outcome, NO_CARD);
+        assert_eq!(p.card_md, NO_CARD);
     }
 
     #[test]
@@ -1013,7 +1019,7 @@ mod tests {
             Err("agentctl-session-outcomes: not found".into()),
         )]);
         let p = read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.outcome, "could not be read");
+        assert_eq!(p.card_md, "could not be read");
         assert!(said(&p, "outcome card: "));
     }
 
@@ -1054,12 +1060,12 @@ mod tests {
     fn an_id_that_is_a_rows_own_key_wins_over_another_row_of_the_same_item() {
         let working = SessionRow {
             key: "lab/d:1".into(),
-            item: "the-item".into(),
+            slug: "the-item".into(),
             ..SessionRow::default()
         };
         let queued = SessionRow {
             key: "the-item".into(),
-            item: "the-item".into(),
+            slug: "the-item".into(),
             ..SessionRow::default()
         };
         let rows = [working, queued];
@@ -1154,7 +1160,7 @@ mod tests {
         s["labels"] = json!(["manual", "chat"]);
         let p = read(&tools(), &d, SID, &[live_row()], &[s], &no_registry()).unwrap();
         assert!(p.now.live);
-        assert_eq!(p.now.fact, "WORKING idle 3m");
+        assert_eq!(p.now.state_fact, "WORKING idle 3m");
         assert_eq!(p.now.labels, ["manual", "chat"]);
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(

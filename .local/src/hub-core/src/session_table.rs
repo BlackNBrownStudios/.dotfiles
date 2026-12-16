@@ -17,6 +17,7 @@ use agent_core::agent::Agent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::{read, Shown};
 use crate::fleet::ts;
 use crate::home::str_of;
 use crate::queue::{self, Item};
@@ -103,17 +104,21 @@ pub struct SessionRow {
     pub key: String,
     pub bucket: String,
     /// What a live session is doing now, fleet-sessions' `activity_line`; blank for other rows.
-    pub activity: String,
+    #[serde(deserialize_with = "read::note")]
+    pub activity: Shown,
     /// Why the session is in its bucket, fleet-sessions' `reason` (`1 pending ask(s)`, `idle 18m`);
     /// blank for other rows.
-    pub reason: String,
+    #[serde(deserialize_with = "read::note")]
+    pub reason: Shown,
     pub project: String,
     /// The queue item's title, else the session's topic.
-    pub task: String,
+    #[serde(deserialize_with = "read::name")]
+    pub task: Shown,
     /// Who started it: a live session's `by` (fleet-sessions), a done item's `by` (agent-queue).
     pub by: String,
-    /// The queue item, empty when it has none.
-    pub item: String,
+    /// The queue item's slug, empty when it has none.
+    #[serde(rename = "item")]
+    pub slug: String,
     /// `<target>` while the session has one.
     pub target: String,
     pub session_id: String,
@@ -194,9 +199,9 @@ impl Row for SessionRow {
     fn val(&self, col: &str) -> Val {
         match col {
             "bucket" => Val::word(&self.bucket),
-            "activity" => Val::word(&self.activity),
+            "activity" => Val::word(self.activity.full()),
             "project" => Val::word(&self.project),
-            "task" => Val::word(&self.task),
+            "task" => Val::word(self.task.full()),
             "by" => Val::word(&self.by),
             "pr" => Val::word(&self.pr_state),
             "phases" => self.phases_done.map_or(Val::None, |n| Val::Num(n as f64)),
@@ -205,7 +210,7 @@ impl Row for SessionRow {
             "harness" => Val::word(&self.harness),
             "close" => Val::word(&self.close),
             "item" if self.unlinked => Val::Text("none".into()),
-            "item" => Val::word(&self.item),
+            "item" => Val::word(&self.slug),
             "source" => Val::Text(self.source.name().into()),
             "session" if self.target.is_empty() => Val::word(&self.session_id),
             "session" => Val::word(&self.target),
@@ -457,12 +462,12 @@ fn live_row(s: &Value, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow 
     SessionRow {
         key: str_of(s, "target").to_string(),
         bucket: str_of(s, "bucket").to_string(),
-        activity: str_of(s, "activity_line").to_string(),
-        reason: str_of(s, "reason").to_string(),
+        activity: Shown::note(str_of(s, "activity_line")),
+        reason: Shown::note(str_of(s, "reason")),
         project: item.map_or_else(|| str_of(s, "project").to_string(), |i| i.project.clone()),
-        task: item.map_or_else(|| headline(topic).0, |i| i.title()),
+        task: Shown::name(&item.map_or_else(|| headline(topic).0, |i| i.title())),
         by: str_of(s, "by").to_string(),
-        item: slug.to_string(),
+        slug: slug.to_string(),
         target: str_of(s, "target").to_string(),
         session_id: sid.to_string(),
         pr: s["pr"]
@@ -548,9 +553,9 @@ fn queue_row(i: &Item, feed: &Feed) -> SessionRow {
         key: i.slug.clone(),
         bucket: "DONE".into(),
         project: i.project.clone(),
-        task: i.title(),
+        task: Shown::name(&i.title()),
         by: extra_str(i, "by"),
-        item: i.slug.clone(),
+        slug: i.slug.clone(),
         session_id: sids.first().cloned().unwrap_or_default(),
         pr_state: if pr.is_none() {
             String::new()
@@ -580,7 +585,7 @@ fn outcome_row(e: &Ended) -> SessionRow {
         key: e.session_id.clone(),
         bucket: "DONE".into(),
         project: e.project.clone(),
-        task: headline(&e.title).0,
+        task: Shown::name(&headline(&e.title).0),
         session_id: e.session_id.clone(),
         pr_state: match (e.prs_merged, e.prs_open) {
             (Some(m), _) if m > 0 => "merged".into(),
@@ -635,7 +640,7 @@ pub fn rows(
     live.sort_by(|a, b| {
         (vocab.rank(&a.bucket), &a.target).cmp(&(vocab.rank(&b.bucket), &b.target))
     });
-    let live_items: HashSet<&str> = live.iter().map(|r| r.item.as_str()).collect();
+    let live_items: HashSet<&str> = live.iter().map(|r| r.slug.as_str()).collect();
     let mut seen: HashSet<String> = live.iter().map(|r| r.session_id.clone()).collect();
     let mut ended: Vec<SessionRow> = vec![];
     for i in feed.items.iter().filter(|i| i.state == queue::State::Done) {
@@ -664,8 +669,8 @@ fn stray_row(a: &Agent, s: &Session, feed: &Feed) -> SessionRow {
         key: a.target.clone(),
         bucket: "PARKED".into(),
         project: a.project.clone(),
-        task: a.summary.clone(),
-        item: s.items.first().cloned().unwrap_or_default(),
+        task: Shown::name(&a.summary),
+        slug: s.item_ids.first().cloned().unwrap_or_default(),
         target: a.target.clone(),
         session_id: a.session_id.clone(),
         cost_usd: feed.cost.get(&a.session_id).copied(),

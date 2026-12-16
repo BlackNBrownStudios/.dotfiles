@@ -622,7 +622,10 @@ const BAR_CELLS: usize = 10;
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
+        let why = v
+            .error
+            .as_ref()
+            .map_or_else(|| "no pace config".into(), |e| e.text().to_string());
         return vec![
             clip_line(
                 Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),

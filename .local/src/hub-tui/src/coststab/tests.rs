@@ -930,9 +930,9 @@ fn paced() -> Costs {
         error: None,
         allowance: Some(Allowance {
             key: "pace.BURN_OVER_PCT".into(),
-            in_force: "400%".into(),
+            in_force: hub_core::display::Shown::chip("400%"),
             source: "window to Tue 22:00".into(),
-            default: Some("200%".into()),
+            default: Some(hub_core::display::Shown::chip("200%")),
             level: "warn".into(),
             lagging: false,
             allowed: Some(5.5),

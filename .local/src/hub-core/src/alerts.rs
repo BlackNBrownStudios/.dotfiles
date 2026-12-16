@@ -522,8 +522,8 @@ fn agents_why(a: &Alerts) -> String {
         return "sessions unread: fleet state stale or missing".into();
     };
     let mut w = format!("{} open, {} stalled", c.total, c.bucket("STALLED"));
-    if !c.unread.is_empty() {
-        w.push_str(&format!(", {} unread", c.unread.join(", ")));
+    if !c.unread_hosts.is_empty() {
+        w.push_str(&format!(", {} unread", c.unread_hosts.join(", ")));
     }
     w
 }

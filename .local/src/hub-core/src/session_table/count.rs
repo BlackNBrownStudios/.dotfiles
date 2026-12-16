@@ -21,7 +21,8 @@ pub struct Count {
     pub by_host: BTreeMap<String, usize>,
     /// Hosts the pass could not read (the document's `silent`): their sessions are in no figure
     /// above, so a reader says so rather than show a smaller number as the whole.
-    pub unread: Vec<String>,
+    #[serde(rename = "unread")]
+    pub unread_hosts: Vec<String>,
 }
 
 impl Count {
@@ -37,10 +38,10 @@ pub fn tile_text(count: Option<&Count>) -> (String, String) {
     let Some(c) = count else {
         return ("?/?".to_string(), "state.json not read".to_string());
     };
-    let unread = if c.unread.is_empty() {
+    let unread = if c.unread_hosts.is_empty() {
         String::new()
     } else {
-        format!(", {} not read", c.unread.join(", "))
+        format!(", {} not read", c.unread_hosts.join(", "))
     };
     (
         format!("{}/{}", c.bucket("WORKING"), c.total),
@@ -52,7 +53,7 @@ pub fn tile_text(count: Option<&Count>) -> (String, String) {
 /// `sessions` array counts none: the caller decides whether that is unreadable.
 pub fn count(doc: &Value) -> Count {
     let mut out = Count {
-        unread: silent_hosts(doc),
+        unread_hosts: silent_hosts(doc),
         ..Count::default()
     };
     for s in doc["sessions"].as_array().into_iter().flatten() {
@@ -105,7 +106,7 @@ mod tests {
         );
         assert_eq!(c.bucket("DONE"), 0);
         // asus did not answer: named, and in no per-host figure.
-        assert_eq!(c.unread, ["asus"]);
+        assert_eq!(c.unread_hosts, ["asus"]);
         assert!(!c.by_host.contains_key("asus"));
     }
 
@@ -113,7 +114,7 @@ mod tests {
     fn a_document_with_no_sessions_counts_none_and_an_unnamed_silent_host_reads_question_mark() {
         assert_eq!(count(&json!({})), Count::default());
         assert_eq!(
-            count(&json!({"sessions": [], "silent": [{"why": "x"}]})).unread,
+            count(&json!({"sessions": [], "silent": [{"why": "x"}]})).unread_hosts,
             ["?"]
         );
     }

@@ -458,6 +458,11 @@ pub mod read {
         with_opt(d, Role::Sub, Shown::sub)
     }
 
+    /// [`chip`] for an optional field, read as `note_opt` is.
+    pub fn chip_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Chip, Shown::chip)
+    }
+
     /// [`next`] for an optional field, read as `note_opt` is.
     pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Next, Shown::next)

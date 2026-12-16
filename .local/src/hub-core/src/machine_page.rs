@@ -756,8 +756,8 @@ mod tests {
         let p = page(&infra(), "workstation", "", &[]);
         assert_eq!(p.head, "workstation, local, up");
         let now = &p.parts[0];
-        assert!(now.text.starts_with("cpu 62%, "), "{}", now.text);
-        assert!(now.text.contains("71C"));
+        assert!(now.text.full().starts_with("cpu 62%, "), "{}", now.text);
+        assert!(now.text.full().contains("71C"));
         assert!(p
             .parts
             .iter()
@@ -909,7 +909,11 @@ mod tests {
             sp.text,
             "cores 14.9 of 24 busy (ci 6.0, apps 1.0, agents 0.8, other 7.1), mem 39 of 64G, disk 190 of 500G free"
         );
-        assert!(!p.parts[0].text.contains("mem"), "{}", p.parts[0].text);
+        assert!(
+            !p.parts[0].text.full().contains("mem"),
+            "{}",
+            p.parts[0].text
+        );
         let p = page(&i, "raspberrypi", "", &[]);
         let sp = p.parts.iter().find(|x| x.label == "Space").unwrap();
         assert_eq!(sp.text, "cores 0.2 of 4 busy, mem no data, disk no data");
@@ -1033,12 +1037,12 @@ mod tests {
         let part = rebooted_part(&p).unwrap();
         assert!(part.warn);
         assert!(
-            part.text.starts_with("rebooted 5m ago, at "),
+            part.text.full().starts_with("rebooted 5m ago, at "),
             "{}",
             part.text
         );
         let cut = "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)";
-        assert!(part.text.ends_with(cut), "{}", part.text);
+        assert!(part.text.full().ends_with(cut), "{}", part.text);
         assert_eq!(part.link, Some(Link::Url("https://gh/j/1".into())));
     }
 
@@ -1049,7 +1053,9 @@ mod tests {
         let p = reboot_page(&i, &text, Err("503".into()));
         let part = rebooted_part(&p).unwrap();
         assert!(
-            part.text.ends_with("; the jobs it cut were not read"),
+            part.text
+                .full()
+                .ends_with("; the jobs it cut were not read"),
             "{}",
             part.text
         );

@@ -45,8 +45,11 @@ pub fn human_in_loop(runner: &dyn Runner) -> bool {
 #[serde(default)]
 pub struct Setting {
     pub key: String,
-    pub group: String,
-    pub label: Option<String>,
+    /// The registry group it is listed under.
+    #[serde(rename = "group")]
+    pub group_id: String,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub label: Option<Shown>,
     /// `int`, `float`, `bool`, `enum`, `list`, or `locked`: a safety switch shown with its `reason`
     /// and `file` and changed only by a PR, never set here.
     #[serde(rename = "type")]
@@ -62,20 +65,24 @@ pub struct Setting {
     pub values: Option<Vec<String>>,
     pub scope: Option<String>,
     pub reader: Option<String>,
-    pub description: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub description: Option<Shown>,
     /// The longer text behind the one-line `description`, shown on hover and in the opened row.
     #[serde(deserialize_with = "crate::display::read::note_opt")]
     pub detail: Option<Shown>,
     /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
-    pub why: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
-    pub rule: Option<String>,
+    #[serde(rename = "rule")]
+    pub rule_id: Option<String>,
     /// A locked row's code, the file a PR changes to change it.
     pub file: Option<String>,
     /// Why a locked row is locked.
-    pub reason: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub reason: Option<Shown>,
 }
 
 impl Setting {
@@ -172,7 +179,9 @@ pub fn source_text(k: &Setting) -> String {
 #[serde(deny_unknown_fields)]
 pub struct Set {
     pub key: String,
-    pub value: String,
+    /// The value as the form sent it, checked against the key's type before it reaches the argv.
+    #[serde(rename = "value")]
+    pub to: String,
     /// `@<epoch>` or `YYYY-MM-DDTHH:MM` local, or empty for now.
     #[serde(default)]
     pub from: String,
@@ -273,7 +282,7 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
 /// inside its bounds, and the times epochs or minutes. The CLI checks the rest (the end in the
 /// future, the span, an overlap) and its words come back as the answer.
 pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
-    check(known(s, &req.key)?, &req.value)?;
+    check(known(s, &req.key)?, &req.to)?;
     for (what, t) in [("from", &req.from), ("until", &req.until)] {
         if !t.is_empty() && !is_time(t) {
             return Err(format!(
@@ -284,7 +293,7 @@ pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
     if req.until.is_empty() && !req.from.is_empty() {
         return Err("a start needs an end: a standing override starts now".into());
     }
-    let mut a = argv_of(&[CLI, "set", &req.key, &req.value]);
+    let mut a = argv_of(&[CLI, "set", &req.key, &req.to]);
     if !req.from.is_empty() {
         a.extend(["--from".into(), req.from.clone()]);
     }
@@ -321,11 +330,13 @@ pub fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
 pub struct Allowance {
     pub key: Cow<'static, str>,
     /// `300%`, or `-` when unreadable.
-    pub in_force: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub in_force: Shown,
     /// `default`, `override` or `window to Tue 22:00`.
     pub source: String,
     /// The default, None when it is the value in force (its source says `default` already).
-    pub default: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::chip_opt")]
+    pub default: Option<Shown>,
     /// `ok`, `warn` (burning over the sustainable rate, within the allowance) or `bad` (over the
     /// allowance): the one verdict both surfaces draw for the burn figure beside it.
     pub level: Cow<'static, str>,
@@ -344,7 +355,8 @@ pub struct Allowance {
 /// What a surface draws; `error` says so when `settings` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct View {
-    pub error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub allowance: Option<Allowance>,
 }
 
@@ -383,7 +395,7 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
         Ok(s) => s,
         Err(error) => {
             return View {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 ..View::default()
             }
         }
@@ -391,9 +403,9 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
     let f = &burn.fleet;
     let allowance = s.key(ALLOWANCE_KEY).map(|k| Allowance {
         key: ALLOWANCE_KEY.into(),
-        in_force: pct_text(&k.value),
+        in_force: Shown::chip(&pct_text(&k.value)),
         source: source_text(k),
-        default: (k.source != "default").then(|| pct_text(&k.default)),
+        default: (k.source != "default").then(|| Shown::chip(&pct_text(&k.default))),
         level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)).into(),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
         allowed: f.allowed,
@@ -446,7 +458,7 @@ mod tests {
     fn set_of(key: &str, value: &str, from: &str, until: &str) -> Set {
         Set {
             key: key.into(),
-            value: value.into(),
+            to: value.into(),
             from: from.into(),
             until: until.into(),
         }
@@ -638,7 +650,7 @@ mod tests {
         crate::assert_reads_back(&v);
         let a = v.allowance.unwrap();
         assert_eq!(
-            (a.in_force.as_str(), a.default.as_deref()),
+            (a.in_force.text(), a.default.as_ref().map(Shown::text)),
             ("300%", Some("400%"))
         );
         assert_eq!(a.source, format!("window to {}", at(1795586400)));
@@ -667,17 +679,14 @@ mod tests {
         )
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!(
-            (a.in_force.as_str(), a.source.as_str()),
-            ("-", "unreadable")
-        );
+        assert_eq!((a.in_force.text(), a.source.as_str()), ("-", "unreadable"));
         assert!(c.named().is_none());
     }
 
     #[test]
     fn a_failed_read_is_the_views_error_and_never_an_empty_all_clear() {
         let v = view(Err("settings: boom".into()), &Burn::default());
-        assert_eq!(v.error.as_deref(), Some("settings: boom"));
+        assert_eq!(v.error.as_ref().map(Shown::text), Some("settings: boom"));
         assert!(v.allowance.is_none());
     }
 

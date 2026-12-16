@@ -47,7 +47,7 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
     s.agents
         .iter()
         .map(|(_, s)| s)
-        .find(|s| !s.parked && s.items.iter().any(|i| i == slug))
+        .find(|s| !s.parked && s.item_ids.iter().any(|i| i == slug))
         .map(|s| s.target.clone())
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
