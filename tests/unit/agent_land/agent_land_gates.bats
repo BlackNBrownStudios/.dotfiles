@@ -94,6 +94,56 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
+@test "a red alert item that took over a watch's cause resolves that watch with its PR; one still tripping lands with a line (ar-9891)" {
+  cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != quarantined ] || exit 0
+printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+rc=$(cat "$NOTES_FIXTURE/watch.rc" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] || echo "TRIP: free-mistral-large FAIL"
+exit "$rc"
+EOF
+  cat >"$SANDBOX/bin/fleet-triage" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "triage --causes" ] || exit 2
+printf 'red alert cause:d7a6\tcheck(alert): LiteLLMUpstreamUnhealthy m firing\n'
+printf 'red watch cause:957b\tcheck(watch): free-routes tripped since 2026-12-15\n'
+EOF
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
+
+  for s in red-up red-up2; do
+    cat >"$AGENT_QUEUE_DIR/running/20261103-100000-$s.md" <<EOF
+slug: $s
+project: dotfiles
+mode: oneshot
+priority: high
+from: fleet-bench
+agent: claude
+tags: red alert cause:d7a6 cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+check(alert): LiteLLMUpstreamUnhealthy m firing since 2026-12-15
+EOF
+  done
+
+  run "$LAND" 42 --item red-up
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  assert_line 'landed #42'
+  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 1 ]
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
+
+  # Still tripping, the taken watch is triage's to retry: the item's own red decides its close.
+  printf '1\n' >"$NOTES_FIXTURE/watch.rc"
+  run "$LAND" 42 --item red-up2
+  assert_success
+  assert_line --partial 'watch free-routes did not read OK on resolve (exit 1): TRIP: free-mistral-large FAIL (a red this item took over, left to triage)'
+  assert_line 'landed #42'
+  run agent-queue show red-up2 --json
+  assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
+}
+
 @test "a red watch item lands while its watch trips under a quarantine with an owner, and records it; with none it still refuses (ar-5973)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash

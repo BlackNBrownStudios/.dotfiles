@@ -531,6 +531,7 @@ dups_gate() {
 watch_gate() {
   local w out verb route
   w=$(json_watch "$1")
+  watch_gate_taken "$1" "$w"
   [ -n "$w" ] || return 0
   if route=$(watch_route_owned "$w"); then
     # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
@@ -542,6 +543,28 @@ watch_gate() {
   [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
   out=$(watch_probe "${verb[@]}") || fail item "$out"
   echo "$out"
+}
+
+# watch_gate_taken <item json> <its own watch>: a red item that took over another red's cause (fix-red section 6
+# tags the owner with its cause:) resolves that red's watch with this PR too, as watch_gate does its own, so a watch
+# probed daily reads the fix now and not at its next pass. Why: free-routes kept its pre-fix TRIP after ar-9887's PR
+# removed the route, and once TRIAGE_WATCH_AFTER passed triage read the merged fix as one that did not hold (ar-9891).
+# Never refuses: the item's own red decides its close, and a taken watch that still trips is triage's to retry.
+# Reads the red causes (fleet-triage triage --causes) only for an item with more than one cause:.
+watch_gate_taken() {
+  local tags hashes causes h key w out verb
+  tags=$(jq -r '.tags // ""' <<<"$1")
+  [[ " $tags " == *" red "* ]] || return 0
+  hashes=$(tr ' ' '\n' <<<"$tags" | sed -n 's/^cause://p')
+  [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
+  causes=$(red_causes) || { echo "agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)" >&2; return 0; }
+  while IFS= read -r h; do
+    key=$(awk -F'\t' -v c="cause:$h" '{ n = split($1, t, " "); for (i = 1; i <= n; i++) if (t[i] == c) { print $2; exit } }' <<<"$causes")
+    w=$(key_watch "$key") && [ "$w" != "$2" ] || continue
+    verb=(recheck "$w")
+    [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
+    if out=$(watch_probe "${verb[@]}"); then echo "$out (a red this item took over)"; else echo "agent-land: $out (a red this item took over, left to triage)" >&2; fi
+  done <<<"$hashes"
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause
