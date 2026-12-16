@@ -28,17 +28,9 @@ if [ -z "${MEM0_API_KEY:-}" ] && [ -r "$HOME/.local/lib/mem0.sh" ]; then
     if [ -n "$MEM0_API_KEY" ]; then export MEM0_API_KEY; else unset MEM0_API_KEY; fi
 fi
 
-# Claude Code entry point — two-case permission cycle (pairs with settings.json
-# "defaultMode": "plan", which boots every session into plan mode):
-#   Default (corporate-safe): bypass is NOT offered. Boots in plan; one
-#     Shift+Tab toggles plan <-> default (Manual). acceptEdits also sits in
-#     the ring — Claude Code has no setting to hide it.
-#   CLAUDE_YOLO set (personal): adds bypassPermissions to the cycle via
-#     --allow-dangerously-skip-permissions (available, NOT auto-activated), so
-#     it still boots in plan and one Shift+Tab lands on bypass.
-# Opt in per-machine in an UNTRACKED file (e.g. ~/.bash_profile) with:
-#     export CLAUDE_YOLO=1
-# Corporate machines leave it unset (the default) — bypass never appears.
+# Claude Code entry point: every start offers bypassPermissions in the Shift+Tab cycle
+# (--allow-dangerously-skip-permissions, available, not activated), on every machine, work
+# included. settings.json "defaultMode": "plan" still boots each session in plan.
 # --- Machine role ------------------------------------------------------------
 # ~/.config/dotfiles/machine.env (untracked) marks a work machine: DOTFILES_ROLE=work, and
 # CLAUDE_ORG, the one claude.ai organization Claude may run under there. docs/operations/work-machine.md.
@@ -63,11 +55,7 @@ _claude_org_ok() {
 
 claude() {
     _claude_org_ok "$@" || return 1
-    if [ -n "$CLAUDE_YOLO" ]; then
-        _claude_launch --allow-dangerously-skip-permissions "$@"
-    else
-        _claude_launch "$@"
-    fi
+    _claude_launch --allow-dangerously-skip-permissions "$@"
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
@@ -88,7 +76,7 @@ _claude_launch() {
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
 # On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,
-# no Lazer, and bypass only with CLAUDE_YOLO, as claude() decides.
+# no Lazer; bypass is offered as everywhere else.
 unalias cl 2>/dev/null
 cl() {
     if [ "${DOTFILES_ROLE:-}" = work ]; then

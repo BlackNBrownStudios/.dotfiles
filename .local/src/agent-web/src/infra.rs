@@ -416,7 +416,7 @@ mod tests {
             }],
             slots: vec![hub_core::machine_page::SlotUse {
                 slot: "ws-unity-1".into(),
-                now: "busy".into(),
+                state: "busy".into(),
                 ..Default::default()
             }],
             history: Some(hub_core::host_history::HostHistory::default()),
@@ -601,12 +601,12 @@ mod tests {
         infra.machines = vec![
             hub_core::machines::Machine {
                 host: "a".into(),
-                place: "cloud".into(),
+                site: "cloud".into(),
                 ..Default::default()
             },
             hub_core::machines::Machine {
                 host: "b".into(),
-                place: "local".into(),
+                site: "local".into(),
                 ..Default::default()
             },
         ];

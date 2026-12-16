@@ -182,8 +182,8 @@ const handledQ = tblReads(handled, { tab: "daily", kinds: ["outbox"] });
 const handledRow = (s, links) => {
   const warn = s.action === "left" || s.action === "refused";
   return `<tr${warn ? ' class="warn"' : ""}><td class="n muted">${esc(String(s.ts).slice(11, 16))}</td><td>${esc(s.action)}</td>` +
-    `<td>${tblLink(links.project, s.to)}</td><td class="muted">${esc(s.id || "")}</td><td class="wrap">${esc(s.text)}</td>` +
-    `<td class="muted">${esc(s.why || "")}</td><td class="muted">${esc(s.lane || "")}</td><td class="muted">${esc(s.by || "")}</td></tr>`;
+    `<td>${tblLink(links.project, s.to)}</td><td class="muted">${esc(s.id || "")}</td><td class="wrap">${esc(shownFull(s.text))}</td>` +
+    `<td class="muted">${esc(shownFull(s.why))}</td><td class="muted">${esc(s.lane || "")}</td><td class="muted">${esc(s.by || "")}</td></tr>`;
 };
 
 function handledBody(d) {
@@ -196,7 +196,7 @@ function handledBody(d) {
 // a read brings them, so an open fold stays open across reads.
 function tagsHtml(tags) {
   if (!tags || !tags.length) return "";
-  return fold("o-tags", "Tags", tblRec(tags.map((t) => [`<code>${esc(t.tag)}</code>`, `<span class="muted">${esc(t.does)}</span>`])), { sum: ' class="muted"' });
+  return fold("o-tags", "Tags", tblRec(tags.map((t) => [`<code>${esc(t.tag)}</code>`, `<span class="muted">${esc(shownFull(t.does))}</span>`])), { sum: ' class="muted"' });
 }
 function renderTags() {
   // A doc with no tags (a notes older than the table) leaves the fold for a later read.

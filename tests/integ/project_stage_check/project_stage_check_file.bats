@@ -730,14 +730,14 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
 
 @test "stages.md: the STATUS row passes a status under 14 days old and fails an older or missing one" {
   real_row 'beta | base | A STATUS line under 14 days old'
-  jq -n --arg d "$(date -d '3 days ago' +%F)" '[{name: "shooter", status_date: $d}]' > "$NOTES_FIXTURE/stats.json"
+  date -d '3 days ago' +%F > "$NOTES_FIXTURE/status-date.shooter"
   run "$CHECK" shooter --stage beta
   assert_line --regexp '^PASS +beta +A STATUS line under 14 days old$'
   # NEGATIVE CONTROL: before this row had a predicate it was TODO whatever the date.
-  jq -n --arg d "$(date -d '20 days ago' +%F)" '[{name: "shooter", status_date: $d}]' > "$NOTES_FIXTURE/stats.json"
+  date -d '20 days ago' +%F > "$NOTES_FIXTURE/status-date.shooter"
   run "$CHECK" shooter --stage beta
   assert_line --regexp '^FAIL +beta +A STATUS line under 14 days old$'
-  jq -n '[{name: "shooter", status_date: ""}]' > "$NOTES_FIXTURE/stats.json"
+  rm "$NOTES_FIXTURE/status-date.shooter"
   run "$CHECK" shooter --stage beta
   assert_line --regexp '^FAIL +beta +A STATUS line under 14 days old$'
 }

@@ -9,7 +9,7 @@ name: shell tests
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
-#          On a pull request only when tests/pick.sh ui (run by the picks job) picks a file.
+#          On a pull request only the files tests/pick.sh ui (run by the picks job) picks.
 #          The 04:17 UTC schedule run and a manual run sweep five tmux versions (the drift sweep).
 #   rust   the tracked crates (tests/rust-crates.sh), in the test image, which pins the toolchain
 #          (tests/rust-toolchain). On a pull request only the crates the change can
@@ -536,6 +536,7 @@ jobs:
       fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
       fail-before-base: ${{ steps.jobs.outputs.fail-before-base }}
       ui: ${{ steps.jobs.outputs.ui }}
+      ui_files: ${{ steps.jobs.outputs.ui_files }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
       # Text only and depth 2, as weights (&text-only): the picks read path names, text and HEAD^1.
@@ -547,9 +548,9 @@ jobs:
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.
       # A job with nothing picked skips, and the gate reads a job named in idle (a JSON list) as
       # passed when it skipped. The schedule and a manual run (no base) run every crate and every
-      # notes file. notes picks from the FILES of its own steps (tests/pick.sh notes). ui runs its whole tier when tests/pick.sh ui picks any
-      # file, as notes does: it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5),
-      # and the schedule runs it (no base). fail-before needs a pull request titled fix whose
+      # notes file. notes picks from the FILES of its own steps (tests/pick.sh notes). ui runs the files tests/pick.sh ui picks
+      # (ui_files): it ran on every pull request, p90 356 s of a pool pod (plan ar-7120 P5), then its
+      # whole tier, 202 tests, for a pick of one file of 28 (ar-9862); the schedule runs every file (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
       # touches FRONT_INPUTS gets the base's own fleet fronts built (fail-before-base, ar-8489).
@@ -606,6 +607,7 @@ jobs:
             echo 'crates<<EOF_CRATES'; printf '%s\n' "$crates"; echo EOF_CRATES
             echo "notes=$([ -z "$notes" ] || echo true)"
             echo "ui=$([ -z "$ui" ] || echo true)"
+            echo "ui_files=$(paste -sd' ' <<<"$ui")"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
             echo "fail-before-base=$([ -z "$fixbase" ] || echo true)"
@@ -936,6 +938,7 @@ jobs:
         env:
           TMUX_REF: ${{ matrix.tmux }}
           JUNIT: 1
+          UI_FILES: ${{ needs.picks.outputs.ui_files }}
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}

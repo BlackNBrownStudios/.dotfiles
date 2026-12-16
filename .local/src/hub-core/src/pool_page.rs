@@ -11,7 +11,7 @@ use agent_core::fmt::counted;
 use serde::Serialize;
 
 use crate::ci::Queued;
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::host_history::{self, Hours, BUCKET, DAYS, STEP};
 use crate::infra::Infra;
 use crate::links::Link;
@@ -60,7 +60,7 @@ pub struct PoolPage {
     /// When it was read, unix seconds.
     pub at: u64,
     /// The header line: `unity, 1 running, 2 free, 2 waiting`.
-    pub head: String,
+    pub head: Shown,
     pub parts: Vec<Part>,
     /// The machines running its jobs, in the Machines table's order.
     pub machines: Vec<Machine>,
@@ -120,12 +120,12 @@ pub fn build(infra: &Infra, p: &Pool, history: Result<PoolHistory, String>, now:
     PoolPage {
         pool: p.pool.clone(),
         at: now,
-        head: format!(
+        head: Shown::sub(&format!(
             "{}, {} running, {} waiting",
             p.pool,
             n(p.running),
             n(p.waiting)
-        ),
+        )),
         parts: parts(infra, p, &waiting),
         machines,
         waiting,

@@ -120,12 +120,12 @@ const LANES_API = "/api/flow/lanes";
 const LANE_STEPS = ["queued", "running", "review", "waiting"];
 const laneLabels = (d) => ({
   title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
-  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [d?.cols?.[i] || k, "n"]])),
+  ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [shownFull(d?.cols?.[i]) || k, "n"]])),
 });
 const laneCells = {
   title: (x) => `<td><a href="${esc(hrefTo("queue", x.slug))}" title="${esc(shownFull(x.title))}">${esc(x.title?.text || x.slug)}</a></td>`,
   project: (x) => `<td>${esc(x.project)}</td>`,
-  step: (x) => `<td>${esc(x.label)}</td>`,
+  step: (x) => `<td>${esc(shownFull(x.label))}</td>`,
   here: (x) => `<td class="n">${esc(dur(x.here_min))}</td>`,
   ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, (x) => `<td class="n">${x.min[i] ? esc(dur(x.min[i])) : ""}</td>`])),
 };
@@ -321,13 +321,13 @@ const Q_COLS = {
   active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
 };
 // The stage cell's words: the rail node's label (flow.json's), a stage with no node by its id.
-const qStageWord = (s) => qfl.data?.line?.nodes.find((n) => n.key === s)?.label || s;
+const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
 // The columns the picked state draws; running's waiting part draws its own.
 const qColSet = () => Q_COLS[qst.only === "waiting" ? "waiting" : qst.state] || Q_COLS.ready;
 const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
 
 // The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
-const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td${["bad", "warn"].includes(i.ci_tone) ? ` class="${i.ci_tone}"` : ""}>${esc(i.ci)}</td>`;
+const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td>${statePill(i.ci, i.ci_tone)}</td>`;
 
 // The PR cell: hub-core's label as a link; a done item with no recorded merge says so on hover.
 function qPrCell(i) {
@@ -356,6 +356,9 @@ function qTitleCell(i) {
   return sub ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
 }
 
+// A done item's status (agent-queue: ok, failed, or how it ended) as its pill's level.
+const qDoneLevel = (s) => (s === "failed" ? "bad" : !s || s === "ok" ? "ok" : "neutral");
+
 // One cell of a row, by the column's key.
 function qCell(key, i, links) {
   const t = i.timing || {};
@@ -366,7 +369,7 @@ function qCell(key, i, links) {
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
     case "hold": return qHoldCell(i);
     case "stage": return `<td>${esc(qStageWord(i._row.stage) || "-")}</td>`;
-    case "status": return i.state === "done" ? `<td${i.status === "failed" ? ` class="bad"` : ""}>${esc(i.status || "ok")}</td>` : `<td>${esc(i.state_word || i.state)}</td>`;
+    case "status": return `<td>${i.state === "done" ? statePill(i.status || "ok", qDoneLevel(i.status)) : statePill(i.state_word || i.state)}</td>`;
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);

@@ -99,7 +99,9 @@ const dst = tblTab({
   got: (t) => { if (!new URLSearchParams(t.q).has("scope")) pCountSet("deliverables", t.data?.table?.total); },
   draw: (html) => paint($("p-deliv"), `<div data-tbl="d">${html}</div>`),
   // An epic behind its ETA hues the head; the track counts are the table's state chips.
-  head: (t) => secHead(pst.open ? "p-build" : "deliverables", "Deliverables", tblCount(t.data.table), t.data.behind ? "warn" : null),
+  // An opened project's pane is a section of its page; the inner tab is a page of its own.
+  head: (t) => pst.open ? secHead("p-build", "Deliverables", tblCount(t.data.table), t.data.behind ? "warn" : null)
+    : pageHead("deliverables", "Deliverables", tblCount(t.data.table), null, t.data.behind ? "warn" : null),
   body: (t) => dBody(t.data),
 });
 
@@ -284,10 +286,10 @@ function pOpened(c) {
     (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
   const got = pst.page[c.name], pg = got && got.data;
   if (pg) {
-    if (pg.flow_line) html += `<div class="cline">flow: ${esc(pg.flow_line)}</div>`;
+    if (pg.flow_line) html += `<div class="cline">flow: ${esc(shownFull(pg.flow_line))}</div>`;
     html += pMerges(pg.merges_today);
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
-    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
+    html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(shownFull(pg.next_says))}</a></div>`;
     if (pg.read_at) html += `<div class="cline muted">page read ${esc(stamp(pg.read_at))}</div>`;
     html += pActions(c, pg);
     html += errPanels(pg.errors);
@@ -378,7 +380,7 @@ function pOverview(c, pg) {
     const groups = pNeedGroups(pg, pKey(c)), n = pg.need_count, note = pDeptNote(c);
     html += secHead("p-needs", "Needs you", n);
     if (groups.length || note) html += `<div class="kb-card">` + groups.map((g) => cfold(`pg:need:${g.kind}`,
-      `<b>${esc(shownFull(g.says))}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items), pst.folds)).join("") +
+      `<b>${esc(shownFull(g.says))}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items.map(shownFull)), pst.folds)).join("") +
       (note ? `<div class="muted">${esc(note)}</div>` : "") + `</div>`;
   }
   // The running items are Queue's Running table, one full home; here the served count links to it
@@ -398,7 +400,7 @@ function pStage(pg) {
   const rows = pg.next_rows;
   const g = pg.gate;
   return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
-    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
+    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(shownFull(r.requirement))} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
     : "");
 }
 
@@ -432,7 +434,7 @@ function pReleases(pg, name) {
 function pActivity(c, pg) {
   let html = "";
   if (pg) {
-    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped)}</div>` : "");
+    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped.map(shownFull))}</div>` : "");
     if (pg.timeline) html += secHead("p-timeline", "Timeline", pg.timeline.lines.length + pg.timeline.older) + `<div class="kb-card">${pTimeline(pg.timeline)}</div>`;
   }
   // The headline, then the labelled lines as a key table (hub_core::projects::Status, drawn as
@@ -458,7 +460,7 @@ function pSprint() {
 }
 
 // Projects' Sprints inner tab: every project's windows, then each project's last score.
-const pSprints = (d) => stalePanel(sprst.err) + secHead("sprints", "Sprints", d.table.total) + `<div id="p-sw-all"></div>` +
+const pSprints = (d) => stalePanel(sprst.err) + pageHead("sprints", "Sprints", d.table.total) + `<div id="p-sw-all"></div>` +
   secHead("p-sprint-last", "Last score", d.last_table.total) + `<div id="p-sl"></div>`;
 
 // Departments: one chip per department the project's type gets (the count on a chip is its

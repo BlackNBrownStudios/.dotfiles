@@ -39,7 +39,7 @@ function scheduleRow(r) {
   return open ? row + scheduleDetail(r) : row;
 }
 
-const runLine = (u) => `<div>${u.at ? when(u.at) : "-"} <span class="${u.ok === false ? "bad" : ""}">${esc(u.result)}</span>` +
+const runLine = (u) => `<div>${u.at ? when(u.at) : "-"} ${statePill(u.result, u.ok === false ? "bad" : u.ok === true ? "ok" : "neutral")}` +
   (u.took > 0 ? ` <span class="muted">in ${secs(u.took)}</span>` : "") +
   (u.failed.length ? `<span class="muted">: ${esc(u.failed.join(", "))}</span>` : "") +
   (u.url ? ` <a href="${esc(u.url)}" target="_blank" rel="noopener">Open run</a>` : "") + `</div>`;

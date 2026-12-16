@@ -539,7 +539,7 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
         exists: true,
         date: Some("2026-11-05".into()),
         prev_target: Some("2026-11-04".into()),
-        markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
+        body_md: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };
     a.handle(Msg::Focus(Box::new(Ok(hub_core::focus::build(note)))));
@@ -588,7 +588,7 @@ fn o_on_daily_toggles_the_outbox_and_hub_tab_outbox_opens_it() {
     assert!(a.daily_outbox);
     let doc = hub_core::outbox::Doc {
         path: "/vault/outbox.md".into(),
-        text: "- call the vet\n".into(),
+        body_md: "- call the vet\n".into(),
         waiting: 1,
         ..Default::default()
     };

@@ -98,9 +98,13 @@
 #                                startup_rolling_n starts; --check exits 1 past startup_ready_ms_p50_max,
 #                                2 with no SessionStart row in startup_stale_h or a start with no ready
 #                                time (the claude-startup watch)
-#   fleet-bench bottleneck [--json | --check [stalled|pools|low-water]]
+#   fleet-bench bottleneck [--json | --check [stalled|waiting|pools|low-water]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
-#                                --check with no name runs all three, each its line, the worst exit code;
+#                                --check with no name runs all four, each its line, the worst exit code;
+#                                --check waiting (the fleet-waiting watch) exits 1 when a session waiting on
+#                                the human (NEEDS) in the newest sample has waited, unbroken, past
+#                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
+#                                sampler, no bound or one not under the window (stalled too);
 #                                --check low-water (the queue-low-water watch) says the queue's hours under
 #                                DISPATCH_LOW_WATER over the last 24h on every pass and exits 1 past
 #                                low_water_hours_max, 2 on no bound or no dispatch series;

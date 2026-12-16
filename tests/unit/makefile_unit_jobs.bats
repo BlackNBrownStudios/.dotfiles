@@ -61,3 +61,16 @@ dry_run() {
   assert_output --regexp '--jobs 3 .*integ/a\.bats unit/b\.bats'
   assert_equal "$(grep -c -- '/bin/true' <<<"$output")" 1
 }
+
+# ar-9862: UI_FILES is the ui files the picks job picked; unset or blank, the ui tier runs every file.
+@test "test-ui-inner runs the UI_FILES it is given, and every ui file with none" {
+  run dry_run test-ui-inner UI_FILES="ui/a.bats ui/b.bats"
+  assert_success
+  assert_output --regexp ' [^ ]*/tests/ui/a\.bats [^ ]*/tests/ui/b\.bats '
+  refute_output --regexp ' -r [^ ]*/tests/ui'
+  for files in '' ' '; do
+    run dry_run test-ui-inner UI_FILES="$files"
+    assert_success
+    assert_output --regexp ' -r [^ ]*/tests/ui '
+  done
+}

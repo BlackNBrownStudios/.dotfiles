@@ -220,11 +220,12 @@ fi
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
-# FN_TRACE=1 a full run's function trace (tests/run-bats.sh).
+# FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
+# UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN; do
+for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

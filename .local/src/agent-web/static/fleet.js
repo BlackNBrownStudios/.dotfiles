@@ -56,7 +56,8 @@ const refreshRunner = () => fleetQ.refresh();
 
 const cut = (s, n = FLEET_CLIP) => (s.length > n ? `<span title="${esc(s)}">${esc(s.slice(0, n - 2))}..</span>` : esc(s));
 
-const okClass = (ok) => (ok === false ? "bad" : ok == null ? "warn" : "");
+// An outcome's ok (hub_core::fleet::Outcome) as its pill's level: a failure red, no verdict amber.
+const okLevel = (ok) => (ok === false ? "bad" : ok == null ? "warn" : "ok");
 
 const base = (p) => p.split("/").pop();
 
@@ -81,17 +82,18 @@ function registryLine(r) {
 const CALL_COLS = { when: ["when", "n"], took: ["took", "n"], model: ["model"], cost: ["$", "n"], tokens: ["tokens", "n"], ok: ["ok"], trace: ["trace"] };
 const CALL_CELLS = {
   when: (x) => td("n", when(x.at)), took: (x) => td("n", secs(x.ms / 1000)), model: (x) => `<td class="muted">${esc(x.model)}</td>`,
-  cost: (x) => td("n", usd(x.cost)), tokens: (x) => td("n", kfmt(x.tokens)), ok: (x) => `<td class="${x.ok ? "" : "bad"}">${x.ok ? "ok" : "error"}</td>`,
+  cost: (x) => td("n", usd(x.cost)), tokens: (x) => td("n", kfmt(x.tokens)), ok: (x) => td("", statePill(x.ok ? "ok" : "error", x.ok ? "ok" : "bad")),
   trace: (x) => `<td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">Langfuse</a>` : `<span class="muted">${esc(x.id)}</span>`}</td>`,
 };
 
 // The table's headers: hub_core::fleet::who::Who::COLUMNS (checked by assets.rs).
 const FLEET_COLS = { kind: ["kind"], who: ["who"], state: ["state"], cost: ["cost 24h", "n"], since: ["since", "n"], for: ["for"], doing: ["doing now"], under: ["under it"] };
-const STATE_CLASS = { failed: "bad", held: "bad", stalled: "warn", idle: "muted", off: "muted" };
+// A who row's STATE as its pill's level (hub_core::fleet::who::Who::tone reads held red too); the rest are grey.
+const WHO_LEVEL = { failed: "bad", held: "bad", stalled: "warn" };
 // A runner opens its page, one line a row (clamp1). `l`: the row's links (tblLinks), its who to that page.
 function whoRow(r, l) {
   return `<tr class="wr" data-href="${esc(l.who || "")}"><td class="muted">${esc(r.kind)}</td><td>${tblLink(l.who, r.who)}</td>` +
-    `<td class="${STATE_CLASS[r.state] || ""}">${esc(r.state)}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
+    `<td>${statePill(r.state, WHO_LEVEL[r.state])}</td><td class="n">${r.cost_24h == null ? "-" : `<a href="${hrefTo("tab", "costs")}">${r.cost_estimated ? "~" : ""}${usd(r.cost_24h)}</a>`}</td><td class="n">${r.since ? ago(r.since) : "-"}</td>` +
     `<td>${clamp1(esc(r.for), r.for)}</td><td>${clamp1(esc(r.doing), r.doing)}</td><td class="muted">${clamp1(esc(r.under), r.under)}</td></tr>`;
 }
 
@@ -216,7 +218,7 @@ const RUNS_CELLS = { started: (j) => td("n", when(j.started)), took: (j) => td("
 const runAttrs = (j, i) => ` class="jr rr${jobKey(j) === rst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-i="${i}"`;
 // Its activity log, newest first (hub_core::fleet::Outcome).
 const ACT_COLS = { when: ["when", "n"], outcome: ["outcome"], text: ["text"] };
-const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => `<td class="${okClass(a.ok)}">${esc(a.word)}</td>`, text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
+const ACT_CELLS = { when: (a) => td("n", when(a.at)), outcome: (a) => td("", statePill(a.word, okLevel(a.ok))), text: (a) => `<td class="wrap muted">${esc(a.text || "")}</td>` };
 // Its intake steps (hub_core::outbox::Step), the week's: the project column shows where the line
 // came from and went, a left or refused step is the warm row.
 const STEP_COLS = { when: ["when", "n"], action: ["action"], project: ["from -> to"], line: ["line"], why: ["why"], by: ["by"] };
@@ -225,8 +227,8 @@ const STEP_CELLS = {
   action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
   project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
   by: (t) => td("muted", esc(t.by || "-")),
-  line: (t) => td("wrap", `${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}`),
-  why: (t) => td("wrap muted", cut(t.why || "")),
+  line: (t) => td("wrap", `${cut(shownFull(t.text))}${t.row && shownFull(t.row) !== shownFull(t.text) ? `<div class="muted">=&gt; ${cut(shownFull(t.row))}</div>` : ""}`),
+  why: (t) => td("wrap muted", cut(shownFull(t.why))),
 };
 const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");
 // Each list's columns, cells, what it says with no row on its view, and its rows' attributes.
@@ -380,7 +382,8 @@ function instructedLine(d) {
   return ws.length ? `<div class="cline">Each one's instructions, on its runner page: ${ws.map((w) => pageLink(w.name, esc(w.name))).join(", ")}</div>` : "";
 }
 
-const dispatchHead = (d) => instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
+// Log's Judges page: its head, then the dispatch judge's list and the answer judge's under it.
+const dispatchHead = (d) => pageHead("", "Judges") + instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
 
 const verdictsHead = (d) => `<h3 class="sub">${pageLink(pageFor(d, "ask-judge"), "Answer judge")} <span class="n">${tblCount(d.judge.table)}</span></h3>${judgeWeek(d.judge)}`;
 

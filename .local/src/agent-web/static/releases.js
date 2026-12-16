@@ -269,7 +269,7 @@ function releaseChangelog(r) {
 
 function releaseDeploy(d) {
   const run = /^https:/.test(d.url || "") ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener">run</a>` : "";
-  return `<div>${when(d.at)} ${esc(d.version)}${d.build ? ` <span class="muted">build ${esc(d.build)}</span>` : ""} <span class="${d.state === "fail" ? "warn" : ""}">${esc(d.state)}</span>${run}</div>`;
+  return `<div>${when(d.at)} ${esc(d.version)}${d.build ? ` <span class="muted">build ${esc(d.build)}</span>` : ""} ${statePill(d.state, d.state === "fail" ? "warn" : d.state === "ok" ? "ok" : "neutral")}${run}</div>`;
 }
 
 // An opened channel: both sides with their sources, its deploys, watches and deps, across the
@@ -543,12 +543,14 @@ const apst = { page: "", data: null, err: null };
 // a pipeline (the tag, the runs it started, the runs those started, the channels), then every cut
 // of the version with each workflow's result. A version may be one cut's tag, which draws that cut.
 const rlst = { page: "", data: null, err: null };
+// A run's or job's state (release_page::Action: green, red, running, queued, other) as its pill's level.
+const runLevel = (s) => (s === "red" ? "bad" : s === "green" ? "ok" : "neutral");
 // One run of a stage: its workflow (to its run page), state and time, its jobs' runner waits, then each job not green.
 function relAction(a) {
   const jobs = a.jobs.filter((j) => j.state !== "green");
   const green = a.jobs.length - jobs.length;
-  const job = (j) => `<div class="${j.state === "red" ? "bad" : "muted"}">${esc(j.name)} ${esc(j.state)}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
-  return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> <span class="${a.state === "red" ? "bad" : "muted"}">${esc(a.state)}</span>` +
+  const job = (j) => `<div>${esc(j.name)} ${statePill(j.state, runLevel(j.state))}${j.failing ? ` at ${esc(j.failing)}` : ""}</div>`;
+  return `<div class="rjob ${esc(a.state)}"><a href="${esc(a.href)}"><b>${esc(a.workflow)}</b></a> ${statePill(a.state, runLevel(a.state))}` +
     `<div class="muted">${esc(a.started_text)}, took ${esc(a.took_text)}${/^https:/.test(a.url || "") ? ` <a href="${esc(a.url)}" target="_blank" rel="noopener">forge</a>` : ""}</div>` +
     (a.wait_text ? `<div class="muted">${esc(a.wait_text)}</div>` : "") + jobs.map(job).join("") + (green ? `<div class="muted">${green} job${green === 1 ? "" : "s"} green</div>` : "") +
     (a.jobs_note ? `<div class="muted">${esc(a.jobs_note)}</div>` : "") + `</div>`;
@@ -581,10 +583,9 @@ const relVs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</s
 // Each workflow of the cut: its result, how long it took, its tries and its change.
 function relRuns(c) {
   const wf = relCutPage(c)?.workflows || [];
-  const res = (r) => (r === "red" ? "bad" : r === "green" ? "" : "muted");
   return c.results.map((r, i) => {
     const t = (c.times || [])[i] || {};
-    return `<div>${esc(wf[i] || "")} <span class="${res(r)}">${esc(r)}</span> <span class="n">${esc(t.took_text || "-")}</span>` +
+    return `<div>${esc(wf[i] || "")} ${r === "-" ? `<span class="muted">-</span>` : statePill(r, runLevel(r))} <span class="n">${esc(t.took_text || "-")}</span>` +
       `${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${relVs(t.vs_text)}</div>`;
   }).join("") || `<span class="muted">-</span>`;
 }
