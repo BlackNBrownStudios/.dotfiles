@@ -1283,15 +1283,7 @@ mod tests {
             },
         );
         assert_eq!(none.day, "2026-11-07", "the picked day stays picked");
-        assert!(
-            none.rows.is_empty()
-                && none
-                    .why
-                    .as_ref()
-                    .unwrap()
-                    .full()
-                    .contains("no session rows")
-        );
+        assert!(none.rows.is_empty() && none.why.unwrap().full().contains("no session rows"));
         assert!(
             !none.cuts.is_empty() && none.cut_id == "sessions",
             "a day with no rows keeps the switches, so the way back stays on the page"
@@ -1388,11 +1380,7 @@ mod tests {
             "a row with no harness reads no data, not dropped"
         );
         assert_eq!(by("account").groups.len(), 1);
-        assert_eq!(
-            by("nonsense").cut_id,
-            "who",
-            "an unknown cut is the default"
-        );
+        assert_eq!(by("nonsense").cut_id, "who", "an unknown cut is who");
         // a group opened: its sessions, its own total, the day's total unchanged
         let o = day_view(
             &all,

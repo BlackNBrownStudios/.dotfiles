@@ -320,10 +320,7 @@ impl StackView {
                         );
                     }
                     for f in &k.drift {
-                        part(
-                            "Drift",
-                            &format!("{} {} {}", f.kind, f.target, f.detail.full()),
-                        );
+                        part("Drift", &format!("{} {} {}", f.kind, f.target, f.detail));
                     }
                 }
             }
