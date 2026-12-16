@@ -255,6 +255,8 @@ a.rprob:hover .rpw { text-decoration: underline; }
   .rnode::before { top: 0; bottom: 0; left: 7px; right: auto; width: 2px; height: auto; }
   .rnode:nth-child(1 of .rnode)::before { left: 7px; top: var(--rail-y); } .rnode:nth-last-child(1 of .rnode)::before { right: auto; bottom: auto; height: var(--rail-y); }
   .rpick { flex-direction: row; gap: var(--sp-3); } .rsw { margin-top: 0; }
+  /* A link's pick and switch are 44px taps (ui.css), so its first line is 44px and centred, its dot at that line's middle. */
+  .rnode.arrow { align-items: center; --rail-y: calc(var(--sp-1) + 22px); }
   .rcount, .rlabel { flex: none; white-space: nowrap; }
   .rnode > .rsub { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
   .rdot { top: calc(var(--rail-y) - 6px); left: 8px; } .rnode.arrow .rdot { top: calc(var(--rail-y) - 5px); }
@@ -783,8 +785,8 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 /* On a phone the kit makes the row actions and `+` 44px taps (ui.css): the row grows to hold them and its text clears them. */
 @media (max-width: 760px) {
   .md li.task:has(> :is(.trm, .tact)) { box-sizing: border-box; min-height: 44px; }
-  .md li.task:has(> .trm) { padding-right: 48px; }
-  .md li.task:has(> .tact) { padding-right: 84px; }
+  .md li.task:has(> .trm) { padding-right: calc(12 * var(--sp-1)); }
+  .md li.task:has(> .tact) { padding-right: calc(21 * var(--sp-1)); }
   .trm, .tact { top: 0; }
   .trm, .tplus { width: 44px; }
   .tact { right: 44px; min-width: 36px; }

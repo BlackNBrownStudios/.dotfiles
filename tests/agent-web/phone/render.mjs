@@ -398,9 +398,11 @@ async function railCheck(browser, page0, css) {
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
       const v = await page.evaluate((w) => {
         const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size; };
+        // Middles, not tops: a 44px switch shares a line with a 20px count (ui.md rule 14).
+        const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
         const nodes = [...document.querySelectorAll("#flow .rail .rnode")].map((n) => {
           const c = n.querySelector(".rcount"), l = n.querySelector(".rlabel");
-          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(c.getBoundingClientRect().top - e.getBoundingClientRect().top) > 8),
+          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(mid(c) - mid(e)) > 8),
             subs: [...n.querySelectorAll(".rsub")].filter((e) => lines(e) > 2).map((e) => e.textContent.trim().slice(0, 24)) };
         });
         return { nodes, pageOverflowX: document.documentElement.scrollWidth - w };
