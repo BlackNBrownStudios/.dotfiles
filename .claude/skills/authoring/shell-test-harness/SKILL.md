@@ -150,7 +150,7 @@ Container caveat: inside a worktree `.git` is a *file* pointing at the main repo
 
 Choose by what the thing under test *is*:
 
-- **Pure logic** (parse a row, map a tag to an option, classify a pane) -> `unit`. Needs a source guard in the subject: `[[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0` above the dispatch. Add it if missing.
+- **Pure logic** (parse a row, map a tag to an option, classify a pane) -> `unit`. Needs a source guard in the subject: `[[ "${BASH_SOURCE[0]}" != "${0}" ]] && return 0` above the dispatch. Add it if missing. Source a `.local/bin` subject with `source_untraced` (`tests/helpers/sandbox.bash`), never bare: bats traces every command a bare source runs, about 1 s a test for fleet-dispatch (tests/lint.sh rule 9).
 - **A verb's output shape** (`--list` emits 7 tab-separated fields; `--task-op done` shells out to the right command) -> `integ`, using the stubs in `tests/helpers/stubs/`.
 - **A test needs its own `gh` or `tmux` answers** -> `gh_script` / `tmux_script` (`tests/helpers/sandbox.bash`): the body is sourced by the shared stub in place of its canned answers. In the unit and integ tiers never write a second `gh` or `tmux` into `$SANDBOX/bin` (the ui tier's `tmux_harness.bash` shim is the one exception).
 - **A test needs the run ledger or PR store (`schedules-sync`)** -> `ss_stub` and `ss_answer <verb>.<out|rc|err> <value>`, or `ss_script` for its own body (`tests/helpers/sandbox.bash`; the stub's header lists the `ss.*` files). Never write a `schedules-sync` into `$SANDBOX/bin`; its call log is `calls.log` in the fixture dir.

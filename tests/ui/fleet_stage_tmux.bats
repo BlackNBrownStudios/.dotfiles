@@ -25,8 +25,7 @@ setup() {
   jq -n --arg s "$SRV" '{sessions: [
     {session_id: "a", target: "\($s)/one:0", bucket: "STALLED", labels: ["manual"]},
     {session_id: "b", target: "\($s)/one:1", bucket: "WORKING", labels: []}]}' > "$DOC"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
+  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
 teardown() {
