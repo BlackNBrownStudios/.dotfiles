@@ -74,6 +74,7 @@ ask_answered_requeue() {
   local id tags ask opts ans tag
   IFS=$'\x1f' read -r id tags < <(jq -r '[.ask // "", .tags // ""] | join("\u001f")' <<<"$2")
   [ -n "$id" ] && ! [[ " $tags " =~ \ ask:${id}[=\ ] ]] && ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" || return 1
+  # the options as item_ask tag()s them: each one's first word, joined by +
   opts=$(awk '/^options: /{sub(/^options: /, ""); n = split($0, o, "|"); t = ""
     for (i = 1; i <= n; i++) { sub(/ .*/, "", o[i]); if (o[i] != "") t = t (t == "" ? "" : "+") o[i] }; print t; exit}' <<<"$ask")
   ans=$(sed -n '/^answer: /{s///p;q;}' <<<"$ask"); tag="ask:$id${opts:+=$opts}"
