@@ -725,43 +725,38 @@ fn shipped_says(n: usize) -> String {
     }
 }
 
-/// The page for a name alone, as `hub projects --page` and agent-web read it: its stage from
-/// `notes projects --stats --json`. A name no lab project has is an error, never an empty page.
+/// The page for a name alone, as `hub projects --page` reads it: its stage from
+/// `notes projects --stage`. A name no lab project has is an error, never an empty page.
 pub fn named(runner: &(dyn Runner + Sync), name: &str, now: i64) -> Result<Page, String> {
-    staged(runner, name, now).map(|(_, p)| p)
+    Ok(read(runner, name, &stage_of(runner, name)?, now))
 }
 
-/// The stats row of `name` and its page. The chain needs no stage, so it starts beside the stats
-/// read, not after it: in a row they put 1.1 s more on a cold page at load 10 (ar-8371).
+/// The stats row of `name` and its page. The stage is a 2 ms read, so the page's own reads start
+/// at once; the stats read (about 1 s) and the chain run beside them, never before (ar-9941).
 fn staged(
     runner: &(dyn Runner + Sync),
     name: &str,
     now: i64,
 ) -> Result<(crate::projects::Stats, Page), String> {
+    let stage = stage_of(runner, name)?;
     std::thread::scope(|s| {
         let chain = s.spawn(|| epics::chain(runner, name));
-        // a name no project has still waits out the chain, joined so its panic stays a read error
-        let stats = match stats_of(runner, name) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = joined(chain);
-                return Err(e);
-            }
-        };
-        let p = read_with(runner, name, &stats.stage, now, move || joined(chain));
-        Ok((stats, p))
+        let (stats, p) = with_stats(runner, name, &stage, now, move || joined(chain));
+        Ok((stats?, p))
     })
 }
 
-/// As `named`, with the chain from `chain` (see `read_with`).
+/// As `named`, with the chain from `chain` (see `read_with`), as agent-web reads it: the stats
+/// row, read beside the page, links each past sprint to its page.
 pub fn named_with(
     runner: &dyn Runner,
     name: &str,
     now: i64,
     chain: impl FnOnce() -> Result<Chain, String>,
 ) -> Result<Page, String> {
-    let s = stats_of(runner, name)?;
-    let mut p = read_with(runner, name, &s.stage, now, chain);
+    let stage = stage_of(runner, name)?;
+    let (s, mut p) = with_stats(runner, name, &stage, now, chain);
+    let s = s?;
     for w in &mut p.sprint_past {
         w.link = Some(crate::sprint_page::link(
             &s.profile,
@@ -770,6 +765,42 @@ pub fn named_with(
         ));
     }
     Ok(p)
+}
+
+/// The page at `stage` and the stats row of `name`, read side by side on a runner that runs on
+/// two threads, else one after the other.
+fn with_stats(
+    runner: &dyn Runner,
+    name: &str,
+    stage: &str,
+    now: i64,
+    chain: impl FnOnce() -> Result<Chain, String>,
+) -> (Result<crate::projects::Stats, String>, Page) {
+    let Some(r) = runner.shared() else {
+        let p = read_with(runner, name, stage, now, chain);
+        return (stats_of(runner, name), p);
+    };
+    std::thread::scope(|s| {
+        let stats = s.spawn(|| stats_of(r, name));
+        let p = read_with(runner, name, stage, now, chain);
+        let stats = stats
+            .join()
+            .unwrap_or_else(|_| Err("notes projects --stats: the read panicked".into()));
+        (stats, p)
+    })
+}
+
+/// The stage `name` declares (`notes projects --stage NAME`), empty when it declares none; a
+/// name no lab project has is an error.
+fn stage_of(runner: &dyn Runner, name: &str) -> Result<String, String> {
+    if !crate::projects::safe_name(name) {
+        return Err(format!("refusing project name {name:?}"));
+    }
+    let argv = ["notes", "projects", "--stage", name].map(String::from);
+    runner
+        .run(&argv)
+        .map(|o| o.trim().to_string())
+        .map_err(|e| format!("notes projects --stage {name}: {e}"))
 }
 
 /// The `notes projects --stats --json` row of `name`; a name no lab project has is an error.
@@ -1273,20 +1304,39 @@ mod tests {
     }
 
     #[test]
-    fn a_name_alone_takes_its_stage_from_the_stats_and_an_unknown_one_is_an_error() {
+    fn a_name_alone_takes_its_stage_from_notes_and_an_unknown_one_is_an_error() {
         let mut f = fake(0);
-        f.answers.insert(
-            0,
-            (
-                "notes projects --stats",
-                0,
-                r#"[{"profile":"lab","name":"game","stage":"alpha"}]"#.into(),
-            ),
-        );
+        f.answers
+            .insert(0, ("notes projects --stage game", 0, "alpha\n".into()));
+        f.answers
+            .insert(0, ("notes projects --stage nosuch", 1, String::new()));
         let p = named(&f, "game", NOW).unwrap();
         assert!(p.next_says.text().starts_with("beta"), "{p:?}");
+        assert!(
+            !f.seen.lock().unwrap().iter().any(|l| l.contains("--stats")),
+            "the page alone reads no stats row"
+        );
         let e = named(&f, "nosuch", NOW).unwrap_err();
-        assert!(e.contains("no project nosuch"), "{e}");
+        assert!(e.contains("--stage nosuch"), "{e}");
+        let e = named(&f, "--stats", NOW).unwrap_err();
+        assert!(e.contains("refusing"), "{e}");
+    }
+
+    #[test]
+    fn agent_web_s_page_reads_the_stats_beside_the_page_and_links_its_sprints() {
+        for shared in [false, true] {
+            let mut f = status_fake();
+            f.answers
+                .insert(0, ("notes projects --stage nosuch", 1, String::new()));
+            let f = Shared(f);
+            let r: &dyn Runner = if shared { &f } else { &f.0 };
+            let chain = || epics::chain(r, "game");
+            let p = named_with(r, "game", NOW, chain).unwrap();
+            assert!(p.next_says.text().starts_with("beta"), "{p:?}");
+            assert!(!p.sprint_past.is_empty() && p.sprint_past.iter().all(|w| w.link.is_some()));
+            let e = named_with(r, "nosuch", NOW, chain).unwrap_err();
+            assert!(e.contains("--stage nosuch"), "{e}");
+        }
     }
 
     #[test]
@@ -1317,6 +1367,8 @@ mod tests {
 
     fn status_fake() -> Fake {
         let mut f = fake(0);
+        f.answers
+            .insert(0, ("notes projects --stage game", 0, "alpha\n".into()));
         f.answers.insert(
             0,
             (
