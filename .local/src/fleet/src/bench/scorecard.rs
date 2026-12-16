@@ -1350,6 +1350,10 @@ mod tests {
             "at the bound is inside it"
         );
         assert_eq!(bottleneck_now(&[], &v("1"), STALLED), "");
+    }
+
+    #[test]
+    fn pools_check_judges_the_mean_wait_a_job() {
         // The bound is the mean wait a job in minutes, not the hours summed (ask fk1NdO): b's 4h
         // over 48 jobs is 5m a job, a's 2h over 6 jobs is 20m, so a leads and a 6m bound names only a.
         let d = bottleneck_with(
