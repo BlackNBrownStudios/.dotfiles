@@ -537,22 +537,17 @@ pub fn read(
 
 /// The page as text, for the hub TUI: the header and bar, the rows, then each app's cut.
 pub fn lines(p: &Page) -> Vec<String> {
+    let (cut, opened, due, b) = (
+        p.cut_text.full(),
+        p.opened_text.full(),
+        p.due_text.full(),
+        &p.bar,
+    );
     let mut out = vec![
+        format!("Version {} {}: {}, {cut}", p.project, p.version, p.status),
         format!(
-            "Version {} {}: {}, {}",
-            p.project,
-            p.version,
-            p.status,
-            p.cut_text.full()
-        ),
-        format!(
-            "  opened {}  due {}  rows: {} done, {} doing, {} open, {} dropped",
-            p.opened_text.full(),
-            p.due_text.full(),
-            p.bar.done,
-            p.bar.doing,
-            p.bar.open,
-            p.bar.dropped
+            "  opened {opened}  due {due}  rows: {} done, {} doing, {} open, {} dropped",
+            b.done, b.doing, b.open, b.dropped
         ),
     ];
     if !p.rows_note.is_empty() {

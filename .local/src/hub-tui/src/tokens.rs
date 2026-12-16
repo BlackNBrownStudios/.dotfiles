@@ -151,6 +151,10 @@ pub fn langfuse_open(open: Option<bool>) -> bool {
     open.unwrap_or(true)
 }
 
+/// Why the Langfuse block is empty when the snapshot names no reason.
+const NO_LANGFUSE: &str =
+    "the snapshot has no langfuse section: written before the reader, or the run stopped";
+
 /// What Langfuse sees: the newest snapshot's tool latency, tool errors and gateway figures. `open`
 /// is the human's fold (`l`); None is the default, open (dashboards rule 4). The gateway's
 /// dollars are the gateway's alone, never summed with the Claude sessions' (the table).
@@ -194,10 +198,7 @@ pub fn langfuse(
         return out;
     }
     let Some(f) = f else {
-        let why = t.langfuse.why.as_ref().map_or(
-            "the snapshot has no langfuse section: written before the reader, or the run stopped",
-            |w| w.full(),
-        );
+        let why = t.langfuse.why.as_ref().map_or(NO_LANGFUSE, |w| w.full());
         out.push(clip_line(Line::styled(format!("  {why}"), p.warn()), w));
         return out;
     };
