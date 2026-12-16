@@ -82,11 +82,11 @@ function renderShepherd() {
 // (hub_core::layout::page_rows("rundowns") a page) under its pager.
 function renderLogRundowns() {
   const d = shst.data;
-  const el = $("log-rundowns");
-  paint(el, shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
-    : d.rundowns.length ? `<div class="muted">${d.rundowns_table.shown} newest</div><div data-tbl="${RUNDOWNS_PRE}">` +
+  const el = $("log-rundowns"), head = pageHead("", "Rundowns", d?.rundowns.length ? `${d.rundowns_table.shown} newest` : null);
+  paint(el, head + (shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
+    : d.rundowns.length ? `<div data-tbl="${RUNDOWNS_PRE}">` +
       d.rundowns.map(rundownCard).join("") + tblPager(d.rundowns_table) + `</div>`
-    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>');
+    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>'));
 }
 // Each place reads only while it shows (rule 10), again on the shepherd's event; a link or Back
 // that moved the Rundowns page since the last read reads it again.

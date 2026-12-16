@@ -479,7 +479,7 @@ function seekSection() {
   // A section in a hidden pane of a record's page (a project's Stage) shows that pane first.
   const pin = e.closest?.("[data-pin][hidden]");
   if (pin && TABS[st.tab] && TABS[st.tab].pin) TABS[st.tab].pin(pin.dataset.pin);
-  // A section inside a fold (Log's history in Day detail) opens the fold it sits in.
+  // A section inside a fold (an Alerts section, a Timeline) opens the fold it sits in.
   const fold = e.tagName === "DETAILS" ? e : e.closest?.("details");
   if (fold) fold.open = true;
   seekTo(board, e);
