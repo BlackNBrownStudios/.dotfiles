@@ -491,25 +491,38 @@ git_spy() {
   assert_output --partial '~/.dotfiles-private: detached HEAD, left alone'
 }
 
-# rust_tool <crate> <bin> <mtime> -> $PUB/.local/src/<crate> holds a built <bin> dated @<mtime>, linked
-# from ~/.local/bin as build_local_rust_tools links it; `cargo` is a stub that logs its directory and
-# exits 101 when $SANDBOX/cargo.fail exists, or dates every built binary now when $SANDBOX/cargo.builds
-# exists (a crate or path dependency changed), else touches nothing (a no-op build).
+# The build tree every Rust tool builds in (build_at): the sources under src/, each crate's target dir
+# under target/<crate path>.
+build_dir() { printf '%s\n' "$XDG_CACHE_HOME/dotfiles-autopull/build"; }
+
+# rust_tool <crate> <bin> <mtime> -> origin's main and the checkout track $PUB/.local/src/<crate>, whose
+# target/release holds a built <bin> dated @<mtime>, linked from ~/.local/bin as build_local_rust_tools
+# links it; `cargo` is a stub that logs its arguments and directory and exits 101 when
+# $SANDBOX/cargo.fail exists, or writes each of the crate's binaries anew into $CARGO_TARGET_DIR when
+# $SANDBOX/cargo.builds exists (a crate or path dependency changed), else writes nothing (a no-op build).
 rust_tool() {
-  local crate="$PUB/.local/src/$1"
-  mkdir -p "$crate/target/release" "$HOME/.local/bin"
-  : >"$crate/Cargo.toml"
+  local crate="$PUB/.local/src/$1" up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/$1" "$HOME/.local/bin"
+  : >"$up/.local/src/$1/Cargo.toml"
+  git -C "$up" add .local && git -C "$up" commit -qm "crate $1" && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  mkdir -p "$crate/target/release"
   : >"$crate/target/release/$2" && touch -d "@$3" "$crate/target/release/$2"
   ln -sfn "$crate/target/release/$2" "$HOME/.local/bin/$2"
+  printf '%s %s\n' "$1" "$2" >>"$SANDBOX/bins"
   cat >"$SANDBOX/bin/cargo" <<'STUB'
 #!/bin/sh
 printf 'cargo %s in %s\n' "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"
 [ -e "$SANDBOX/cargo.fail" ] && { echo 'error[E0425]: stub'; exit 101; }
-[ -e "$SANDBOX/cargo.builds" ] && touch target/release/*
-exit 0
+[ -e "$SANDBOX/cargo.builds" ] || exit 0
+echo "built ${PWD##*/} with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE/calls.log"
+mkdir -p "$CARGO_TARGET_DIR/release"
+awk -v c="${PWD##*/}" '$1 == c { print $2 }' "$SANDBOX/bins" | while read -r b; do
+  printf 'built from f=%s at %s\n' "$(cat ../../../f)" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
+done
 STUB
   chmod +x "$SANDBOX/bin/cargo"
-  export SANDBOX
+  export SANDBOX PUB
 }
 
 # unit <bin> <state> <started> -> the systemctl stub serves <bin>.service as <state> since @<started>
@@ -526,17 +539,40 @@ unit() {
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --index 0 --partial 'fast-forwarded main'
+  assert_line --partial 'fast-forwarded main'
   assert_line '~: rebuilt agent-web (cargo build --release)'
   assert_line '~: rebuilt hub (cargo build --release)'
   assert_line '~: restarted agent-web.service on the new agent-web'
-  assert_called "cargo build --release --quiet in $PUB/.local/src/agent-web"
-  assert_called "cargo build --release --quiet in $PUB/.local/src/hub-tui"
+  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
+  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/hub-tui"
   assert_called 'systemctl --user restart agent-web.service'
   assert_not_called 'systemctl --user restart hub.service'
   # The restart leaves its reason for agent-web's stop hook (agent-web-exit, ar-9578); hub was not restarted.
   assert_equal "$(cat "$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service")" 'autopull: new agent-web'
   assert [ ! -e "$XDG_RUNTIME_DIR/unit-stop-reason/hub.service" ]
+}
+
+@test "a moving pass builds the incoming head before the fast-forward and puts each binary in place right after it, so the checkout never runs its new bash with an old binary (ar-9873)" {
+  rust_tool fleet agent-queue 500
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  # Built while the checkout still sat on v1, from v2's sources, and installed by the time the pass ended.
+  assert_called 'built fleet with the checkout at f=v1'
+  run cat "$PUB/.local/src/fleet/target/release/agent-queue"
+  assert_output --partial 'built from f=v2 '
+  assert_equal "$(cat "$PUB/f")" v2
+  # The checkout's own crate dir never gets a build tree of its own.
+  [ ! -e "$PUB/.local/src/fleet/target/release/.fingerprint" ] && [ ! -e "$(build_dir)/src/.local/src/fleet/target" ] ||
+    fail 'cargo wrote outside the build tree target dir'
+  # Negative control: with the build tree current, the next pass installs nothing new.
+  rm "$SANDBOX/cargo.builds"
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'rebuilt'
 }
 
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
@@ -582,7 +618,7 @@ deploy_check() {
   assert_success
   refute_line --partial 'rebuilt'
   refute_line --partial 'restarted'
-  assert_called "cargo build --release --quiet in $PUB/.local/src/agent-web"
+  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
   assert_not_called 'systemctl --user restart'
   assert [ ! -e "$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service" ]
   touch -d @2000 "$PUB/.local/src/agent-web/target/release/agent-web"
@@ -609,9 +645,17 @@ deploy_check() {
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --index 0 --partial 'fast-forwarded main'
+  assert_line --partial 'fast-forwarded main'
   assert_line --partial '~: cargo build of agent-web failed (exit 101), the binary on disk stays; report in'
+  # Failed before the fast-forward, so the pass's own build of the new head does not try or say it again.
+  run grep -c 'cargo build of agent-web failed' <<<"$output"
+  assert_output 1
+  assert_equal "$(grep -c '^cargo build' "$NOTES_FIXTURE/calls.log")" 1
   assert_not_called 'systemctl --user restart'
+  # The next pass tries it again.
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: cargo build of agent-web failed (exit 101)'
+  assert_equal "$(grep -c '^cargo build' "$NOTES_FIXTURE/calls.log")" 2
   run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_output --partial 'error[E0425]: stub'
 }
@@ -624,20 +668,23 @@ deploy_check() {
   ln -sfn "$SANDBOX/elsewhere/.local/src/x/target/release/x" "$HOME/.local/bin/x"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called "in $PUB/.local/src/agent-web"
+  assert_called "in $(build_dir)/src/.local/src/agent-web"
   assert_not_called "in $SANDBOX/elsewhere"
 }
 
 @test "a link the checkout tracks into a crate's build is built once, and deployed again after the build that resolves it" {
   # agent-queue's shape: stow serves ~/.local/bin/q -> the checkout's .local/bin/q, a tracked link
   # to ../src/fleet/target/release/q that dangles until the crate is built.
-  mkdir -p "$PUB/.local/bin" "$PUB/.local/src/fleet" "$HOME/.local/bin"
-  : >"$PUB/.local/src/fleet/Cargo.toml"
-  ln -s ../src/fleet/target/release/q "$PUB/.local/bin/q"
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  : >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
   ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
   # The same binary linked from ~/.local/bin too is still one build.
   ln -s "$PUB/.local/src/fleet/target/release/q" "$HOME/.local/bin/q2"
-  printf '#!/bin/sh\nprintf "cargo %%s in %%s\\n" "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"\nmkdir -p target/release && : >target/release/q\n' >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\nprintf "cargo %%s in %%s\\n" "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"\nmkdir -p "$CARGO_TARGET_DIR/release" && : >"$CARGO_TARGET_DIR/release/q"\n' >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\n[ -e "$HOME/.local/bin/q" ] && s=resolves || s=dangles\necho "deploy with q $s" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/deploy-stub"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/deploy-stub"
   export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
@@ -645,10 +692,10 @@ deploy_check() {
   assert_success
   assert_line '~: rebuilt q (cargo build --release)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet in $PUB/.local/src/fleet" 'deploy with q resolves')"
+  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet in $(build_dir)/src/.local/src/fleet" 'deploy with q resolves')"
 }
 
-@test "a pulled file is linked before the builds run, and a pass whose builds change nothing deploys once (ar-6981)" {
+@test "a pulled file is linked right after the fast-forward, before the pass's own builds, and a pass whose builds change nothing deploys once (ar-6981)" {
   rust_tool agent-web agent-web 500
   printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\necho "  linked    ~/.local/bin/new-tool -> ~/.dotfiles/.local/bin/new-tool"\n' >"$SANDBOX/deploy-stub"
   chmod +x "$SANDBOX/deploy-stub"
@@ -658,7 +705,9 @@ deploy_check() {
   assert_success
   assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' deploy "cargo build --release --quiet in $PUB/.local/src/agent-web")"
+  # The incoming head's build runs before the move, so it leaves no pulled file unlinked.
+  local build="cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
+  assert_output "$(printf '%s\n' "$build" deploy "$build")"
 }
 
 @test "a failed crate build keeps the home link into the checkout's crate link, which runs once the crate is built (ar-8362)" {
@@ -676,7 +725,8 @@ deploy_check() {
   cat >"$SANDBOX/bin/cargo" <<'STUB'
 #!/bin/sh
 [ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
-mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+t=${CARGO_TARGET_DIR:-target}
+mkdir -p "$t/release" && printf '#!/bin/sh\necho q runs\n' >"$t/release/q" && chmod +x "$t/release/q"
 STUB
   chmod +x "$SANDBOX/bin/cargo"
   export SANDBOX
@@ -704,7 +754,7 @@ STUB
   git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
   cat >"$SANDBOX/bin/cargo" <<'STUB'
 #!/bin/sh
-mkdir -p target/release && printf '#!/bin/sh\necho q runs\n' >target/release/q && chmod +x target/release/q
+mkdir -p "$CARGO_TARGET_DIR/release" && printf '#!/bin/sh\necho q runs\n' >"$CARGO_TARGET_DIR/release/q" && chmod +x "$CARGO_TARGET_DIR/release/q"
 STUB
   chmod +x "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
@@ -735,40 +785,41 @@ STUB
   chmod +x "$SANDBOX/bin/cargo"
 }
 
-@test "a crate link a pull adds is built from the upstream before the fast-forward, so it never dangles; a built one is not rebuilt early (ar-8495)" {
+@test "a crate link a pull adds is built before the fast-forward and put in place right after it, so it never dangles (ar-8495, ar-9873)" {
   q_upstream
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line --index 0 --regexp '^~: built q from [0-9a-f]{8} before the fast-forward, so it never dangles$'
+  assert_line --index 0 '~: rebuilt q (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
-  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
-  run awk '/^cargo/ { print; exit }' "$NOTES_FIXTURE/calls.log"
-  assert_output "cargo in $XDG_CACHE_HOME/dotfiles-autopull/prebuild/.local/src/fleet into $PUB/.local/src/fleet/target, checkout unmoved"
-  [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/prebuild" ] || fail 'the export was left behind'
+  # The incoming head's build ran before the move; the pass's own build of the new head is a no-op.
+  run grep '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src/fleet, checkout unmoved" \
+    "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src/fleet, checkout moved")"
+  ! compgen -G "$PUB/.local/src/fleet/target/release/q.new.*" >/dev/null || fail 'the copy was left beside the binary'
   run "$HOME/.local/bin/q"
   assert_success
   assert_output 'q runs'
-  # Negative control: the next merge finds q built, so only attach_rust's build runs.
+  # Negative control: a build that writes the same bytes puts nothing in place and says nothing.
   : >"$NOTES_FIXTURE/calls.log"
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  refute_output --partial 'before the fast-forward'
-  run grep '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output "cargo in $PUB/.local/src/fleet into $PUB/.local/src/fleet/target, checkout moved"
+  refute_output --partial 'rebuilt'
+  run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
 }
 
-@test "negative control: a refused merge removes the target dir its early build made for a crate new to the checkout (ar-8495)" {
+@test "negative control: a refused merge builds the incoming head but puts nothing in the checkout (ar-8495)" {
   q_upstream
   merge pub v2
   printf 'local edit\n' >"$PUB/f"
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: local files in the way: f$'
+  refute_output --partial 'rebuilt'
   run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  [ ! -e "$PUB/.local/src/fleet" ] || fail 'the early build tree of a crate the merge never brought was left behind'
+  [ ! -e "$PUB/.local/src/fleet" ] || fail 'a crate the merge never brought was put in the checkout'
 }
 
 @test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
