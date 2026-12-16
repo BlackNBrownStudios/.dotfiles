@@ -3,7 +3,7 @@
 #
 # pr-ci.sh - the one reading of a PR's statusCheckRollup, for every script that asks gh whether a
 # PR is red: fleet-sessions (a live session's PR), fleet-dispatch (a parked review item's PR,
-# own_parked_pr), agent-land and the Prefix+S PR board (pr-viewer.sh). Prefix it to a jq filter
+# own_parked_pr), agent-land and the PR board (pr-viewer.sh). Prefix it to a jq filter
 # over a PR's JSON: ci and red are defs.
 #
 # checks -> the rollup with each check's older runs dropped. A new run of a workflow on the same commit (a

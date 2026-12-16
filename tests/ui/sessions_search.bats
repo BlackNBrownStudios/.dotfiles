@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tier 3: the prefix R window through real fzf on a real tmux server. The list gets the
+# Tier 3: the `sessions search --window` popup through real fzf on a real tmux server. The list gets the
 # whole width, so a title reads in full at a normal client and wraps at a narrow one; the
 # session card sits below it, and ctrl-t opens the highlighted session's prompts.
 # Container only, like every ui test.
