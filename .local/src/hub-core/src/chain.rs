@@ -479,11 +479,15 @@ impl Chain {
             });
         }
         // A registry that loads but marks no state with a chip is a registry the bar cannot draw.
-        let error = stages.error.clone().or_else(|| {
-            nodes
-                .is_empty()
-                .then(|| "no state in flow.json has a chip".to_string())
-        });
+        let error = stages
+            .error
+            .as_ref()
+            .map(|e| e.full().to_string())
+            .or_else(|| {
+                nodes
+                    .is_empty()
+                    .then(|| "no state in flow.json has a chip".to_string())
+            });
         let mut c = Chain {
             nodes,
             stale: rail.stale,

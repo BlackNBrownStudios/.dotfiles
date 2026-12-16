@@ -613,7 +613,7 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
             out.push(Slice {
                 session: s.sid.clone(),
                 title: s.title.clone().unwrap_or_else(|| {
-                    crate::display::Shown::name(s.item.as_deref().unwrap_or_default())
+                    crate::display::Shown::name(s.queue_item.as_deref().unwrap_or_default())
                 }),
                 project: some(&s.project),
                 harness: queue::harness_of(

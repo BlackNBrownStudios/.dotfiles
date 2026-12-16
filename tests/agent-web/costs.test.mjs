@@ -695,8 +695,8 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
 // hub_core::spend_history::DayView as serialized: the live day grouped by who.
 const tot = (name, sessions, cost, share, per_session, est = 0) => ({ name, sessions, cost, share, est, per_session });
 const liveDay = (o = {}) => ({
-  day: "24h", head: "last 24h: 4 sessions, $120 of the day's $130", why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-  in_group: "", open: null, outside: "+$10 not in a session row (helper calls and the gateway)", more: 0, shown_usd: "$0.00", rows: [], table: null, series: null,
+  day: "24h", head: sh("last 24h: 4 sessions, $120 of the day's $130"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
+  in_group: "", open: null, outside: sh("+$10 not in a session row (helper calls and the gateway)"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
   total: tot("total", 4, 120, 92.3, 30, 25),
   groups: [tot("queue items", 2, 90, 69.2, 45, 30), tot("dream", 1, 10, 7.7, 10)], ...o,
 });
@@ -717,7 +717,7 @@ test("the spend table opens grouped with the total row on top; a group row opens
   assert.doesNotMatch(t, /data-grp=""/, "nowhere to go back to from the groups");
   // an opened group: the total row (back), the group's row, then its sessions
   const srow = (sid, session, cost) => ({ sid, session, who: "queue items", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
-  const open = liveDay({ in_group: "queue items", open: tot("queue items", 2, 90, 69.2, 45, 30), groups: [], rows: [srow("a", "big run", 60), srow("b", "small run", 30)], shown_usd: "$90.00",
+  const open = liveDay({ in_group: "queue items", open: tot("queue items", 2, 90, 69.2, 45, 30), groups: [], rows: [srow("a", "big run", 60), srow("b", "small run", 30)], shown_usd: chip("$90.00"),
     table: { q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2, states: [], columns: ["session", "who", "project", "harness", "cost", "share", "est", "days"].map((k) => col(k)), facets: [] } });
   const o = show(board({ day: open }));
   const ot = o.slice(o.indexOf('id="sec-sessions"'), o.indexOf('id="sec-table"'));
@@ -753,12 +753,12 @@ test("the spend table opens grouped with the total row on top; a group row opens
   // no live file: no live button, only the snapshot
   assert.doesNotMatch(show(board({ day: liveDay({ has_live: false, live: false }) })), /data-cv="day"/);
   // negative control: no day says why
-  assert.match(show(board({ day: { day: "", why: "no snapshot keeps session rows yet", head: "" } })), /no snapshot keeps session rows yet/);
+  assert.match(show(board({ day: { day: "", why: sh("no snapshot keeps session rows yet"), head: sh("") } })), /no snapshot keeps session rows yet/);
 });
 
 test("spend: the 30-day chart and month bars, period rows with $/session, then the table's sessions with no chips, search or dropdowns", async () => {
-  const p = (kind, period, total, days, per_day, per_session, vs_prev, est) => ({ kind, period, total, days, per_day, per_session, vs_prev, est });
-  const bar = (key, usd, measured, estimated) => ({ key, label: key.slice(5), usd, measured, estimated, tip: usd == null ? `${key}: no figure` : `${key}: $${usd}` });
+  const p = (kind, period, total, days, per_day, per_session, vs_prev, est) => ({ kind, period, total, days, per_day: chip(per_day), per_session: chip(per_session), vs_prev: chip(vs_prev), est: chip(est) });
+  const bar = (key, usd, measured, estimated) => ({ key, label: key.slice(5), usd, measured, estimated, tip: sh(usd == null ? `${key}: no figure` : `${key}: $${usd}`) });
   const chart = [bar("2026-11-07", 30, 20, 10), bar("2026-11-08", null, 0, 0), bar("2026-11-09", 100, 60, 40)];
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
@@ -766,8 +766,8 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
     older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
     table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
-  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: "2026-11-09: 2 sessions, $95 of the day's $100", outside: "", groups: [], in_group: "" }),
-    rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: "$95",
+  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09: 2 sessions, $95 of the day's $100"), outside: sh(""), groups: [], in_group: "" }),
+    rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: chip("$95"),
     table: { q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2, states: [], columns: ["session", "who", "project", "harness", "cost", "share", "est", "days"].map((k) => col(k)), facets: [] },
     series: { sid: "b", session: "shepherd", total: "$15", bars: [bar("2026-11-07", 10, 10, 0), bar("2026-11-08", null, 0, 0), bar("2026-11-09", 5, 5, 0)] } };
   const h = show(board({ history, day }));
@@ -816,7 +816,7 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   await tick();
   assert.doesNotMatch(ctx.history.url, /sid=c/, "the open row again closes it");
   // negative control: no snapshot says so, never a $0 chart
-  const none = show(board({ history: { why: "no snapshot with a fleet figure yet", rows: [] } }));
+  const none = show(board({ history: { why: sh("no snapshot with a fleet figure yet"), rows: [] } }));
   assert.match(none, /id="sec-spend"><h2 class="sec">Spend<\/h2><div class="panel muted">no snapshot with a fleet figure yet/);
   assert.doesNotMatch(none, /spend-days/);
 });

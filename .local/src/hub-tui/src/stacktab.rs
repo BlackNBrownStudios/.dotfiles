@@ -196,12 +196,15 @@ impl StackView {
         let Some(f) = self.flows.view.apply(&s.flows).get(self.flows.sel).copied() else {
             return;
         };
-        if self.doc.as_ref().is_some_and(|(n, _)| *n == f.flow) {
+        if self.doc.as_ref().is_some_and(|(n, _)| *n == f.flow_id) {
             return;
         }
         let text = hub_core::stack::flow_section(f)
             .unwrap_or_else(|| format!("{}: its doc section is gone", f.source));
-        self.doc = Some((f.flow.clone(), text.lines().map(str::to_string).collect()));
+        self.doc = Some((
+            f.flow_id.clone(),
+            text.lines().map(str::to_string).collect(),
+        ));
     }
 
     /// The strip, each inner tab with its count of rows needing a look (`Stack::strip`).
@@ -258,16 +261,16 @@ impl StackView {
         match self.on() {
             "flows" => {
                 if let Some(f) = self.flows.view.apply(&s.flows).get(self.flows.sel) {
-                    part("Flow", &f.flow);
-                    part("Answers", &f.question);
+                    part("Flow", &f.flow_id);
+                    part("Answers", f.question.full());
                     part("Source", &f.source);
                     part("Picture", &f.picture);
                     part("Checked", &f.checked.join(", "));
                     for why in &f.why {
-                        part("Broken", why);
+                        part("Broken", why.full());
                     }
                     if let Some((n, lines)) = &self.doc {
-                        if *n == f.flow {
+                        if *n == f.flow_id {
                             out.push(Line::from(""));
                             out.extend(lines.iter().map(|l| Line::raw(format!("  {l}"))));
                         }
@@ -276,8 +279,8 @@ impl StackView {
             }
             "agents" => {
                 if let Some(a) = self.agents.view.apply(&s.agents).get(self.agents.sel) {
-                    part("Agent", &a.name);
-                    part("Does", &a.description);
+                    part("Agent", &a.agent);
+                    part("Does", a.description.full());
                     part("Tools", &a.tools);
                 }
             }
@@ -292,17 +295,17 @@ impl StackView {
             }
             "rules" => {
                 if let Some(r) = self.rules.view.apply(&s.rules).get(self.rules.sel) {
-                    part("Rule", &r.rule);
-                    part("Why", &r.why);
-                    part("Today", &r.today);
-                    part("Revisit", &r.revisit);
+                    part("Rule", r.rule.full());
+                    part("Why", r.why.full());
+                    part("Today", r.today.full());
+                    part("Revisit", r.revisit.full());
                     part("Source", &r.source);
                 }
             }
             _ => {
                 if let Some(k) = self.skills.view.apply(&s.skills).get(self.skills.sel) {
-                    part("Skill", &k.name);
-                    part("Does", &k.description);
+                    part("Skill", &k.skill);
+                    part("Does", k.description.full());
                     part("Loads on", &k.paths.join(", "));
                     part("Runners", &k.runners.join(", "));
                     for r in &k.ran {
@@ -317,7 +320,10 @@ impl StackView {
                         );
                     }
                     for f in &k.drift {
-                        part("Drift", &format!("{} {} {}", f.kind, f.item, f.detail));
+                        part(
+                            "Drift",
+                            &format!("{} {} {}", f.kind, f.target, f.detail.full()),
+                        );
                     }
                 }
             }
@@ -409,7 +415,7 @@ fn flow_row(r: &Flow, p: Palette) -> Vec<Cell> {
         _ => "-".into(),
     };
     vec![
-        r.flow.clone().into(),
+        r.flow_id.clone().into(),
         cell(short(r.val("question")), p.dim()),
         cell(short(r.val("source")), p.dim()),
         cell(short(r.val("picture")), p.dim()),
@@ -425,7 +431,7 @@ fn flow_row(r: &Flow, p: Palette) -> Vec<Cell> {
 fn skill_row(r: &Skill, p: Palette) -> Vec<Cell> {
     let drift = r.drift_words().join(", ");
     vec![
-        r.name.clone().into(),
+        r.skill.clone().into(),
         cell(r.category.clone(), p.dim()),
         cell(r.repo.clone(), p.dim()),
         r.calls.map_or("-".into(), |n| n.to_string()).into(),
@@ -440,7 +446,7 @@ fn skill_row(r: &Skill, p: Palette) -> Vec<Cell> {
 
 fn agent_row(r: &Agent, p: Palette) -> Vec<Cell> {
     vec![
-        r.name.clone().into(),
+        r.agent.clone().into(),
         if r.model.is_empty() {
             cell("inherit", p.dim())
         } else {
@@ -480,10 +486,10 @@ fn hook_row(r: &Hook, p: Palette) -> Vec<Cell> {
 fn rule_row(r: &Rule, p: Palette) -> Vec<Cell> {
     let state = p.hue(r.level);
     vec![
-        r.rule.clone().into(),
+        r.rule.text().to_string().into(),
         cell(r.kind.clone(), p.dim()),
         text(&r.number),
-        cell(r.confidence.clone(), p.dim()),
+        cell(r.confidence.text().to_string(), p.dim()),
         cell(r.state.clone(), state),
         cell(r.source.clone(), p.dim()),
     ]
@@ -546,7 +552,7 @@ mod tests {
             link: hub_core::links::Link::to(hub_core::links::Kind::Session, sid),
         };
         let skill = |name: &str, ran| Skill {
-            name: name.into(),
+            skill: name.into(),
             ran,
             ..Default::default()
         };
@@ -590,7 +596,7 @@ mod tests {
         .unwrap();
         let s = Stack {
             flows: vec![Flow {
-                flow: "Close verdict".into(),
+                flow_id: "Close verdict".into(),
                 source: "~/states.md#close-verdict".into(),
                 state: hub_core::stack::UNCHECKED.into(),
                 doc,

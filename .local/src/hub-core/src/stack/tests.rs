@@ -117,13 +117,13 @@ fn each_part_is_read_from_its_own_store() {
     let p = fixture("parts");
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     assert!(s.errors.is_empty(), "{:?}", s.errors);
-    let names: Vec<&str> = s.skills.iter().map(|k| k.name.as_str()).collect();
+    let names: Vec<&str> = s.skills.iter().map(|k| k.skill.as_str()).collect();
     assert_eq!(
         names,
         ["bare", "hz-build", "shepherd"],
         "a dir with no frontmatter keeps its name"
     );
-    let sh = s.skills.iter().find(|k| k.name == "shepherd").unwrap();
+    let sh = s.skills.iter().find(|k| k.skill == "shepherd").unwrap();
     assert_eq!(sh.description, "Move every session through its plan.");
     assert_eq!(sh.category, "monitoring");
     assert_eq!(sh.calls, Some(5), "spans summed across the day snapshots");
@@ -134,7 +134,7 @@ fn each_part_is_read_from_its_own_store() {
         "the newest snapshot only, each kind once"
     );
     assert_eq!(sh.drift.len(), 2);
-    let hz = s.skills.iter().find(|k| k.name == "hz-build").unwrap();
+    let hz = s.skills.iter().find(|k| k.skill == "hz-build").unwrap();
     assert_eq!(hz.paths, ["**/*.unity", "Packages/**"]);
     assert_eq!(hz.description, "Build a Quest app");
     assert!(
@@ -145,7 +145,7 @@ fn each_part_is_read_from_its_own_store() {
     assert_eq!(s.drift_day, "2026-11-18");
     assert_eq!(s.use_days, 2);
     assert_eq!(s.runners, 2);
-    assert_eq!(s.agents[0].name, "root-cause-analyst");
+    assert_eq!(s.agents[0].agent, "root-cause-analyst");
     assert_eq!(s.agents[0].tools, "Read, Grep, Bash");
     assert_eq!(s.rule_files[0].paths, [".local/bin/agentctl*"]);
 }
@@ -158,7 +158,7 @@ fn flows_are_the_architecture_table_each_checked_against_its_paths() {
     let states: Vec<(&str, &str)> = s
         .flows
         .iter()
-        .map(|f| (f.flow.as_str(), f.state.as_str()))
+        .map(|f| (f.flow_id.as_str(), f.state.as_str()))
         .collect();
     assert_eq!(
         states,
@@ -365,7 +365,7 @@ fn a_skill_carries_the_sessions_that_ran_it_and_a_failed_read_says_so() {
     );
     let s = read(&p, &ByArgv(Ok(ran.into())), 100);
     assert!(s.errors.is_empty(), "{:?}", s.errors);
-    let sh = s.skills.iter().find(|k| k.name == "shepherd").unwrap();
+    let sh = s.skills.iter().find(|k| k.skill == "shepherd").unwrap();
     assert_eq!(sh.ran.len(), 1);
     assert_eq!(sh.ran[0].calls, 3);
     assert_eq!(sh.ran[0].project, "dotfiles");
@@ -373,7 +373,7 @@ fn a_skill_carries_the_sessions_that_ran_it_and_a_failed_read_says_so() {
         sh.ran[0].link,
         Link::to(Kind::Session, "6f296b73-b7a5-4f30-8046-5d583d1f7c61")
     );
-    let bare = s.skills.iter().find(|k| k.name == "bare").unwrap();
+    let bare = s.skills.iter().find(|k| k.skill == "bare").unwrap();
     assert!(bare.ran.is_empty(), "a skill nobody ran has no backlinks");
 
     let s = read(&p, &ByArgv(Err("boom".into())), 100);
@@ -390,7 +390,7 @@ fn the_skill_query_matches_one_skill_exactly() {
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     let rows = crate::table::View::new::<Skill>("skill:=shepherd", "", "", "").apply(&s.skills);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].name, "shepherd");
+    assert_eq!(rows[0].skill, "shepherd");
 }
 
 #[test]

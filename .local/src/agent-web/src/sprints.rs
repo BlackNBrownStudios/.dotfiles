@@ -412,11 +412,11 @@ mod tests {
         let a = sprint_page::Across {
             lines: vec![
                 sprint_page::AcrossLine {
-                    group: "Engine".into(),
+                    area_group: "Engine".into(),
                     cells: vec![None],
                 },
                 sprint_page::AcrossLine {
-                    group: "Tests".into(),
+                    area_group: "Tests".into(),
                     cells: vec![None],
                 },
             ],

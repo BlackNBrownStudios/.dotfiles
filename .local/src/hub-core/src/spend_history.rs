@@ -64,7 +64,9 @@ pub struct Sess {
     pub project: Option<String>,
     #[serde(deserialize_with = "crate::display::read::name_opt")]
     pub title: Option<crate::display::Shown>,
-    pub item: Option<String>,
+    /// Its queue item. Sent as `item`.
+    #[serde(rename = "item")]
+    pub queue_item: Option<String>,
     /// Its dollars by model; empty on a row written before the rows carried it.
     pub models: std::collections::BTreeMap<String, f64>,
     pub tokens: Option<f64>,
@@ -89,31 +91,41 @@ pub struct Day {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bar {
     pub key: String,
-    pub label: String,
+    /// The axis word under it, `11-09` or `Nov`. Sent as `label`.
+    #[serde(rename = "label")]
+    pub bar_label: String,
     pub usd: Option<f64>,
     pub measured: f64,
     pub estimated: f64,
-    pub tip: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub tip: Shown,
 }
 
 /// One row: a year (`2026`), a month (`2026-11`) or a day (`11-09`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Period {
     pub kind: Cow<'static, str>,
-    pub period: String,
+    /// `2026`, `2026-11` or `11-09`. Sent as `period`.
+    #[serde(rename = "period")]
+    pub when: String,
     pub total: String,
     pub days: usize,
-    pub per_day: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub per_day: Shown,
     /// The period's session rows over their count: one session's day, `-` with no rows.
-    pub per_session: String,
-    pub vs_prev: String,
-    pub est: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub per_session: Shown,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub vs_prev: Shown,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub est: Shown,
 }
 
 /// The section both surfaces draw. `why` is set when there is nothing to show.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct History {
-    pub why: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     /// The headline's two clauses: this month's pace against the last, then the last day
     /// against its median. Each surface draws them on lines of their own.
     pub month: String,
@@ -189,7 +201,9 @@ pub fn build(all: &[Day], today: &str) -> History {
     let days = days.as_slice();
     let (Some(first), Some(last)) = (all.first(), days.last()) else {
         return History {
-            why: Some("no snapshot with a fleet figure yet (agent-usage tokens snapshot)".into()),
+            why: Some(Shown::note(
+                "no snapshot with a fleet figure yet (agent-usage tokens snapshot)",
+            )),
             note: Shown::note(NOTE),
             ..History::default()
         };
@@ -245,10 +259,10 @@ fn chart(all: &[Day], newest: &str) -> Vec<Bar> {
         .map(|back| {
             let n = end - back;
             let date = date_of(n);
-            let label = date.get(5..).unwrap_or(&date).to_string();
+            let bar_label = date.get(5..).unwrap_or(&date).to_string();
             match by.get(&n).filter(|d| d.usd > 0.0) {
                 Some(d) => Bar {
-                    tip: format!(
+                    tip: Shown::note(&format!(
                         "{date}: {} ({} billed, {} estimated){}",
                         usd_est(d.usd),
                         usd_est(d.usd - d.estimated),
@@ -258,17 +272,17 @@ fn chart(all: &[Day], newest: &str) -> Vec<Bar> {
                         } else {
                             format!(", {} sessions", d.sessions.len())
                         }
-                    ),
+                    )),
                     key: date,
-                    label,
+                    bar_label,
                     usd: Some(d.usd),
                     measured: (d.usd - d.estimated).max(0.0),
                     estimated: d.estimated,
                 },
                 None => Bar {
-                    tip: format!("{date}: no figure"),
+                    tip: Shown::note(&format!("{date}: no figure")),
                     key: date,
-                    label,
+                    bar_label,
                     ..Bar::default()
                 },
             }
@@ -291,12 +305,12 @@ fn month_bars(days: &[Day]) -> Vec<Bar> {
             }
             _ => out.push((
                 Bar {
-                    label: month_name(&key),
+                    bar_label: month_name(&key),
                     key,
                     usd: Some(d.usd),
                     measured,
                     estimated: d.estimated,
-                    tip: String::new(),
+                    tip: Shown::default(),
                 },
                 1,
             )),
@@ -305,12 +319,12 @@ fn month_bars(days: &[Day]) -> Vec<Bar> {
     out.into_iter()
         .map(|(mut b, n)| {
             let usd = b.usd.unwrap_or(0.0);
-            b.tip = format!(
+            b.tip = Shown::note(&format!(
                 "{}: {} over {n} priced days, {}/day",
                 b.key,
                 usd_est(usd),
                 usd_est(usd / n as f64)
-            );
+            ));
             b
         })
         .collect()
@@ -422,7 +436,10 @@ impl Row for SessRow {
 /// A set of a day's session rows added up: the day's total row, a group's row, the opened group.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Tot {
-    pub name: String,
+    /// The cut's value the row adds up (`total` for the day's): what opening it sends back as
+    /// `in_group`. Sent as `name`.
+    #[serde(rename = "name")]
+    pub cut_value: String,
     pub sessions: usize,
     pub cost: f64,
     /// Percent of the day's whole-fleet figure.
@@ -455,7 +472,7 @@ fn tot(name: &str, rows: &[&Sess], day_usd: f64) -> Tot {
     let cost: f64 = rows.iter().map(|s| s.usd).sum();
     let measured: f64 = rows.iter().map(|s| s.measured).sum();
     Tot {
-        name: name.to_string(),
+        cut_value: name.to_string(),
         sessions: rows.len(),
         cost,
         share: pct(cost, day_usd),
@@ -474,24 +491,26 @@ fn tot(name: &str, rows: &[&Sess], day_usd: f64) -> Tot {
 pub struct DayView {
     /// The day shown (`YYYY-MM-DD`, or `LIVE`); empty when no snapshot has session rows yet.
     pub day: String,
-    pub head: String,
-    pub why: Option<String>,
-    /// The cut shown (`GROUPS`).
-    pub group: String,
+    pub head: Shown,
+    pub why: Option<Shown>,
+    /// The cut shown (`GROUPS`). Sent as `group`.
+    #[serde(rename = "group")]
+    pub cut_id: String,
     /// Every cut the table can regroup by, for the switch.
     pub cuts: &'static [&'static str],
     /// The day shown is the live last 24h, and whether there is one to go back to.
     pub live: bool,
     pub has_live: bool,
-    /// The opened group's value; empty when none is open.
-    pub in_group: String,
+    /// The opened group's value; empty when none is open. Sent as `in_group`.
+    #[serde(rename = "in_group")]
+    pub cut_value: String,
     /// All of the day's session rows added up: the total row, on top of every view.
     pub total: Option<Tot>,
     /// The opened group's own row, beside the total.
     pub open: Option<Tot>,
     /// What the day spent outside any session row (helper calls, the gateway, and on a snapshot
     /// the gap to the fleet figure); empty when there is none.
-    pub outside: String,
+    pub outside: Shown,
     /// One row per group, costliest first; empty while a group is open or the cut is `sessions`.
     pub groups: Vec<Tot>,
     /// The sessions, when the cut is `sessions` or a group is open.
@@ -499,7 +518,7 @@ pub struct DayView {
     /// Rows past the `SESSION_ROWS` shown.
     pub more: usize,
     /// What the shown rows add up to.
-    pub shown_usd: String,
+    pub shown_usd: Shown,
     /// The session table's controls; None while the groups are shown.
     pub table: Option<Summary>,
     /// The groups table's controls once a surface asks for a view (`view_groups`); its columns
@@ -570,17 +589,17 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
     let sum: f64 = everyone.iter().map(|s| s.usd).sum();
     let mut view = DayView {
         day: d.date.clone(),
-        head: format!(
+        head: Shown::sub(&format!(
             "{label}: {} sessions, {} of the day's {}",
             d.sessions.len(),
             usd_est(sum),
             usd_est(d.usd)
-        ),
-        group: group.to_string(),
+        )),
+        cut_id: group.to_string(),
         cuts: &GROUPS,
         live: d.date == LIVE,
         has_live: live.is_some(),
-        in_group: if opened {
+        cut_value: if opened {
             in_group.to_string()
         } else {
             String::new()
@@ -608,7 +627,7 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
 fn show_rows(view: &mut DayView, rows: &[SessRow], sort: &str, dir: &str) {
     let (kept, table) = View::new::<SessRow>("", "", sort, dir).summary(rows);
     view.more = kept.len().saturating_sub(SESSION_ROWS);
-    view.shown_usd = usd_est(kept.iter().map(|r| r.cost).sum());
+    view.shown_usd = Shown::chip(&usd_est(kept.iter().map(|r| r.cost).sum()));
     view.rows = kept.into_iter().take(SESSION_ROWS).cloned().collect();
     view.table = Some(table);
 }
@@ -625,8 +644,8 @@ fn pick_day<'d>(
     let none = |why: String| {
         Box::new(DayView {
             day: day.to_string(),
-            why: Some(why),
-            group: group.to_string(),
+            why: Some(Shown::note(&why)),
+            cut_id: group.to_string(),
             cuts: &GROUPS,
             has_live: live.is_some(),
             ..DayView::default()
@@ -640,9 +659,9 @@ fn pick_day<'d>(
         let newest = live.or_else(|| all.iter().rev().find(|d| !d.sessions.is_empty()));
         newest.ok_or_else(|| {
             Box::new(DayView {
-                why: Some(
-                    "no snapshot keeps session rows yet (agent-usage fleet-cost by_session)".into(),
-                ),
+                why: Some(Shown::note(
+                    "no snapshot keeps session rows yet (agent-usage fleet-cost by_session)",
+                )),
                 ..DayView::default()
             })
         })
@@ -667,12 +686,12 @@ fn members_of<'s>(everyone: &[&'s Sess], group: &str, in_group: &str) -> Vec<&'s
 }
 
 /// What day `d` spent outside any session row, given the rows' sum; empty under half a dollar.
-fn outside_note(d: &Day, sum: f64) -> String {
+fn outside_note(d: &Day, sum: f64) -> Shown {
     let gap = d.usd - sum;
     if gap < 0.5 {
-        return String::new();
+        return Shown::default();
     }
-    format!(
+    Shown::note(&format!(
         "+{} not in a session row{}",
         usd_est(gap),
         if d.date == LIVE {
@@ -680,7 +699,7 @@ fn outside_note(d: &Day, sum: f64) -> String {
         } else {
             ""
         }
-    )
+    ))
 }
 
 /// One row per value of cut `group`, costliest first; none under the `sessions` cut or with a
@@ -694,7 +713,11 @@ fn group_totals(everyone: &[&Sess], group: &str, opened: bool, day_usd: f64) -> 
         by.entry(cut(s, group)).or_default().push(s);
     }
     let mut groups: Vec<Tot> = by.iter().map(|(k, v)| tot(k, v, day_usd)).collect();
-    groups.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
+    groups.sort_by(|a, b| {
+        b.cost
+            .total_cmp(&a.cost)
+            .then_with(|| a.cut_value.cmp(&b.cut_value))
+    });
     groups
 }
 
@@ -746,9 +769,9 @@ fn opened_series(all: &[Day], d: &Day, sid: &str, newest: &str) -> Option<Series
             b.usd = Some(h.usd);
             b.measured = h.measured;
             b.estimated = (h.usd - h.measured).max(0.0);
-            b.tip = format!("{}: {}", b.key, usd_est(h.usd));
+            b.tip = Shown::note(&format!("{}: {}", b.key, usd_est(h.usd)));
         } else {
-            b.tip = format!("{}: nothing", b.key);
+            b.tip = Shown::note(&format!("{}: nothing", b.key));
         }
     }
     Some(Series {
@@ -763,7 +786,7 @@ fn opened_series(all: &[Day], d: &Day, sid: &str, newest: &str) -> Option<Series
 fn name(s: &Sess) -> String {
     [
         s.title.as_ref().map(|t| t.full()),
-        s.item.as_deref(),
+        s.queue_item.as_deref(),
         s.agent.as_deref(),
     ]
     .into_iter()
@@ -841,17 +864,20 @@ fn period(kind: &'static str, key: &str, s: Sums, prev_per_day: Option<f64>) -> 
     let per_day = s.usd / s.days as f64;
     Period {
         kind: kind.into(),
-        period: key.to_string(),
+        when: key.to_string(),
         total: usd_est(s.usd),
         days: s.days,
-        per_day: usd_est(per_day),
-        per_session: if s.sess_n == 0 {
+        per_day: Shown::chip(&usd_est(per_day)),
+        per_session: Shown::chip(&if s.sess_n == 0 {
             "-".into()
         } else {
             usd_est(s.sess_usd / s.sess_n as f64)
-        },
-        vs_prev: prev_per_day.map_or("-".into(), |p| change(per_day, p)),
-        est: format!("{:.0}%", (s.est / s.usd * 100.0).clamp(0.0, 100.0)),
+        }),
+        vs_prev: Shown::chip(&prev_per_day.map_or("-".into(), |p| change(per_day, p))),
+        est: Shown::chip(&format!(
+            "{:.0}%",
+            (s.est / s.usd * 100.0).clamp(0.0, 100.0)
+        )),
     }
 }
 
@@ -859,12 +885,12 @@ fn period(kind: &'static str, key: &str, s: Sums, prev_per_day: Option<f64>) -> 
 /// `11-09 $1,312 vs 7d median $1,120 (+17%)`; either is empty with nothing to say.
 fn headline(days: &[Day]) -> (String, String) {
     let months = rollup(days, "month", 7);
-    let per_day = |p: &Period| format!("{} {}/day", month_name(&p.period), p.per_day);
+    let per_day = |p: &Period| format!("{} {}/day", month_name(&p.when), p.per_day.full());
     let mut month = String::new();
     if let Some(now) = months.first() {
         month = per_day(now);
-        if let Some(prev) = months.get(1).filter(|m| m.period == previous(&now.period)) {
-            month += &format!(" vs {} ({})", per_day(prev), now.vs_prev);
+        if let Some(prev) = months.get(1).filter(|m| m.when == previous(&now.when)) {
+            month += &format!(" vs {} ({})", per_day(prev), now.vs_prev.full());
         }
     }
     let mut day = String::new();
@@ -963,25 +989,21 @@ mod tests {
         let h = build(&d, "2026-11-02");
         crate::assert_reads_back(&h);
         crate::assert_reads_back(&d.to_vec());
-        let nov = h.rows.iter().find(|r| r.period == "2026-11").unwrap();
+        let nov = h.rows.iter().find(|r| r.when == "2026-11").unwrap();
         assert_eq!(
-            (
-                nov.total.as_str(),
-                nov.per_day.as_str(),
-                nov.vs_prev.as_str()
-            ),
+            (nov.total.as_str(), nov.per_day.text(), nov.vs_prev.text()),
             ("$150", "$150", "+50%")
         );
-        let oct = h.rows.iter().find(|r| r.period == "2026-10").unwrap();
+        let oct = h.rows.iter().find(|r| r.when == "2026-10").unwrap();
         assert_eq!(
-            (oct.days, oct.est.as_str(), oct.vs_prev.as_str()),
+            (oct.days, oct.est.text(), oct.vs_prev.text()),
             (2, "50%", "-")
         );
         let year = &h.rows[0];
         assert_eq!(
             (
                 &*year.kind,
-                year.period.as_str(),
+                year.when.as_str(),
                 year.total.as_str(),
                 year.days
             ),
@@ -1003,13 +1025,13 @@ mod tests {
         let h = build(&d, "2026-11-04");
         assert_eq!(h.missing, 1);
         let days: Vec<_> = h.rows.iter().filter(|r| r.kind == "day").collect();
-        assert_eq!(days[0].period, "11-03");
+        assert_eq!(days[0].when, "11-03");
         assert_eq!(
             days[0].vs_prev, "-",
             "11-02 has no figure, so 11-03 is set against nothing"
         );
         let nov = h.rows.iter().find(|r| r.kind == "month").unwrap();
-        assert_eq!((nov.days, nov.per_day.as_str()), (2, "$150"));
+        assert_eq!((nov.days, nov.per_day.text()), (2, "$150"));
     }
 
     #[test]
@@ -1024,10 +1046,11 @@ mod tests {
         let row = |p: &str| {
             h.rows
                 .iter()
-                .find(|r| r.period == p)
+                .find(|r| r.when == p)
                 .unwrap()
                 .vs_prev
-                .clone()
+                .text()
+                .to_string()
         };
         assert_eq!(
             (row("2026-03"), row("2026-01"), row("2026")),
@@ -1049,7 +1072,7 @@ mod tests {
         assert_eq!(h.rows.iter().filter(|r| r.kind == "day").count(), DAY_ROWS);
         assert_eq!(h.older, 20 - DAY_ROWS);
         assert_eq!(
-            h.rows.iter().find(|r| r.kind == "day").unwrap().period,
+            h.rows.iter().find(|r| r.kind == "day").unwrap().when,
             "11-20",
             "newest day first"
         );
@@ -1106,7 +1129,7 @@ mod tests {
         let h = build(&d, "2026-11-02");
         assert_eq!(h.missing, 2);
         assert!(
-            h.rows.iter().all(|r| r.period != "2026-10"),
+            h.rows.iter().all(|r| r.when != "2026-10"),
             "an unpriced month gets no row"
         );
     }
@@ -1230,7 +1253,7 @@ mod tests {
         let per = |k: &str| {
             h.rows
                 .iter()
-                .find(|r| r.period == k)
+                .find(|r| r.when == k)
                 .map(|r| r.per_session.clone())
                 .unwrap()
         };
@@ -1260,9 +1283,17 @@ mod tests {
             },
         );
         assert_eq!(none.day, "2026-11-07", "the picked day stays picked");
-        assert!(none.rows.is_empty() && none.why.as_deref().unwrap().contains("no session rows"));
         assert!(
-            !none.cuts.is_empty() && none.group == "sessions",
+            none.rows.is_empty()
+                && none
+                    .why
+                    .as_ref()
+                    .unwrap()
+                    .full()
+                    .contains("no session rows")
+        );
+        assert!(
+            !none.cuts.is_empty() && none.cut_id == "sessions",
             "a day with no rows keeps the switches, so the way back stays on the page"
         );
         let s = day_view(
@@ -1304,7 +1335,7 @@ mod tests {
         let all = spend_days();
         let v = day_view(&all, Some(&live), &Pick::default());
         assert_eq!(v.day, LIVE, "the live day is the default pick");
-        assert_eq!(v.group, "who");
+        assert_eq!(v.cut_id, "who");
         assert_eq!(v.head, "last 24h: 4 sessions, $120 of the day's $130");
         let t = v.total.as_ref().unwrap();
         assert_eq!((t.sessions, t.cost, t.per_session), (4, 120.0, 30.0));
@@ -1312,7 +1343,7 @@ mod tests {
         assert_eq!(
             v.groups
                 .iter()
-                .map(|g| (g.name.as_str(), g.cost))
+                .map(|g| (g.cut_value.as_str(), g.cost))
                 .collect::<Vec<_>>(),
             [
                 ("queue items", 90.0),
@@ -1346,18 +1377,22 @@ mod tests {
         assert_eq!(
             p.groups
                 .iter()
-                .map(|g| (g.name.as_str(), g.sessions))
+                .map(|g| (g.cut_value.as_str(), g.sessions))
                 .collect::<Vec<_>>(),
             [("dotfiles", 3), ("playground", 1)]
         );
         assert_eq!(p.total, v.total);
         let h = by("harness");
         assert_eq!(
-            h.groups[0].name, NO_DATA,
+            h.groups[0].cut_value, NO_DATA,
             "a row with no harness reads no data, not dropped"
         );
         assert_eq!(by("account").groups.len(), 1);
-        assert_eq!(by("nonsense").group, "who", "an unknown cut is the default");
+        assert_eq!(
+            by("nonsense").cut_id,
+            "who",
+            "an unknown cut is the default"
+        );
         // a group opened: its sessions, its own total, the day's total unchanged
         let o = day_view(
             &all,
@@ -1367,14 +1402,14 @@ mod tests {
                 ..Pick::default()
             },
         );
-        assert_eq!(o.in_group, "queue items");
+        assert_eq!(o.cut_value, "queue items");
         assert_eq!(
             o.rows.iter().map(|r| r.sid.as_str()).collect::<Vec<_>>(),
             ["a", "b"]
         );
         let g = o.open.as_ref().unwrap();
         assert_eq!(
-            (g.name.as_str(), g.sessions, g.cost, g.per_session),
+            (g.cut_value.as_str(), g.sessions, g.cost, g.per_session),
             ("queue items", 2, 90.0, 45.0)
         );
         assert_eq!(o.total, v.total);
@@ -1388,7 +1423,7 @@ mod tests {
                 ..Pick::default()
             },
         );
-        assert!(stale.in_group.is_empty() && !stale.groups.is_empty());
+        assert!(stale.cut_value.is_empty() && !stale.groups.is_empty());
         // a chart bar picks a snapshot day over the live one, and the live day is `24h`
         let past = day_view(
             &all,

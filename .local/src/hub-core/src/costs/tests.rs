@@ -923,7 +923,7 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     );
     let days: Vec<_> = c.history.rows.iter().filter(|r| r.kind == "day").collect();
     assert_eq!(
-        (days.len(), days[0].period.as_str(), days[0].total.as_str()),
+        (days.len(), days[0].when.as_str(), days[0].total.as_str()),
         (1, "01-14", "$738"),
         "a day with no fitted rate is not a $0 day"
     );
