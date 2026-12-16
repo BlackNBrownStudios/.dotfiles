@@ -304,10 +304,13 @@ reap_prs() {
 # pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
 pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
 
-# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails.
+# pr_snap_read <ref> <project> -> "<ref>\t<PR_STATE line>"; prints nothing when the read fails, or reads an open PR's
+# mergeable UNKNOWN: GitHub reads that while it recomputes after each push to the base, so the item reads live and
+# own_parked_pr routes a conflict on that read (ar-9893: on a base that moves every few minutes, 37 of 94 skips in 36h).
 pr_snap_read() {
   local line
   line=$(pr_live_line "$1" "$2") && [ -n "$line" ] || return 0
+  [[ ! "$line" =~ ^OPEN( [^ ]+){3}\ UNKNOWN( |$) ]] || return 0
   printf '%s\t%s\n' "$1" "$line"
 }
 
@@ -321,20 +324,16 @@ pr_snap_line() {
 # pr_snap_live <slug> <item json> -- rc 0 when the item's PR reading did not come from the reap's prefetch, or a live
 # read prints the same line; else 1, logged, and the next pass acts on its own read. own_parked_pr asks it before it
 # requeues an item or reruns its jobs, since the prefetch is up to one reap old. A confirmed reading leaves PR_SNAP, so a
-# second ask for the same PR in this reap reads live once, not twice. A mergeable of UNKNOWN on one read agrees with
-# the other's: GitHub reads UNKNOWN while it recomputes after each push to the base, so on a base that moves every few
-# minutes one read of two was UNKNOWN and the PR was left every pass (ar-9893: 46 skips in 36h, #5777 and #5557 unowned).
-# A confirmed reading's mergeable is left in PR_SNAP_MERGEABLE, the live one when the prefetch read UNKNOWN.
+# second ask for the same PR in this reap reads live once, not twice. A live mergeable of UNKNOWN (GitHub recomputing
+# after a base push) agrees with the prefetch's, as no live read did before ar-9642 (ar-9893: 9 of 94 skips in 36h).
 pr_snap_live() {
   local pr project snap live s l
-  PR_SNAP_MERGEABLE=''
   IFS=$'\t' read -r pr project < <(jq -r '[.pr // "", .project // ""] | @tsv' <<<"$2" 2>/dev/null)
   snap=$(pr_snap_line "$pr") || return 0
   live=$(pr_live_line "$pr" "$project" 2>/dev/null) || live=''
   read -ra s <<<"$snap"; read -ra l <<<"$live"
-  [ "${s[4]:-}" != UNKNOWN ] || [ -z "${l[4]:-}" ] || s[4]=${l[4]}
-  [ "${l[4]:-}" != UNKNOWN ] || [ -z "${s[4]:-}" ] || l[4]=${s[4]}
-  [ "${l[*]}" != "${s[*]}" ] || { PR_SNAP_MERGEABLE=${l[4]:-}; unset 'PR_SNAP[$pr]'; return 0; }
+  [ "${l[4]:-}" != UNKNOWN ] || l[4]=${s[4]:-}
+  [ "${l[*]}" != "${s[*]}" ] || { unset 'PR_SNAP[$pr]'; return 0; }
   logline "queue item $1: PR $pr read ${live:-unreadable} live, ${snap} at the reap's start; left for the next pass"
   return 1
 }
@@ -364,11 +363,6 @@ pr_snap_live() {
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc open pr project note where why='' clear=()
-  # A prefetch that read mergeable UNKNOWN routes on the live read's: one CONFLICTING live needs a lander that merges the base in.
-  if [ "${6:-}" = UNKNOWN ] && [ "$2" != unrecorded ]; then
-    pr_snap_live "$slug" "$it" || return 0
-    set -- "$1" "$2" "$3" "$4" "$5" "${PR_SNAP_MERGEABLE:-UNKNOWN}" "${7:-}" "${8:-}"
-  fi
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a

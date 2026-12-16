@@ -227,7 +227,7 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
 }
 
 
-@test "reap: a mergeable read UNKNOWN on one of the prefetch and the live read agrees with the other; any other moved field still waits (ar-9893)" {
+@test "reap: a live read of mergeable UNKNOWN agrees with the prefetch's; any other moved field still waits (ar-9893)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
