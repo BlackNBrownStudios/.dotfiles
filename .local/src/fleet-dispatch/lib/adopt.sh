@@ -455,7 +455,7 @@ headless_land() {
     return 1
   fi
   why=$(stage_held dispatch) || why=$(machine_why)
-  [ -n "$why" ] || [ -z "${HEADLESS_STARTED:-}" ] || why="this pass started its one headless land"
+  [ -n "$why" ] || [ -z "${headless_started:-}" ] || why="this pass started its one headless land"
   if [ -n "$why" ]; then
     logline "queue item $slug: PR $pr green at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
     return 0
@@ -469,7 +469,7 @@ headless_land() {
     logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so a lander session takes it"
     return 1
   }
-  HEADLESS_STARTED=1
+  headless_started=1
   logline "queue item $slug: PR $pr green at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
   echo "landing queue item $slug headless (PR $pr green at ${head:0:12}, unit $unit)"
 }

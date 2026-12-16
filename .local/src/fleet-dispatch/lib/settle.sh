@@ -1275,8 +1275,8 @@ reap_replays() {
 # ar-4798). A reap that finds one running waits for it, up to REAP_WAIT_S, and then reaps, so it reads
 # what that one settled and what changed since it began; past the wait it stands down and says so.
 cmd_reap() {
-  # HEADLESS_STARTED: headless_land's one start a reap, local here so no earlier reap or environment carries it.
-  local fd rc=0 HEADLESS_STARTED=
+  # headless_started: headless_land's one start a reap, local here so no earlier reap or environment carries it.
+  local fd rc=0 headless_started=
   mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
     # Closed first: the holder scan's own processes would inherit it and name themselves.

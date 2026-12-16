@@ -313,14 +313,14 @@ load 'fleet_dispatch_reap_pr'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
-  HEADLESS_STARTED=1 run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
+  headless_started=1 run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
   assert_success
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: this pass started its one headless land" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   assert_not_called '--unit fleet-land-fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
   # NEGATIVE CONTROL: with every gate open the same reap starts it, a start the environment names included (cmd_reap's own count).
-  HEADLESS_STARTED=1 run cmd_reap
+  headless_started=1 run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
 
