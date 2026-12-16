@@ -462,7 +462,7 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
   assert.deepEqual(asked.filter((u) => u.includes("/runner")), ["/api/fleet/runner?name=inbox-triage"]);
   assert.match(h, /<span class="tl">runs 14d<\/span><span class="tv">2<\/span><span class="ts1">1 failed<\/span>/);
   assert.match(h, /status: 3 filed; retry 14:20/);
-  assert.match(h, /<td class="bad">FAILED<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">FAILED<\/span><\/td>/, "a run's RESULT is the Jobs pill (jobs.js resultCell, ui.md rule 4)");
   assert.match(h, /<td>7d<\/td><td class="n">30\+<\/td>/, "a partial week is a floor");
   assert.match(h, /Calls<\/h2><div class="cline warn">7d is a floor: the week starts past the tail read<\/div>/, "the floor is said once, under the head");
   assert.match(h, /<span class="tl">filed<\/span><span class="tv">5<\/span>/);

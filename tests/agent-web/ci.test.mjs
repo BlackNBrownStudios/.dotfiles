@@ -181,7 +181,7 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   assert.match(b, /<b>#77 Tests red 46m<\/b>/);
   assert.match(b, /end to end 46m \| before first job 2m/);
   assert.equal((b.match(/<td class="wrap">PlayMode \d+<\/td>/g) || []).length, 130, "every job the page was sent, none capped here");
-  assert.match(b, /<td class="wrap">PlayMode 0<\/td><td class="muted">running<\/td>/, "a job with no conclusion yet is running");
+  assert.match(b, /<td class="wrap">PlayMode 0<\/td><td><span class="cchip state neutral">Running<\/span><\/td>/, "a job with no conclusion yet is running");
   assert.match(b, /<td class="n">32m45<\/td><td class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
   assert.match(b, /<b>Steps<\/b>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">partial<\/span>/);
@@ -190,7 +190,7 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   detail = rdetail();
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
-  assert.match(runs.innerHTML, /<td>success<\/td><td class="muted">hosted<\/td>.*<td class="wrap muted">github-hosted<\/td><\/tr>/);
+  assert.match(runs.innerHTML, /<td><span class="cchip state ok">Success<\/span><\/td><td class="muted">hosted<\/td>.*<td class="wrap muted">github-hosted<\/td><\/tr>/);
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
@@ -521,7 +521,7 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   cases = cdata([{ name: "held one", fullname: "A.held", result: "quarantined", time: 0.2, message: "Expected 1" }], { quarantined: 1 });
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
-  assert.match(tests_.innerHTML, /<span class="warn">quarantined<\/span> held one/);
+  assert.match(tests_.innerHTML, /<span class="cchip state warn">Quarantined<\/span> held one/);
   assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">quarantined<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
@@ -663,7 +663,7 @@ test("opening a suite reads its tests then, failed first with result tiles count
   await settled();
   assert.deepEqual(asked, ["/api/tests/cases?run=9&tier=unit&suite=a.bats"]);
   let b = tests_.innerHTML;
-  assert.match(b, /<span class="bad">failed<\/span> fails here <span class="muted">0.20s<\/span><pre class="joblog">line 2: \[ 1 -gt 2 \] failed<\/pre>/);
+  assert.match(b, /<span class="cchip state bad">Failed<\/span> fails here <span class="muted">0.20s<\/span><pre class="joblog">line 2: \[ 1 -gt 2 \] failed<\/pre>/);
   assert.match(b, /<button class="kb-tile" data-tone="bad" data-ts="failed"><span class="tl">failed<\/span><span class="tv">310<\/span><\/button>/);
   assert.match(b, /<input id="cas-q" data-tsearch/);
   assert.match(b, /<div data-tbl="c">.*<nav class="tpager".*rows 1-100 of 312<\/span><\/nav>/s, "the cases' own pager, under their block");
@@ -725,11 +725,11 @@ test("the Pipelines table states each pipeline with its why, its night's schedul
   // tblPatch reads data-tsort; the block's data-tbl is what keeps the sort on the l keys
   assert.match(b, /<button class="thsort" data-tsort="/, "a header click is one the shared listener reads");
   assert.doesNotMatch(b, /data-lsort/);
-  assert.match(b, /<td class="bad" title="the last 2 runs failed">red<\/td><td><a class="tl" href="#projects\/unity-core-playground">unity-core-playground<\/a><\/td><td class="wrap" title=".github\/workflows\/test.yml">Tests \(all\)<\/td>/);
+  assert.match(b, /<td title="the last 2 runs failed"><span class="cchip state bad">Red<\/span><\/td><td><a class="tl" href="#projects\/unity-core-playground">unity-core-playground<\/a><\/td><td class="wrap" title=".github\/workflows\/test.yml">Tests \(all\)<\/td>/);
   assert.match(b, /<td class="wrap muted"><a class="tl" href="#schedules\/playground-night">nightly 02:00 on playground-night<\/a><\/td><td class="n" title="[^"]+"><a class="tl" href="#schedules\/playground-night">/, "a night member's schedule and next start open its runner's row");
-  assert.match(b, /<td class="bad" title="[^"]+"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">failure \d+[mhd]\d*[mh]?<\/a>/, "the last run is its result and age, the stamp its tooltip");
+  assert.match(b, /<td title="[^"]+"><span class="cchip state bad">Failure<\/span> <a class="tl" href="#infra\/runs\/o%2Fplay%2F41">\d+[mhd]\d*[mh]?<\/a>/, "the last run is its result pill and linked age, the stamp its tooltip");
   assert.match(b, /<td class="n bad">60%<\/td><td class="n">5<\/td><td class="n muted">25m<\/td><td class="n muted">40m<\/td>/);
-  assert.match(b, /<td class="" title="passing">green <span class="muted">1 running<\/span><\/td>/);
+  assert.match(b, /<td title="passing"><span class="cchip state ok">Green<\/span> <span class="muted">1 running<\/span><\/td>/);
   assert.match(b, /<td class="wrap muted">-<\/td><td class="n">-<\/td>/, "no schedule and no next start draw a dash");
 });
 
@@ -750,7 +750,7 @@ test("opening a pipeline reads its detail then, and only then, and shows why, pu
   assert.match(b, /<b>Jobs<\/b> EditMode, PlayMode/);
   assert.match(b, /<b>Night title<\/b> Tests \(all\) night/);
   assert.match(b, /<div data-tbl="lr"><div id="prun-tiles"><\/div><div class="tqbar"><input id="prun-q" data-tsearch/, "the Last runs bar sits in its own lr block");
-  assert.match(b, /<td class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td class="bad">failure<\/td><td class="wrap muted">main<\/td>/, "started links the run the server named");
+  assert.match(b, /<td class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td><span class="cchip state bad">Failure<\/span><\/td><td class="wrap muted">main<\/td>/, "started links the run the server named");
   asked.length = 0;
   fire(pipes_, "input", typed("prun-q", "lr", "branch:main"));
   await settled();

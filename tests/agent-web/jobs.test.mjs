@@ -77,6 +77,11 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   assert.equal((h.match(/data-fkey="source"/g) || []).length, 1, "a facet whose column is drawn is not also in the bar");
   assert.match(h, /id="jobs-q" data-tsearch placeholder="[^"]*" value="source:ci"/);
   assert.ok(h.indexOf("playground / Tests") < h.indexOf("platform / e2e"), "the server's order is kept");
+  // ui.md rule 4: a state word is a soft pill, never hued text.
+  assert.match(h, /<td><span class="cchip state">Done<\/span><\/td><td class="muted">ci<\/td><td class="wrap">playground \/ Tests/, "STATE is a pill");
+  assert.match(h, /<td class="n">1m<\/td><td><span class="cchip state bad">Failure<\/span><\/td>/, "a failed RESULT is a red pill");
+  assert.match(h, /<td><span class="cchip state">Running<\/span><\/td><td class="muted">ci<\/td><td class="wrap">platform \/ e2e[^]*?<td><span class="cchip state">Running<\/span><\/td>/, "a running job's STATE and RESULT are grey pills");
+  assert.doesNotMatch(h, /<td class="(bad|warn|muted)">(failure|running|waiting)</, "no hand-hued result word");
 });
 
 test("an opened log is headed Log, with the job it is from as a fact in its panel", () => {
@@ -93,7 +98,8 @@ test("a job not started reads waiting in STATE, the word its chip and legend use
   Object.assign(jst, { data: { ...data, jobs: [waiting], table: { ...table, legend: "waiting: the job has not started" } }, err: null, hist: null, log: null });
   run("jst.render()");
   const h = box.innerHTML;
-  assert.match(h, /<td>waiting<\/td><td class="muted">ci<\/td>/);
+  assert.match(h, /<td><span class="cchip state">Waiting<\/span><\/td><td class="muted">ci<\/td>/, "STATE is a grey pill (ui.md rule 4)");
+  assert.match(h, /<td class="n">wait 1m<\/td><td><span class="cchip state warn">Waiting<\/span><\/td>/, "a job not started is an amber RESULT pill");
   assert.doesNotMatch(h, /<td>queued<\/td>/);
   assert.match(h, /<summary>Legend<\/summary><div class="muted">waiting: the job has not started<\/div>/, "the legend is a fold under the table");
 });

@@ -157,7 +157,7 @@ function runJobsTab(tab, el, id, owner, run, render) {
 
 const RJOB_CELLS = {
   job: (j) => td("wrap", esc(j.name)),
-  result: (j) => td(j.conclusion ? lastClass(j.conclusion) : "muted", esc(j.conclusion || "running")),
+  result: (j) => td("", statePill(j.conclusion || "running", conclusionLevel(j.conclusion))),
   class: (j) => td("muted", esc(j.class)),
   wait: (j) => td("n", esc(j.wait_text)),
   took: (j) => td("n", esc(j.took_text)),
@@ -373,8 +373,8 @@ const PIP_HINT = "search, or repo:unity-core-playground trigger:cron nightly:on"
 const PIP_COLS = { state: ["state"], repo: ["repo"], pipeline: ["pipeline"], trigger: ["trigger"], nightly: ["nightly"], schedule: ["schedule"], next: ["next", "n", true],
   last: ["last run"], pass: ["pass", "n", true], runs: ["runs", "n"], usual: ["usual", "n"], p90: ["p90", "n"] };
 const pipKey = (r) => `${r.repo}|${r.file}`;
-const pipClass = (state) => (state === "red" ? "bad" : state === "amber" ? "warn" : state === "off" ? "muted" : "");
-const lastClass = (c) => (c === "failure" || c === "timed_out" || c === "startup_failure" ? "bad" : c === "success" ? "" : "warn");
+// A pipeline's state (hub_core::pipelines: red, amber, ok, off) as its pill's level.
+const pipLevel = (state) => (state === "red" ? "bad" : state === "amber" ? "warn" : state === "off" ? "neutral" : "ok");
 // A next start within six days is its weekday and 24h time, as the schedule cell words it ("00:00
 // daily"); the full stamp was wide enough to push USUAL and P90 off a 1400px page.
 function nextAt(t) {
@@ -384,7 +384,7 @@ function nextAt(t) {
 // The cells by column (Row::COLUMNS order); `L` is the row's links. A night member's next start
 // and schedule open its runner's Schedules row (Kind::Schedule), a cron's its own.
 const PIP_CELLS = {
-  state: (r) => `<td class="${pipClass(r.state)}" title="${esc(r.why)}">${esc(r.state)}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
+  state: (r) => `<td title="${esc(r.why)}">${statePill(r.state, pipLevel(r.state))}${r.running ? ` <span class="muted">${r.running} running</span>` : ""}</td>`,
   repo: (r, L) => td("", tblLink(L.repo, r.project)),
   pipeline: (r) => `<td class="wrap" title="${esc(r.file)}">${esc(r.pipeline)}</td>`,
   trigger: (r) => td("muted", esc(r.trigger) || "-"),
@@ -393,7 +393,7 @@ const PIP_CELLS = {
   next: (r, L) => `<td class="n"${r.next ? ` title="${stamp(r.next)}"` : ""}>${r.next ? tblLink(L.next, nextAt(r.next)) : "-"}</td>`,
   // Its age, as the mockup's "fail 3d": a full stamp was the widest cell and pushed USUAL and P90
   // off a 1400px page; the stamp is the tooltip.
-  last: (r, L) => `<td class="${lastClass(r.last_result)}" title="${r.last ? stamp(r.last) : ""}">${r.last ? tblLink(L.last, `${r.last_result || "?"} ${ageMin((Date.now() - tms(r.last)) / 6e4) || "now"}`) : "-"}</td>`,
+  last: (r, L) => `<td title="${r.last ? stamp(r.last) : ""}">${r.last ? `${statePill(r.last_result || "?", conclusionLevel(r.last_result))} ${tblLink(L.last, ageMin((Date.now() - tms(r.last)) / 6e4) || "now")}` : "-"}</td>`,
   pass: (r) => td(`n ${r.pass == null ? "muted" : r.pass < 70 ? "bad" : r.pass < 90 ? "warn" : ""}`, r.pass == null ? "-" : r.pass + "%"),
   runs: (r) => td("n", r.runs),
   usual: (r) => td("n muted", secs(r.usual)),
@@ -424,7 +424,7 @@ const prun = tblTab({
 });
 const PRUN_CELLS = {
   started: (x, L) => td("n", tblLink(L.started, stamp(x.started))),
-  result: (x) => td(lastClass(x.conclusion || ""), esc(x.conclusion || x.state)),
+  result: (x) => td("", statePill(x.conclusion || x.state, conclusionLevel(x.conclusion))),
   branch: (x) => td("wrap muted", esc(x.branch)),
   event: (x) => td("muted", esc(x.event)),
   title: (x) => td("wrap", esc(shownFull(x.title))),
@@ -457,7 +457,9 @@ function pipBody(t) {
 
 // The opened pipeline: why it is in its state, then what /api/pipelines/detail says once read.
 function pipDetail(r, o) {
-  let html = `<div class="sdet"><div class="cline ${pipClass(r.state)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
+  // The why is a sentence, hued as levelClass text; the state word itself is the row's pill.
+  const tone = pipLevel(r.state);
+  let html = `<div class="sdet"><div class="cline ${levelClass(tone)}">${esc(r.why)}</div>` + kvLine("File", esc(r.file));
   if (!o || o.key !== pipKey(r)) return html + `<div class="cline muted">reading...</div></div>`;
   if (o.err) return html + `<div class="cline down">${esc(o.err)}</div></div>`;
   if (!o.d) return html + `<div class="cline muted">reading...</div></div>`;
@@ -536,7 +538,8 @@ const tstKey = (run, r) => `${run.id}|${r.tier}|${r.suite}`;
 // the columns after it off a 1400px page: it may break after each dot.
 const dotted = (s) => esc(s).replace(/\./g, ".<wbr>");
 const testTime = (s) => (s >= 60 ? secs(s) : s > 0 ? `${s.toFixed(s < 10 ? 2 : 0)}s` : "-");
-const testClass = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : "");
+// A test case's result (hub_core::junit: passed, failed, quarantined, skipped) as its pill's level.
+const testLevel = (result) => (result === "failed" ? "bad" : result === "quarantined" ? "warn" : result === "passed" ? "ok" : "neutral");
 
 // A class's recent results, oldest first, as one small block each (hub-core's `history` on the
 // suite row: passed, failed, skipped or quarantined), with its flake rate (`flake`, percent).
@@ -567,7 +570,7 @@ function suiteDetail(r, run, hist) {
 }
 
 function casesBody(d) {
-  const lines = d.cases.map((t) => `<div class="cline"><span class="${testClass(t.result)}">${esc(t.result)}</span> ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
+  const lines = d.cases.map((t) => `<div class="cline">${statePill(t.result, testLevel(t.result))} ${dotted(t.name)} <span class="muted">${testTime(t.time)}</span>` +
     (t.message ? `<pre class="joblog">${esc(t.message)}</pre>` : "") + `</div>`).join("");
   return lines || `<div class="muted">${d.table.total ? "No test matches." : "No tests in this suite."}</div>`;
 }
