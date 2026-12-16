@@ -6,7 +6,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::display::Shown;
+use crate::display::{Notes, Shown};
 use crate::session_actions::{argv, Runner};
 use agent_core::fmt::dur_secs;
 
@@ -58,16 +58,16 @@ fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 
 impl Card {
     pub fn of(x: &Value) -> Card {
-        let mut flags = vec![];
+        let mut flags: Vec<Shown> = vec![];
         if x["stuck"] == true {
-            flags.push(Shown::note("stuck"));
+            flags.note("stuck");
         }
         if n(x, "unhandled") > 0 {
-            flags.push(Shown::note(&format!(
+            flags.note(format!(
                 "{} unhandled, {} checks in a row",
                 n(x, "unhandled"),
                 n(x, "unhandled_checks")
-            )));
+            ));
         }
         let id = short(x["pass_id"].as_str());
         let status = s(x, "pass_status");

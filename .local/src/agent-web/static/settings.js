@@ -55,7 +55,8 @@ const settingsDraft = (it) => sset.draft[it.key] || { value: it.kind === "bool" 
 
 function settingsTally(d) {
   const t = d.tally, bits = [`${t.total} settings`, `${t.overridden} changed from the default`];
-  if (t.windows) bits.push(`${t.windows} window${t.windows === 1 ? "" : "s"}${shownFull(t.next_end_text) ? `, next ends ${esc(shownFull(t.next_end_text))}` : ""}`);
+  const end = shownFull(t.next_end_text);
+  if (t.windows) bits.push(`${t.windows} window${t.windows === 1 ? "" : "s"}${end ? `, next ends ${esc(end)}` : ""}`);
   const warn = [];
   if (t.stale) warn.push(`<span class="warn">${t.stale} standing override${t.stale === 1 ? "" : "s"} older than ${t.stale_days} days: promote or end ${t.stale === 1 ? "it" : "each"}</span>`);
   if (t.unreadable) warn.push(`<span class="bad">${t.unreadable} unreadable: a bad row stops its readers</span>`);

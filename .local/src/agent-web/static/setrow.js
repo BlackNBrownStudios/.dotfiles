@@ -60,11 +60,13 @@ function setrowEnd(it) {
 function setrowSource(it) {
   if (it.kind === "locked") return statePill("locked");
   const pill = statePill(it.source, SETTINGS_SOURCE[it.source] || "");
-  return it.source === "window" ? rec2(pill, shownFull(it.source_text), esc(shownFull(it.source_text)), shownFull(it.source_text)) : pill;
+  if (it.source !== "window") return pill;
+  const t = shownFull(it.source_text);
+  return rec2(pill, t, esc(t), t);
 }
 
 // The text an opened row opens with: the one-line description, then the longer detail when the registry has one.
-const setrowText = (it, d = shownFull(it.detail)) => (shownFull(it.description) ? `<div>${esc(shownFull(it.description))}</div>` : "") + (d ? `<div>${esc(d)}</div>` : "");
+const setrowText = (it, s = shownFull(it.description), d = shownFull(it.detail)) => (s ? `<div>${esc(s)}</div>` : "") + (d ? `<div>${esc(d)}</div>` : "");
 
 // The detail under an opened row: the description, its detail and why its default is what it is (settings why),
 // the facts, Promote, the time hint, and the schedule, a window a line.
@@ -85,8 +87,9 @@ function setrowDetail(it, o) {
     const when = r.from === "-" ? "" : r.until === "-" ? ` from ${esc(r.from)}` : ` from ${esc(r.from)} until ${esc(r.until)}`;
     return `<div class="cline"><b>${esc(r.value)}</b>${when}, by ${esc(r.by)} ${statePill(r.state, r.state === "In force" ? "ok" : "")}${end}</div>`;
   }).join("");
+  const why = shownFull(it.why);
   return setrowText(it) +
-    kvLine("Why", shownFull(it.why) ? `<span class="why">${esc(shownFull(it.why))}</span>` : "") +
+    kvLine("Why", why ? `<span class="why">${esc(why)}</span>` : "") +
     (it.note?.text ? `<div class="${levelClass(it.level)}">${esc(shownFull(it.note))}</div>` : "") +
     kvLine("Default", esc(it.default_text)) + kvLine("Range", esc(shownFull(it.range))) + kvLine("Read by", esc(it.reader)) + kvLine("Scope", esc(it.scope)) +
     (it.who ? kvLine("Who sets it", esc(SETTINGS_WHO[it.who] || it.who) + (it.rule ? ` (rule <code>${esc(it.rule)}</code>)` : "")) : "") +
@@ -102,9 +105,10 @@ function setrowDetail(it, o) {
 function setRow(it, o) {
   const k = esc(it.key), open = !!o.open?.[it.key], span = SETROW_COLS + (o.section ? 1 : 0);
   const pills = (it.kind === "locked" ? "" : (it.stale ? ` ${statePill("stale", "warn")}` : "") + (it.who === "human" ? ` ${statePill("human")}` : ""));
-  const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(shownFull(it.label))}</button>${pills}`;
+  const name = shownFull(it.label);
+  const label = `<button type="button" class="slab" data-so="${k}" aria-expanded="${open}" title="${k}">${esc(name)}</button>${pills}`;
   const desc = shownFull(it.description) || it.key;
-  const lead = `<td>${rec2(label, shownFull(it.label), esc(desc), shownFull(it.detail) || desc)}</td>`;
+  const lead = `<td>${rec2(label, name, esc(desc), shownFull(it.detail) || desc)}</td>`;
   const section = o.section ? `<td class="muted">${esc(shownFull(it.section) || "-")}</td>` : "";
   const value = it.kind === "locked" ? `<td class="muted">set by a PR, not here</td>` : (() => {
     const f = o.draft(it);
