@@ -575,6 +575,19 @@ fn builds_line(n: usize, live: usize) -> String {
     }
 }
 
+/// One shipment of the app's history: its tag, when, the tag before, where it reached, its PRs and rows.
+fn history_line(h: &hub_core::release_graph::Shipment) -> String {
+    format!(
+        "    {}  {}  prev {}  reached {}  prs {}  rows {}",
+        h.tag,
+        h.at_text.full(),
+        h.prev_text.full(),
+        h.reached_text.full(),
+        h.prs_text.full(),
+        h.rows_text.full()
+    )
+}
+
 /// The pane: the app's word and its channels, the headline env's channels, the other envs under
 /// a fold (`others` unfolds them), then the app's changelog (`cl`, None while it is being read),
 /// then where its flags are.
@@ -671,17 +684,8 @@ pub fn detail(
             w,
         ));
         for h in a.history.iter().take(HISTORY_LINES) {
-            let line = format!(
-                "    {}  {}  prev {}  reached {}  prs {}  rows {}",
-                h.tag,
-                h.at_text.full(),
-                h.prev_text.full(),
-                h.reached_text.full(),
-                h.prs_text.full(),
-                h.rows_text.full()
-            );
             let style = if h.reached.is_empty() { p.dim() } else { plain };
-            out.push(clip_line(Line::styled(line, style), w));
+            out.push(clip_line(Line::styled(history_line(h), style), w));
         }
         if a.history.len() > HISTORY_LINES {
             let more = a.history.len() - HISTORY_LINES;
