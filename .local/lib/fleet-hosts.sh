@@ -312,7 +312,8 @@ fleet_host_run() {
   shift
   # Both paths run `env <args>`, which reads a leading NAME=VALUE word as an assignment: a single shell string
   # holding = became one with no command, and env printed the worker's environment, secrets included (ar-9969).
-  [ $# -ne 1 ] || [[ $1 != *=* ]] || set -- bash -c "$1"
+  # A lone bare NAME=VALUE word stays as it is, so the guard below refuses it rather than bash running nothing.
+  [ $# -ne 1 ] || [[ $1 != *=* ]] || [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*$ ]] || set -- bash -c "$1"
   _fh_has_cmd "$@" || { echo "fleet-hosts: fleet_host_run <worker> <command> [args...]: no command after the NAME=VALUE words" >&2; return 2; }
   [ "$w" != "$FLEET_HOST" ] || { _fh_here "$@"; return; }
   fleet_hosts >/dev/null

@@ -763,6 +763,14 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus --
   assert_failure 2
   refute_output --partial 'WORKER_SECRET'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+
+  # NAME=VALUE words before a real command still pass through as env assignments.
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus GREETING=hi sh -c 'echo "$GREETING"'
+  assert_success
+  assert_output 'hi'
 }
 
 @test "fleet_cap_hosts: every host that sets agent_cpus, in any group, worker or not" {
