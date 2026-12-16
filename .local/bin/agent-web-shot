@@ -44,8 +44,11 @@ DIR/<host>_<port>_<hash>-<width>[-<scheme>].png. The four-host dev instance
 key on the host agent-web runs on (the `fleet-lease holder`, reached by `fleet-host-run`),
 minting one there only when none exists, posts it to each base's /login/key for that host's own
 session, and on exit signs each session out and deletes the key only if it minted it. With no
---base it shoots every host of the site list copy (~/.config/agent-web/sites.json). The agents'
-site is the `agents.` host, plural: `agent.` is no route, a 404 under Traefik's default cert.
+--base it shoots every host of the site list copy (~/.config/agent-web/sites.json). A --base whose
+host that list does not name (http://127.0.0.1:8790, a LAN IP) is refused before anything is posted,
+naming the site hosts: agent-web's Host gate answers it 404 "not found", which the run also names
+when it gets one. The agents' site is the `agents.` host, plural: `agent.` is no route, a 404 under
+Traefik's default cert.
 
 --walk drives agent-web's write controls signed in (park and unpark, return with and without a why,
 bump, tag, and a refused /api/action) on a queue item and story row it makes and on a claude it starts
@@ -270,8 +273,8 @@ IFS= read -r k; f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/login.key"
 [ "$(tr -d '[:space:]' <"$f" 2>/dev/null)" = "$k" ] && rm -f "$f"
 exit 0
 """
-# The site list copy agent-web keeps on its own host (sites.rs), read there, not here.
-SITES_COPY = 'cat "${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/sites.json"'
+# The site list copy agent-web keeps on its own host (sites.rs), read there, not here; nothing when there is none.
+SITES_COPY = 'f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/sites.json"; [ ! -e "$f" ] || cat "$f"'
 
 
 def on_agent_web_host(script, stdin=""):
@@ -294,12 +297,36 @@ def on_agent_web_host(script, stdin=""):
     return r.stdout
 
 
-def site_bases(run=on_agent_web_host):
-    """`https://<host>` for each site of the site list copy agent-web keeps on its host."""
+def site_bases(run=on_agent_web_host, need=True):
+    """`https://<host>` for each site of the site list copy agent-web keeps on its host. When there
+    is none or it does not read: exits when the run needs it (no --base), else warns and answers
+    None, so a named --base goes on unchecked and key_session still names the Host gate's 404."""
     try:
-        return [f"https://{s['host']}" for s in json.loads(run(SITES_COPY))["sites"]]
+        out = run(SITES_COPY)
+        if not out.strip():
+            raise ValueError("agent-web's host has no sites.json copy")
+        return [f"https://{s['host']}" for s in json.loads(out)["sites"]]
     except (ValueError, KeyError, TypeError) as e:
-        sys.exit(f"agent-web-shot: --login could not read agent-web's site list: {e}; name each --base")
+        if need:
+            sys.exit(f"agent-web-shot: --login could not read agent-web's site list: {e}; name each --base")
+        print(f"agent-web-shot: --login could not read agent-web's site list ({e}), so the --base hosts go unchecked", file=sys.stderr)
+        return None
+
+
+def host_only(url):
+    """The host of url as agent-web matches it (sites.rs host_only): no port, no trailing dot, lower case."""
+    return (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+
+
+def on_site_list(bases, sites):
+    """Exit, before anything is posted, when a --login base's host is not one of the site list's:
+    agent-web's Host gate (hosts.rs by_host) answers such a host, a bare address included, 404 "not
+    found" on /login/key, and a browser sent there would need the same Host, so it is refused, not spoofed."""
+    hosts = {host_only(s) for s in sites}
+    off = [b for b in bases if host_only(b) not in hosts]
+    if off:
+        sys.exit(f"agent-web-shot: --login: {', '.join(off)} is not on agent-web's site list, whose Host gate"
+                 f" answers it 404; use a site host as --base: {', '.join(sites)}")
 
 
 class _Stay(urllib.request.HTTPRedirectHandler):
@@ -309,27 +336,31 @@ class _Stay(urllib.request.HTTPRedirectHandler):
 
 
 def post(url, origin, form=None, cookie=None):
-    """POST from `origin` (same_origin refuses a write from anywhere else): (status, headers)."""
+    """POST from `origin` (same_origin refuses a write from anywhere else): (status, headers, body),
+    the body cut at 200 bytes, enough to tell agent-web's answers apart."""
     req = urllib.request.Request(url, data=urllib.parse.urlencode(form or {}).encode(), headers={"Origin": origin})
     if cookie:
         req.add_header("Cookie", cookie)
     try:
         with urllib.request.build_opener(_Stay).open(req, timeout=20) as r:
-            return r.status, r.headers
+            return r.status, r.headers, r.read(200).decode(errors="replace")
     except urllib.error.HTTPError as e:
-        return e.code, e.headers
+        return e.code, e.headers, e.read(200).decode(errors="replace")
 
 
 def key_session(base, key, name):
     """The session /login/key starts on base for the key, as `<name>=<id>`."""
     try:
-        status, headers = post(base + "/login/key", base, {"key": key, "next": "/"})
+        status, headers, body = post(base + "/login/key", base, {"key": key, "next": "/"})
     except OSError as e:
         sys.exit(f"agent-web-shot: --login: {base}/login/key: {e}")
     for c in headers.get_all("Set-Cookie") or []:
         got, _, rest = c.partition("=")
         if got.strip() == name and rest.split(";")[0]:
             return f"{name}={rest.split(';')[0]}"
+    if status == 404 and body.strip() == "not found":  # the Host gate's answer (hosts.rs by_host), not the key handler's page
+        sys.exit(f"agent-web-shot: --login: {base}/login/key answered agent-web's Host gate 404 \"not found\":"
+                 " its host is not on the site list; use a site host as --base, or no --base for every one")
     sys.exit(f"agent-web-shot: --login: {base}/login/key answered {status} with no session cookie"
              " (a 403 or 404 mid-run: another --login run may have deleted the key it minted)")
 
@@ -433,7 +464,13 @@ def main():
     a = parse_args()
     if a.out:
         os.makedirs(a.out, exist_ok=True)
-    bases = [b.rstrip("/") for b in a.base or (site_bases() if a.login else ["http://127.0.0.1:8799"])]
+    if a.login and not a.base:
+        bases = site_bases()
+    else:
+        bases = [b.rstrip("/") for b in a.base or ["http://127.0.0.1:8799"]]
+        sites = site_bases(need=False) if a.login else None
+        if sites is not None:
+            on_site_list(bases, sites)
     if a.walk:
         walk_main(a, bases)
     prefs = {}
