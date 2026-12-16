@@ -262,6 +262,57 @@ load 'fleet_dispatch_run_holds'
   TARGET=1 pick_item "$heavy"$'\n'"$fleet" || fail "an item over the target kept the units: $PICK_WHY"
 }
 
+# ar-9741: can-we-right-merry-moler-p2 was OOM-killed twice on hp-victus (oom_killed, ar-9026) and needed a hand start
+# elsewhere. An item settle_item marked `oom:` goes to another worker with room, or to none.
+@test "placement skips the worker an item's run was OOM-killed on, not one it was lost on to a reboot" {
+  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false}\n{"name":"razer-laptop","place":true,"local":false}'
+  HOST_PROBE=([hp-victus]="0.5 16 1 50" [razer-laptop]="0.5 16 1 50")
+  host_takers() { echo hp-victus; echo razer-laptop; }
+  host_why() { :; }
+  host_share() { [ "$1" = hp-victus ] && echo 50 || echo 30; }
+  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
+  assert_success
+  assert_output razer-laptop
+  # negative control: a run lost to a reboot leaves no oom:, and the roomier hp-victus takes it again
+  run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a"}'
+  assert_success
+  assert_output hp-victus
+  # oom: is a list (one host each OOM kill): a run killed on both workers is placed on neither
+  run place_host '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
+  assert_failure
+  host_takers() { echo hp-victus; }
+  run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
+  assert_failure
+}
+
+# ar-9741 review of #5894: the lease holder's own start (pick_item, holder_takes) took an item OOM-killed on this machine,
+# for the worker it was killed on can hold the lease later.
+@test "the lease holder does not start here an item OOM-killed on this machine, and a worker with room takes it" {
+  export FLEET_HOST=hp-victus
+  HOST_PROBE=()
+  share_state() { :; }
+  share_why() { :; }
+  holder_takes() { :; }
+  place_host() { return 1; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  unset SHARE_LET_GO
+  pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
+  assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it (agent-queue set fix-crash oom= clears it)), no item waits on run units or machine pace"
+  assert_equal "$PICK_FULL" 0
+  # A worker with room takes it.
+  place_host() { [ -z "${2:-}" ] && echo razer-laptop; }
+  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus"}' || fail "no worker took it: $PICK_WHY"
+  assert_equal "$PLACE_HOST" razer-laptop
+  # Negative control: a run OOM-killed on another worker starts here as any other.
+  place_host() { return 1; }
+  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop"}' || fail "an item OOM-killed elsewhere waited: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
+  # oom: is a list: this machine anywhere in it holds the start here.
+  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}' && fail "it started here, second in its oom: list"
+  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus-2"}' || fail "a host whose name starts with this one's held it: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
+}
+
 # 2026-12-01: the fill left a full-share project's rows on the board but #red and the human's #requested (the human: block none).
 @test "project share: a full share's fill promotes every capped row, a plain #urgent one as a #requested one" {
   project game beta "$SANDBOX/repos/game"

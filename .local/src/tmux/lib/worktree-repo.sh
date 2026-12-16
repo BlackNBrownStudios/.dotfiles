@@ -275,10 +275,23 @@ wt_landed() {
 # missing head from the promisor, one at a time; the 2026-12-15 gc ran past its 3600s step on 16783
 # heads (ar-9783), and a slot scan's walk that lacked GIT_NO_LAZY_FETCH (git 2.45.1 and later) held a
 # dispatch kick, and with it every reap pass, for 4h (ar-9889). A missing head is ignored, as in a full clone.
+# Only the heads <dir> holds reach rev-list (each stdin line kept when its oid, `^` stripped, is in
+# <dir>'s one object listing), and a listing that fails fails the walk. Why: the store holds every
+# repo's heads, and for each one a repo lacks git rescans its pack dir before it gives up; the
+# playground clone has 2137 packs, so one walk of 16,937 heads (3,213 held) took 380s, 267s of it
+# system time, and gc paid it for the warm walk and again for each tree that reached the head pass
+# (2026-12-15, ar-9905). The listing names every object without reading one: 1.6s, the walk 0.4s.
 wt_walk_heads() {
-  local dir="$1"
+  local dir="$1" revs held=''
   shift
-  GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"
+  revs=$(cat)
+  if [ -n "$revs" ]; then
+    held=$(set -o pipefail; GIT_NO_LAZY_FETCH=1 git -C "$dir" cat-file --batch-all-objects --unordered --batch-check='%(objectname)' 2>/dev/null |
+      awk 'FILENAME == ARGV[1] { k = $0; sub(/^\^/, "", k); if (k != "") r[k] = $0; next } $1 in r { print r[$1] }' \
+        <(printf '%s\n' "$revs") -) || return 1
+  fi
+  { [ -z "$held" ] || printf '%s\n' "$held"; } |
+    GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"
 }
 
 # wt_nothing_only_here <path> <rev>... -- true when every commit HEAD reaches past the remote
