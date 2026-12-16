@@ -173,8 +173,8 @@ impl Shown {
         Shown::note_led("", raw)
     }
 
-    /// A registry's text as its author wrote it (a setting's conf comment block, drawn with its
-    /// line breaks): `text` is its one-line cut, `full` keeps the words and lines uncleaned.
+    /// A text kept as its author wrote it, spacing and line breaks too (a setting's conf comment
+    /// block, a page part's `path  branch`): `text` is its one-line cut, `full` the text as is.
     pub fn note_lines(raw: &str) -> Shown {
         let raw = raw.trim();
         Shown::fit(Role::Note, &one_line(raw), raw)

@@ -48,7 +48,7 @@ impl Part {
     pub fn new(label: &'static str, text: impl AsRef<str>) -> Part {
         Part {
             label,
-            text: Shown::note_kept(text.as_ref()),
+            text: Shown::note_lines(text.as_ref()),
             ..Part::default()
         }
     }
@@ -718,7 +718,7 @@ mod tests {
 
     fn text<'a>(p: &'a SessionPage, label: &str) -> &'a str {
         let found = p.parts.iter().find(|x| x.label == label);
-        found.map_or("", |x| x.text.text())
+        found.map_or("", |x| x.text.full())
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -1036,7 +1036,7 @@ mod tests {
     fn a_session_with_phases_and_no_plan_file_still_names_its_next_phase() {
         let s = json!({"phases_done": 1, "phases_total": 3, "next_phase": "P2: the rest"});
         assert_eq!(
-            plan_part(Some(&s), None).text,
+            plan_part(Some(&s), None).text.full(),
             "no plan file  phases 1/3, next: P2"
         );
     }
