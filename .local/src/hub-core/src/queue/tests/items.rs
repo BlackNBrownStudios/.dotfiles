@@ -425,7 +425,14 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     );
     assert_eq!(
         list_argv(false, &["--state", "all"]),
-        ["agent-queue", "list", "--json", "--cached", "--state", "all"]
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--cached",
+            "--state",
+            "all"
+        ]
     );
     assert_eq!(days_ago(0).len(), 10);
 }
