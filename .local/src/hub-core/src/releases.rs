@@ -664,26 +664,26 @@ impl Row for App {
     /// so a dep or a version an opened app would show still finds it.
     fn text(&self) -> String {
         let mut parts = vec![
-            self.project.clone(),
-            self.live_text.full().to_string(),
-            self.status_text.full().to_string(),
-            self.checks.says.full().to_string(),
-            self.channels_text.full().to_string(),
-            self.released_text.full().to_string(),
-            self.last_deploy_text.full().to_string(),
+            self.project.as_str(),
+            self.live_text.full(),
+            self.status_text.full(),
+            self.checks.says.full(),
+            self.channels_text.full(),
+            self.released_text.full(),
+            self.last_deploy_text.full(),
         ];
         for r in &self.channels {
             parts.extend([
-                r.channel.clone(),
-                r.id.clone(),
-                r.pinned_text.full().to_string(),
-                r.live_text.full().to_string(),
-                r.status.clone(),
-                r.status_text.full().to_string(),
-                r.deps_text.full().to_string(),
-                r.location.clone().unwrap_or_default(),
+                r.channel.as_str(),
+                r.id.as_str(),
+                r.pinned_text.full(),
+                r.live_text.full(),
+                r.status.as_str(),
+                r.status_text.full(),
+                r.deps_text.full(),
+                r.location.as_deref().unwrap_or(""),
             ]);
-            parts.extend(r.telemetry.iter().map(|t| t.watch.clone()));
+            parts.extend(r.telemetry.iter().map(|t| t.watch.as_str()));
         }
         parts.join("\n").to_lowercase()
     }
@@ -1303,11 +1303,10 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
                 rows,
                 release_runs: None,
                 versions,
-                errors: s
-                    .stages_error
-                    .map(|e| Shown::note(&format!("release-state stages: {}", e.full())))
-                    .into_iter()
-                    .collect(),
+                errors: Shown::notes(
+                    s.stages_error
+                        .map(|e| format!("release-state stages: {}", e.full())),
+                ),
             }
         }
         Err(e) => Releases {

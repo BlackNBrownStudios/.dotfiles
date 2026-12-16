@@ -65,12 +65,13 @@ const relPill = (level) => (["ok", "warn", "bad"].includes(level) ? level : "");
 // One app; the name goes to its Projects card, the rest of the row to its page.
 function releaseRow(a, i) {
   const project = tblLinks(relst.data?.table, i).project;
+  const live = shownFull(a.live_text), released = shownFull(a.released_text), deploy = shownFull(a.last_deploy_text);
   return `<tr class="jr" data-key="${esc(relKey(a))}"><td>${tblLink(project, a.project)}</td>` +
     `<td${a.stage && relPill(a.stage_level) ? "" : ` class="muted"`} title="${esc(shownFull(a.stage_text))}">${a.stage && relPill(a.stage_level) ? statePill(a.stage, a.stage_level) : esc(a.stage || "-")}</td>` +
-    `<td class="${relDim(shownFull(a.live_text), "wrap")}">${esc(shownFull(a.live_text))}</td><td>${statePill(shownFull(a.status_text), relPill(a.level))}</td>` +
+    `<td class="${relDim(live, "wrap")}">${esc(live)}</td><td>${statePill(shownFull(a.status_text), relPill(a.level))}</td>` +
     ((c) => `<td${c === "no check" ? ` class="muted"` : ""}>${c === "no check" ? esc(c) : statePill(c, relPill(a.checks.level))}</td>`)(shownFull(a.checks.says)) +
-    `<td class="wrap${a.unread ? " warn" : ""}">${esc(shownFull(a.channels_text))}</td><td class="${relDim(shownFull(a.released_text))}">${esc(shownFull(a.released_text))}</td>` +
-    `<td class="${relDim(shownFull(a.last_deploy_text), levelClass(a.deploy_level))}">${esc(shownFull(a.last_deploy_text))}</td></tr>`;
+    `<td class="wrap${a.unread ? " warn" : ""}">${esc(shownFull(a.channels_text))}</td><td class="${relDim(released)}">${esc(released)}</td>` +
+    `<td class="${relDim(deploy, levelClass(a.deploy_level))}">${esc(deploy)}</td></tr>`;
 }
 
 // The lists on an app's, a release's and a version's page, each a shared table whose view keys
@@ -183,8 +184,9 @@ function appPage(d) {
 // The app's stage and coverage, its channels in the app's order (the headline env's first), then
 // its history, builds and changelog.
 function appDetail(a) {
+  const cover = shownFull(a.coverage_text);
   const stage = `<div class="cline"><b>Stage</b> ${a.stage ? `${statePill(a.stage, relPill(a.stage_level))} ` : ""}<span class="muted">${esc(shownFull(a.stage_text))}</span></div>` +
-    (shownFull(a.coverage_text) ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(shownFull(a.coverage_text))}</span></div>` : "");
+    (cover ? `<div class="cline"><b>Coverage</b> <span class="muted">${esc(cover)}</span></div>` : "");
   return `${stage}${relList("channels", "No channel pins this app.")}${releaseHistory(a)}${appBuilds(a)}` +
     `<div class="cline"><b>Changelog</b> ${releaseChangelog(a)}</div>`;
 }
@@ -230,9 +232,10 @@ function appBuilds(a) {
 }
 
 function releaseSide(s, text) {
+  const reason = shownFull(s.reason), err = shownFull(s.error);
   return esc(text) + ` <span class="muted">from ${esc(s.source)}${s.image ? ", image " + esc(s.image) : ""}` +
-    `${s.build ? ", build " + esc(s.build) : ""}${shownFull(s.reason) ? ": " + esc(shownFull(s.reason)) : ""}</span>` +
-    (shownFull(s.error) ? ` <span class="warn">${esc(shownFull(s.error))}</span>` : "");
+    `${s.build ? ", build " + esc(s.build) : ""}${reason ? ": " + esc(reason) : ""}</span>` +
+    (err ? ` <span class="warn">${esc(err)}</span>` : "");
 }
 
 function releaseWatch(w) {
@@ -275,19 +278,21 @@ function releaseDeploy(d) {
 // An opened channel: both sides with their sources, its deploys, watches and deps, across the
 // table's `n` columns.
 function releaseDetail(r, n) {
+  const derr = shownFull(r.deploys.error);
   const status = [r.drift_since ? `drift since ${when(r.drift_since)}` : "", r.probed_at ? `probed ${when(r.probed_at)}` : ""].filter(Boolean).join(", ");
   return `<tr class="rcd"><td colspan="${n}"><div class="sdet"><div class="muted">${status || esc(shownFull(r.status_text))}</div>` +
     kvLine("Pinned", releaseSide(r.pinned, shownFull(r.pinned_text))) + kvLine("Live", releaseSide(r.live, shownFull(r.live_text))) +
     kvLine("Tag", esc(r.tag || "")) + kvLine("Where", esc(r.where || "")) +
     kvLine("Prev", esc(shownFull(r.prev_text))) + kvLine("Last deploy", r.deploys.last ? esc(shownFull(r.last_deploy_text)) : "") +
-    kvLine("Deploys", shownFull(r.deploys.error) ? `<span class="warn">${esc(shownFull(r.deploys.error))} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
+    kvLine("Deploys", derr ? `<span class="warn">${esc(derr)} (${esc(r.deploys.source)})</span>` : r.deploys.history.map(releaseDeploy).join("")) +
     kvLine("Watches", r.telemetry.map(releaseWatch).join("")) + kvLine("Deps", r.deps.length ? esc(shownFull(r.deps_text)) : "") + `</div></td></tr>`;
 }
 
 // The apps, then how full each history column is (Releases::coverage) in a fold that starts shut.
 function releasesBody(d) {
   const t = d.table, rows = d.rows || [];
-  const cover = shownFull(d.coverage) ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(shownFull(d.coverage))}</div>`, REL_OPEN) : "";
+  const coverage = shownFull(d.coverage);
+  const cover = coverage ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(coverage)}</div>`, REL_OPEN) : "";
   if (rows.length) return tblPanel(tblHead(t, REL_COLS), rows.map(releaseRow)) + cover;
   return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
 }
@@ -298,10 +303,10 @@ const relStale = (d) => d.reading?.state === "stale";
 const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no snapshot read") : "");
 
 function releasesHead(d) {
-  const t = d.table;
-  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), shownFull(d.gaps) || relStale(d) ? "warn" : "");
+  const t = d.table, gaps = shownFull(d.gaps);
+  let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), gaps || relStale(d) ? "warn" : "");
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
-  if (shownFull(d.gaps)) html += `<div class="cline warn">${esc(shownFull(d.gaps))}</div>`;
+  if (gaps) html += `<div class="cline warn">${esc(gaps)}</div>`;
   if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
   return html + errPanels(d.errors);
 }
