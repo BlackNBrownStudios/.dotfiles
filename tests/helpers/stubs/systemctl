@@ -9,6 +9,7 @@
 # Fixture files, all optional:
 #   systemctl.active.<unit>              present: `is-active <unit>` reads active (exit 0), else inactive (exit 3)
 #   systemctl.show.<unit>.<Property>     the value for one property of one unit
+#   systemctl.show-all                   the whole output of `show '*'` (every loaded unit)
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
 # that was never installed -- the branch fleet.sh renders as an idle runner.
 set -uo pipefail
@@ -42,6 +43,13 @@ if [ "${args[0]:-}" = is-active ]; then
   u=${args[-1]}
   if [ -e "$FIX/systemctl.active.$u" ]; then [ -n "$q" ] || echo active; exit 0; fi
   [ -n "$q" ] || echo inactive; exit 3
+fi
+
+# `show '*'` (every loaded unit, dotfiles-autopull's stale_units) is served whole from one fixture file,
+# blocks of Prop=value lines separated by a blank line, as real show prints them.
+if [ "${args[0]:-}" = show ] && [ "${args[1]:-}" = '*' ]; then
+  [ -f "$FIX/systemctl.show-all" ] && exec cat "$FIX/systemctl.show-all"
+  exit 0
 fi
 
 # args = (show <unit>) for the only form fleet.sh uses.

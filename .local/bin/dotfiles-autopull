@@ -136,18 +136,39 @@ attach_missing() {
   attach_manager "$out"
 }
 
-# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. The merge
-# hook reloads on a pulled unit or environment.d edit, but a file the pull added is linked only by
-# attach_missing, after that reload, so a new unit or PATH conf stayed unread until the next boot
-# (ar-5878). Reload once more when this pass linked one.
+# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. Runs every
+# pass, moved or not. It reloads when this pass linked a user unit or environment.d file: a file the
+# pull added is linked only by attach_missing, after the merge hook's reload, so it stayed unread until
+# the next boot (ar-5878). It also reloads when a loaded unit's file changed since systemd read it: the
+# merge hook is the public checkout's alone, so a pulled edit to a private unit was never loaded
+# (agentctl@.service's OOMScoreAdjust=500 read NeedDaemonReload=yes on razer-laptop hours after the
+# pull, ar-10034), and this heals a stale load whatever pulled it.
 attach_manager() {
-  printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' || return 0
+  local why stale
   command -v systemctl >/dev/null 2>&1 || return 0
-  if systemctl --user daemon-reload 2>/dev/null; then
-    announce "~: linked a user unit or environment.d file, reloaded systemd --user"
+  if printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/'; then
+    why="linked a user unit or environment.d file"
   else
-    announce "~: linked a user unit or environment.d file, and systemctl --user daemon-reload failed; run it by hand"
+    stale=$(stale_units)
+    [ -n "$stale" ] || return 0
+    why="a loaded user unit changed on disk ($stale)"
   fi
+  if systemctl --user daemon-reload 2>/dev/null; then
+    announce "~: $why, reloaded systemd --user"
+  else
+    announce "~: $why, and systemctl --user daemon-reload failed; run it by hand"
+  fi
+}
+
+# stale_units -> the loaded user units whose file or drop-in changed since systemd read it, space
+# separated; nothing when none did or there is no user manager. One `show` call over every loaded unit,
+# read per blank-line block so the order systemctl prints the two properties in does not matter.
+stale_units() {
+  systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
+    /^$/ { if (s && id != "") out = out (out == "" ? "" : " ") id; id = ""; s = 0; next }
+    $1 == "Id" { id = $2 }
+    $1 == "NeedDaemonReload" && $2 == "yes" { s = 1 }
+    END { if (s && id != "") out = out (out == "" ? "" : " ") id; printf "%s", out }'
 }
 
 # attach_skills -> one line when it changed a link or failed, nothing otherwise. Idempotent and quiet,

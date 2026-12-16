@@ -125,6 +125,22 @@ head_of() { git -C "$1" rev-parse HEAD; }
   assert_not_called 'systemctl --user daemon-reload'
 }
 
+@test "a pass reloads systemd --user when a loaded unit changed on disk, naming it, whichever checkout moved" {
+  printf 'Id=agent-web.service\nNeedDaemonReload=no\n\nNeedDaemonReload=yes\nId=agentctl@fleet-dispatch.service\n\nId=agentctl@triage.service\nNeedDaemonReload=yes\n' \
+    >"$NOTES_FIXTURE/systemctl.show-all"
+  merge priv v2
+  run "$PULL" --now "$PRIV"
+  assert_success
+  assert_line '~: a loaded user unit changed on disk (agentctl@fleet-dispatch.service agentctl@triage.service), reloaded systemd --user'
+  assert_called 'systemctl --user daemon-reload'
+  : >"$NOTES_FIXTURE/calls.log"
+  printf 'Id=agent-web.service\nNeedDaemonReload=no\n' >"$NOTES_FIXTURE/systemctl.show-all"
+  run "$PULL" --now "$PRIV"
+  assert_success
+  refute_line --partial 'reloaded systemd --user'
+  assert_not_called 'systemctl --user daemon-reload'
+}
+
 @test "a failed attach after a fast-forward is named on the line, and the pull still succeeds" {
   printf '#!/bin/sh\necho refused: stub\nexit 2\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
   export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
