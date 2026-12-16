@@ -721,6 +721,12 @@ place_ahead() {
   place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
+# oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` names $FLEET_HOST): place_host
+# skips that worker, and pick_item starts it here no more than there, for the peer it was killed on can hold the lease (ar-9741).
+oom_here() {
+  [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'"$FLEET_HOST"'"'* ]]
+}
+
 # stuck_on <worker> -> how many of its Claude items, started over DISPATCH_REAP_GRACE ago, have no
 # transcript there for any session id they record. Claude writes <id>.jsonl on its first turn, so one
 # with none never got past its start: on 2026-11-18, 27 sat on razer-laptop's first-run screen and

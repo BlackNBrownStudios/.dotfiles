@@ -282,6 +282,30 @@ load 'fleet_dispatch_run_holds'
   assert_failure
 }
 
+# ar-9741 review of #5894: the lease holder's own start (pick_item, holder_takes) took an item OOM-killed on this machine,
+# for the worker it was killed on can hold the lease later.
+@test "the lease holder does not start here an item OOM-killed on this machine, and a worker with room takes it" {
+  export FLEET_HOST=hp-victus
+  HOST_PROBE=()
+  share_state() { :; }
+  share_why() { :; }
+  holder_takes() { :; }
+  place_host() { return 1; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  unset SHARE_LET_GO
+  pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
+  assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it), no item waits on run units or machine pace"
+  assert_equal "$PICK_FULL" 0
+  # A worker with room takes it.
+  place_host() { [ -z "${2:-}" ] && echo razer-laptop; }
+  pick_item '{"slug":"fix-crash","project":"game","oom":"hp-victus"}' || fail "no worker took it: $PICK_WHY"
+  assert_equal "$PLACE_HOST" razer-laptop
+  # Negative control: a run OOM-killed on another worker starts here as any other.
+  place_host() { return 1; }
+  pick_item '{"slug":"fix-crash","project":"game","oom":"razer-laptop"}' || fail "an item OOM-killed elsewhere waited: $PICK_WHY"
+  assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
+}
+
 # 2026-12-01: the fill left a full-share project's rows on the board but #red and the human's #requested (the human: block none).
 @test "project share: a full share's fill promotes every capped row, a plain #urgent one as a #requested one" {
   project game beta "$SANDBOX/repos/game"
