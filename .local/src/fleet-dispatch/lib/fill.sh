@@ -98,8 +98,10 @@ judge_once() {
 
 # day_picks <room> -> the rows a session may take: picks over every open row, judged ones
 # included (a row judged on an earlier pass can be picked now), and the tier-3 rows (t3_picks, which
-# merge behind the red-fix gate), in RANK_JQ order, one row an area, up to <room>.
+# merge behind the red-fix gate), in RANK_JQ order, one row an area, up to <room>. Both read the held areas
+# from one queue read (active_snap): picking moves no item.
 day_picks() {
+  local ACTIVE_SNAP; active_snap
   { picks "$(all_open)" 999; t3_picks "$(t3_rows '')"; } |
     jq -sc --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }

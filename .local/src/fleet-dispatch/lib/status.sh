@@ -1128,8 +1128,9 @@ cmd_headroom() {
 # process, so the probe it made stands (probe_hosts runs only when none has).
 headroom_now() {
   local runs live hand units_max slots remote load load1 busy cores runnable why could=0 starts pend UNITS_FREE HOLDER_FREE room
-  # One room read for the pace target and the gate: headroom starts nothing, so it cannot go stale.
-  local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  # One room read for the pace target and the gate, and one queue read for the live runs, the hand starts and
+  # the held areas: headroom starts nothing, so neither can go stale.
+  local ACCT_ROWS ACTIVE_SNAP; ACCT_ROWS=$(claude-acct room --json 2>/dev/null); active_snap
   pace_target
   # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units and
   # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).

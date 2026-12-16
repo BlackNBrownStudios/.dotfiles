@@ -563,7 +563,7 @@ area_holders() {
     if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
     gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
   done
-  q=$(agent-queue list --json --state active 2>/dev/null) || return 1
+  q=$(active_items) || return 1
   jq -r "$PARTIAL_REST_JQ$AREA_JQ"'
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def all_landed: any(.pr, .open_pr; words | length > 0) and (partial_rest | length) == 0;
