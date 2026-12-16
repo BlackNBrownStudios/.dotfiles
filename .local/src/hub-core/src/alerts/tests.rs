@@ -76,7 +76,7 @@ fn ok_watches() -> Vec<Watch> {
 }
 
 #[test]
-fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
+fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hold_is_none() {
     let hold = |resource: &str, kind: &str, by: &str, age: i64| Hold {
         resource: resource.into(),
         kind: kind.into(),
@@ -110,7 +110,8 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     // One row a hold: neither the watch's row nor its Prometheus twin stands beside it.
     assert_eq!(rows, [("hold critical", HOLD)]);
     let r = &a.firing[0];
-    assert_eq!(r.hue(), Level::Red);
+    // A hold is not a critical system: amber, never red (the human, 2026-12-15).
+    assert_eq!(r.hue(), Level::Warn);
     assert!(r.unfixed());
     assert_eq!(r.since, Some(NOW - 8 * 86400));
     assert!(
@@ -119,7 +120,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         r.location
     );
     assert_eq!(r.probe_output, "held 8d by human");
-    assert_eq!(a.level, Level::Red);
+    assert_eq!(a.level, Level::Warn);
     // Negative control: with no standing hold the watch's own row stays, and a hold read
     // that fails is an error line, never a green tab.
     let a = join(
@@ -267,8 +268,8 @@ fn a_tripped_watch_takes_its_severitys_hue() {
     );
     let hue = |w: &str| a.firing.iter().find(|r| r.what == w).unwrap().hue();
     assert_eq!(hue("urgent-one"), Level::Red);
-    assert_eq!(hue("high-one"), Level::Red);
-    // Under the old rule every tripped watch was red.
+    // Only urgent is red (the human, 2026-12-15: red means critical only); high is amber.
+    assert_eq!(hue("high-one"), Level::Warn);
     assert_eq!(hue("normal-one"), Level::Warn);
     // A firing watch is never green: low and unlabelled read amber.
     assert_eq!(hue("low-one"), Level::Warn);
@@ -404,7 +405,7 @@ fn a_red_is_being_fixed_only_while_its_fix_is_in_hand_and_on_time() {
     ];
     let ws = names
         .iter()
-        .map(|n| watch(n, "TRIP", "high", Some(NOW - 60)))
+        .map(|n| watch(n, "TRIP", "urgent", Some(NOW - 60)))
         .collect();
     let fixes = reds::split(vec![
         fix(
@@ -714,7 +715,7 @@ fn alertmanager_rows_fire_last_and_take_their_rules_hue() {
         Ok(vec![]),
         NOW,
     );
-    assert_eq!(a.level, Level::Red);
+    assert_eq!(a.level, Level::Warn);
     let got: Vec<(&str, &str, &str)> = a
         .firing
         .iter()
@@ -978,7 +979,7 @@ fn a_firing_row_takes_its_watchs_system_and_the_facet_filters_on_it() {
 fn a_project_card_counts_its_watches_and_the_ones_firing_and_a_fleet_wide_watch_is_nobodys() {
     let mut ws = vec![
         watch("a", "OK", "high", None),
-        watch("b", "TRIP", "high", None),
+        watch("b", "TRIP", "urgent", None),
         watch("c", "ERROR", "high", None),
         watch("d", "OK", "high", None),
         watch("fleet", "TRIP", "high", None),

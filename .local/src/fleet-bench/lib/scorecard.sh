@@ -30,11 +30,19 @@ prom_map() {
   prom_q "$2" "$3" | jq -c --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
 }
 
+# A job GitHub's own runners took keeps the kind it would have on ours (the exporter's hosted_kind), so
+# its wait would read as that pool's: on 2026-12-15, 561 of personal's 715 job-hours were GitHub's
+# queue at the Team plan's 60 concurrent jobs. hosted="true" series are their own pool, github-hosted
+# (ar-9841): the exporter's hosted label, "true" or "false" as on github_jobs_finished (home-config
+# apps/github-runner-exporter). It stays under pool_wait_hours_max: GitHub's queue slows merges too,
+# and a plan or routing change is the human's capacity call. label_replace's arguments, for every pool query.
+POOL_HOSTED='"pool", "github-hosted", "hosted", "true"'
+
 # pool_top <epoch> -> {pool: {what: "<repo> <workflow>", h}}: each pool's workflow whose finished jobs
 # waited the most job-hours over the last 24h; rc 1 when unreadable, as prom_map.
 pool_top() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
-  prom_q "topk by (pool) (1, $W (github_job_queue_seconds_sum{workflow!=\"\"}))" "$1" |
+  prom_q "topk by (pool) (1, label_replace($W (github_job_queue_seconds_sum{workflow!=\"\"}), $POOL_HOSTED))" "$1" |
     jq -c '[.data.result[] | select(.metric.pool and .metric.repo) | {key: .metric.pool, value: {what: "\(.metric.repo) \(.metric.workflow)", h: (.value[1] | tonumber / 3600)}}] | from_entries'
 }
 
@@ -256,7 +264,7 @@ epics_section() {
 # in the last 24h whatever the window, from the runner exporter's job records
 # (github_job_queue_seconds_sum, the list fleet-bench throughput's quantiles come from): the sampled
 # cc:pool_waiting gauge summed to 7,308 personal job-hours a day on 2026-12-12 against 4,298 the
-# job archive held (ar-9454). Its detail counts those jobs and names the workflow whose jobs waited
+# job archive held (ar-9454). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
 # the most of those hours. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
 # `pools` reads only the pool rows and `low-water` only the low-water row. A pool answer with no series ({}) is zero waited hours, not an unreadable
 # source: the exporter lists only jobs that finished in the last 24h, so a restart or a pool idle that long
@@ -266,8 +274,8 @@ epics_section() {
 bottleneck_data() {
   local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null jobs=null top=null low=null
   if [ "$scope" = all ] || [ "$scope" = pools ]; then
-    pool=$(prom_map pool "sum by (pool) ($W (github_job_queue_seconds_sum)) / 3600" "$t") || pool=null
-    jobs=$(prom_map pool "sum by (pool) ($W (github_job_queue_seconds_count))" "$t") || jobs=null
+    pool=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_sum), $POOL_HOSTED)) / 3600" "$t") || pool=null
+    jobs=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_count), $POOL_HOSTED))" "$t") || jobs=null
     top=$(pool_top "$t") || top=null
   fi
   if [ "$scope" = all ] || [ "$scope" = low-water ]; then

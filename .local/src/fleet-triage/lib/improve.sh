@@ -1,6 +1,10 @@
 # shellcheck shell=bash
 # fleet-triage lib/improve.sh: One KPI past its threshold at a time with a check written first: the improve subcommand (file, claim, list) and the retro verdicts on claims whose PR landed.
-# Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
+# Function definitions only, and TRIAGE_WRITER; the entry point sources it (docs/architecture.md "Fleet code").
+
+# The writer fleet-bench's caused rows name (their origin), and the runner name notes must see to take that
+# --origin and to let it retire them.
+TRIAGE_WRITER=fleet-bench # mechanism: the runner name notes vouches an origin by, no operator choice
 
 # improve_closes <live claims json> -> the record of how each claim's subject closed, one notes-log
 # line each: the log since the oldest claim, plus for a row the log has no close for, its close from
@@ -78,13 +82,16 @@ improve_claim_write() {
     '{type: "claim", at: $at, kpi, subject: $s, from: .value, bound, threshold}' <<<"$2" >> "$EFFECT"
 }
 
-# improve_add <text> <detail> [<reason>] -> the new row's id on the agent board; 3 when its twin is open.
-# A <reason> is a slug of priority-reasons.tsv for the priority the text names; with none the row is
-# filed as the text says, and the priority pass judges it.
+# improve_add <text> <detail> [<reason>] [<cause>] -> the new row's id on the agent board; 3 when its twin
+# is open, or when the queue item that owns its cause refused it (owner-check). A <reason> is a slug of
+# priority-reasons.tsv for the priority the text names; with none the row is filed as the text says, and
+# the priority pass judges it. A <cause> (retro's kpi rows, which retro_retire closes) is filed as
+# fleet-bench's; with none the row is the caller's, as `improve file` from a session is.
 improve_add() {
-  local out rc=0 why=()
+  local out rc=0 why=() cause=() name=${AGENTCTL_NAME:-}
   [ -z "${3:-}" ] || why=(--why "$3")
-  out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$1" --detail "$2" "${why[@]}" --origin fleet-bench) || rc=$?
+  [ -z "${4:-}" ] || { cause=(--cause "$4"); name=$TRIAGE_WRITER; }
+  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$1" --detail "$2" "${why[@]}" --origin "$TRIAGE_WRITER" "${cause[@]}") || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   grep -oE '<!-- id:[a-z]+-[0-9]+' <<<"$out" | awk 'NR==1' | sed 's/^<!-- id://' | grep . ||
     { say "improve: the row was added but notes printed no id, so nothing claims it"; return 1; }
@@ -202,7 +209,7 @@ improve_check() {
         | "fix(kpi): find why \(.kpi) went from \(.from) to \(.after) after \($p); revert it only if it is the cause #kpi/\(.kpi) #high #size/s"' <<<"$line")
       # bounded: a numeric setting
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
-        '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault) || rc=$?
+        '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault "kpi:$(jq -r .kpi <<<"$line")") || rc=$?
       # 4: the row waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
       case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
     fi
@@ -261,9 +268,31 @@ retro_guard_rows() {
   done
 }
 
+# retro_retire <guard rows>: closes each open lesson row whose lesson left retro_guard_rows, and each
+# find-the-cause row (cause kpi:<kpi>) whose KPI's 7d value is back to the from of its newest regressed
+# verdict (move reads flat or improved), by their causes. Retro files both as fleet-bench, as triage does,
+# so each retire names its own prefix (--within). An unreadable kpi or effect ledger closes no kpi row.
+retro_retire() {
+  local keep=() k c json verdicts
+  while IFS=$'\t' read -r k _; do
+    [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
+  done <<<"$1"
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+    say "retro: the cleared lesson rows were not all retired"
+  json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
+    { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
+  # bounded: a numeric setting; one line per KPI, a fixed set
+  mapfile -t keep < <(jq -r --argjson k "$json" --argjson flat "$BENCH_EFFECT_FLAT" "$JQ_LIB"'
+    group_by(.kpi)[] | max_by(.at) | . as $v | (($k[$v.kpi] // {})["7d"]) as $a
+    | select(move($v.from; $a; (if $v.bound == "max" then -1 else 1 end); $flat) | IN("flat", "improved") | not)
+    | "kpi:\($v.kpi)"' <<<"$verdicts")
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'kpi:' --keep "${keep[@]}" >/dev/null ||
+    say "retro: the cleared kpi rows were not all retired"
+}
+
 # retro reads each live improvement claim (improve_check), queues no canary (fleet-dispatch
 # keeps DISPATCH_CANARY_KEEP canaries queued, canary_top_up), and keeps exactly one open agent-board row per lesson that keeps recurring
-# (`check(lesson): guard <hash>:`). A KPI past its threshold gets
+# (`check(lesson): guard <hash>:`), closing the rest (retro_retire). A KPI past its threshold gets
 # no row here: `fleet-triage improve` names one at a time, and its row carries the check.
 cmd_retro() {
   local grows why=()
@@ -272,11 +301,14 @@ cmd_retro() {
   grows=$(retro_guard_rows) || { report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1; }
   if [ -z "$grows" ]; then
     why+=("no lesson recurred")
+    retro_retire ""
     if [ -n "$IMPROVE_LINE" ]; then report_outcome WORKED "$IMPROVE_LINE"; return 0; fi
     say "${why[*]}"
     report_outcome NOOP "$(IFS=';'; echo "${why[*]}")"
     return 0
   fi
-  board_upsert "$grows" || return 1
+  # A guard row is fleet-bench's, as triage's are: notes takes its --origin and --cause only from the runner it names.
+  AGENTCTL_NAME=$TRIAGE_WRITER board_upsert "$grows" || return 1
+  retro_retire "$grows"
   upsert_report "$grows" "$IMPROVE_LINE"
 }

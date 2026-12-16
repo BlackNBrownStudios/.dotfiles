@@ -691,7 +691,10 @@ fleet-dispatch	reap_stuck	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_unstuck	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	watch_wait	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_close_ok	.local/src/fleet-dispatch/lib/settle.sh
-fleet-dispatch	file_row	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	ask_post	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	item_cause	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	ask_stuck	.local/src/fleet-dispatch/lib/asks.sh
+fleet-dispatch	park_on_ask	.local/src/fleet-dispatch/lib/asks.sh
 fleet-dispatch	host_lost	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	restoring	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_row_tries	.local/src/fleet-dispatch/lib/settle.sh
@@ -755,6 +758,7 @@ fleet-dispatch	pass_gate	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_record	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	room_record	.local/src/fleet-dispatch/lib/pass.sh
+fleet-dispatch	room_flush	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	settle_board	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	triage_pass	.local/src/fleet-dispatch/lib/pass.sh
 fleet-dispatch	pass_mark	.local/src/fleet-dispatch/lib/pass.sh
@@ -830,6 +834,10 @@ fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	plan_wait	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_requested_stalled	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	held_areas	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	area_holder_map	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	unlisted_reasons	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	unlisted_row_why	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_headroom	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	queue_depth	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh

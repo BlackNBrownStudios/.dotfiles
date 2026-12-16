@@ -464,7 +464,7 @@ LIB
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
     done: [
       {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
-       text: "check(watch): spend tripped since 2026-11-13, expected: old"},
+       text: "check(watch): spend tripped since 2026-11-13, expected: old", marker: "id:ar-77 cause:check.watch:spend+tripped+since origin:fleet-bench"},
       {profile: "bnb", project: "agent-runtime", lane: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
        text: "other"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"

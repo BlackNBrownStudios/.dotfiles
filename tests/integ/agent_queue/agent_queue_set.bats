@@ -66,7 +66,7 @@ load 'common'
   assert_failure
   assert_output --partial 'reads the slug'"'"'s own item'
   [ -z "$(field "$old" pr)" ]
-  [ -z "$(field "$(done_item other)" end_reason)" ]
+  [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
 }
 
 # ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
@@ -100,7 +100,7 @@ load 'common'
   "$AQ" add --project game --running --slug c "c" >/dev/null
   "$AQ" move a done --status failed --end limit >/dev/null
   "$AQ" move b done --status failed --end limit >/dev/null
-  "$AQ" move c done --status failed >/dev/null
+  "$AQ" move c done --status cancelled >/dev/null   # names no end; a failed close would record stopped (ar-9764)
   run "$AQ" stats --json
   assert_success
   assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'

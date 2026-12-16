@@ -115,7 +115,7 @@ start_items() {
     rd_t=$SECONDS
     start_round_pick || return 0
     rd_pick=$(( SECONDS - rd_t ))   # start_round_run's line says it
-    [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
+    [ "${#r_it[@]}" -eq 0 ] || start_round_run || { room_flush 1; return 1; }   # a fault held the room read's starts (room_flush)
     [ "$usage" = 0 ] || return 0
     [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
     [ -z "$yielded" ] || { kick_yield_end; return 0; }
@@ -237,7 +237,7 @@ round_picks() {
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-}
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
-    ! kick_yields || { yielded=1; return 0; }
+    ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
@@ -257,10 +257,11 @@ round_picks() {
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
-    [ "$rc" -ne 3 ] || { usage=1; return 0; }
+    [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
     [ "$rc" -eq 0 ] || continue
     r_it[i]=$PICKED r_host[i]=$PLACE_HOST r_note[i]=${PICK_NOTE:-}
     start_units "$PICKED" "$PLACE_HOST" -1; share_count "$PICKED"
+    room_picks=$(( ${room_picks:-0} + 1 ))   # the room read's starts: what it owed (room_flush) # mechanism: a count, from none
     START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
 }

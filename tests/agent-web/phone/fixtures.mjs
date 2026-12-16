@@ -71,7 +71,7 @@ for (const [k, t] of [["needs", "table"], ["proposals", "proposals_table"]]) {
   home[k] = home[k].slice(0, HOME_SHOWN);
 }
 const briefing = {
-  since: iso(ago(600)), since_label: "since last night", errors: [], ok_line: "4 more lanes green",
+  since: iso(ago(600)), since_label: { epoch: 0, text: "since last night" }, errors: [], ok_line: shown("note", "4 more lanes green"),
   rows: rows(3, (i) => ({ name: pick(["dispatch", "ci", "spend"], i), link: "", level: pick(["warn", "bad", "ok"], i), line: shown("note", TEXT[i + 3]), details: [], fix: null })),
 };
 
@@ -140,10 +140,10 @@ const projects = {
 // Deliverables: hub_core::deliverables, one row per open feature epic.
 const deliverables = {
   table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"], ["all", "behind", "on track", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
-  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: `${60 - i * 7}% ${9 - i}/15`, step: pick(["rows", "landed", "plan"], i), brief_says: pick(["yes", "no"], i), plan_says: `${i} of 5`, prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
+  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
   verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
   says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
-  coverage_says: "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web",
+  coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web"),
   legend: "percent is the epic's rows by size (#size/s 1, m 3, l 8), then rows done/all",
 };
 
@@ -735,7 +735,7 @@ const histOf = (i) => (i % 2 ? ["passed", "failed", "passed", "failed", "failed"
 const FLAKE_COLS = ["case", "verdict", "fails", "bound", "flips", "cause", "patterns"];
 const flakeCase = (i) => {
   const broken = i === 0, flaky = i % 2 === 1, f = broken ? 50 : flaky ? 9 + i : 0, n = broken ? 50 : 400;
-  return { case: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests.${pick(["JoinsAfterTheHostLeavesOnASlowLink", "KeepsItsPlace", "DropsTheSecondPlayer"], i)}`, class: "Game.Core.Tests", verdict: broken ? "broken" : flaky ? "flaky" : "stable", level: broken ? "bad" : flaky ? "warn" : "ok", f, n, fails: `${f}/${n}`, upper: broken ? 1 : 0.04, bound: broken ? "100.0%" : "4.1%", flip_count: broken ? 0 : i, flips: broken ? "0" : i % 3 === 1 ? `${i}o` : `${i}`, cause: broken ? "" : pick(["clock", "order", "network"], i), patterns: broken ? [] : ["wait", "clock", "static"].slice(0, 1 + (i % 3)) };
+  return { case: `Game.Core.${pick(["Lobby", "HostMigration", "Inventory", "Yard"], i)}Tests.${pick(["JoinsAfterTheHostLeavesOnASlowLink", "KeepsItsPlace", "DropsTheSecondPlayer"], i)}`, class: "Game.Core.Tests", verdict: broken ? "broken" : flaky ? "flaky" : "stable", level: broken ? "bad" : flaky ? "warn" : "ok", f, n, fails: shown("chip", `${f}/${n}`), upper: broken ? 1 : 0.04, bound: shown("chip", broken ? "100.0%" : "4.1%"), flip_count: broken ? 0 : i, flips: shown("chip", broken ? "0" : i % 3 === 1 ? `${i}o` : `${i}`), cause: broken ? "" : pick(["clock", "order", "network"], i), patterns: broken ? [] : ["wait", "clock", "static"].slice(0, 1 + (i % 3)) };
 };
 const flake = {
   repo: "studio/game-core-playground", scored: ago(120), cases: 240, gate: { says: "gate false-red, 7 days: 22 of 1,015 (2.2%)  budget 0.5%", level: "bad" }, stale: null, error: null,

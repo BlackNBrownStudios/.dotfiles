@@ -693,8 +693,8 @@ function flkHead(f) {
 function flkBody(f) {
   const t = f.table, rows = f.rows || [];
   if (!rows.length) return `<div class="panel">${t.total ? "No case matches." : f.error ? "No score to list." : "No case is scored."}</div>`;
-  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
-    `<td class="n"${r.flips.endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(r.flips)}</td>` +
+  const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(shownFull(r.fails))}</td><td class="n">${esc(shownFull(r.bound))}</td>` +
+    `<td class="n"${shownFull(r.flips).endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(shownFull(r.flips))}</td>` +
     `<td class="${r.cause ? "" : "muted"}">${esc(r.cause || "-")}</td><td class="wrap muted">${esc((r.patterns || []).join(" ")) || "-"}</td></tr>`;
   return tblPanel(tblHead(t, FLK_COLS), rows.map(row));
 }

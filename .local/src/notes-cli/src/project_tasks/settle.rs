@@ -651,6 +651,14 @@ pub(super) fn write_details(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(Some(1));
     };
+    // Every detail already under the row: nothing to write or record.
+    if new == content {
+        if only_details {
+            println!("already detailed '{pick}'");
+            return Ok(Some(0));
+        }
+        return Ok(None);
+    }
     write_sheet(&sheet, &new)?;
     log.info(
         "ptask",

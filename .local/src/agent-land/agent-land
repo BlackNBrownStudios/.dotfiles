@@ -36,7 +36,7 @@
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue): end with /wind-down, not auto.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -350,7 +350,7 @@ HOLD_BIN="${AGENT_LAND_HOLD:-$LAND_BIN/agent-hold}"
 # review_gate: a tier-3 item (`fleet-dispatch item-tier`: harness or tooling) merges only behind the red-fix gate, fix-red step 5: a "Review: /code-review <level>, <what it found and what you did>" line in the body (n/a or empty is refused), and checks that ran (pr_wait_checks refuses "none reported"). The line is a claim, not proof: CI and the post-merge hold check are the backstops. Checked on the item, not where it was queued; an unreadable tier counts as 3.
 tier='' body=''
 
-# validate_gate: a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
+# validate_gate: a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
 VALIDATE_WAIT=5
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
 REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
@@ -428,7 +428,7 @@ if [ "$dry" -eq 1 ]; then
   echo "body: gh pr view $pr${repo:+ -R $repo} --json body | comms-lint --channel pr-body -  (a score, never a gate; first a ~/.cache/*.md or *.txt whose text is the body is deleted)"
   echo "proof: gh pr view $pr${repo:+ -R $repo} --json mergeCommit, then merge_proof: an ancestor of origin/<base>"
   echo "live: dotfiles-autopull --now . --bg  (in the background, its result logged to ~/.cache/dotfiles-autopull/autopull.log: fast-forwards ~/.dotfiles or ~/.dotfiles-private when this is that repo, rebuilds the Rust tools (notes through notes-bootstrap), restarts agent-web on a new binary and a persistent agentctl runner on a new script; never fails the landing)"
-  echo "prs: schedules-sync sync-prs <owner>/<repo>  (the PR store reads the merge now, not at its next poll; exit 3, a repo in no list, is said and filed on the agent-runtime outbox; never fails the landing)"
+  echo "prs: schedules-sync sync-prs <owner>/<repo>  (the PR store reads the merge now, not at its next poll; exit 3, a repo in no list, is said and filed on the agent-runtime outbox; exit 0 retires that row; never fails the landing)"
   # The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says when the step runs.
   dry_mirror="<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
   dry_slug=${repo:-${dry_repo:-}}
@@ -563,7 +563,7 @@ if [[ "$pr_ref" == */*#* ]]; then
   store=$(so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$(store_name "$(url_host "$url")" "${pr_ref%#*}")")
   rc=0; out=$("${SCHEDULES_SYNC:-schedules-sync}" sync-prs "$store" 2>&1) || rc=$?
   case "$rc" in
-    0) ;;
+    0) listed_repo "$store" ;;
     3) unlisted_repo "$store" ;;
     *) echo "prs: $store not refreshed ($(lastline "$out")); its next poll reads the merge" >&2 ;;
   esac
@@ -585,6 +585,9 @@ case "$done_as" in
   # closing_pr owns a failed board step even when it is the second PR in the list.
   it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
+  # The board step closes the row the item has now: inbox-triage links an `add --running` item's outbox row
+  # whenever that line lands, often during the checks, and the row read at the start missed it (ar-9890).
+  set_row
   canon_item_refs
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
