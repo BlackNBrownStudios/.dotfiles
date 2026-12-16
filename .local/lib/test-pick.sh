@@ -1299,10 +1299,7 @@ _test_pick_trace_tests() {
     END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
 }
 
-# _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
-# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement;
-# <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id each,
-# comma-joined. A file span() cannot read is the line `-\t<file>`.
+# _TEST_PICK_TOP_AWK: a file's top-level code as statements, one sum each, for _test_pick_trace_sums.
 # A top-level statement is a line less its comment (comment and blank lines are none), with the
 # lines that go on it (after one ending in `\`, `|`, `&&` or `||`, or inside a quote, heredoc or
 # `$( )` it opened). Its text is the first lines of the statements that open the blocks around it
@@ -1311,6 +1308,45 @@ _test_pick_trace_tests() {
 # the sum of every statement inside it. A sum ends in `!` when its own lines name exit, return,
 # exec, break, continue or set, which change whether or how what follows runs
 # (_test_pick_trace_read). Why: plan ci-queue-run-pick P7.
+# top(f) writes file f's lines after span(): a function's to its id's file (sid), each top-level
+# statement's to t<f>.<n>, with one index line a statement. keep(o, s): a line s at the indent of
+# the block opener o stays inside it: `then`, `do`, `else` and `elif` after their `if` or loop, a
+# pattern of a `case` before its `esac`.
+_TEST_PICK_TOP_AWK='
+  function keep(o, s) {
+    if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
+    return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
+  }
+  function top(f,   sp, u, cont, stop, i, s, out, ind, j, sind, stxt) {
+    for (i = 1; i <= n[f]; i++) {
+      s = line[f, i]
+      if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
+      if ((f, i) in sid) { out = sid[f, i]; cont = 0 }
+      else if ((f, i) in QL) out = "t" f "." u
+      else if (s ~ /^[[:space:]]*(#|$)/) continue
+      else if (cont) out = "t" f "." u
+      else {
+        ind = match(s, /[^[:space:]]/) - 1
+        while (sp && (sind[sp] > ind || sind[sp] == ind && !keep(stxt[sp], s))) sp--
+        out = "t" f "." (++u)
+        if (out != last) { if (last != "") close(last); last = out }
+        for (j = 1; j <= sp; j++) print stxt[j] >> out
+        sind[++sp] = ind; stxt[sp] = s
+      }
+      if (out != last) { if (last != "") close(last); last = out }
+      print s >> out
+      if ((f, i) in sid) continue
+      cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
+      if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
+    }
+    for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
+  }
+'
+
+# _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
+# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement;
+# <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id each,
+# comma-joined. A file span() cannot read is the line `-\t<file>`.
 _test_pick_trace_sums() {
   local dir=$1 f k=0 files=() srcs=()
   while read -r f; do
@@ -1320,42 +1356,14 @@ _test_pick_trace_sums() {
     files+=("$f") srcs+=("src.$k")
   done < <(_test_pick_trace_files)
   [ "$k" -gt 0 ] || return 0
-  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK"'
-    # keep(o, s): a line s at the indent of the block opener o stays inside it: `then`, `do`, `else`
-    # and `elif` after their `if` or loop, a pattern of a `case` before its `esac`.
-    function keep(o, s) {
-      if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
-      return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
-    }
+  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOP_AWK"'
     FNR == 1 { k++ }
     { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
     END {
       finish(); split(ENVIRON["PICK_FILES"], name, "\n")
       for (f = 1; f <= k; f++) {
         if (bad[f]) { print "-\t" name[f] > "index"; continue }
-        sp = 0; u = 0; cont = 0; split("", stop)
-        for (i = 1; i <= n[f]; i++) {
-          s = line[f, i]
-          if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
-          if ((f, i) in sid) { out = sid[f, i]; cont = 0 }
-          else if ((f, i) in QL) out = "t" f "." u
-          else if (s ~ /^[[:space:]]*(#|$)/) continue
-          else if (cont) out = "t" f "." u
-          else {
-            ind = match(s, /[^[:space:]]/) - 1
-            while (sp && (sind[sp] > ind || sind[sp] == ind && !keep(stxt[sp], s))) sp--
-            out = "t" f "." (++u)
-            if (out != last) { if (last != "") close(last); last = out }
-            for (j = 1; j <= sp; j++) print stxt[j] >> out
-            sind[++sp] = ind; stxt[sp] = s
-          }
-          if (out != last) { if (last != "") close(last); last = out }
-          print s >> out
-          if ((f, i) in sid) continue
-          cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
-          if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
-        }
-        for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
+        top(f)
       }
       if (last != "") close(last)
       for (id = 1; id <= ids; id++) if (!bad[ffile[id]]) {
