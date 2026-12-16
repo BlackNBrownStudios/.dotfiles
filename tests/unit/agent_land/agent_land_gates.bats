@@ -142,6 +142,27 @@ EOF
   assert_line 'landed #42'
   run agent-queue show red-up2 --json
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
+
+  # An owner that is no red item, handed one cause (fix-red section 6: another project's work), resolves it too.
+  cat >"$AGENT_QUEUE_DIR/running/20261103-100000-fix-route.md" <<'EOF'
+slug: fix-route
+project: dotfiles
+mode: oneshot
+priority: normal
+from: fleet-bench
+agent: claude
+tags: cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+fix: drop the retired route
+EOF
+  printf '0\n' >"$NOTES_FIXTURE/watch.rc"
+  : >"$LOG"
+  run "$LAND" 42 --item fix-route
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
 }
 
 @test "a red watch item lands while its watch trips under a quarantine with an owner, and records it; with none it still refuses (ar-5973)" {

@@ -550,13 +550,14 @@ watch_gate() {
 # probed daily reads the fix now and not at its next pass. Why: free-routes kept its pre-fix TRIP after ar-9887's PR
 # removed the route, and once TRIAGE_WATCH_AFTER passed triage read the merged fix as one that did not hold (ar-9891).
 # Never refuses: the item's own red decides its close, and a taken watch that still trips is triage's to retry.
-# Reads the red causes (fleet-triage triage --causes) only for an item with more than one cause:.
+# The owner can be any item (fix-red names another project's work), red or not, so every cause: counts; the red causes
+# (fleet-triage triage --causes) are read only for an item with a cause: that is not just its own watch's one.
 watch_gate_taken() {
   local tags hashes causes h key w out verb
   tags=$(jq -r '.tags // ""' <<<"$1")
-  [[ " $tags " == *" red "* ]] || return 0
   hashes=$(tr ' ' '\n' <<<"$tags" | sed -n 's/^cause://p')
-  [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
+  [ -n "$hashes" ] || return 0
+  [ -z "$2" ] || [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
   causes=$(red_causes) || { echo "agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)" >&2; return 0; }
   while IFS= read -r h; do
     key=$(awk -F'\t' -v c="cause:$h" '{ n = split($1, t, " "); for (i = 1; i <= n; i++) if (t[i] == c) { print $2; exit } }' <<<"$causes")
