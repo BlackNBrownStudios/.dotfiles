@@ -295,8 +295,8 @@ load 'fleet_dispatch_reap_pr'
 
 # The validation of #5882: a reap started a unit for every green PR, past the dispatch hold and the load pace, and
 # agent-land's overlay_gate runs bats here, so a backlog of 11 green PRs ran 11 at once.
-@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace, and after the pass's one start" {
-  local h1=1111111111111111111111111111111111111111
+@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace with no worker open, and after the pass's one start" {
+  local h1=1111111111111111111111111111111111111111 it
   pr_item OPEN
   run cmd_reap
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
@@ -313,6 +313,10 @@ load 'fleet_dispatch_reap_pr'
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* over the .* pace" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  # A forge pr_fj cannot read (rc past 2) is never read as GitHub: no unit, the lander's brief says so.
+  it=$(agent-queue show fix-crash --json)
+  run eval 'pr_fj() { return 3; }; headless_land fix-crash "$it" o/game#12 "$h1"'
+  assert_failure
   headless_started=1 run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
   assert_success
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: this pass started its one headless land" "$FLEET_DISPATCH_JOURNAL"
@@ -322,6 +326,27 @@ load 'fleet_dispatch_reap_pr'
   # NEGATIVE CONTROL: with every gate open the same reap starts it, a start the environment names included (cmd_reap's own count).
   headless_started=1 run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
+}
+
+# The validation of #5882 at cb6368d2: under this machine's load the PR waited with no lander, where a lander could
+# start on an open worker; and the reap runs before pass_room's probe_hosts, so remote_open read no worker at all.
+@test "reap: a green PR under this machine's load goes to a lander when a worker is open, probed by the reap itself" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  fix_ended "$h1" PASS
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  # One placed worker that takes a session; the reap's HOST_PROBE starts empty, as in a real pass.
+  probe_hosts() { touch "$NOTES_FIXTURE/probed"; HOST_PROBE[w1]=x; }
+  host_why() { :; }
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert [ -e "$NOTES_FIXTURE/probed" ]
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} goes to a lander on an open worker, not headless here: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" ""
 }
 
 # 2026-12-15: agent-ask post ran the judge inline, which answered retry seconds after each ask; the answer went to the
