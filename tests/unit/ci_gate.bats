@@ -765,7 +765,7 @@ print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3
 # run_step <wf> <job> <id> <event>: the clock step (weights only), the pick base step, then step <id>, of job <job>, in a scratch dir,
 # under stub gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a
 # base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
-# GITHUB_SHA is head0000. Every call is logged to calls.log.
+# GITHUB_SHA is head0000, a merge queue run's group base (QUEUE_BASE) base0000. Every call is logged to calls.log.
 run_step() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
@@ -798,28 +798,40 @@ EOF
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
-  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
+  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 QUEUE_BASE=base0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
-@test "a pull request picks against its first parent; a merge queue run, the schedule and a manual run pick every file, and no push trigger is left" {
+@test "a pull request picks against its first parent, a merge queue run against its fetched group base; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_step "$WF" weights plan pull_request
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
-  # A merge queue run is the full gate: two PRs in a group can break main in files neither touched.
+  # A merge queue run fetches the main tip its group sits on and picks what the whole group can affect (plan ci-queue-run-pick P2).
   run run_step "$WF" weights plan merge_group
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  run grep -c 'merge queue: every file' "$BATS_TEST_TMPDIR/w/summary"
-  assert_output 1
-  # Negative control: a base step that picks for a merge queue run is caught.
-  sed 's/\*) echo PICK_BASE= ;;$/*) echo PICK_BASE=HEAD^1 ;;/' "$WF" >"$BATS_TEST_TMPDIR/picky.yml"
-  run run_step "$BATS_TEST_TMPDIR/picky.yml" weights plan merge_group
+  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick unit base0000' 'pick integ base0000')"
+  run python3 -I -c 'import sys, yaml
+s = [s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"] if s.get("id") == "base"][0]
+print(s["env"]["QUEUE_BASE"])' "$WF"
+  assert_output '${{ github.event.merge_group.base_sha }}'
+  # The picks job runs the same step, so its rust, notes and ui picks read the group base too.
+  run run_step "$WF" picks jobs merge_group
+  run grep -E '^pick rust' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick rust base0000'
+  # A fetch that fails still names the base, so pick.sh's diff fails and it runs the whole tier, with a warning.
+  STUB_FETCH_RC=128 run run_step "$WF" weights plan merge_group
+  assert_success
+  assert_output --partial '::warning::the group base base0000 did not fetch'
   run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output 'pick unit HEAD^1'
+  assert_output 'pick unit base0000'
+  # Negative control: a base step that leaves a merge queue run with no base is caught.
+  sed 's/^              base=\$QUEUE_BASE ;;$/              ;;/' "$WF" >"$BATS_TEST_TMPDIR/full.yml"
+  run run_step "$BATS_TEST_TMPDIR/full.yml" weights plan merge_group
+  run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick unit'
   for ev in schedule workflow_dispatch; do
     run run_step "$WF" weights plan "$ev"
     assert_success
@@ -1319,7 +1331,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue runs the full gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one (toasty-spindle P4)" {
+@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one (toasty-spindle P4)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
