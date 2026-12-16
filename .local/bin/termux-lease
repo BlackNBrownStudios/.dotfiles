@@ -18,11 +18,16 @@ set -uo pipefail
 
 HOSTS_FILE="${TERMUX_LEASE_HOSTS_FILE:-$HOME/.config/termux-lease/hosts}"
 SHORTCUTS_DIR="${TERMUX_SHORTCUTS_DIR:-$HOME/.shortcuts}"
-# A host that does not answer in this long is skipped, so a sleeping laptop costs seconds, not a minute.
-SSH_OPTS=(-o ConnectTimeout=6 -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
+# A host that does not answer in 6 s is skipped, so a sleeping laptop costs seconds. A connection that
+# goes dead later (the phone changes network, the laptop sleeps) is dropped after two missed keepalives
+# (fleet-hosts.sh uses the same pair), and ssh exits 255.
+SSH_OPTS=(-o ConnectTimeout=6 -o ServerAliveInterval=6 -o ServerAliveCountMax=2 -o BatchMode=yes
+  -o StrictHostKeyChecking=accept-new)
 # Non-interactive ssh does not read the login profile, so ~/.local/bin may be missing from PATH there.
-# shellcheck disable=SC2016 # expanded by the remote shell
-REMOTE='PATH="$HOME/.local/bin:$PATH" fleet-lease'
+# The remote run is capped at REMOTE_MAX_S (exit 124), so a fleet-lease stuck on a store remote cannot hang
+# the shortcut. A pin cut off there has written origin or not; the holders' next renew acts on what it reads.
+REMOTE_MAX_S=120
+REMOTE="PATH=\"\$HOME/.local/bin:\$PATH\" timeout $REMOTE_MAX_S fleet-lease"
 # The names fleet-lease pin itself accepts; anything else would reach a remote shell.
 HOST_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
 

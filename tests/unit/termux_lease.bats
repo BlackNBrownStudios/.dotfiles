@@ -39,7 +39,7 @@ lease() { run bash "$ROOT/.local/bin/termux-lease" "$@"; }
   assert_output --partial "via razer:"
   assert_output --partial "asked razer"
   run cat "$SSH_LOG"
-  assert_output 'razer|PATH="$HOME/.local/bin:$PATH" fleet-lease status'
+  assert_output 'razer|PATH="$HOME/.local/bin:$PATH" timeout 120 fleet-lease status'
 }
 
 @test "status with no host answering fails and names each" {
@@ -56,6 +56,14 @@ lease() { run bash "$ROOT/.local/bin/termux-lease" "$@"; }
   assert_output 0
 }
 
+@test "every ssh drops a dead connection and the remote run is capped" {
+  run grep -c 'ServerAliveInterval=6 -o ServerAliveCountMax=2' "$ROOT/.local/bin/termux-lease"
+  assert_output 1
+  lease status
+  run grep -c 'timeout 120 fleet-lease' "$SSH_LOG"
+  assert_output 1
+}
+
 @test "with no host list it says how to make one" {
   rm "$TERMUX_LEASE_HOSTS_FILE"
   lease status
@@ -68,7 +76,7 @@ lease() { run bash "$ROOT/.local/bin/termux-lease" "$@"; }
   assert_success
   assert_output --partial "2) cachyos-x8664-main"
   assert_output --partial "pinned the fleet lease to cachyos-x8664-main"
-  run grep -c 'fleet-lease pin cachyos-x8664-main$' "$SSH_LOG"
+  run grep -c 'timeout 120 fleet-lease pin cachyos-x8664-main$' "$SSH_LOG"
   assert_output 1
 }
 

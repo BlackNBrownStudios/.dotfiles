@@ -32,7 +32,7 @@ Before landing an edit to the profile, `tests/unit/termux_profile.bats` loads it
 
 ## The fleet lease from the phone
 
-Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `lease-status` shows who holds it (`fleet-lease status`). `lease-pin` moves it (`fleet-lease pin <host>`), and it is meant for emergencies: the lease stays where it is pinned until the human moves it (`docs/operations/fleet-failover.md`). The phone has no store, so each shortcut sshes to the first host on its list that answers and runs `fleet-lease` there. A host that does not answer within 6 s is skipped, and the output names the host that answered.
+Two Termux:Widget shortcuts reach the fleet lease when no desk is at hand. `lease-status` shows who holds it (`fleet-lease status`). `lease-pin` moves it (`fleet-lease pin <host>`), and it is meant for emergencies: the lease stays where it is pinned until the human moves it (`docs/operations/fleet-failover.md`). The phone has no store, so each shortcut sshes to the first host on its list that answers and runs `fleet-lease` there. A host that does not answer within 6 s is skipped, and the output names the host that answered. A connection that dies midway drops within about 12 s, and a remote `fleet-lease` run is stopped after 120 s, so a shortcut never hangs.
 
 Install them once, from the clone:
 
