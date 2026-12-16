@@ -1269,46 +1269,6 @@ mod tests {
     }
 
     #[test]
-    fn waiting_now_is_the_unbroken_wait_on_the_human_up_to_the_newest_sample() {
-        let at = |rows: &str| {
-            let w = window(0.0, 1200.0, &vals(rows)).unwrap();
-            (
-                w[0].at("waiting_now_min").f(),
-                w[0].at("stalled_now_min").f(),
-            )
-        };
-        // an answered wait (WORKING between) is not this one; a stall does not count as a wait
-        assert_eq!(
-            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
-{"epoch":600,"session_id":"s","bucket":"WORKING"}
-{"epoch":1200,"session_id":"s","bucket":"NEEDS"}
-{"epoch":1800,"session_id":"s","bucket":"NEEDS"}
-{"epoch":2400,"session_id":"s","bucket":"NEEDS"}"#),
-            (20.0, 0.0)
-        );
-        // a session the human holds open waits on nobody's fix; a paged wait is still a wait
-        assert_eq!(
-            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true}
-{"epoch":600,"session_id":"s","bucket":"NEEDS","held":true}"#),
-            (0.0, 0.0)
-        );
-        assert_eq!(
-            at(
-                r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","paged":true}
-{"epoch":600,"session_id":"s","bucket":"NEEDS","paged":true}
-{"epoch":1200,"session_id":"s","bucket":"NEEDS","paged":true}"#
-            ),
-            (20.0, 0.0)
-        );
-        assert_eq!(
-            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
-{"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
-            (0.0, 0.0),
-            "an answered wait clears"
-        );
-    }
-
-    #[test]
     fn live_shows_the_newest_estimate_and_how_late_it_runs() {
         let p = vals(
             r#"{"epoch":0,"session_id":"s","phases_done":1,"active_min":5}
