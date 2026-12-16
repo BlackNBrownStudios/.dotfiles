@@ -227,10 +227,12 @@ main_health_fill() {
 # for main_rows (none: no file). Run by main_health's fill before it reads main, so a main the ledger cannot answer
 # for does not hide it.
 pr_stuck_fill() {
-  local f="$CACHE/prstuck_$(repo_slug "$1")" all
+  local slug f t all
+  slug="$(repo_slug "$1")" || return 0
+  f="$CACHE/prstuck_$slug" t="$CACHE/.prstuck_$slug.$BASHPID"   # the temp is dot-named: main_rows globs prstuck_*
   all="$(runs_all "$1")" && [ -s "$all" ] || return 0
-  pr_stuck < "$all" 2>/dev/null | awk -F'\t' -v r="$(basename "$2" .git)" 'NF { print $0 "\t" r }' > "$f.$BASHPID"
-  if [ -s "$f.$BASHPID" ]; then mv -f "$f.$BASHPID" "$f"; else rm -f "$f.$BASHPID"; fi
+  pr_stuck < "$all" 2>/dev/null | awk -F'\t' -v r="$(basename "$2" .git)" 'NF { print $0 "\t" r }' > "$t"
+  if [ -s "$t" ]; then mv -f "$t" "$f"; else rm -f "$t"; fi
 }
 
 # main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;

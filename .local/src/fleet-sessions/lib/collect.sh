@@ -663,7 +663,7 @@ main_rows() {
     nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
   done
   for f in "$CACHE"/prstuck_*; do
-    [ -f "$f" ] || continue
+    [ -s "$f" ] || continue
     slug="${f##*/prstuck_}"
     IFS=$'\t' read -r pw pi pn repo < "$f"
     reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
