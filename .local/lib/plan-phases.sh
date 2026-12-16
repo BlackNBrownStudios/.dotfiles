@@ -291,7 +291,7 @@ plan_epic_tag() { local f b; for f; do b=${f##*/}; printf '#plan/%s\n' "${b%.md}
 # plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
 # the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
 # "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
-# (notes missing or failing: it exits 1 with "no event in the record matches" only when nothing matched). The
+# (notes missing or failing; with --json, nothing matched is an empty stream and exit 0, ingest.rs trace()). The
 # last three come from the chain event log of the tag the approval put on it (`notes log --trace '#plan/<slug>'`,
 # plan-approved.sh), which only the machine that ran inbox-triage holds. Nothing for a plan with no `epic: new` line.
 plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
@@ -325,7 +325,7 @@ plan_epic_board() {
 # read (ar-7871). One awk pass finds the plans with that line (plan_epic_new's test), not a fork per plan.
 # --board <file>: plan_epic_board's.
 plan_epic_verdicts() {
-  local f have=() files=() tags=() rest=() restags=() board=() trace log rc v i t id
+  local f have=() files=() tags=() rest=() restags=() board=() trace log i t id
   local -A filed=()
   if [ "${1:-}" = --board ]; then board=(--board "$2"); shift 2; fi
   for f; do [ ! -f "$f" ] || have+=("$f"); done
@@ -340,11 +340,8 @@ plan_epic_verdicts() {
   done
   [ "${#rest[@]}" -gt 0 ] || return 0
   if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
-  log=$(notes log --trace "$trace" --json 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
-    for f in "${rest[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
+  if ! log=$(notes log --trace "$trace" --json 2>/dev/null); then
+    for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
     return 0
   fi
   # shellcheck disable=SC2016  # literal jq
@@ -597,7 +594,7 @@ plan_next_label() {
 # counts it (plan_rows_loose). A finished plan (plan_open: every phase landed, or no checklist and a `## Results`)
 # claims no row of its epic: that row is the epic's own work and already waits on the board, so a phase for it was a
 # twin (2026-11-29: 96 filed, 92 dropped as dups). Nor does a plan claim the rows of a standing epic it names. The plans are
-# the newest approval of each file name within PLAN_LEDGER_DAYS, newest first, none superseded; a row goes to
+# the newest approval of each file name within PLAN_LEDGER_DAYS and since PLAN_CUTOVER_EPOCH, newest first, none superseded; a row goes to
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
 # alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
@@ -622,15 +619,23 @@ _board_standing_epics() {
     | select(($c.t | ascii_downcase) == (($c.a | ascii_downcase) + " to standard")) | .id]' "$1"
 }
 
+# _plans_loose_ledger <ledger> -> the plan of each file name's newest approval within PLAN_LEDGER_DAYS, newest first.
+# A plan whose newest approval predates PLAN_CUTOVER_EPOCH is left out: reconcile_plans never files it, so no agent
+# link can give its rows a phase, and a hand phase only moved an orphan onto plans_unqueued (ar-9112: three trips of
+# an agent watch on rows of such plans). Its rows stay open agent rows that dispatch runs as they are.
+_plans_loose_ledger() {
+  # bounded: arithmetic and the cutover, one number each
+  jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" --argjson cut "$PLAN_CUTOVER_EPOCH" 'map(select(.epoch >= $since))
+    | group_by(.plan | split("/") | last) | map(max_by(.epoch) | select(.epoch >= $cut)) | sort_by(-.epoch) | .[].plan' "$1"
+}
+
 _plans_loose() {
   local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st open
   shift
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
   else
     [ -s "$ledger" ] || return 0
-    # bounded: arithmetic, one number
-    jq -sr --argjson since "$(( $(date +%s) - PLAN_LEDGER_DAYS * 86400 ))" 'map(select(.epoch >= $since))
-      | group_by(.plan | split("/") | last) | map(max_by(.epoch)) | sort_by(-.epoch) | .[].plan' "$ledger" > "$tmp/files" || return 1
+    _plans_loose_ledger "$ledger" > "$tmp/files" || return 1
   fi
   # the queue first: an item naming a plan makes it a candidate, as an epic: line does
   agent-queue list --json --state all > "$tmp/items.raw" 2>/dev/null || return 1
@@ -828,7 +833,7 @@ PLAN_LEDGER_DAYS=30
 PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # Plans approved before this moment (2026-12-08 18:00 PST) are never filed by reconcile_plans: plan-approved.sh files a
 # chain at approval from then on, and the 62 orphans approved earlier that nothing carried were listed in one inbox
-# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them. Once every such approval is
+# report for the human to file by hand or drop (merry-wondering-gizmo P9). fleet-bench's plans_unqueued still counts them; plans_loose leaves them out, so no loose row of theirs is counted or taken. Once every such approval is
 # past PLAN_LEDGER_DAYS (2027-01-07) no orphan predates it and the constant can go.
 : "${PLAN_CUTOVER_EPOCH:=1796781600}"   # mechanism: the moment approvals began filing their chains, a fact, not a tuning
 

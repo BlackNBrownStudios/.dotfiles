@@ -191,12 +191,12 @@ mod tests {
         let d = Dept {
             checks: vec![
                 Check {
-                    item: "icon".into(),
+                    item: hub_core::display::Shown::name("icon"),
                     state: "ok".into(),
                     ..Default::default()
                 },
                 Check {
-                    item: "privacy".into(),
+                    item: hub_core::display::Shown::name("privacy"),
                     state: "gap".into(),
                     ..Default::default()
                 },
@@ -206,7 +206,7 @@ mod tests {
         let q = query(&[("yks", "gap")]);
         let v = dept_list(&d, "checks", keys(&q, "checks")).unwrap();
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(v["rows"][0]["item"], "privacy");
+        assert_eq!(v["rows"][0]["item"]["text"], "privacy");
         assert!(dept_list(&d, "systems", keys(&none, "systems")).is_none());
     }
 }

@@ -123,6 +123,9 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
+  # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
+  export DISPATCH_PROC="$SANDBOX/proc"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
@@ -134,18 +137,13 @@ setup() {
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
   stub_notes_log
+  stub_notes_retire
   # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
-  # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
-  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
-  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
-  stub systemd-run "$LAND_UNIT_STUB"'
-while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
-exec "$@"'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
   # A fresh fleet state document with no session in it: the pace target counts none unless a test adds them.
@@ -203,9 +201,6 @@ class_floors() {
 
 # The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
-# The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
-LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
-'
 stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -368,6 +363,7 @@ case "${args[0]}" in
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+      retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -405,6 +401,26 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes-log"
+}
+
+# stub_notes_retire -- the notes stub's `ptask <p> [--agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
+# `--origin <o> [--within <prefix>] --keep <cause>... [--dry-run]` ticks each open [ ] row of that origin whose cause is under
+# the prefix and not kept (dry run: prints `would retire <id> (cause <c>)` and changes nothing), as notes does.
+stub_notes_retire() {
+  cat > "$SANDBOX/bin/notes-retire" <<'EOF'
+#!/usr/bin/env bash
+f=$1; shift; o= w= keep=" " dry=0
+while [ $# -gt 0 ]; do case $1 in --origin) o=$2; shift ;; --within) w=$2; shift ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="$1 " ;; esac; shift; done
+awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
+    c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
+    if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
+      match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
+      if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
+    }
+    if (!dry) print }' "$f" > "$f.out"
+if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi
+EOF
+  chmod +x "$SANDBOX/bin/notes-retire"
 }
 
 # dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
@@ -1202,7 +1218,7 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
   stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=

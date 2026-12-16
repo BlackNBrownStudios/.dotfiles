@@ -20,7 +20,9 @@
 #                                cc:red_now item nothing here reads, plus one per red that started
 #                                within HOLD_HOURS after a cleanup merge; TRIAGE_ROUTES decides where
 #                                each one goes, and an agent route or any watch route but a human's
-#                                queues a red fix. --route prints
+#                                queues a red fix. Rows of one cause are one row (a runner's failed unit
+#                                and a liveness hold's watch trip are symptom lines on it); --dry-run
+#                                prints one line a row, its symptoms under it. --route prints
 #                                each key (watch X, runner X, unit X) with its route, skill and
 #                                tags, filing nothing, and exits 2 when TRIAGE_ROUTES cannot be read; --causes prints, for each red it would queue, the
 #                                tags it files the fix with and its key (fix-red step 5 tags a fix

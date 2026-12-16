@@ -147,6 +147,34 @@ cmd_overlaps() {
   aq_store overlaps ${AQ_HELD:+--held} --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
 }
 
+# cmd_owner_check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]... -> the first live
+# item other than --self that owns the cause (its cause: tag), the PR or one of the rows, as
+# `<what><TAB><slug><TAB><state><TAB><session>`, exit 3; no owner, exit 0. The board door asks it for an automated
+# filing that carries a cause or a PR and refuses the filing on 3, so one red or one PR has one live item and no
+# second row (notes project_tasks/intake.rs, ar-9810). Reads only; a queue it cannot read exits 1, which notes warns on.
+cmd_owner_check() {
+  local usage="usage: agent-queue owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]..."
+  local self='' asks=() i own
+  while [ $# -gt 0 ]; do
+    [ -n "${2-}" ] || die "$usage"
+    case "$1" in
+      --self) self="$2" ;;
+      --cause) asks+=(cause "cause:${2#cause:}") ;;
+      --pr) [[ "$2" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr takes <owner>/<repo>#<N>, not $2"; asks+=(pr "$2") ;;
+      --row) [[ "$2" == ?*:?* ]] || die "--row takes <board>:<id>, not $2"; asks+=(row "$2") ;;
+      *) die "$usage" ;;
+    esac
+    shift 2
+  done
+  [ ${#asks[@]} -gt 0 ] || die "$usage"
+  for ((i = 0; i < ${#asks[@]}; i += 2)); do
+    own="$(live_owner "${asks[i]}" "${asks[i + 1]}" "$self")" || exit 1
+    [ -n "$own" ] || continue
+    printf '%s\t%s\n' "${asks[i + 1]}" "${own%%$'\n'*}"
+    exit 3
+  done
+}
+
 # owner_check <flag> <value>... -- the owner checks of src/queue/addcheck.rs over the live items, under the lock
 # this process holds (AQ_HELD) or a shared one taken for the read: one red, one PR, one plan phase and one board
 # row each have one live item. A refusal exits as die did (1), or AQ_EX_OWNED for a row; a warning goes on.

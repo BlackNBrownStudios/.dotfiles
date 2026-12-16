@@ -912,21 +912,23 @@ test("a tab button brings back the inner tab that tab last showed; a link withou
 });
 
 test("the Budget inner tab is this month's cash: head, what needs a look, the bills grouped agents, CI, infra, the split", () => {
-  const budget = { why: null, month: "Nov, day 11 of 30", spent: "$838", projected: "~$1,304", caps: "$1,445", partial: [], as_of: 1700000000, stale: false,
+  const chip = (text) => ({ role: "chip", text });
+  const head = (text) => ({ role: "title", text });
+  const budget = { why: null, month: "Nov, day 11 of 30", spent: chip("$838"), projected: chip("~$1,304"), caps: chip("$1,445"), partial: [], as_of: 1700000000, stale: false,
     needs: [{ role: "next", text: "github unread: gh: no answer" }],
     groups: [
-      { id: "agents", name: "Agents", spent: "$200", month: "~$200", bills: [
-        { name: "max4", kind: "subscription", cap: "$200", spent: "$200", month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
+      { id: "agents", name: head("Agents"), spent: chip("$200"), month: "~$200", bills: [
+        { name: "max4", kind: "subscription", cap: chip("$200"), spent: chip("$200"), month: "$200", note: sh("$1,126 list work (6x)"), status: "ok" },
       ] },
-      { id: "ci", name: "CI", spent: "$113", month: "~$380", bills: [
-        { name: "github", kind: "github", cap: "-", spent: "-", month: "-", note: sh("unread, gh: no answer"), status: "unread" },
-        { name: "do", kind: "digitalocean", cap: "$100", spent: "$150", month: "$150", note: sh("over"), status: "over" },
-        { name: "aws", kind: "aws", cap: "$600", spent: "$113", month: "$380", note: sh("AWS's own forecast"), status: "ok" },
+      { id: "ci", name: head("CI"), spent: chip("$113"), month: "~$380", bills: [
+        { name: "github", kind: "github", cap: chip("-"), spent: chip("-"), month: "-", note: sh("unread, gh: no answer"), status: "unread" },
+        { name: "do", kind: "digitalocean", cap: chip("$100"), spent: chip("$150"), month: "$150", note: sh("over"), status: "over" },
+        { name: "aws", kind: "aws", cap: chip("$600"), spent: chip("$113"), month: "$380", note: sh("AWS's own forecast"), status: "ok" },
       ] },
     ],
-    by_lane: ["Agents: queue $175", "CI: ci $141"],
-    by_project: [{ name: "unity-core-playground", usd: "$334" }, { name: "unattributed", usd: "$91" }],
-    foot: "Cash: what we pay, not list price." };
+    by_lane: [sh("Agents: queue $175"), sh("CI: ci $141")],
+    by_project: [{ name: "unity-core-playground", usd: chip("$334") }, { name: "unattributed", usd: chip("$91") }],
+    foot: sh("Cash: what we pay, not list price.") };
   assert.equal(ctx.route("#costs/budget").arg, "budget", "the Infra Cloud card's link lands here");
   run("st.arg = 'budget'; st.section = null");
   const h = show(board({ budget }));
@@ -947,7 +949,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   assert.doesNotMatch(b, /of \$\d[\d,]*\/mo/, "no list price shown as a share of a fee");
   assert.match(show(board({ budget: { ...budget, stale: true } })), /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="cline warn">stale, as of /);
   // negative control: no file says so, never a $0 table
-  const none = show(board({ budget: { why: "no budget file: the fleet-budget runner has not run" } }));
+  const none = show(board({ budget: { why: sh("no budget file: the fleet-budget runner has not run") } }));
   assert.match(none, /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="panel"><span class="warn">no budget file/);
   run("st.arg = ''");
 });

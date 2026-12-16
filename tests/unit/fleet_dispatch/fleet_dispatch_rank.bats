@@ -158,6 +158,21 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,fresh,noarea'
 }
 
+@test "runnable: a validate item works no area, so a running one holds none and queued ones never wait on each other (ar-9852)" {
+  started_item vlive '' '' validate '' running agent-runtime
+  started_item v1 '' '' validate '' queued agent-runtime
+  started_item v2 '' '' validate '' queued agent-runtime
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
+  # An item that changes code in that area is neither held by the validate items nor holds them.
+  started_item fix '' '' validate '' queued agent-runtime
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -224,6 +239,37 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   run busy_areas
   assert_success
   assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/net","game/perf","game/tests","game/ui"]'
+}
+
+@test "busy_areas: a partial reap parked in review, its session gone and every PR landed, holds no area, nor once it waits on its ask; any other still does (ar-9022, ar-9811)" {
+  # parked <slug> <area> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+  parked() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
+      "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
+    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+  }
+  local land='chore(land): o/core#3 o/game#12 merged as a partial and two runs ended without the final landing; land the rest or close it'
+  # ucp-4319's shape: both PRs landed, one still named in open_pr:, refs in another case.
+  parked gone-landed tests 'o/core#3 o/game#12' 'o/game#12' 's1=O/Core#3 s1=o/game#12' "$land"
+  parked gone-rest combat 'o/core#4 o/game#13' '' 's1=o/core#4' "$land"
+  parked gone-open audio 'o/game#14' 'o/game#15' 's1=o/game#14' "$land"
+  parked live-landed ui 'o/game#16' '' 's1=o/game#16'
+  parked gone-nopr net '' '' '' "$land"
+  parked red-marker anim 'o/game#17' '' 's1=o/game#17' 'fix(red): PR o/game#17 merged but the watch of red item still trips after 72h'
+  parked running-landed perf 'o/game#18' '' 's1=o/game#18' "$land" running
+  # A rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
+  parked rerun-landed fx 'o/game#19' '' 's1=o/game#19' "$land" review 2026-11-01
+  # The parked-partial marker frees only a partial: a non-partial item it names still holds.
+  parked whole-landed vfx 'o/game#20' '' 's1=o/game#20' "$land"
+  sed -i 's/^partial: yes$/partial: /' "$AGENT_QUEUE_DIR"/review/*-whole-landed.md
+  # ar-9811: one that sat DISPATCH_ORPHAN_HOURS waits on reap's ask in waiting/, its marker gone; landed, it holds none.
+  parked asked-landed sfx 'o/game#21' '' 's1=o/game#21' '' waiting
+  parked asked-rest hud 'o/game#22 o/game#23' '' 's1=o/game#22' '' waiting
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/hud","game/net","game/perf","game/ui","game/vfx"]'
 }
 
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
@@ -666,6 +712,8 @@ game low: fleet, #low, beta, 4d old"
   it='{"slug": "hc", "mode": "oneshot", "project": "game", "title": "fix(game): x", "task": "fix(game): x"}'
   run item_brief "$it"
   assert_output --partial 'Merge with agent-land <N> (AGENT_QUEUE_ITEM=hc is set)'
+  # work a merged PR already did closes landed_by_other, not ok with no PR (ar-8838)
+  assert_output --partial 'agent-queue move hc done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N'
   refute_output --partial 'landing.md'
   echo '{"harnesses": {"codex": {"headless": true}}}' > "$SANDBOX/h.json"; HARNESSES=$SANDBOX/h.json
   run item_brief "$it" codex

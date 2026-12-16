@@ -197,7 +197,8 @@ fn merged_between(row: &Value, lo: f64, hi: f64) -> bool {
 }
 
 /// jq's `ownerless` on an active item: running, in review or waiting, with no session, and not marked
-/// `ask_pending` (items_owned: a waiting item whose `ask:` tag names a pending ask, which is its owner).
+/// `ask_pending` (items_owned: a waiting item whose `ask:` tag names a pending ask, which is its owner) or
+/// `validate_live` (a review item with an active validate item, by its `validate:` or one `after:` it: that review's session lands it, ar-9895).
 fn ownerless(item: &Value) -> bool {
     let empty = |k: &str| item.or(k, &Value::Str(String::new())) == &Value::Str(String::new());
     item.at("mode").as_str() != Some("job")
@@ -205,6 +206,7 @@ fn ownerless(item: &Value) -> bool {
         && empty("session")
         && empty("sessions")
         && item.at("ask_pending") != &Value::Bool(true)
+        && item.at("validate_live") != &Value::Bool(true)
 }
 
 fn agent_rows(feed: &Value) -> Vec<&Value> {
@@ -618,6 +620,15 @@ mod tests {
         let mut l = links();
         l.items = Some(v(
             r#"[{"state":"waiting","ask_pending":true},{"state":"waiting","ask_pending":false},{"state":"waiting"}]"#,
+        ));
+        assert_eq!(at(&l, "ownerless_running"), "2");
+    }
+
+    #[test]
+    fn ownerless_skips_a_review_item_its_live_validate_item_owns() {
+        let mut l = links();
+        l.items = Some(v(
+            r#"[{"state":"review","validate_live":true},{"state":"review","validate_live":false},{"state":"review"}]"#,
         ));
         assert_eq!(at(&l, "ownerless_running"), "2");
     }

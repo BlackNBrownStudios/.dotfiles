@@ -4,6 +4,7 @@
 
 use super::sys::{self, Env};
 use crate::json::{self, Value};
+use agent_core::cmd::stdout_of;
 use agent_core::parked;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -25,19 +26,6 @@ pub trait Sh {
 /// The commands as they run on this machine.
 pub struct Real<'a>(pub &'a Env);
 
-fn run_out(cmd: &mut Command) -> Option<String> {
-    let out = cmd
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then(|| {
-        String::from_utf8_lossy(&out.stdout)
-            .trim_end_matches('\n')
-            .to_string()
-    })
-}
-
 impl Sh for Real<'_> {
     fn out(&self, line: &str) {
         println!("{line}");
@@ -46,10 +34,10 @@ impl Sh for Real<'_> {
         eprintln!("{line}");
     }
     fn git(&self, cwd: &str, args: &[&str]) -> Option<String> {
-        run_out(Command::new("git").arg("-C").arg(cwd).args(args))
+        stdout_of(Command::new("git").arg("-C").arg(cwd).args(args))
     }
     fn gh(&self, args: &[&str]) -> Option<String> {
-        run_out(Command::new("gh").args(args))
+        stdout_of(Command::new("gh").args(args))
     }
     fn default_branch(&self, cwd: &str) -> Option<String> {
         sys::merge_proof_branch(self.0, cwd)

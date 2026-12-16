@@ -137,7 +137,7 @@ pub fn next_fix<'a>(n: &'a Night, fixes: &Fixes) -> Option<(&'static str, &'a Fi
     n.rows.iter().find_map(|r| {
         let f = r.fix.as_ref()?;
         let open = match fixes.get(r.area.name) {
-            None => f.queued.is_none(),
+            None => f.queue_item.is_none(),
             Some(local) => matches!(local, Some(Err(_))),
         };
         open.then_some((r.area.name, f))
@@ -165,7 +165,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
     };
     out.push(Line::from(vec![
         Span::styled("SINCE LAST NIGHT  ", p.head()),
-        Span::styled(format!("since {}", n.since_label), p.dim()),
+        Span::styled(format!("since {}", n.since_label.text()), p.dim()),
     ]));
     for e in &n.errors {
         out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
@@ -184,7 +184,8 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                         briefing::Level::Bad => cell(a.level.word(), p.bad()),
                         _ => cell(a.level.word(), p.warn()),
                     };
-                    let fix = match (&r.fix, v.fixes.get(a.name)) {
+                    let queued = r.fix.as_ref().map(|f| &f.queue_item);
+                    let fix = match (queued, v.fixes.get(a.name)) {
                         (None, _) => "".into(),
                         (_, Some(None)) => cell("queueing", p.dim()),
                         (_, Some(Some(Ok(slug)))) => cell(format!("queued {slug}"), p.dim()),
@@ -192,12 +193,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
                             cell(format!("F retry: {e}"), p.warn())
                         }
                         (_, Some(Some(Err(e)))) => cell(format!("failed: {e}"), p.warn()),
-                        (
-                            Some(Fix {
-                                queued: Some(slug), ..
-                            }),
-                            None,
-                        ) => cell(format!("queued {slug}"), p.dim()),
+                        (Some(Some(slug)), None) => cell(format!("queued {slug}"), p.dim()),
                         _ if next == Some(a.name) => "F queue a fix".into(),
                         _ => cell("queue a fix", p.dim()),
                     };
@@ -214,7 +210,7 @@ fn night_section(out: &mut Vec<Line<'static>>, v: &NightView, p: Palette, w: usi
         out.extend(t.fit_wrapped(w, p.dim()).0);
     }
     if !n.ok_line.is_empty() {
-        out.push(clip_line(Line::styled(n.ok_line.clone(), p.dim()), w));
+        out.push(clip_line(Line::styled(n.ok_line.to_string(), p.dim()), w));
     }
 }
 
@@ -877,12 +873,12 @@ mod tests {
         let fix = |task: &str| {
             Some(briefing::Fix {
                 project: briefing::FIX_PROJECT,
-                task: task.into(),
-                queued: None,
+                item_text: task.into(),
+                queue_item: None,
             })
         };
         Night {
-            since_label: "Thu 18:00".into(),
+            since_label: hub_core::display::When::day_clock(0),
             rows: vec![
                 NightRow {
                     area: briefing::Area {
@@ -904,7 +900,7 @@ mod tests {
                     fix: None,
                 },
             ],
-            ok_line: "Infra, Delivery, Costs ok".into(),
+            ok_line: hub_core::display::Shown::note("Infra, Delivery, Costs ok"),
             errors: vec![hub_core::display::Shown::note("watches: no such dir")],
             ..Default::default()
         }
@@ -916,7 +912,7 @@ mod tests {
         let out = night_text(&home(), Some(&n), &Fixes::new());
         let at = |t: &str| out.find(t).unwrap_or_else(|| panic!("{t} missing: {out}"));
         assert!(
-            at("NEEDS YOU") < at("SINCE LAST NIGHT  since Thu 18:00"),
+            at("NEEDS YOU") < at(&format!("SINCE LAST NIGHT  since {}", n.since_label.text())),
             "{out}"
         );
         assert!(at("SINCE LAST NIGHT") < at("PROPOSALS"), "{out}");
@@ -973,7 +969,7 @@ mod tests {
     #[test]
     fn a_fix_the_queue_already_holds_is_shown_queued_and_not_offered() {
         let mut n = night();
-        n.rows[0].fix.as_mut().unwrap().queued = Some("2026-fix-from-web".into());
+        n.rows[0].fix.as_mut().unwrap().queue_item = Some("2026-fix-from-web".into());
         let fixes = Fixes::new();
         assert_eq!(next_fix(&n, &fixes).unwrap().0, "Nightly");
         let out = night_text(&home(), Some(&n), &fixes);

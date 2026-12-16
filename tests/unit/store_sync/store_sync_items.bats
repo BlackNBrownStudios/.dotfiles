@@ -611,6 +611,71 @@ EOF
   done
 }
 
+@test "two requeues of one item take every key set two ways from the later requeued: stamp, with no lost file, from either side; one stamp on both still goes to lost (ar-3439)" {
+  local pair
+  # requeue_at <machine> <slug> <stamp> <header lines>: requeue_item with its own stamp and the lines it adds.
+  requeue_at() { requeue_item "$1" "$2"; sed -i "s/^requeued: .*/requeued: $3\n$4/" "$SANDBOX/$1/queue/queued/$2.md"; }
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # p59 went back to the queue for a PR conflict on one host and for an OOM kill on hp-victus 163 s later (2026-12-13)
+    peer "x$1$2"; run_item "x$1$2" "p$1$2"; peer "y$1$2"
+    requeue_at "x$1$2" "p$1$2" 2026-12-13T15:17:54Z 'note: PR in conflict'
+    requeue_at "y$1$2" "p$1$2" 2026-12-13T15:20:37Z 'note: oom-killed on hp-victus\nlost: hp-victus ses_1'
+    if [ "$1" = a ]; then on "x$1$2" --now >/dev/null; run on "y$1$2" --now; else on "y$1$2" --now >/dev/null; run on "x$1$2" --now; fi
+    assert_success
+    run show "$ORIGIN" "queue/queued/p$1$2.md"
+    assert_line 'requeued: 2026-12-13T15:20:37Z'
+    assert_line 'note: oom-killed on hp-victus'
+    assert_line 'lost: hp-victus ses_1'
+    assert_line 'sessions: ses_1'
+    refute_line 'note: PR in conflict'
+    refute_output --partial '<<<<<<<'
+    [ -z "$(ls -A "$SANDBOX/x$1$2/.sync/lost" "$SANDBOX/y$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+  # negative control: two requeues with one stamp have no later side, so the other is lost
+  peer m; run_item m p3; peer n
+  requeue_at m p3 2026-12-13T15:17:54Z 'note: PR in conflict'
+  requeue_at n p3 2026-12-13T15:17:54Z 'note: oom-killed on hp-victus'
+  on m --now >/dev/null
+  run on n --now
+  assert_success
+  run cat "$SANDBOX/n/.sync/lost/"queue__queued__p3.md.lost-*
+  assert_line 'note: PR in conflict'
+}
+
+@test "an ask answered on one host and cancelled on the other keeps the answer whole, from either side; a cancel of an ask already answered still goes to lost (ar-3439)" {
+  local pair
+  for pair in "a b" "b a"; do
+    set -- $pair
+    # JQ4maq: the judge answered it and it was delivered while the asking session closed its copy (2026-12-12)
+    peer "h$1$2"; peer "k$1$2"
+    ask "h$1$2" pending 'answer: ' 'judged_at: 2026-12-12T01:50:30-0800'
+    on "h$1$2" >/dev/null; on "k$1$2" >/dev/null
+    ask "h$1$2" answered 'answer: investigate' 'judged_at: 2026-12-12T01:50:30-0800' 'delivery: done'
+    ask "k$1$2" cancelled 'answer: ' 'judged_at: 2026-12-12T01:50:30-0800' 'closed_reason: nothing left'
+    if [ "$1" = a ]; then on "h$1$2" >/dev/null; run on "k$1$2"; else on "k$1$2" >/dev/null; run on "h$1$2"; fi
+    assert_success
+    run show "$ORIGIN" asks/p/A1.md
+    assert_line 'status: answered'
+    assert_line 'answer: investigate'
+    assert_line 'delivery: done'
+    refute_line 'closed_reason: nothing left'
+    [ -z "$(ls -A "$SANDBOX/h$1$2/.sync/lost" "$SANDBOX/k$1$2/.sync/lost" 2>/dev/null)" ] || fail "a lost file was written ($pair)"
+  done
+  # negative control: an ask already answered, re-answered here and cancelled there, is a real clash
+  peer m; peer n
+  ask m answered 'answer: close'; on m >/dev/null; on n >/dev/null
+  ask m answered 'answer: ship'
+  ask n cancelled 'answer: '
+  on m >/dev/null
+  run on n
+  assert_success
+  run show "$ORIGIN" asks/p/A1.md
+  assert_line 'status: cancelled'
+  run ls "$SANDBOX/n/.sync/lost"
+  assert_output --partial 'asks__p__A1.md.lost-'
+}
+
 @test "two judge passes of one ask in one status merge key by key, the later judged_at winning, with no lost file, from either side; two answers still go to lost (ar-9190)" {
   local pair
   for pair in "a b" "b a"; do

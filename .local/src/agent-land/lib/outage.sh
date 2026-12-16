@@ -171,7 +171,8 @@ outage_record() {
   local slug at repo=${pr_ref%#*} project
   project=$(jq -r '.project // empty' <<<"$it")
   slug="outage-ci-$pr-${repo##*/}"
-  at=$(date -d "+$OUTAGE_RECHECK seconds" +%Y-%m-%dT%H:%M)
+  # jq, not date -d, which BSD date (the mac-mini) lacks; local time, as agent-queue reads an at: tag (ar-9207)
+  at=$(jq -nr --arg s "$OUTAGE_RECHECK" 'now + ($s | tonumber) | floor | strflocaltime("%Y-%m-%dT%H:%M")')
   merge_step_add outage "$slug" "at:$at" "tests.yml on $base once Actions is back (held to $at)" \
     "check(ci): run tests.yml on $base for $pr_ref, merged past the gate in a GitHub outage" \
     "$pr_ref merged at ${merged:0:12} by agent-land --outage ($outage_line). No CI has judged it. Once provider-status --json GitHub names no open incident on Actions or Webhooks, run gh workflow run tests.yml -R $repo --ref $base and wait on that run; a red there is a red item (fix-red). Still open: agent-queue set $slug tags=at:<an hour on> and stop."

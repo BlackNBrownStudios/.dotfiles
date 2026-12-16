@@ -94,6 +94,77 @@ EOF
   assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
 }
 
+@test "a red alert item that took over a watch's cause resolves that watch with its PR; one still tripping lands with a line (ar-9891)" {
+  cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != quarantined ] || exit 0
+printf 'watch-companion-loop %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+rc=$(cat "$NOTES_FIXTURE/watch.rc" 2>/dev/null || echo 0)
+[ "$rc" -eq 0 ] || echo "TRIP: free-mistral-large FAIL"
+exit "$rc"
+EOF
+  cat >"$SANDBOX/bin/fleet-triage" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "triage --causes" ] || exit 2
+printf 'red alert cause:d7a6\tcheck(alert): LiteLLMUpstreamUnhealthy m firing\n'
+printf 'red watch cause:957b\tcheck(watch): free-routes tripped since 2026-12-15\n'
+EOF
+  chmod +x "$SANDBOX/bin/watch-companion-loop" "$SANDBOX/bin/fleet-triage"
+
+  for s in red-up red-up2; do
+    cat >"$AGENT_QUEUE_DIR/running/20261103-100000-$s.md" <<EOF
+slug: $s
+project: dotfiles
+mode: oneshot
+priority: high
+from: fleet-bench
+agent: claude
+tags: red alert cause:d7a6 cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+check(alert): LiteLLMUpstreamUnhealthy m firing since 2026-12-15
+EOF
+  done
+
+  run "$LAND" 42 --item red-up
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  assert_line 'landed #42'
+  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 1 ]
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
+
+  # Still tripping, the taken watch is triage's to retry: the item's own red decides its close.
+  printf '1\n' >"$NOTES_FIXTURE/watch.rc"
+  run "$LAND" 42 --item red-up2
+  assert_success
+  assert_line --partial 'watch free-routes did not read OK on resolve (exit 1): TRIP: free-mistral-large FAIL (a red this item took over, left to triage)'
+  assert_line 'landed #42'
+  run agent-queue show red-up2 --json
+  assert_equal "$(jq -r '[.state, .status] | join("|")' <<<"$output")" 'done|ok'
+
+  # An owner that is no red item, handed one cause (fix-red section 6: another project's work), resolves it too.
+  cat >"$AGENT_QUEUE_DIR/running/20261103-100000-fix-route.md" <<'EOF'
+slug: fix-route
+project: dotfiles
+mode: oneshot
+priority: normal
+from: fleet-bench
+agent: claude
+tags: cause:957b
+queued: 2026-11-03T10:00:00Z
+started: 2026-11-03T10:00:00Z
+---
+fix: drop the retired route
+EOF
+  printf '0\n' >"$NOTES_FIXTURE/watch.rc"
+  : >"$LOG"
+  run "$LAND" 42 --item fix-route
+  assert_success
+  assert_line 'watch: free-routes OK (a red this item took over)'
+  grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
+}
+
 @test "a red watch item lands while its watch trips under a quarantine with an owner, and records it; with none it still refuses (ar-5973)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
@@ -587,6 +658,28 @@ EOF
   assert_equal "$(merges)" 0
 }
 
+@test "validate: a fail on an older head holds across git's own merge of main; a merge that resolved a conflict gets a new validate item" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json failure 'validate-crit-aaaaaaaa: keep one slug rule'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 1
+  assert_output --partial 'validate-crit-aaaaaaaa failed #42 on 01234567 (keep one slug rule): a fix is a new head'
+  # the merge resolved a conflict: its tree is not git's own, so the fail does not hold and the head is reviewed again
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
 @test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
@@ -830,6 +923,7 @@ EOF
   # NEGATIVE CONTROL: before ar-9776 the hold gate failed exit 1 in the item's own session too, leaving it running.
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   HOLD="$REPO_ROOT/.local/bin/agent-hold"
+  ln -sf "$HOLD" "$SANDBOX/bin/agent-hold"   # agent-queue reads hold:<res> through the agent-hold beside it
   item ship
   "$HOLD" set land --kind resource --by coordinator "release freeze"
   # a hand session still fails, and the item stays running
@@ -848,6 +942,8 @@ EOF
   assert_output 0
   run agent-queue next --json
   refute_output --partial '"slug":"ship"'
+  run agent-queue show ship --json
+  refute_output --partial 'check failed'
   "$HOLD" release land
   run agent-queue next --json
   assert_output --partial '"slug":"ship"'

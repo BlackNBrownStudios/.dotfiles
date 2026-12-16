@@ -214,68 +214,23 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a spent PR whose agent board refuses the row keeps its old stamp, so the next pass files it" {
-  local h1=1111111111111111111111111111111111111111
+@test "reap: a spent PR whose ask agent-ask refuses keeps its old stamp, so the next pass asks (ar-9811)" {
+  local h1=1111111111111111111111111111111111111111 real id
   pr_item OPEN
   run cmd_reap
-  touch "$NOTES_FIXTURE/refuse.game"
+  real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.refuse"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, not filed: the game board did not take the row (notes exit 1))'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" ""
-  rm "$NOTES_FIXTURE/refuse.game"
+  assert_output --partial 'fleet-dispatch: ask_stuck: agent-ask post took no ask about queue item fix-crash (exit 1: asks dir not writable)'
+  refute_output --partial 'asked about queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human // ""] | join("|")')" "review|"
+  rm "$NOTES_FIXTURE/ask.refuse"
   fix_ended "$h1" FAIL; run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
-  fix_ended "$h1" FAIL; run cmd_reap
-  refute_output --partial 'fix-crash'
-}
-
-# ar-9102 (2026-12-15): in 7 days 21 lander sessions on 15 items (47 USD) only ran agent-land on a PR already green.
-# Reap starts it in a transient user unit and leaves the PR to it while the unit runs; a lander comes once it ended.
-@test "reap: a green PR lands headless in a transient unit, left to it while it runs, and its lander starts once it ended" {
-  local h1=1111111111111111111111111111111111111111 host
-  host=$(hostname -s 2>/dev/null) || host=$(hostname)
-  pr_item OPEN
-  run cmd_reap
-  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; [ -e "$NOTES_FIXTURE/land-unit.active" ]'
-  stub journalctl 'echo "agent-land: checks failed on o/game#12"'
-  echo 0 > "$NOTES_FIXTURE/land-unit.rc"; : > "$NOTES_FIXTURE/land-unit.active"
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_success
-  assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
-  refute_output --partial 'land queue item fix-crash'
-  run grep -c -- "^systemd-run --user --unit fleet-land-fix-crash --collect --quiet -p WorkingDirectory=/ --setenv=PATH=.* -- agent-land 12 --repo o/game --item fix-crash$" "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land, .land_tries // ""] | join("|")')" "review|$h1 $host|"
-  # While the unit runs, the PR is its: no lander, no second unit.
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-  # It ended without landing it: one headless try per head, so the lander takes it, and the journal says why.
-  rm "$NOTES_FIXTURE/land-unit.active"
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  run grep -c 'ended without landing it, or runs on that host .*(agent-land: checks failed on o/game#12)' "$FLEET_DISPATCH_JOURNAL"
-  assert_output 1
-  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
-  assert_output 1
-}
-
-@test "reap: a green PR whose headless unit does not start goes to its lander; a red PR never lands headless" {
-  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
-  pr_item OPEN
-  run cmd_reap
-  fix_ended "$h1" FAIL
-  run cmd_reap
-  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
-  refute_output --partial 'headless'
-  # The fix turns it green; setup's stub fails the unit's start (no land-unit.rc).
-  fix_ended "$h2" PASS
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
-  run grep -c "queue item fix-crash: headless agent-land of PR o/game#12 at ${h2:0:12} did not start" "$FLEET_DISPATCH_JOURNAL"
-  assert_output 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" ""
+  assert_not_called 'ptask game --agent add'
 }

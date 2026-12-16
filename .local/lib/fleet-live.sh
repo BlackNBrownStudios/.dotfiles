@@ -16,11 +16,13 @@
 # plan mode and held a pace slot while a NEEDS session did not (ar-4662). A STALLED session the shepherd paged the
 # human about after a failed takeover (fleet-sessions' takeover_paged, for as long as its fact is the paged one) waits
 # on the human too: nothing else moves it, and dotfiles-agent-8 and -9 held a slot each 3-4h on a dirty tree (ar-8000).
-# The defs read the document as input.
+# stalled: the session reads STALLED, the one test waits and LIVE_JQ's stalled count share. The defs read the
+# document as input.
 WAITS_JQ='(.vocab.idle_min // null) as $idle_line
-  | def waits: (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on") | not))
+  | def stalled: .bucket == "STALLED";
+    def waits: (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on") | not))
       or (.bucket == "CHAT" and .in_plan_mode == true and $idle_line != null and (.idle_min // 0) >= $idle_line)
-      or (.bucket == "STALLED" and .takeover_paged == true);
+      or (stalled and .takeover_paged == true);
     def frees: waits or .open_job == "queue";'
 
 # LIVE_JQ -- over a state document: {live, needs, working, dispatch, stalled}. live is every session that is not parked, not in a
@@ -35,7 +37,7 @@ LIVE_JQ='(.vocab.finished // []) as $done
        needs: map(select(.open_job != "queue" and waits)) | length,
        working: ($live | map(select(.bucket == "WORKING" or .bucket == "NEEDS")) | length),
        dispatch: ($dispatch | length),
-       stalled: ($dispatch | map(select(.bucket == "STALLED")) | length)}'
+       stalled: ($dispatch | map(select(stalled)) | length)}'
 
 # fleet_live_count <state document> -- the live count, or nothing when the document is missing or unreadable (jq's
 # error is dropped; the caller names a count it cannot read).

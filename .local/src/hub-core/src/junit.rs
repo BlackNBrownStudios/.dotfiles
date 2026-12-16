@@ -729,7 +729,7 @@ fn from_store(
         names.extend(
             listed
                 .into_iter()
-                .map(|l| l.name)
+                .map(|l| l.artifact)
                 .filter(|n| globs.iter().any(|g| matches(g, n))),
         );
     }

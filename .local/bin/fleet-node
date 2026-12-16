@@ -11,7 +11,7 @@
 #       when none is left.
 #   fleet-node ready
 #       whether this peer can hold the fleet lease and run every singleton lane, checked here
-#       rather than found missing at failover: one line per need it lacks (a board notes cannot
+#       rather than found missing when the human pins the lease here: one line per need it lacks (a board notes cannot
 #       list, each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
 #       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
@@ -38,12 +38,6 @@
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
-#   fleet-node home <since> <host>...
-#       the first <host> that may hold the fleet lease now, by the records publish writes: one whose record is
-#       fresh, a candidate and ready, and was written after <since> (the epoch the caller's tenure began), so a
-#       machine that died with a fresh record is not handed the lease back. This machine counts unless its own
-#       fresh record says it may not, so missing data never moves the lease. Nothing when none qualifies.
-#       Local reads only: the fleet lease holder asks it each minute with its home order (fleet-lease).
 #   fleet-node publish
 #       write what `ready` found to lease-ready/<host> in the store and push it
 #       (fleet-node-publish.timer, every machine), so any peer can count the others. A machine that does not
@@ -51,24 +45,22 @@
 #   fleet-node peers [--names] [--tools] | peers --homes
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
-#       (2, the Sentinel watch fleet-lease-peers). --names prints only the lease-ready machines.
+#       (2), so the human always has a machine to pin the lease to. --names prints only the lease-ready machines.
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
 #       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
 #       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
-#       need pages now rather than at failover.
+#       need pages now rather than when the human pins the lease to it.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
 set -euo pipefail
 
-: "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a taker (N+1)
+: "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a machine to pin to (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
 : "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
 # An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
 # Renovate bumps home-config's fleet_agent_image pin weekly, to a build up to a day old, and the play applies it once that PR merges.
 # mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
 : "${FLEET_IMAGE_MAX_AGE_S:=864000}"
-# home reads no record older than this: publish rewrites one at least every refresh, on a 10-minute timer.
-: "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 SYNC="$(store_root)/.sync"
@@ -410,19 +402,17 @@ file_needs() {
 # home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
 # reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
 # 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
-# not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
-# home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
+# not make every home unready at once. A home that is down or slow is no need, for the same reason. Readiness
+# never moves the lease: it stays where the human pinned it (fleet-lease pin).
 home_logins() {
-  local h err
+  local h err why rc
   fleet_hosts >/dev/null
   for h in $("$LEASE" homes 2>/dev/null); do
     [ "$h" != "$FLEET_HOST" ] || continue
-    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
-    err=$(fleet_host_run "$h" true 2>&1) && continue
-    case "$err" in
-      *"Permission denied ("*) echo "$h refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)" ;;
-      *"Host key verification failed"*) echo "$h's ssh host key is not the one this machine knows, so its sessions go uncounted here: home-config docs/host-access.md" ;;
-    esac
+    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT); only a login fault (fleet_ssh_why rc 0) is named.
+    rc=0; err=$(fleet_host_run "$h" true 2>&1) || rc=$?
+    [ "$rc" = 255 ] || continue
+    why=$(fleet_ssh_why "$h" "$err") && echo "$why, so its sessions go uncounted here"
   done
   return 0
 }
@@ -473,33 +463,6 @@ tools_needs() {
   return 0
 }
 
-# home <since> <host>... -> home's line (see the usage); rc 1 when <since> is not a number. A record that does
-# not parse, or names another host than its file, is skipped.
-home() {
-  [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
-  need_ready_dir || return 2
-  local since=$1 h f now=${FLEET_NODE_NOW:-$(date +%s)}
-  shift
-  for h in "$@"; do
-    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
-    f="$READY_DIR/$h"
-    if [ "$h" = "$FLEET_HOST" ]; then
-      # This machine: only its own fresh record saying it may not hold the lease passes it over.
-      # bounded: a number, flag or timestamp; a numeric setting
-      jq -e --arg h "$h" --argjson now "$now" --argjson fresh "$FLEET_READY_FRESH_S" \
-        '.host == $h and $now - (.at // 0) <= $fresh and (.candidate != true or .ready != true)' "$f" >/dev/null 2>&1 ||
-        { echo "$h"; return 0; }
-    # bounded: a number, flag or timestamp; a numeric setting
-    elif jq -e --arg h "$h" --argjson now "$now" --argjson since "$since" --argjson fresh "$FLEET_READY_FRESH_S" \
-      '.host == $h and .candidate == true and .ready == true and (.at | type) == "number"
-        and .at > $since and $now - .at <= $fresh' "$f" >/dev/null 2>&1; then
-      echo "$h"
-      return 0
-    fi
-  done
-  return 0
-}
-
 # lease_needs [<board_needs line>] -> every line `fleet-node ready` prints; publish passes the board line
 # it already read, so its marker and its record come from one read.
 lease_needs() {
@@ -517,9 +480,8 @@ lease_needs() {
 
 # mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it
 # never takes even a lapsed lease, and removes it once the board reads again. A marker it did not write
-# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: its not-ready record
-# hands the lease to the next ready home (fleet-lease rehome), and a fleet left with no holder has no
-# Sentinel to say so.
+# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: a marker would stop its
+# renew, and a fleet left with no holder has no Sentinel to say so.
 mark_board() {
   if [ -z "$1" ]; then
     [ "$(head -n 1 "$NOLEASE" 2>/dev/null)" != "$BOARD_MARK" ] || rm -f "$NOLEASE"
@@ -624,10 +586,6 @@ case "${1:-}" in
   files)
     lease_files | while IFS='|' read -r path _; do [ -z "$path" ] || printf '%s\n' "$path"; done
     ;;
-  home)
-    shift
-    home "$@" || { echo "usage: fleet-node home <since epoch> <host>..." >&2; exit 2; }
-    ;;
   peers)
     shift
     [ "${1:-}" != --homes ] || { [ $# -eq 1 ] || { echo "usage: fleet-node peers --homes" >&2; exit 2; }; peers_homes; exit; }
@@ -662,7 +620,7 @@ case "${1:-}" in
     sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
     ;;
   *)
-    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|files|home <since> <host>...|publish|peers [--names] [--tools]|peers --homes" >&2
+    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|peers [--names] [--tools]|peers --homes" >&2
     exit 2
     ;;
 esac

@@ -1435,7 +1435,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
         done: 2,
         total: 4,
         next: Some(crate::display::Shown::next("P3 the cut")),
-        eta: Some("21:40 p50".into()),
+        eta: Some(crate::display::Shown::note("21:40 p50")),
         eta_epoch: Some(1_794_002_400),
         overdue: None,
     });

@@ -624,10 +624,11 @@ prs_cell() {
 # A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
 # check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
 # a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
-# close --self wait on "could not read" forever (home-config#2308, ar-8760).
+# close --self wait on "could not read" forever (home-config#2308, ar-8760). A forge that cannot be read
+# (forge_of fails: an unbuilt fleet-forge) keeps the red, so its Actions read says what it could not read.
 open_pr_ci() {
-  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key
-  [ "${red:--}" = - ] || [ "$(forge_of "$d")" = origin ] || red=-
+  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key f
+  [ "${red:--}" = - ] || ! f="$(forge_of "$d")" || [ "$f" = origin ] || red=-
   [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
   [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
   ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"
@@ -713,7 +714,7 @@ validate_hold() {
     | first($all[] | select(.slug as $x | $s | contains("," + $x + ",")) | .validate // "" | select(. != "")) as $v
     | first($all[] | select(.slug == $v)) | [$v, (.verdict // "-"), (.verdict_head // "-"), .state] | @tsv' <<<"$1" 2>/dev/null)
   [ -n "${v:-}" ] || return 0
-  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh"; then echo "failed $v"
+  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh" && merges_clean "${4:--}" "$3" "$vh"; then echo "failed $v"
   elif [[ "$st" =~ ^(queued|running|waiting|review)$ ]] && [ "$vd" != fail ] && head_covers "${4:--}" "$3" "${v##*-}"; then
     echo "$v, a second agent's review"
   fi
@@ -727,6 +728,20 @@ head_covers() {
   [[ "$2" == "$3"* ]] && return 0
   [ "$1" != - ] && git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null &&
     [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
+}
+
+# merges_clean <clone|-> <PR head oid> <sha> -> exit 0 when every merge the PR head adds to <sha> outside the base is git's own
+# merge of its two parents (the tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
+# verdict holds; a merge that resolved a conflict gets a new validate item. Change them together.
+merges_clean() {
+  local out m p1 p2 more t
+  [[ "$2" == "$3"* ]] && return 0
+  out=$(git -C "$1" rev-list --merges --parents "$2" "^$3" "^$(default_base "$1")" 2>/dev/null) || return 1
+  while read -r m p1 p2 more; do
+    [ -n "$m" ] || continue
+    [ -z "$more" ] && t=$(git -C "$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$(git -C "$1" rev-parse "$m^{tree}")" ] || return 1
+  done <<<"$out"
 }
 
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
