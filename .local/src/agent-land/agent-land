@@ -585,6 +585,9 @@ case "$done_as" in
   # closing_pr owns a failed board step even when it is the second PR in the list.
   it=$(land_item_json) || exit 1
   [ -z "$sup_ref" ] || it=$(drop_sup <<<"$it")
+  # The board step closes the row the item has now: inbox-triage links an `add --running` item's outbox row
+  # whenever that line lands, often during the checks, and the row read at the start missed it (ar-9890).
+  set_row
   canon_item_refs
   read -ra refs <<<"$(jq -r '.pr // ""' <<<"$it")"
   read -ra oids <<<"$(jq -r '.merged // ""' <<<"$it")"
