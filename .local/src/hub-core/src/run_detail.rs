@@ -459,7 +459,6 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         coverage.to_string(),
     ]
     .join(" | ");
-    let header = Shown::sub(&header);
     let title = format!(
         "#{} {}  {}  {}",
         run.id,
@@ -485,7 +484,7 @@ pub fn build(run: &Run, rec: Option<&Record>, attempts: Vec<u32>, now: i64) -> R
         jobs: rows,
         attempts,
         title: Shown::name(&title),
-        header,
+        header: Shown::sub(&header),
         page: Default::default(),
     }
 }

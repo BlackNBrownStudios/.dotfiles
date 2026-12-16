@@ -163,6 +163,13 @@ pub struct Chain {
     pub flow: Hop,
 }
 
+impl Chain {
+    /// A part that could not be read, said as a note.
+    fn note(&mut self, why: &str) {
+        self.notes.push(Shown::note(why));
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Artifact {
     #[serde(rename = "name")]
@@ -1080,19 +1087,15 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                     .max_by_key(|r| r.started);
                 match up {
                     Some(r) => c.upstream = Some(run_hop(r)),
-                    None => c.notes.push(Shown::note(&format!(
+                    None => c.note(&format!(
                         "upstream: no run of {} on {} in the ledger",
                         w.upstream.join(" or "),
                         short(&run.sha)
-                    ))),
+                    )),
                 }
             }
-            Ok(_) => c.notes.push(Shown::note(
-                "upstream: the workflow file names no workflow_run trigger",
-            )),
-            Err(e) => c
-                .notes
-                .push(Shown::note(&format!("upstream not read: {e}"))),
+            Ok(_) => c.note("upstream: the workflow file names no workflow_run trigger"),
+            Err(e) => c.note(&format!("upstream not read: {e}")),
         }
     }
     let Some(rel) = &run.release else {
@@ -1103,9 +1106,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
         href: crate::release_page::link(&rel.project, &rel.tag).href(),
     });
     match crate::releases::snapshot(o.runner) {
-        Err(e) => c
-            .notes
-            .push(Shown::note(&format!("channels not read: {e}"))),
+        Err(e) => c.note(&format!("channels not read: {e}")),
         Ok(s) => {
             let channels: Vec<_> = s
                 .rows
@@ -1115,10 +1116,10 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                 .collect();
             let line = s.releases.get(&rel.project);
             match line.and_then(|l| l.tags.iter().find(|t| t.tag == rel.tag).map(|t| (l, t))) {
-                None => c.notes.push(Shown::note(&format!(
+                None => c.note(&format!(
                     "channels: {} is not in {}'s tag history",
                     rel.tag, rel.project
-                ))),
+                )),
                 Some((l, t)) => {
                     c.reached = crate::release_graph::reached(t, &l.tags, &channels)
                         .into_iter()
@@ -1135,7 +1136,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                         })
                         .collect();
                     if c.reached.is_empty() {
-                        c.notes.push(Shown::note("channels: none reached yet"));
+                        c.note("channels: none reached yet");
                     }
                 }
             }

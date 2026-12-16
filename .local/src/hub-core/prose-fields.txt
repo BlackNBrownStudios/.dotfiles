@@ -84,7 +84,7 @@ key count
 key coverage_state
 key created
 key created_at
-key cron_specs # a workflow file's cron lines, verbatim (schedules.rs)
+key crons # a workflow file's cron lines, verbatim (schedules.rs)
 key currency
 key cut_workflow
 key date

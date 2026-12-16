@@ -215,6 +215,12 @@ const JOB_HEADER: [&str; 6] = ["JOB", "CLASS", "WAIT", "TOOK", "COST", "RUNNER"]
 
 /// The opened run as the pane draws it: its title, header, then one line per job, every job
 /// (none capped), with its steps under a job that failed or took longest.
+/// Why the run's jobs may be missing, drawn in warning colour; none once they are complete.
+fn coverage_line(d: &RunDetail, p: Palette) -> Option<Line<'static>> {
+    (d.coverage_state != "complete")
+        .then(|| Line::styled(format!("  {}", d.coverage_text.full()), p.warn()))
+}
+
 pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![Line::styled(d.title.text().to_string(), p.head())];
     // The header breaks between its parts rather than run past the pane.
@@ -230,12 +236,7 @@ pub fn detail_lines(d: &RunDetail, p: Palette, w: usize) -> Vec<Line<'static>> {
         line.push_str(part);
     }
     out.push(Line::styled(format!("  {line}"), p.dim()));
-    if d.coverage_state != "complete" {
-        out.push(Line::styled(
-            format!("  {}", d.coverage_text.full()),
-            p.warn(),
-        ));
-    }
+    out.extend(coverage_line(d, p));
     if let Some(page) = &d.page {
         page_head(&mut out, page, p, w);
     }

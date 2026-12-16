@@ -512,7 +512,7 @@ fn one<'a>(
     step_end: Option<i64>,
 ) -> Built<'a> {
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.attempt.cmp(&a.attempt)));
-    let crons: &[String] = f.wf.map_or(&[], |w| &w.cron_specs);
+    let crons: &[String] = f.wf.map_or(&[], |w| &w.crons);
     let short = slug.rsplit('/').next().unwrap_or(slug);
     let mut row = Pipeline {
         forge: "github".into(),
@@ -760,7 +760,7 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
         purpose: wf.and_then(|w| w.purpose.clone()),
         crons: wf.map_or(vec![], |w| {
             Shown::notes(
-                (w.cron_specs.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
+                (w.crons.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
             )
         }),
         jobs: Shown::note(&wf.map_or(String::new(), |w| schedules::layers(&w.jobs))),

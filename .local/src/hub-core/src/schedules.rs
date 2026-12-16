@@ -6,7 +6,6 @@
 
 use crate::display::Shown;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
 use serde::{Deserialize, Serialize};
@@ -21,7 +20,12 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::tasks;
 use crate::vocab::Level;
+
+mod ci_state;
 use agent_core::fmt::age;
+pub use ci_state::{
+    ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,
+};
 
 /// How far back a streak looks; agentctl's ledger and the journal both hold a week.
 const WEEK: i64 = 7 * 86400;
@@ -551,120 +555,6 @@ fn ordinal(n: u32) -> String {
     format!("{n}{suffix}")
 }
 
-/// `schedules-sync`'s state.json: the one parse of it, which the Schedules rows and
-/// `pipelines` both read.
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiState {
-    pub generated_at: Option<String>,
-    pub repos: Vec<CiRepo>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiRepo {
-    pub repo: String,
-    pub base: String,
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
-    pub error: Option<Shown>,
-    /// The scheduled workflows on the base.
-    pub workflows: Vec<CiWorkflow>,
-    /// The other workflow files on the base, path to blob sha.
-    pub unscheduled: BTreeMap<String, String>,
-    /// The repo's night set (`config/ci/nightly.json`); None when it has none.
-    pub night: Option<NightSet>,
-}
-
-/// `config/ci/nightly.json` on a repo's base: workflow file name to the run title the nightly starts
-/// first (`night`), starts once that step finished (`wide`), or holds back (`held`).
-#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
-#[serde(default)]
-pub struct NightSet {
-    pub night: BTreeMap<String, String>,
-    pub wide: BTreeMap<String, String>,
-    pub held: BTreeMap<String, String>,
-    pub sha: String,
-    /// Why the file did not read as a night set.
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
-    pub error: Option<Shown>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiWorkflow {
-    pub path: String,
-    #[serde(rename = "name")]
-    pub workflow: String,
-    /// Its `cron:` lines as the file writes them (`0 2 * * *`).
-    #[serde(rename = "crons")]
-    pub cron_specs: Vec<String>,
-    #[serde(deserialize_with = "crate::display::read::note_opt")]
-    pub purpose: Option<Shown>,
-    pub jobs: Vec<CiJob>,
-    pub runs: Vec<CiRun>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiJob {
-    pub id: String,
-    #[serde(rename = "name")]
-    pub job: Option<String>,
-    /// The ids of the jobs it waits on.
-    #[serde(rename = "needs")]
-    pub deps: Vec<String>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiRun {
-    pub url: String,
-    pub created_at: Option<String>,
-    pub ended_at: Option<String>,
-    pub status: String,
-    #[serde(rename = "conclusion")]
-    pub result: Option<String>,
-    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
-    pub failed_jobs: Option<Vec<String>>,
-}
-
-/// state.json's text parsed, or why it did not.
-pub fn ci_state(text: &str) -> Result<CiState, String> {
-    serde_json::from_str(text).map_err(|e| format!("state.json: {e}"))
-}
-
-/// Where `schedules-sync` writes state.json: `$SCHEDULES_STATE`, else under `home`.
-pub fn state_path(home: &str) -> PathBuf {
-    agent_core::paths::env_path("SCHEDULES_STATE").unwrap_or_else(|| {
-        agent_core::paths::state_under(Path::new(home)).join("schedules/state.json")
-    })
-}
-
-/// The job graph as its layers: `Plan -> PlayMode -> PlayMode report`.
-pub fn layers(jobs: &[CiJob]) -> String {
-    let mut depth: HashMap<&str, usize> = HashMap::new();
-    // One pass settles at least one more layer, and there are at most as many layers as jobs.
-    for _ in 0..jobs.len() {
-        for j in jobs {
-            let d = j
-                .deps
-                .iter()
-                .filter_map(|n| depth.get(n.as_str()))
-                .map(|d| d + 1)
-                .max();
-            depth.insert(&j.id, d.unwrap_or(0));
-        }
-    }
-    let mut by: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-    for j in jobs {
-        by.entry(depth[j.id.as_str()])
-            .or_default()
-            .push(j.job.as_deref().unwrap_or(&j.id));
-    }
-    let names: Vec<String> = by.values().map(|l| l.join(", ")).collect();
-    names.join(" -> ")
-}
-
 /// The rows, when the state file was written, and the repos it could not read.
 type CiRead = (Vec<Schedule>, Option<i64>, Vec<String>);
 
@@ -684,17 +574,9 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
         if let Some(e) = repo.error.filter(|e| !e.is_empty()) {
             errors.push(format!("ci {short}: {}", e.full()));
         }
-        for w in repo
-            .workflows
-            .into_iter()
-            .filter(|w| !w.cron_specs.is_empty())
-        {
-            let words: Vec<String> = w.cron_specs.iter().map(|c| cron_words(c, off)).collect();
-            let raw: Vec<String> = w
-                .cron_specs
-                .iter()
-                .map(|c| format!("cron {c} UTC"))
-                .collect();
+        for w in repo.workflows.into_iter().filter(|w| !w.crons.is_empty()) {
+            let words: Vec<String> = w.crons.iter().map(|c| cron_words(c, off)).collect();
+            let raw: Vec<String> = w.crons.iter().map(|c| format!("cron {c} UTC")).collect();
             let file = w.path.rsplit('/').next().unwrap_or(&w.path).to_string();
             let mut row = Schedule {
                 kind: CI.into(),
@@ -702,8 +584,8 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                 repo: short.clone(),
                 schedule: words.join(", "),
                 purpose: w.purpose.unwrap_or_default(),
-                next: w.cron_specs.iter().filter_map(|c| cron_next(c, at)).min(),
-                every: w.cron_specs.iter().filter_map(|c| cron_every(c, at)).min(),
+                next: w.crons.iter().filter_map(|c| cron_next(c, at)).min(),
+                every: w.crons.iter().filter_map(|c| cron_every(c, at)).min(),
                 grace: CI_CRON_LATE_S,
                 inside: Shown::note(&layers(&w.jobs)),
                 before: Shown::note_kept(&raw.join(", ")),
@@ -991,13 +873,11 @@ fn k8s_rows(c: &Cron, runs: &[Job], at: i64, off: i32, local: &str) -> Vec<Sched
             };
             let suspended = find(&c.suspended, &ns, &job).and_then(|s| s.value) == Some(1.0);
             let name = format!("{ns}/{job}");
+            let about = find(&c.annotations, &ns, &job);
             let mut row = Schedule {
                 kind: K8S.into(),
                 schedule: format!("{words}{}", if suspended { ", suspended" } else { "" }),
-                purpose: Shown::note(
-                    find(&c.annotations, &ns, &job)
-                        .map_or("", |s| s.label("annotation_description")),
-                ),
+                purpose: Shown::note(about.map_or("", |s| s.label("annotation_description"))),
                 next: find(&c.next, &ns, &job)
                     .and_then(|s| s.value)
                     .filter(|_| !suspended)
