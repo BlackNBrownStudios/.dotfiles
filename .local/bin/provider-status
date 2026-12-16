@@ -139,7 +139,7 @@ if [ -r "$ROSTER" ]; then
     if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
       echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
       verdict "$name" "$kind" "https://$host" unreachable '[]'
-    elif [ -z "$host" ]; then
+    elif [ "$kind" = forgejo ] && [ -z "$host" ]; then
       echo "provider-status: $name: fleet-forge hosts lists no Forgejo host" >&2
       verdict "$name" "$kind" "fleet-forge hosts" unreachable '[]'
     elif all="$(incidents "$kind" "$feed")" \

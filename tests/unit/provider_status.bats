@@ -51,7 +51,7 @@ hz() {
     "$sys" "$1" "${2:-[]}" > "$SANDBOX/feeds/status.hetzner.com.json"
 }
 # hi <id> <title> <state> <type> <system id>: one Hetzner incident
-hi() { printf '{"id":%s,"uuid":"u%s","titleEn":"%s","incidentState":"%s","incidentType":"%s","system":"/systems/%s"}' "$@"; }
+hi() { printf '{"id":%s,"uuid":"u%s","titleEn":"%s","incidentState":"%s","incidentType":"%s","system":"/systems/%s"}' "$1" "$@"; }
 # ts <incidents json array>: Tailscale's incident.io summary; ti <name> <impact> <components>: one incident
 ts() { printf '{"ongoing_incidents":%s,"in_progress_maintenances":[]}' "$1" > "$SANDBOX/feeds/status.tailscale.com.json"; }
 ti() { printf '{"name":"%s","current_worst_impact":"%s","url":"https://status.tailscale.com/incidents/1","affected_components":[%s]}' "$@"; }
