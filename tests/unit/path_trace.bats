@@ -55,6 +55,21 @@ for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" 
   [[ $stderr == *'2 traced calls'* ]]
 }
 
+@test "a wrapper run as COMMAND, by name or by path, runs once and reaches the real command" {
+  # COMMAND runs unshimmed; without its copy index the wrapper's walk found the shim, which ran copy 0
+  # (the wrapper) a second time.
+  stub gh 'echo wrapper ran; self=$(readlink -f "$0"); IFS=: read -ra ds <<<"$PATH"
+for d in "${ds[@]}"; do [ -x "$d/gh" ] && [ "$(readlink -f "$d/gh")" != "$self" ] && { "$d/gh" "$@"; exit; }; done; exit 9'
+  printf '#!/usr/bin/env bash\necho "real gh $*"\n' >"$R/gh"; chmod +x "$R/gh"
+  for c in gh "$B/gh"; do
+    run --separate-stderr timeout 20 "$PT" --bin "$B" -- "$c" pr list
+    assert_success
+    assert_output $'wrapper ran\nreal gh pr list'
+    [[ $stderr == *"gh ($R/gh) pr list"* ]]
+    [[ $stderr == *'1 traced call;'* ]]
+  done
+}
+
 @test "a wrapper that reaches the shim through timeout, \$( ) or a pipe still runs the real command once" {
   # ~/.local/bin/gh probes the rate limit with out=$(timeout 5 "$real" ...): the shim's caller is then
   # timeout, not the wrapper, and a check on the parent pid recursed to the depth cap.
