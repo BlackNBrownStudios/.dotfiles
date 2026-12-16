@@ -344,6 +344,7 @@ STUB
 #!/bin/sh
 echo "claude $*"
 echo "pid $$"
+echo "core $(ulimit -S -c)"
 STUB
   chmod +x "$SANDBOX/bin/busctl" "$SANDBOX/bin/systemd-escape" "$SANDBOX/bin/claude"
 }
@@ -369,6 +370,24 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   [ -n "$pid" ]
   assert_line "pid $pid"
   assert_line --regexp "^bus: agent-.*-$pid\.scope\$"
+}
+
+# ar-9978: an agent session's crash repro (13 bash aborts on hp-victus) paged NodeCoreDumpStorm,
+# which counts core files; the human's own terminal keeps the limit it had.
+@test "scope: an agent session runs with a soft core limit of 0, a hand start outside tmux keeps its own" {
+  scope_env
+  [ "$(ulimit -H -c)" = unlimited ] || skip "a capped hard core limit leaves no unlimited soft one to keep"
+  cd "$SANDBOX/repo/unity-core-playground"
+  AGENT_QUEUE_ITEM=ar-9978 TMUX='' run --separate-stderr bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core 0'
+  rm "$XDG_RUNTIME_DIR/systemd/private"
+  AGENT_QUEUE_ITEM=ar-9978 TMUX='' run --separate-stderr bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core 0'
+  run --separate-stderr env -u AGENT_QUEUE_ITEM TMUX= bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core unlimited'
 }
 
 @test "scope: a hand start in a tmux pane has an empty item and reads as the pane's own scope" {
