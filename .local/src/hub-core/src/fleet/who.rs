@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::Worker;
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::table::{Row, Val};
 
@@ -42,11 +43,11 @@ pub struct Who {
     pub cost_estimated: bool,
     /// Why it is deployed: its conf `DESCRIPTION`.
     #[serde(rename = "for")]
-    pub purpose: String,
+    pub purpose: Shown,
     /// What it is doing, or its last run; `(N failed 24h)` when a run before its last one failed in the day.
-    pub doing: String,
+    pub doing: Shown,
     /// `called by <caller>`, or for a lead `N sessions`, the live sessions it oversees.
-    pub under: String,
+    pub under: Shown,
 }
 
 impl Row for Who {
@@ -69,9 +70,9 @@ impl Row for Who {
             "state" => Val::Text(self.state.clone()),
             "since" => self.since.map_or(Val::None, |t| Val::Num(t as f64)),
             "cost" => self.cost_24h.map_or(Val::None, Val::Num),
-            "for" => Val::word(&self.purpose),
-            "doing" => Val::word(&self.doing),
-            "under" => Val::word(&self.under),
+            "for" => Val::word(self.purpose.full()),
+            "doing" => Val::word(self.doing.full()),
+            "under" => Val::word(self.under.full()),
             _ => Val::None,
         }
     }
@@ -133,8 +134,8 @@ fn runner(w: &Worker, at: i64) -> Who {
     let doing = match (&w.why, w.running_since, w.next) {
         // The hold's own line says what holds it, and its amount; held_why is its short reason.
         _ if w.held_since.is_some() => match &w.why {
-            Some(o) if o.word == "BLOCKED" && !o.text.is_empty() => o.text.clone(),
-            _ => w.held_why.clone(),
+            Some(o) if o.verdict == "BLOCKED" && !o.text.is_empty() => o.text.full().to_string(),
+            _ => w.held_why.full().to_string(),
         },
         // Its dollars are the COST 24H column's.
         _ if call.is_some() => format!(
@@ -143,7 +144,9 @@ fn runner(w: &Worker, at: i64) -> Who {
             calls.n_24h,
         ),
         (_, Some(_), _) if w.why.is_none() => "running".to_string(),
-        (Some(o), ..) => format!("{} {}", o.word, o.text).trim().to_string(),
+        (Some(o), ..) => format!("{} {}", o.verdict, o.text.full())
+            .trim()
+            .to_string(),
         (None, None, Some(n)) if n > at => format!("next {}", clock(n)),
         _ => String::new(),
     };
@@ -168,7 +171,7 @@ fn runner(w: &Worker, at: i64) -> Who {
         } else {
             w.lane.clone()
         },
-        who: w.name.clone(),
+        who: w.runner.clone(),
         state: state.into(),
         since: w
             .held_since
@@ -178,11 +181,12 @@ fn runner(w: &Worker, at: i64) -> Who {
         cost_24h: w.cost_24h,
         cost_estimated: w.cost_estimated,
         purpose: w.description.clone(),
-        doing,
-        under: w
-            .called_by
-            .as_ref()
-            .map_or(String::new(), |c| format!("called by {c}")),
+        doing: Shown::note(&doing),
+        under: Shown::sub(
+            &w.called_by
+                .as_ref()
+                .map_or(String::new(), |c| format!("called by {c}")),
+        ),
     }
 }
 
@@ -215,7 +219,7 @@ pub fn build(workers: &[Worker], state: &Value, at: i64) -> Vec<Who> {
     let (counts, _) = leads(workers, state);
     for r in &mut rows {
         if let Some((_, n)) = counts.iter().find(|(n, _)| *n == r.who) {
-            r.under = sessions(*n);
+            r.under = Shown::sub(&sessions(*n));
         }
     }
     rows.sort_by(|a, b| {
@@ -235,13 +239,13 @@ fn sessions(n: usize) -> String {
 /// The line over the Runners table when some live sessions have no lead (a hand-started one
 /// while only `OVERSEES=dispatched` is configured): they are counted nowhere else on Runners
 /// since its session rows went to the Sessions table. Empty when every one has a lead.
-pub fn unled(workers: &[Worker], state: &Value) -> String {
+pub fn unled(workers: &[Worker], state: &Value) -> Shown {
     match leads(workers, state).1 {
-        0 => String::new(),
-        n => format!(
+        0 => Shown::default(),
+        n => Shown::note(&format!(
             "{} no lead oversees (no tier 1 runner has OVERSEES={ALL_SESSIONS}); the Sessions table lists them",
             sessions(n)
-        ),
+        )),
     }
 }
 
@@ -251,7 +255,7 @@ fn leads<'a>(workers: &'a [Worker], state: &Value) -> (Vec<(&'a str, usize)>, us
         workers
             .iter()
             .find(|w| w.tier == 1 && w.oversees == what)
-            .map(|w| w.name.as_str())
+            .map(|w| w.runner.as_str())
     };
     let (all, dispatched) = (boss(ALL_SESSIONS), boss(DISPATCHED));
     let (mut counts, mut unled): (Vec<(&str, usize)>, usize) = (vec![], 0);
@@ -278,8 +282,8 @@ fn leads<'a>(workers: &'a [Worker], state: &Value) -> (Vec<(&'a str, usize)>, us
 /// The legend above the table: `kind meaning` for each row of agentctl's `lanes.tsv`
 /// (`kind<TAB>meaning`, more columns and `#` lines ignored). A file that cannot be read is
 /// `-` and why, so the table still shows.
-pub fn legend(path: &Path) -> Vec<String> {
-    match std::fs::read_to_string(path) {
+pub fn legend(path: &Path) -> Vec<Shown> {
+    let rows = match std::fs::read_to_string(path) {
         Ok(text) => {
             let rows: Vec<String> = text
                 .lines()
@@ -299,7 +303,8 @@ pub fn legend(path: &Path) -> Vec<String> {
             }
         }
         Err(e) => vec![format!("- ({}: {e})", path.display())],
-    }
+    };
+    Shown::notes(rows)
 }
 
 #[cfg(test)]
@@ -313,7 +318,7 @@ mod tests {
 
     fn worker(name: &str, tier: u8, oversees: &str) -> Worker {
         Worker {
-            name: name.into(),
+            runner: name.into(),
             lane: "ops".into(),
             tier,
             oversees: oversees.into(),
@@ -339,7 +344,7 @@ mod tests {
         let mut failed = worker("ask-judge", 0, "");
         failed.failed_24h = 2;
         failed.last = Some(Outcome {
-            word: "FAILED".into(),
+            verdict: "FAILED".into(),
             ok: Some(false),
             at: Some(500),
             ..Default::default()
@@ -403,16 +408,16 @@ mod tests {
         let mut w = worker(name, 2, "");
         w.failed_24h = failed_24h;
         w.last = Some(Outcome {
-            word: word.into(),
+            verdict: word.into(),
             ok: Some(ok),
             at: Some(900),
             ..Default::default()
         });
         w.why = Some(Outcome {
-            word: word.into(),
+            verdict: word.into(),
             ok: Some(ok),
             at: Some(900),
-            text: "6 need you".into(),
+            text: Shown::note("6 need you"),
         });
         w
     }
@@ -434,7 +439,7 @@ mod tests {
         // Held: DOING is the hold's text, which names no failure, so the count stays.
         let mut held = ran("briefing", "FAILED", false, 1);
         held.held_since = Some(800);
-        held.held_why = "over budget".into();
+        held.held_why = Shown::note("over budget");
         held.why = None;
         let r = build(&[held], &json!({}), 1000);
         assert_eq!(r[0].doing, "over budget (1 failed 24h)");
@@ -447,13 +452,13 @@ mod tests {
     fn kind_is_lead_or_the_lane_and_for_says_why_it_is_deployed() {
         let mut lead = worker("shepherd", 1, "sessions");
         lead.lane = "deliver".into();
-        lead.description = "Moves every session through its plan".into();
+        lead.description = Shown::note("Moves every session through its plan");
         let mut brief = worker("briefing", 2, "");
         brief.lane = "observe".into();
-        brief.description = "Morning and evening briefing".into();
+        brief.description = Shown::note("Morning and evening briefing");
         let r = build(&[lead, brief], &state(), 1000);
         let row = |n: &str| r.iter().find(|x| x.who == n).unwrap();
-        let kf = |n: &str| (row(n).kind.as_str(), row(n).purpose.as_str());
+        let kf = |n: &str| (row(n).kind.as_str(), row(n).purpose.full());
         assert_eq!(
             kf("shepherd"),
             ("lead", "Moves every session through its plan")
@@ -482,7 +487,10 @@ mod tests {
         assert_eq!(legend(&p), ["lead runs the sessions", "observe reports"]);
         std::fs::remove_file(&p).unwrap();
         let gone = legend(&p);
-        assert!(gone.len() == 1 && gone[0].starts_with("- ("), "{gone:?}");
+        assert!(
+            gone.len() == 1 && gone[0].full().starts_with("- ("),
+            "{gone:?}"
+        );
         std::fs::remove_dir(&dir).unwrap();
     }
 
@@ -497,11 +505,11 @@ mod tests {
     fn held(name: &str) -> Worker {
         let mut w = worker(name, 2, "");
         w.held_since = Some(400);
-        w.held_why = "at its budget cap".into();
+        w.held_why = Shown::note("at its budget cap");
         w.why = Some(Outcome {
-            word: "BLOCKED".into(),
+            verdict: "BLOCKED".into(),
             at: Some(900),
-            text: "budget: over its daily budget: $5.03 of $5 (BUDGET_DAY_USD)".into(),
+            text: Shown::note("budget: over its daily budget: $5.03 of $5 (BUDGET_DAY_USD)"),
             ..Default::default()
         });
         w
@@ -580,11 +588,19 @@ mod tests {
         let mut own = w.clone();
         own.called_by = None;
         let r = build(&[own], &json!({}), 1000);
-        assert!(r[0].doing.starts_with("BLOCKED budget:"), "{}", r[0].doing);
+        assert!(
+            r[0].doing.full().starts_with("BLOCKED budget:"),
+            "{}",
+            r[0].doing
+        );
         // The negative control: a call older than the line leaves the line.
         w.registry.calls.recent[0].at = 800;
         let r = build(&[w], &json!({}), 1000);
-        assert!(r[0].doing.starts_with("BLOCKED budget:"), "{}", r[0].doing);
+        assert!(
+            r[0].doing.full().starts_with("BLOCKED budget:"),
+            "{}",
+            r[0].doing
+        );
     }
 
     #[test]
@@ -644,7 +660,7 @@ mod tests {
             0,
         );
         assert_eq!(r.len(), 2);
-        assert_eq!((r[1].tier, r[1].under.as_str()), (2, ""));
+        assert_eq!((r[1].tier, r[1].under.text()), (2, ""));
     }
 
     #[test]

@@ -897,15 +897,18 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     }
     if f.why.is_none() {
         if d.live {
-            out.push(clip_line(Line::styled(f.coverage.clone(), p.dim()), w));
+            out.push(clip_line(
+                Line::styled(f.coverage.full().to_string(), p.dim()),
+                w,
+            ));
             for u in &f.unpriced {
-                let words: Vec<&str> = u.split(' ').collect();
+                let words: Vec<&str> = u.full().split(' ').collect();
                 for l in wrap(&words, " ", w.saturating_sub(2)) {
                     out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
                 }
             }
         }
-        let foot: Vec<&str> = f.foot.split(' ').collect();
+        let foot: Vec<&str> = f.foot.full().split(' ').collect();
         for l in wrap(&foot, " ", w) {
             out.push(clip_line(Line::styled(l, p.dim()), w));
         }
@@ -946,7 +949,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
 fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     let title = Span::styled(format!("{} ", hub_core::vocab::tile("fleet_24h")), p.head());
     if let Some(why) = &f.why {
-        return Line::from(vec![title, Span::styled(why.clone(), p.warn())]);
+        return Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]);
     }
     let as_of = f.as_of.map_or("-".into(), |t| clock(t, now));
     let (age, style) = if f.stale {
@@ -956,9 +959,9 @@ fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     };
     Line::from(vec![
         title,
-        Span::raw(format!("about {}  ", f.usd)),
+        Span::raw(format!("about {}  ", f.usd.full())),
         Span::styled(
-            format!("API cash {}  sub burn {}  ", f.cash, f.burn),
+            format!("API cash {}  sub burn {}  ", f.cash.full(), f.burn.full()),
             p.dim(),
         ),
         Span::styled(age, style),

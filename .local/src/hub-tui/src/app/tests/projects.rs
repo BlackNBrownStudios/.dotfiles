@@ -633,7 +633,7 @@ fn a_runner_picked_under_a_wrapped_legend_stays_on_screen() {
     // pick is the one the page names, so it never scrolls out of view.
     let mut f = fleettab::tests::fixture();
     f.legend = (0..8)
-        .map(|i| format!("kind{i} means a long thing"))
+        .map(|i| hub_core::display::Shown::note(&format!("kind{i} means a long thing")))
         .collect();
     let one = f.who[0].clone();
     f.who = (0..30)

@@ -97,6 +97,7 @@ key drift_day
 key due
 key due_at
 key due_on
+key effect_mode
 key ended
 key ended_at
 key ends
@@ -109,6 +110,7 @@ key event
 key evidence_ref
 key exit
 key expires
+key extras_block
 key failed
 key failed_jobs
 key fetched_at
@@ -172,6 +174,7 @@ key ledger_line
 key level
 key lift_bound_from
 key link
+key live_rules
 key location
 key locked
 key log_line
@@ -236,6 +239,8 @@ key profile
 key project
 key project_href
 key projects
+key prompt_md
+key prompt_path
 key prompt_sha
 key proof
 key provenance
@@ -414,43 +419,6 @@ open ci.rs why 1
 open ci/pools.rs name 1
 open class_history.rs strip 1
 open costs.rs langfuse_error 1
-open fleet.rs caps 1
-open fleet.rs description 2
-open fleet.rs detail 2
-open fleet.rs effect 2
-open fleet.rs evidence 1
-open fleet.rs held_why 1
-open fleet.rs judge 1
-open fleet.rs legend 1
-open fleet.rs live 1
-open fleet.rs name 2
-open fleet.rs prompt 3
-open fleet.rs question 1
-open fleet.rs reason 2
-open fleet.rs role_desc 1
-open fleet.rs rule 2
-open fleet.rs said 1
-open fleet.rs text 2
-open fleet.rs trigger 1
-open fleet.rs unled 1
-open fleet.rs word 1
-open fleet.rs you 1
-open fleet/runner.rs action 1
-open fleet/runner.rs description 1
-open fleet/runner.rs evidence 1
-open fleet/runner.rs instructions 1
-open fleet/runner.rs name 2
-open fleet/runner.rs place 1
-open fleet/runner.rs value 1
-open fleet/who.rs doing 1
-open fleet/who.rs purpose 1
-open fleet/who.rs under 1
-open fleet_cost.rs burn 1
-open fleet_cost.rs cash 1
-open fleet_cost.rs coverage 1
-open fleet_cost.rs foot 1
-open fleet_cost.rs usd 1
-open fleet_cost.rs why 1
 open home.rs item 1
 open home.rs name 1
 open home.rs proposals_head 1

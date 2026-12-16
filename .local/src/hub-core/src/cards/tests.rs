@@ -1061,7 +1061,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
-    k.fleet_cost.usd = "$573".into();
+    k.fleet_cost.usd = Shown::chip("$573");
     k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
@@ -1069,7 +1069,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert_eq!(c.unit, "estimated, 24h");
     // Negative control: a cost that could not be read must not paint green, and a partial
     // read never reads as all clear.
-    k.fleet_cost.why = Some("file missing".into());
+    k.fleet_cost.why = Some(Shown::note("file missing"));
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
     // One segment would only repeat the level, so the card has no bar.

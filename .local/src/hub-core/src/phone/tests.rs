@@ -69,7 +69,7 @@ fn reds() -> (
         ),
     ]);
     let watch = |name: &str, state: &str| crate::fleet::runner::Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         ..Default::default()
     };
@@ -382,9 +382,9 @@ fn disagree(
 /// fleet-bench reads).
 fn read_costs() -> crate::costs::Costs {
     let mut costs = crate::costs::Costs::default();
-    costs.fleet_cost.usd = "$1,203".into();
-    costs.fleet_cost.cash = "$403".into();
-    costs.fleet_cost.burn = "$800".into();
+    costs.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+    costs.fleet_cost.cash = crate::display::Shown::chip("$403");
+    costs.fleet_cost.burn = crate::display::Shown::chip("$800");
     costs
 }
 

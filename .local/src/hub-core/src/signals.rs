@@ -127,11 +127,12 @@ pub fn budget_stop(log: &str, day_start: i64) -> Option<(String, Option<i64>)> {
         .find_map(|l| crate::fleet::parse_activity(l.trim()))?;
     let detail = last
         .text
+        .full()
         .strip_prefix("budget:")?
         .trim()
         .strip_prefix("over its daily budget:")?
         .trim();
-    (last.word == "BLOCKED" && last.at.is_some_and(|t| t >= day_start))
+    (last.verdict == "BLOCKED" && last.at.is_some_and(|t| t >= day_start))
         .then(|| (detail.to_string(), last.at))
 }
 
@@ -171,7 +172,7 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
             continue;
         };
         if let Some((detail, at)) = budget_stop(&log, day_start) {
-            stops.push(json!({"runner": c.name, "detail": detail, "at": at}));
+            stops.push(json!({"runner": c.runner, "detail": detail, "at": at}));
         }
     }
     stops.sort_by(|a, b| a["runner"].as_str().cmp(&b["runner"].as_str()));

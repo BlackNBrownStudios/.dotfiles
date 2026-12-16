@@ -9,6 +9,7 @@ import vm from "node:vm";
 
 // A display::Shown as the page sends it.
 const sh = (text) => ({ role: "note", text });
+const chip = (text) => ({ role: "chip", text });
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
@@ -669,10 +670,10 @@ test("a snapshot from before the reader has no langfuse key and still draws the 
 });
 
 test("the fleet figure is Spend's first tile, and its coverage words sit under the spend table; every % is of the fleet", () => {
-  const fleet_cost = { why: null, usd: "$849", cash: "$310", burn: "$538", as_of: 1700000000, stale: false,
-    coverage: "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
-    unpriced: ["claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"],
-    foot: "% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions." };
+  const fleet_cost = { why: null, usd: chip("$849"), cash: chip("$310"), burn: chip("$538"), as_of: 1700000000, stale: false,
+    coverage: sh("71% of tokens estimated: 280 of 458 sessions have no cost telemetry"),
+    unpriced: [sh("claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions")],
+    foot: sh("% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions.") };
   const h = show(board({ fleet_cost, day: liveDay() }));
   assert.ok(h.indexOf("fleet 24h") < h.indexOf("spend 7d") && h.indexOf("sec-sessions") < h.indexOf("sec-burn"), "the whole figure is the first answer");
   assert.match(h, /<span class="tl">fleet 24h<\/span><span class="tv">about \$849<\/span><span class="ts1">whole fleet, API cash \$310, subscription burn \$538, as of /, "a shared tile");
@@ -686,7 +687,7 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
   assert.doesNotMatch(past, /71% of tokens estimated/);
   assert.match(past, /% is of the whole fleet/);
   // negative control: nothing read says so, never a $0 table
-  const none = show(board({ fleet_cost: { why: "nothing read: no file" }, day: liveDay() }));
+  const none = show(board({ fleet_cost: { why: sh("nothing read: no file") }, day: liveDay() }));
   assert.match(none, /fleet 24h<\/span><span class="tv">-<\/span><span class="ts1"><span class="warn">nothing read: no file/);
   assert.doesNotMatch(none, /% is of the whole fleet/);
 });
@@ -837,7 +838,7 @@ test("a missing or unknown inner tab opens Spend, and the fleet figure shows on 
   const fleet = ctx.route("#costs/fleet");
   assert.deepEqual([fleet.arg, fleet.section], ["", undefined], "the retired fleet link opens Spend, which holds the table now");
   run("st.arg = ''; st.section = null");
-  const h = show(board({ fleet_cost: { why: null, usd: "$9", cash: "$0", burn: "$9", as_of: 1700000000, stale: false, coverage: "", unpriced: [], foot: "" }, day: liveDay() }));
+  const h = show(board({ fleet_cost: { why: null, usd: chip("$9"), cash: chip("$0"), burn: chip("$9"), as_of: 1700000000, stale: false, coverage: sh(""), unpriced: [], foot: sh("") }, day: liveDay() }));
   assert.ok(shown(h, "spend") && !shown(h, "limits") && !shown(h, "tokens"));
   const groupOf = (needle) => { const at = h.indexOf(needle); return h.slice(h.lastIndexOf("data-in=", at), at).match(/data-in="([a-z]+)"/)[1]; };
   assert.equal(groupOf("fleet 24h"), "spend", "the tile is in Spend's group");
@@ -956,7 +957,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
 
 test("every Costs section is drawn in the layout's order, so each inner tab's group reads top to bottom", () => {
   run("st.arg = ''; st.section = null; cost.open = {}");
-  const fleet_cost = { why: null, usd: "$9", cash: "$0", burn: "$9", as_of: 1700000000, stale: false, coverage: "", unpriced: [], foot: "" };
+  const fleet_cost = { why: null, usd: chip("$9"), cash: chip("$0"), burn: chip("$9"), as_of: 1700000000, stale: false, coverage: sh(""), unpriced: [], foot: sh("") };
   const h = show(board({ fleet_cost, day: liveDay(), tokens: tokens({ langfuse: { figures: lfFigures(), why: null } }) }));
   const order = JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.flatMap((t) => t[2]))"));
   const drawn = order.filter((id) => h.includes(`id="sec-${id}"`));

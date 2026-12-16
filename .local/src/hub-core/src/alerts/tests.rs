@@ -50,7 +50,7 @@ fn infra(red: &[&str]) -> Infra {
 
 fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: sev.into(),
         since,
@@ -139,7 +139,7 @@ fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hol
 #[test]
 fn a_watch_reason_is_its_first_probe_line_past_the_status_header() {
     let probe = |state: &str, out: &str| Watch {
-        evidence: out.into(),
+        probe_output: out.into(),
         ..watch("chain-lag", state, "high", Some(NOW))
     };
     let w = probe(
@@ -1030,7 +1030,7 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
         watch("disk", "OK", "normal", None),
     ];
     ws[0].project = "dotfiles".into();
-    ws[3].place = "nas:/mnt".into();
+    ws[3].place = crate::display::Shown::sub("nas:/mnt");
     let n = |q: &str, s: &str| View::new::<Watch>(q, s, "", "").apply(&ws).len();
     for (s, want) in [("trip", 1), ("error", 1), ("new", 1), ("ok", 1), ("all", 4)] {
         assert_eq!(n("", s), want, "{s}");
@@ -1043,7 +1043,7 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
     assert_eq!(n("zzz", ""), 0);
     let (rows, s) = View::new::<Watch>("", "", "", "").summary(&ws);
     assert_eq!(
-        rows[0].name, "board-open",
+        rows[0].watch, "board-open",
         "no sort keeps the reader's order, worst first"
     );
     let tone = |name: &str| s.states.iter().find(|c| c.name == name).unwrap().tone;
