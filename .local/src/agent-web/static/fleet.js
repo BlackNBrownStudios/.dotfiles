@@ -227,8 +227,8 @@ const STEP_CELLS = {
   action: (t) => td("", `${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}`),
   project: (t) => td("muted", `${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}`),
   by: (t) => td("muted", esc(t.by || "-")),
-  line: (t) => td("wrap", `${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}`),
-  why: (t) => td("wrap muted", cut(t.why || "")),
+  line: (t) => td("wrap", `${cut(shownFull(t.text))}${t.row && shownFull(t.row) !== shownFull(t.text) ? `<div class="muted">=&gt; ${cut(shownFull(t.row))}</div>` : ""}`),
+  why: (t) => td("wrap muted", cut(shownFull(t.why))),
 };
 const stepAttrs = (t) => (t.action === "left" || t.action === "refused" ? ' class="warn"' : "");
 // Each list's columns, cells, what it says with no row on its view, and its rows' attributes.

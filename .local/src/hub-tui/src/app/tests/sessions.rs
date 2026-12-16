@@ -667,7 +667,7 @@ fn the_ranked_sessions_are_read_only_when_their_inner_tab_opens() {
         project: "dotfiles".into(),
         title: hub_core::display::Shown::name("fix the gate"),
         friction: 11,
-        why: "9 nudges".into(),
+        why: hub_core::display::Shown::note("9 nudges"),
         prs_merged: Some(1),
         ..Ranked::default()
     }])));

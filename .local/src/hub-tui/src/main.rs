@@ -474,7 +474,7 @@ fn needs(args: Vec<String>) -> i32 {
         &hub_core::session_actions::System,
     ) {
         Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text);
+            println!("paged ({}): {}", p.priority, p.text.full());
             0
         }
         Ok(None) => 0,
