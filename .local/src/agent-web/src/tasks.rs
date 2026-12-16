@@ -851,6 +851,6 @@ mod tests {
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"
         );
-        assert_eq!(i["rows"][0]["answer"], "file it");
+        assert_eq!(i["rows"][0]["answer"]["text"], "file it");
     }
 }
