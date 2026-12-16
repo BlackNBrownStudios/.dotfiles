@@ -117,8 +117,8 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         t0: AT - 3 * 86_400,
         t1: AT - 2 * 86_400,
         ci: vec![hub_core::lanes::Lane {
-            label: "Checks".into(),
-            sub: "1 run".into(),
+            label: hub_core::display::Shown::name("Checks"),
+            sub: hub_core::display::Shown::sub("1 run"),
             segs: vec![],
         }],
         ..Default::default()

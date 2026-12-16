@@ -233,14 +233,14 @@ fn rows_of(xml: &str, tier: &str, at: &Row) -> Result<(Vec<Row>, usize), String>
     let mut rows = vec![];
     for s in suites {
         for c in s.cases {
-            if !matches!(c.result.as_str(), "passed" | "failed") || c.label == "Cancelled" {
+            if !matches!(c.result.as_str(), "passed" | "failed") || c.nunit_label == "Cancelled" {
                 left += 1;
                 continue;
             }
             rows.push(Row {
                 class: s.suite.clone(),
                 fullname: if c.fullname.is_empty() {
-                    format!("{}.{}", s.suite, c.name)
+                    format!("{}.{}", s.suite, c.test)
                 } else {
                     c.fullname.clone()
                 },
@@ -248,7 +248,7 @@ fn rows_of(xml: &str, tier: &str, at: &Row) -> Result<(Vec<Row>, usize), String>
                 repeat: c.repeat,
                 time: c.time,
                 message: c
-                    .message
+                    .failure_log
                     .lines()
                     .next()
                     .unwrap_or("")

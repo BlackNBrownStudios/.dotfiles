@@ -65,7 +65,7 @@ mod tests {
 
     fn session(what: &str, phase: &str, reds: f64) -> BenchSession {
         BenchSession {
-            name: what.into(),
+            name: hub_core::display::Shown::name(what),
             phase: Some(phase.into()),
             ci_reds: Some(reds),
             ..Default::default()

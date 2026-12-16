@@ -161,7 +161,7 @@ fn vitals_or_why(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'stati
             None => vec![Line::styled(
                 format!(
                     "VITALS    not read: Prometheus {}",
-                    i.error.as_deref().unwrap_or("did not answer")
+                    i.error.as_ref().map_or("did not answer", |e| e.full())
                 ),
                 p.warn(),
             )],
@@ -347,7 +347,7 @@ mod tests {
         assert!(none(page_of(None, vec![], &NO_LIST, p, 80))
             .contains("\nAGENTS\nReading Prometheus...\n"));
         let down = Infra {
-            error: Some("timed out".into()),
+            error: Some(hub_core::display::Shown::note("timed out")),
             ..Default::default()
         };
         assert!(none(page_of(Some(&down), vec![], &NO_LIST, p, 80))

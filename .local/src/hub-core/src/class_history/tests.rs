@@ -31,7 +31,7 @@ fn suite(name: &str, results: &[&str]) -> Suite {
         .iter()
         .enumerate()
         .map(|(i, r)| Case {
-            name: format!("t{i}"),
+            test: format!("t{i}"),
             result: r.to_string(),
             ..Default::default()
         })

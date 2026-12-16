@@ -476,7 +476,7 @@ fn runs(paths: &Paths, name: &str, at: i64, errors: &mut Vec<String>) -> Runs {
                     ledger.display()
                 ));
             }
-            all.into_iter().filter(|j| j.name == name).collect()
+            all.into_iter().filter(|j| j.job == name).collect()
         }
         Err(e) => {
             errors.push(format!("runs: {e}"));
@@ -535,7 +535,7 @@ fn running(state: &Path, name: &str, at: i64) -> Option<Job> {
         err: (n(3), None),
     });
     if let Some(inv) = f.get(1).filter(|v| **v != "-") {
-        j.detail = format!("inv {}", &inv[..inv.len().min(8)]);
+        j.detail = Shown::note(&format!("inv {}", &inv[..inv.len().min(8)]));
     }
     Some(j)
 }

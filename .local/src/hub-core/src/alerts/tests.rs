@@ -570,7 +570,7 @@ fn a_queued_job_no_runner_can_take_is_a_machinery_red_beside_the_down_runners() 
 fn a_source_that_fails_is_an_error_line_never_an_empty_green() {
     let down = Infra {
         ok: false,
-        error: Some("connection refused".into()),
+        error: Some(Shown::note("connection refused")),
         ..Default::default()
     };
     let a = join(
@@ -1169,7 +1169,7 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
         "three lines, in this order"
     );
     // Negative control: the chips differ, so each line took its own.
-    let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
+    let chip = |n: &str| a.health.iter().find(|c| c.domain == n).unwrap().level;
     assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
     let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
     assert_eq!(lines[1], agents);

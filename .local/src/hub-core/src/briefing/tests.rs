@@ -154,7 +154,7 @@ fn a_failed_runner_and_a_six_day_red_read_workers_bad_and_a_stale_count() {
     assert!(b.agents_markdown().contains("| wave-roll | 1 | "));
 
     // Negative control: the same fixture without the failed runner reads ok.
-    i.runs.as_mut().unwrap().retain(|j| j.name != "wave-roll");
+    i.runs.as_mut().unwrap().retain(|j| j.job != "wave-roll");
     assert_eq!(area(&build(&i), "Workers overnight").level, Level::Ok);
 }
 
@@ -323,13 +323,13 @@ fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
 
 fn need(kind: Kind, id: &str, text: &str) -> Need {
     Need {
-        item: None,
+        queue_item: None,
         kind,
         need: home::NeedKind::Ask,
         rank: 0,
         ask: None,
         project: "p".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: id.into(),
         target: None,
         since: Some(NOW - 9 * 3600),
@@ -352,7 +352,7 @@ fn needs_fold_by_kind_in_rank_order() {
     let mut rows: Vec<Need> = (0..9)
         .map(|k| need(Kind::Ask, &format!("ask{k}A"), &format!("Question {k}?")))
         .collect();
-    rows[0].recommend = Some("a".into());
+    rows[0].recommend = Some(Shown::note("a"));
     rows[0].target = Some("lab/s:1".into());
     rows.push(need(
         Kind::Budget,
@@ -373,7 +373,7 @@ fn needs_fold_by_kind_in_rank_order() {
 #[test]
 fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
     let mut ask = need(Kind::Ask, "dNreTJ", "Send the post on mastodon.");
-    ask.recommend = Some("send".into());
+    ask.recommend = Some(Shown::note("send"));
     let session = need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval");
     let queue = need(Kind::Queue, "ar-4381", "Pick the cap");
     let mut sheet = need(Kind::Sheet, "row", "Call the vet");
@@ -406,7 +406,7 @@ fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
 fn a_long_text_is_cut_and_the_id_still_ends_the_line() {
     let long = "Send the post \"Apociseum Mastodon: Screenshot Saturday 2026-11-21\" on mastodon for the studio account before the weekend";
     let mut ask = need(Kind::Ask, "dNreTJ", long);
-    ask.recommend = Some("send it as written, with the screenshot".into());
+    ask.recommend = Some(Shown::note("send it as written, with the screenshot"));
     let line = need_line(&ask, NOW);
     let cap = Role::Next.caps().chars;
     assert!(line.chars().count() <= cap, "{line}");
@@ -431,11 +431,11 @@ fn the_briefing_fixture_passes_its_lint() {
         "dNreTJ",
         "Send the post on mastodon for the studio account.",
     );
-    ask.recommend = Some("send".into());
+    ask.recommend = Some(Shown::note("send"));
     let mut sheet = need(Kind::Sheet, "row", "Call the vet");
     sheet.project = "home".into();
     let mut batched = need(Kind::Ask, "qRsTuV", "Which repo takes the guard?");
-    batched.recommend = Some("dotfiles".into());
+    batched.recommend = Some(Shown::note("dotfiles"));
     batched.ask = Some(levelled("repo"));
     let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one Decisions batch");
     plan.need = home::NeedKind::Plan;
@@ -511,7 +511,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     let ask = |id: &str, text: &str, level: &str, pick: Option<&str>| {
         let mut n = need(Kind::Ask, id, text);
         n.ask = Some(levelled(level));
-        n.recommend = pick.map(String::from);
+        n.recommend = pick.map(Shown::note);
         n
     };
     let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one batch");

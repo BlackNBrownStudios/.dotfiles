@@ -6,10 +6,10 @@ import test from "node:test";
 import { keptAndOnce, page } from "./tabkit.mjs";
 
 // A kept Infra answer whose failure panel only it draws.
-const kept = { "/api/infra": { ok: false, error: "KEPT-INFRA" } };
+const kept = { "/api/infra": { ok: false, error: { role: "note", text: "KEPT-INFRA" } } };
 // An empty table, as each of the inner tabs' own reads answers it.
 const none = { at: 0, rows: [], errors: [], table: { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] } };
-const fresh = { "/api/infra": { ok: false, error: "fresh" }, "/api/builds": none, "/api/pipelines": none, "/api/tests": none, "/api/jobs": none };
+const fresh = { "/api/infra": { ok: false, error: { role: "note", text: "fresh" } }, "/api/builds": none, "/api/pipelines": none, "/api/tests": none, "/api/jobs": none };
 
 for (const [arg, reads] of [
   ["machines", ["/api/infra"]],
@@ -45,7 +45,7 @@ test("moving between Infra's inner tabs reads only the one shown's source, once"
 test("a failed Infra refresh shows above what was read, never a blank", async () => {
   const p = page({ kept });
   await p.show("infra", "machines");
-  await p.answer({ "/api/infra": { ok: false, error: "READ-ONCE" } });
+  await p.answer({ "/api/infra": { ok: false, error: { role: "note", text: "READ-ONCE" } } });
   assert.match(p.el("infra-main").innerHTML, /READ-ONCE/);
   p.run("TABS.infra.refresh()");
   await p.answer({ "/api/infra": 502 });

@@ -815,8 +815,9 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             "CI",
             COUNTED,
             i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
+                .as_ref()
+                .map_or("Prometheus did not answer", Shown::full)
+                .to_string(),
         );
     }
     let down = i.runners_down();

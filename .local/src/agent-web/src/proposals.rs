@@ -154,7 +154,7 @@ mod tests {
         };
         Home {
             proposals: vec![row("aa", "queue"), row("bb", "none")],
-            proposals_head: "2 from 1 stream".into(),
+            proposals_head: hub_core::display::Shown::sub("2 from 1 stream"),
             ..Home::default()
         }
     }

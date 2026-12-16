@@ -99,7 +99,7 @@ fn a_janitor_need_takes_its_id_from_the_key_and_its_text_from_the_newest_line() 
     let h = build_all(Some(&st), None, None, None, NOW);
     let n = h.needs.iter().find(|n| n.kind == Kind::Janitor).unwrap();
     assert_eq!(n.id, "janitor:node a quarantine");
-    assert!(n.text.contains("x3 (06:20Z, 06:50Z, 10:50Z)"));
+    assert!(n.text.full().contains("x3 (06:20Z, 06:50Z, 10:50Z)"));
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn the_waiting_count_is_what_needs_you_lists_and_links_home() {
 fn a_rows_holds_line_says_what_it_holds_and_a_priority_alone_is_just_the_tag() {
     let mut h = build_all(Some(&state()), None, None, None, NOW);
     h.needs[0].score = Some(Score {
-        holds: "session, 2 queued".into(),
+        holds: Shown::note("session, 2 queued"),
         ..Default::default()
     });
     h.needs[1].score = Some(Score {
@@ -719,7 +719,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     assert_eq!(r.area.as_deref(), Some("data"));
     assert_eq!(
         (
-            r.row.as_deref(),
+            r.row_id.as_deref(),
             r.epic.as_deref(),
             r.pr.as_deref(),
             r.pr_url.as_deref()
@@ -747,7 +747,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     );
     let l = &run[1];
     assert_eq!(
-        (l.row.as_deref(), l.epic.as_deref(), l.area.as_deref()),
+        (l.row_id.as_deref(), l.epic.as_deref(), l.area.as_deref()),
         (Some("tr-50"), None, None),
         "a row under no epic has no area, never its own scope"
     );
@@ -762,7 +762,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         (
             bare[0].epic.as_deref(),
             bare[0].area.as_deref(),
-            bare[0].row.as_deref()
+            bare[0].row_id.as_deref()
         ),
         (None, None, Some("tr-9"))
     );
@@ -882,7 +882,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     assert_eq!(score(&h.needs[4]).5, 0);
     let auto = &h.needs[5];
     assert_eq!(score(auto), (false, false, 0, 0, 14_400, 14_400));
-    assert_eq!(auto.recommend.as_deref(), Some("yes"));
+    assert_eq!(auto.recommend.as_ref().map(Shown::full), Some("yes"));
 }
 
 #[test]
@@ -911,7 +911,7 @@ fn a_stopped_dispatch_leads_needs_you_as_one_unscored_line() {
     let top = &h.needs[0];
     assert_eq!(top.kind, Kind::Stopped);
     assert_eq!(top.id, "stopped:fleet-dispatch");
-    assert!(top.text.starts_with("Dispatch stopped 13h: "));
+    assert!(top.text.full().starts_with("Dispatch stopped 13h: "));
     assert_eq!(top.since, Some(NOW - 13 * 3600));
     assert!(top.score.is_none());
     assert_eq!(serde_json::to_value(top).unwrap()["kind"], "stopped");
@@ -975,7 +975,7 @@ fn a_red_now_item_is_routed_not_needed() {
         .routed
         .iter()
         .filter(|n| n.kind == Kind::Red)
-        .map(|n| n.text.as_str())
+        .map(|n| n.text.full())
         .collect();
     assert_eq!(red, ["watch:a"]);
 }
@@ -1151,7 +1151,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let ids: Vec<&str> = open
         .needs
         .iter()
-        .filter(|n| n.text.contains("Security alert"))
+        .filter(|n| n.text.full().contains("Security alert"))
         .map(|n| n.id.as_str())
         .collect();
     assert_eq!(ids, ["ar-9"]);
@@ -1162,7 +1162,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
         !closed
             .needs
             .iter()
-            .any(|n| n.text.contains("Security alert")),
+            .any(|n| n.text.full().contains("Security alert")),
         "{:?}",
         closed.needs
     );
@@ -1204,7 +1204,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
     let chips: Vec<(&str, Level)> = h
         .health
         .iter()
-        .map(|c| (c.name.as_str(), c.level))
+        .map(|c| (c.domain.as_str(), c.level))
         .collect();
     assert_eq!(
         chips,
@@ -1216,7 +1216,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
         ]
     );
     assert_eq!(h.exceptions().count(), 3);
-    let red: Vec<&str> = h.needs.iter().map(|n| n.text.as_str()).collect();
+    let red: Vec<&str> = h.needs.iter().map(|n| n.text.full()).collect();
     assert_eq!(red, ["watch:a", "watch:b"]);
     assert!(h.errors[0].full().starts_with("no fleet state"));
 }
@@ -1225,7 +1225,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
 fn a_failed_prometheus_read_is_an_error_not_a_green_strip() {
     let i = Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let h = build(Some(&state()), None, None, Some(&i), NOW);
@@ -1450,7 +1450,7 @@ fn a_chip_sends_its_level_and_the_tone_of_that_level() {
         (Level::Nodata, "nodata", "neutral"),
     ] {
         let c = Chip {
-            name: "ci".into(),
+            domain: "ci".into(),
             level,
         };
         assert_eq!(

@@ -882,7 +882,7 @@ fn runner_run_rows(r: &Runner, p: Palette, now: i64) -> Vec<Vec<Cell>> {
                 j.started.map_or("-".into(), |t| clock(t, now)).into(),
                 j.secs.map_or("-".into(), |x| dur_secs(x as f64)).into(),
                 cell(result, style),
-                cell(j.detail.clone(), p.dim()),
+                cell(j.detail.full(), p.dim()),
             ]
         })
         .collect()

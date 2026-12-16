@@ -24,13 +24,17 @@ const flow = Object.assign(el(), { addEventListener: (ev, f) => { (on[ev] ??= []
 const doc = { getElementById: (id) => (id === "q-inbox" ? panel : id === "flow" ? flow : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
 const NOW = Math.floor(Date.now() / 1000);
 
+// hub_core::intake_review::Line as served: `text` and `held` are Shown notes, `written` the raw
+// line less its bullet (what File as starts from).
+const note = (text) => (text == null ? null : { role: "note", text });
+const line = (l) => ({ ...l, words: l.text, text: note(l.text), held: note(l.held), written: l.raw.replace(/^[-* ]+/, "").replace(/^\[ \] /, "") });
 const LINES = [
   { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: { role: "note", text: "file on dotfiles: fix(waybar): x" }, off: false },
   { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
   { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false },
   { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
   { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
-];
+].map(line);
 // hub_core::table's summary as agent-web sends it beside the page of rows: the columns are
 // hub_core::tasks::Row's, in its order (the ones this table labels, and lane for its facet).
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "title" ? "lead" : "" });
@@ -50,7 +54,7 @@ const REVIEW = {
   ],
   // /api/tasks/inbox: a tasks row per line, the line itself its `detail`.
   stage: "inbox",
-  rows: LINES.map((l, i) => ({ key: `l${i}`, stage: "inbox", title: { role: "title", text: l.text }, project: l.lane == null ? null : l.from, lane: l.lane ?? null, source: l.source, detail: l })),
+  rows: LINES.map((l, i) => ({ key: `l${i}`, stage: "inbox", title: { role: "title", text: l.words }, project: l.lane == null ? null : l.from, lane: l.lane ?? null, source: l.source, detail: l })),
   table: TABLE,
   live: ["0123456789", "abcdefabcd"],
 };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::display::Shown;
 use crate::home;
 use crate::prom;
 use crate::queue::{Item, State};
@@ -840,7 +841,7 @@ fn a_red_main_is_critical_and_leads() {
 #[test]
 fn no_prometheus_says_so_and_keeps_what_it_can_read() {
     let inf = Infra {
-        error: Some("cannot read https://p".into()),
+        error: Some(Shown::note("cannot read https://p")),
         ..Infra::default()
     };
     let p = phone(&state(), None, Some(&inf));

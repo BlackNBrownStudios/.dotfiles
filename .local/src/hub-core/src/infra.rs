@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::alertmanager::{self, Firing};
 use crate::ci::{self, Ci};
+use crate::display::Shown;
 use crate::home::{Chip, Level, ALWAYS, DOMAINS};
 use crate::jobpods::{self, JobPod};
 use crate::machines::{self, Machine, Pool};
@@ -134,11 +135,11 @@ pub const OPTIONAL: &[&str] = &[
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Kpi {
     pub name: &'static str,
-    pub value: String,
+    pub value: Shown,
     /// The line under the value.
-    pub detail: String,
+    pub detail: Shown,
     /// The detail with the rollup that gave the hue, the tile's second line on the web.
-    pub sub: String,
+    pub sub: Shown,
     /// The rollup's verdict on its domain; none for a count that gives no verdict (no tone: blue).
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Option<Level>,
@@ -158,7 +159,7 @@ impl Kpi {
 pub struct Infra {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// When Prometheus was asked, unix seconds.
     pub at: u64,
     /// Grafana's base URL, for the boards' links: `CC_GRAFANA_URL` is a dashboard link (the
@@ -244,7 +245,7 @@ fn prometheus() -> Infra {
     let base = match prom::base() {
         Ok(b) => b,
         Err(e) => {
-            out.error = Some(e);
+            out.error = Some(Shown::note(&e));
             return out;
         }
     };
@@ -293,7 +294,7 @@ pub fn judge(out: &mut Infra, mut errors: Vec<String>) {
         errors.push("no cc:* series (recording rules not loaded?)".into());
     }
     out.ok = errors.is_empty();
-    out.error = (!errors.is_empty()).then(|| errors.join("; "));
+    out.error = (!errors.is_empty()).then(|| Shown::note(&errors.join("; ")));
 }
 
 /// A GitHub read the CI rows rest on that failed (`Infra::github_gap`).
@@ -358,13 +359,15 @@ impl Infra {
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
         let tile = |name: &'static str, value: String, detail: String, rollup: String, level| Kpi {
             name,
-            value,
-            sub: [detail.as_str(), rollup.as_str()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join("; "),
-            detail,
+            value: Shown::note(&value),
+            sub: Shown::sub(
+                &[detail.as_str(), rollup.as_str()]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            detail: Shown::note(&detail),
             level,
             href: None,
         };
@@ -478,7 +481,7 @@ impl Infra {
 
     /// The job pod by this name, if a runner is one.
     pub fn pod(&self, name: &str) -> Option<&JobPod> {
-        self.pods.iter().find(|p| p.name == name)
+        self.pods.iter().find(|p| p.pod == name)
     }
 
     /// One query's series, or none.
@@ -657,7 +660,7 @@ impl Infra {
     pub fn health(&self) -> Vec<Chip> {
         let v = self.cc_values();
         let chip = |d: &str, s: Option<f64>| Chip {
-            name: d.into(),
+            domain: d.into(),
             level: Level::of(s),
         };
         let known = DOMAINS.iter().filter_map(|d| {
@@ -743,7 +746,7 @@ mod tests {
         assert_eq!(by("WATCHES").level, Some(Level::Red));
         assert_eq!(by("WATCHES").href, Some("#alerts/watches"));
         assert_eq!(by("NODES").href, None);
-        assert!(by("WATCHES").sub.ends_with("watches rollup RED"));
+        assert!(by("WATCHES").sub.full().ends_with("watches rollup RED"));
         // Sessions give a count and no verdict, from state.json, and name a host it could not read.
         assert_eq!(by("SESSIONS").value, "3/5");
         assert_eq!(by("SESSIONS").level, None);
@@ -772,7 +775,7 @@ mod tests {
             ],
         );
         let h = i.health();
-        let names: Vec<_> = h.iter().map(|c| c.name.as_str()).collect();
+        let names: Vec<_> = h.iter().map(|c| c.domain.as_str()).collect();
         // printer is no DOMAINS entry: it follows the strip rather than going missing.
         assert_eq!(names, ["k3s", "ci", "projects", "prod", "printer"]);
         assert_eq!(h[4].level, Level::Ok);
@@ -897,9 +900,9 @@ mod tests {
     fn a_kpi_sends_a_tone_only_with_a_verdict() {
         let kpi = |level| Kpi {
             name: "CI",
-            value: "5".into(),
-            detail: String::new(),
-            sub: String::new(),
+            value: Shown::note("5"),
+            detail: Shown::default(),
+            sub: Shown::default(),
             level,
             href: None,
         };
