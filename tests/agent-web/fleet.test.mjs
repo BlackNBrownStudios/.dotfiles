@@ -199,7 +199,7 @@ test("a runner row opens its page on Sessions' Runners, and a lead counts the se
   const h = box.innerHTML;
   assert.match(h, /<tr class="wr" data-href="#sessions\/runners\/fleet-dispatch"><td class="muted">lead<\/td>/);
   assert.match(h, /<a class="tl" href="#sessions\/runners\/ask-judge">ask-judge<\/a>/);
-  assert.match(h, /<td class="bad">failed<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Failed<\/span><\/td>/);
   assert.match(h, /<td class="muted"><div class="c12" title="2 sessions">2 sessions<\/div><\/td>/);
   assert.doesNotMatch(h, /data-fold|#sessions\/lab/, "no fold and no session rows: the sessions are the Sessions inner tab's");
   // A row the server sent no link for draws its text and opens nothing.
@@ -230,7 +230,7 @@ test("a held runner reads red and the held chip counts it", () => {
   vm.runInContext("fst", ctx).data = { ...fleetData, who: [held], table: table({ states: [{ name: "all", n: 1 }, { name: "held", n: 1 }] }) };
   ctx.renderRunners();
   const h = box.innerHTML;
-  assert.match(h, /<td class="bad">held<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Held<\/span><\/td>/);
   assert.match(h, /data-ts="held"><span class="tl">held<\/span><span class="tv">1</);
 });
 
@@ -491,6 +491,7 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const page = runnerPage("inbox-triage", { shown: 1, activity: [0, 1, 2].map(act) });
   const h = await openPage("inbox-triage", { "inbox-triage": page });
   assert.match(h, /line 0/);
+  assert.match(h, /<span class="cchip state ok">WORKED<\/span>/, "an activity outcome is a green pill");
   assert.doesNotMatch(h, /line 1/, "the activity stops at the server's page");
   for (const pre of ["ur", "ua", "uc", "us"]) assert.match(h, new RegExp(`<div data-tbl="${pre}">`), pre);
   assert.match(h, /rows 1-1 of 3<\/span><\/nav>/, "a list longer than its page carries a pager");
@@ -628,8 +629,8 @@ test("COST 24H is a runner's dollars linking to Costs, and none is a dash, never
   ctx.renderRunners();
   const h = box.innerHTML;
   assert.match(h, />cost 24h<\/button><\/th>/);
-  assert.match(h, /<td class="bad">failed<\/td><td class="n"><a href="#costs">\$4\.50<\/a><\/td>/);
-  assert.match(h, /<td class="muted">idle<\/td><td class="n">-<\/td>/, "a runner with no spend reads -");
+  assert.match(h, /<td><span class="cchip state bad">Failed<\/span><\/td><td class="n"><a href="#costs">\$4\.50<\/a><\/td>/);
+  assert.match(h, /<td><span class="cchip state">Idle<\/span><\/td><td class="n">-<\/td>/, "a runner with no spend reads -");
   vm.runInContext("fst", ctx).data = { ...fleetData, who: fleetData.who.map((r) => ({ ...r, cost_estimated: r.cost_24h != null })) };
   ctx.renderRunners();
   assert.match(box.innerHTML, /<a href="#costs">~\$4\.50<\/a>/, "an estimated figure is marked on the screen");

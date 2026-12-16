@@ -239,8 +239,8 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
   const main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
   assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
-  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
-  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider has no tone and a dash");
+  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td><span class="cchip state bad">Incident<\/span><\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td><span class="cchip state ok">Ok<\/span><\/td><td class="wrap">-<\/td>/, "an ok provider is a green pill and a dash");
   ist.data = { ok: false, error: "no answer", providers: providers() };
   run(`renderInfra()`);
   assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
@@ -333,6 +333,13 @@ test("a machine page for a name no machine has says so, from the server's 404", 
   const h = drawPage("machines/nope", null, "Could not read infra (HTTP 404): no machine named nope. Retry, or check the agent-web log.");
   assert.match(h, /<div class="kb-card err">[^<]*no machine named nope/);
   assert.match(h, /href="#infra\/machines">All machines<\/a>/);
+});
+
+test("a machine page's firing alert draws its severity and state as pills (rule 4)", () => {
+  const alerts = tbl([{ sev: "critical", sev_level: "bad", what: sh("disk full"), source: "prometheus", since: 1700000000, state: "firing", state_level: "bad" }], ["sev", "what", "source", "since", "state"]);
+  const h = drawPage("machines/aws-burst-1", machinePage({ tables: { alerts } }));
+  assert.match(h, /<td><span class="cchip state bad">Critical<\/span><\/td><td class="wrap">disk full<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Firing<\/span><\/td><\/tr>/);
 });
 
 test("a machine page with no reading says why, in amber", () => {

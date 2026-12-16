@@ -66,7 +66,7 @@ const D_LISTS = {
       kind: (i) => `<td>${esc(i.kind)}</td>`,
       item: (i) => `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>`,
       review: (i) => `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>`,
-      state: (i) => `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td>`,
+      state: (i) => `<td>${statePill(i.state, i.state === "sent" ? "ok" : i.state === "review" ? "warn" : "neutral")}</td>`,
       result: (i) => `<td>${pDash(i.results)}</td>`,
     },
   },
@@ -96,7 +96,7 @@ const D_LISTS = {
 
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
-    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
+    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${levelClass(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div data-plist="outbound"></div>`
