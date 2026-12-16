@@ -56,9 +56,10 @@ done
 # match's child, it runs the next match on PATH instead of the first.
 for n in "${names[@]}"; do
   [[ -e $dir/shims/$n ]] && continue
-  mapfile -t reals < <(type -a -P -- "$n" | awk '!seen[$0]++')
+  reals=()
+  while IFS= read -r f; do [[ " ${reals[*]} " == *" $f "* ]] || reals+=("$f"); done < <(type -a -P -- "$n")
   (( ${#reals[@]} )) || continue
-  v=PATH_TRACE_$(tr -c 'A-Za-z0-9_\n' _ <<<"$n")
+  v=PATH_TRACE_${n//[^A-Za-z0-9_]/_}
   {
     printf '%s\n' '#!/usr/bin/env bash' 's=$EPOCHREALTIME d=${PATH_TRACE_DEPTH:-0}' # mechanism: the depth the calling shim passes down, none above COMMAND
     printf '(( d < %d )) || { echo "path-trace: %s nested %d deep, stopped" >&2; exit 126; }\n' "$MAX_DEPTH" "${n//[^A-Za-z0-9_.-]/_}" "$MAX_DEPTH"
