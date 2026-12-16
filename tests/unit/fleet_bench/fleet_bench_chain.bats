@@ -1215,7 +1215,7 @@ counts_one() {
   BENCH_NOW=$T0 run "$SUBJECT" chain --json
   assert_success
   run grep -v -- --keys "$SANDBOX/lists"
-  assert_output "list --json --state all --since $(date -d "@$((T0 - 8 * 86400))" +%F)"
+  assert_output "list --json --cached --state all --since $(date -d "@$((T0 - 8 * 86400))" +%F)"
   # NEGATIVE CONTROL: the month of headers still lists on its own
   grep -q -- '--keys' "$SANDBOX/lists"
 }

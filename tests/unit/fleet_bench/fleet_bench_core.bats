@@ -60,7 +60,7 @@ load 'common'
   cat > "$SANDBOX/bin/agent-queue" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$n"
-if [ "\$*" = "list --json --state all --since $d8" ]; then cat "$SANDBOX/listing"; else jq -cn --arg s "own \$*" '{slug: \$s}'; fi
+if [ "\$*" = "list --json --cached --state all --since $d8" ]; then cat "$SANDBOX/listing"; else jq -cn --arg s "own \$*" '{slug: \$s}'; fi
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
   slugs() { bench_read queue_view "$@" | jq -r .slug | paste -sd' '; }
@@ -70,9 +70,9 @@ EOF
   }
   BENCH_QUEUE_SINCE=$d8 run with_reads views
   assert_success
-  assert_output "$(printf '%s\n' 'q r' 'q r d0' 'd0 d3' 'q r d0 d3 d8' "own list --json --state done --since $d10" "own list --json --state done --keys slug --since $d3" "own list --json --state done --date $d3")"
+  assert_output "$(printf '%s\n' 'q r' 'q r d0' 'd0 d3' 'q r d0 d3 d8' "own list --json --cached --state done --since $d10" "own list --json --cached --state done --keys slug --since $d3" "own list --json --cached --state done --date $d3")"
   run cat "$n"
-  assert_output "$(printf '%s\n' "list --json --state all --since $d8" "list --json --state done --since $d10" "list --json --state done --keys slug --since $d3" "list --json --state done --date $d3")"
+  assert_output "$(printf '%s\n' "list --json --cached --state all --since $d8" "list --json --cached --state done --since $d10" "list --json --cached --state done --keys slug --since $d3" "list --json --cached --state done --date $d3")"
   # NEGATIVE CONTROL: outside a chain count each view lists on its own
   : > "$n"
   run with_reads views
