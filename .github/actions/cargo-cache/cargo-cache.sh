@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# cargo-cache.sh - the cargo cache of tests.yml's rust and notes jobs, kept in the LAN registry.
+# cargo-cache.sh - the cargo cache of tests.yml's rust and notes jobs, and queue-bin's fleet fronts
+# (.github/actions/fleet-bin), kept in the LAN registry.
 #
 #   cargo-cache.sh paths                      the cached paths, one a line (actions/cache reads them too)
 #   cargo-cache.sh pick <key> <restore-keys>  tag names on stdin; prints the tag a restore takes and
 #                                             "exact" or "prefix", nothing when none fits
 #   cargo-cache.sh lookup|restore|save        env REGISTRY (host:port), PASSWORD (login `ci`), KEY,
 #                                             RESTORE_KEYS; lookup and restore write cache-hit to $GITHUB_OUTPUT
+# Env CACHE_NAME picks the cache (default cargo-target, the repo kblab-ci/dotfiles/<name>),
+# CACHE_PATHS replaces the paths (one a line), and CACHE_DIR is where a restore unpacks and a save
+# packs from (default the workspace).
 #
-# The cache is an OCI image under kblab-ci/dotfiles/cargo-target whose one layer is a tar.gz of the
+# The cache is an OCI image under kblab-ci/dotfiles/<name> whose one layer is a tar.gz of the
 # paths, moved with curl over the registry's HTTP API, so the runner needs no docker and the layer is
 # never stored twice. A tag is <prefix>-<UTC stamp>-<key>, each a 16-hex sha256 of RESTORE_KEYS and
 # KEY (a tag holds 128 characters, a key about 150): an exact restore takes the newest tag of the
-# key, a prefix restore the newest of the restore-keys, as actions/cache does. cache-hit is true only
-# for an exact key. The registry's retention keeps a repo's 3 newest tags and any pulled in 7 days
-# (home-config apps/ci-registry).
+# key, a prefix restore the newest of the restore-keys (none when they are empty), as actions/cache
+# does. cache-hit is true only for an exact key. The registry's retention keeps a repo's 3 newest
+# tags and any pulled in 7 days (home-config apps/ci-registry).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
 # Why: actions/cache on a pool pod fetched the ~500 MB cache from Azure blob storage over the
@@ -21,7 +25,8 @@
 # one stalled GET ("The operation cannot be completed in timeout.", ar-5867).
 set -euo pipefail
 
-NAME=kblab-ci/dotfiles/cargo-target
+NAME=kblab-ci/dotfiles/${CACHE_NAME:-cargo-target}
+DIR=${CACHE_DIR:-${GITHUB_WORKSPACE:-.}}
 EMPTY='sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a'  # the OCI empty config, "{}"
 
 h16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
@@ -34,13 +39,19 @@ pick_tag() {
   tag=$(grep -E -- "-$k\$" <<<"$all" | tail -n 1 || true)
   if [ -n "$tag" ]; then
     echo "$tag exact"
-  else
+  elif [ -n "$2" ]; then
     tag=$(grep -E -- "^$p-" <<<"$all" | tail -n 1 || true)
     [ -z "$tag" ] || echo "$tag prefix"
   fi
 }
 
-paths() { printf '%s\n' .cargo-ci/registry .cargo-ci/git '.local/src/*/target'; }
+paths() {
+  if [ -n "${CACHE_PATHS-}" ]; then
+    grep -v '^[[:space:]]*$' <<<"$CACHE_PATHS"
+  else
+    printf '%s\n' .cargo-ci/registry .cargo-ci/git '.local/src/*/target'
+  fi
+}
 
 [ "${1-}" = paths ] && { paths; exit 0; }
 [ "${1-}" = pick ] && [ $# -eq 3 ] && { pick_tag "$2" "$3"; exit 0; }
@@ -106,7 +117,7 @@ cache_fetch() {
     miss "fetching $tag failed after $((SECONDS - start)) s: $(tail -n 1 "$tmp/err")"
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
-  tar -xzf "$tmp/layer.tgz" -C "${GITHUB_WORKSPACE:-.}" 2>"$tmp/err" || miss "unpacking $tag failed: $(tail -n 1 "$tmp/err")"
+  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(tail -n 1 "$tmp/err")"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
@@ -126,7 +137,7 @@ upload() {
 cache_save() {
   local start=$SECONDS have=() p digest size tag
   shopt -s nullglob
-  cd "${GITHUB_WORKSPACE:-.}"
+  cd "$DIR"
   # shellcheck disable=SC2046  # the globs in paths are meant to expand here
   for p in $(paths); do
     if [ -e "$p" ]; then have+=("$p"); fi

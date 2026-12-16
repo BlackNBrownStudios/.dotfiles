@@ -455,7 +455,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base restores and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 7 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base cargo restores, queue-bin's fleet-bin restore and save, and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -469,7 +469,8 @@ kinds() {
   run grep -c "runner.environment == 'self-hosted'" "$ACT"
   assert_output "1"
   CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache"
-  run grep -lE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$CC/action.yml" "$CC/cargo-cache.sh"
+  FB="$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin"
+  run grep -lE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' "$CC/action.yml" "$CC/cargo-cache.sh" "$FB/action.yml" "$FB/fleet-bin.sh"
   assert_failure
   assert_output ''
   run grep -c "runner.environment == 'self-hosted'" "$CC/action.yml"
