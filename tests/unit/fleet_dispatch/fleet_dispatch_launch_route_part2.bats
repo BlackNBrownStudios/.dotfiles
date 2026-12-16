@@ -219,14 +219,16 @@ echo $! > "$NOTES_FIXTURE/wt-child.pid"
 echo in > "$NOTES_FIXTURE/in.wt"
 wait'
   local kpid wt_pid child_pid srv_pid
-  INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  # Its own session, so a kick that never returns (the base, unbounded) dies whole: an orphaned child of it
+  # (the wake inotifywait) holds bats's output open and the run hangs until its job guard.
+  INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 setsid "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   kpid=$!
-  timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill "$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
+  timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill -9 -- -"$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
   wt_pid=$(cat "$NOTES_FIXTURE/wt.pid")
   child_pid=$(cat "$NOTES_FIXTURE/wt-child.pid")
   assert_equal "$(cat "$NOTES_FIXTURE/lock.held" 2>/dev/null)" held
   if ! timeout 10 tail --pid="$kpid" -f /dev/null; then
-    kill -9 "$kpid" "$wt_pid" "$child_pid" 2>/dev/null || true
+    kill -9 -- -"$kpid" "$wt_pid" "$child_pid" 2>/dev/null || true
     wait "$kpid" 2>/dev/null || true
     fail "wedged local wt new was not killed at DISPATCH_START_WT_S and held the dispatch lock: $(cat "$SANDBOX/kick.out")"
   fi
