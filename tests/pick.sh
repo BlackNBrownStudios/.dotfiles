@@ -29,8 +29,9 @@
 # With PICK_FN_MAP=<map> (tests/fn-trace.sh's function trace map of a full run, which tests.yml's weights
 # job reads from main's newest `fn-trace` artifact), a unit or integ change to fleet-dispatch or
 # agent-queue bash made only inside functions picks the tests whose traced run called a changed function,
-# or a function whose body names one that changed since the map, plus the static pick of the rest of
-# the change; a test changed since the map or not traced is read as before, and a change the map
+# or a function whose body names one that changed since the map, the tests whose code or helpers name
+# a changed file (they read it as text, which no trace shows), and the static pick of the rest of the
+# change; a test changed since the map or not traced is read as before, and a change the map
 # cannot speak for (top-level code, a function the map lacks) falls back to the read with a line
 # saying why (test_pick_trace in .local/lib/test-pick.sh). Why: a one-line change to start.sh's
 # land_brief picked 81 fleet_dispatch files, since `fleet-dispatch run` reaches it statically (plan
@@ -393,9 +394,15 @@ fi
 picked=$(
   cd "$DIR"
   if [ -n "$trace" ]; then
+    # A test that names a changed file reads it as text or sources it, which no trace shows: its own
+    # code or a helper beside it (a .bash file it may load), comments left out.
+    named_dirs=
+    for d in $(printf '%s\n' $all | sed 's#/[^/]*$##' | sort -u); do
+      ! compgen -G "$d/*.bash" >/dev/null || ! cat "$d"/*.bash | uncomment | grep -qE "$_TEST_PICK_TRACE_NAMED" || named_dirs+=$d$'\n'
+    done
     for t in $all; do
       grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && continue
-      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || { [ -n "$_TEST_PICK_TRACE_NAMED" ] && grep -qE "$_TEST_PICK_TRACE_NAMED" "$t"; }; then
+      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || uncomment <"$t" | grep -qE "$_TEST_PICK_TRACE_NAMED"; then
         echo "$t"
       elif [ -n "$_TEST_PICK_TRACE_REST" ] && test_picked "$_TEST_PICK_TRACE_REST" "tests/$t" <"$t"; then
         echo "$t"

@@ -1345,6 +1345,15 @@ _test_pick_trace_sums() {
       END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
 }
 
+# _test_pick_trace_names: for each scope file on stdin, the words a test that reads it as text names it
+# by: a .sh file's name (start.sh), an entry's path in its tool (fleet-dispatch/fleet-dispatch), and a
+# glob over its directory (fleet-dispatch/lib/*, as dispatch_doc.bats greps lib/*.sh for verbs).
+_test_pick_trace_names() {
+  sed 's#^\.local/src/##' | awk -F/ 'NF {
+    d = $0; sub(/\/[^\/]*$/, "", d); print d "/*"
+    if ($NF ~ /\.sh$/) print $NF; else print $0 }'
+}
+
 # _test_pick_trace_read <map> <dir>: the map against HEAD, run in <dir> (its sums and tests files) with
 # PICK_S0 the changed functions, `<file>\t<func>` a line. Prints `S <test>` for each test the map cannot
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
@@ -1408,8 +1417,8 @@ _test_pick_trace_read() {
 # every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
 # _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never
 # traced, or marked by the map, which the read above judges against the whole change) and
-# _TEST_PICK_TRACE_NAMED (one ERE for the changed .sh files' names: a test that names one reads or
-# sources it) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
+# _TEST_PICK_TRACE_NAMED (one ERE for the ways a test names a changed file, _test_pick_trace_names: a
+# test that names one reads or sources it, which no trace shows) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
 test_pick_trace() {
   local changed=$1 map=$2 l names s0="" covered="" dir out
   _TEST_PICK_TRACE_WHY="" _TEST_PICK_TRACE_REST=$changed _TEST_PICK_TRACE_HIT="" _TEST_PICK_TRACE_STALE="" _TEST_PICK_TRACE_NAMED="" _TEST_PICK_TRACE_COVERED=""
@@ -1437,5 +1446,5 @@ test_pick_trace() {
   _TEST_PICK_TRACE_STALE=$(sed -n 's/^S\t//p' <<<"$out" | sort -u)
   _TEST_PICK_TRACE_COVERED=$covered
   _TEST_PICK_TRACE_REST=$(grep -vxFf <(printf '%s' "$covered") <<<"$changed" || true)
-  _TEST_PICK_TRACE_NAMED=$(grep '\.sh$' <<<"$covered" | sed 's#.*/##' | sort -u | _test_pick_word_re .) || true
+  _TEST_PICK_TRACE_NAMED=$(_test_pick_trace_names <<<"$covered" | sort -u | _test_pick_word_re) || true
 }

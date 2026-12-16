@@ -8,8 +8,10 @@ load 'pick'
 
 fix_commit() { git -C "$FIX" -c user.name=t -c user.email=t@t commit -qam "$1"; }
 
-# The fixture: four tests, two that run `fleet-dispatch run` (only run_land.bats reaches land_brief),
-# one that runs `status`, one that runs nothing; and its traced run, as tests/run-bats.sh FN_TRACE sets it up.
+# The fixture: five tests, two that run `fleet-dispatch run` (only run_land.bats reaches land_brief),
+# one that runs `status`, one that reads the libs as text (doc.bats, as dispatch_doc.bats greps them for
+# verbs), one that runs nothing and names start.sh only in a comment; and its traced run, as
+# tests/run-bats.sh FN_TRACE sets it up.
 fix_init() {
   local t
   FIX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/repo" TRACE="$BATS_TEST_TMPDIR/trace"
@@ -37,11 +39,12 @@ EOF
   printf '@test "l" {\n  run fleet-dispatch run --land\n}\n' >"$FIX/tests/unit/fleet_dispatch/run_land.bats"
   printf '@test "p" {\n  run fleet-dispatch run\n}\n' >"$FIX/tests/unit/fleet_dispatch/run_plain.bats"
   printf '@test "s" {\n  run fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/status.bats"
-  printf '@test "o" {\n  run true\n}\n' >"$FIX/tests/unit/other.bats"
+  printf '@test "d" {\n  grep -h "^  run)" "$BATS_TEST_DIRNAME"/../../../.local/src/fleet-dispatch/lib/*.sh\n}\n' >"$FIX/tests/unit/fleet_dispatch/doc.bats"
+  printf '# start.sh is not read here\n@test "o" {\n  run true\n}\n' >"$FIX/tests/unit/other.bats"
   git -C "$FIX" init -q -b main
   git -C "$FIX" add -A
   git -C "$FIX" -c user.name=t -c user.email=t@t commit -qm base
-  for t in fleet_dispatch/run_land:"run --land" fleet_dispatch/run_plain:run fleet_dispatch/status:status other:; do
+  for t in fleet_dispatch/run_land:"run --land" fleet_dispatch/run_plain:run fleet_dispatch/status:status fleet_dispatch/doc: other:; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     BATS_TEST_FILENAME="$FIX/tests/unit/${t%%:*}.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
       BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" bash -c '[ -z "$1" ] || "$0" $1' "$FIX/.local/src/fleet-dispatch/fleet-dispatch" "${t#*:}"
@@ -61,7 +64,7 @@ EOF
   BATS_TEST_FILENAME=/elsewhere/x.bats PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" \
     bash "$FIX/.local/src/fleet-dispatch/fleet-dispatch" status
   run ls "$TRACE"
-  assert_equal "${#lines[@]}" 4
+  assert_equal "${#lines[@]}" 5
 }
 
 @test "the map has each traced test's calls, each scope function's sum, and marks a test it cannot see into" {
@@ -87,7 +90,8 @@ EOF
   fix_commit land
   PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
   assert_success
-  assert_output unit/fleet_dispatch/run_land.bats
+  # run_land.bats ran land_brief; doc.bats reads lib/*.sh as text, which no trace shows.
+  assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats)"
   [[ "$stderr" == *"the function trace map"*"speaks for the change to 1 traced files"* ]]
   # The negative control: the read alone takes both tests that run the verb.
   run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
