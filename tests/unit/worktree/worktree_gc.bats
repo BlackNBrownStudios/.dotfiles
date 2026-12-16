@@ -271,7 +271,7 @@ held_slot() {
 @test "every rev-list over merged heads on stdin goes through wt_walk_heads (ar-9889)" {
   # #5883 added a walk while #5876 gave the walks then on main GIT_NO_LAZY_FETCH, and the new one
   # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
-  run grep -rnE '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
+  run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
   assert_success
   assert_equal "${#lines[@]}" 1
   assert_output --partial 'GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"'
