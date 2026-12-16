@@ -297,7 +297,7 @@ mod tests {
         // A post with no title still shows who is unknown, not an empty field.
         assert_eq!(
             janitor(
-                &"{\"time\":1797399999,\"event\":\"message\",\"message\":\"NEEDS YOU: x\"}\n",
+                "{\"time\":1797399999,\"event\":\"message\",\"message\":\"NEEDS YOU: x\"}\n",
                 NOW
             )[0]["who"],
             "?"
