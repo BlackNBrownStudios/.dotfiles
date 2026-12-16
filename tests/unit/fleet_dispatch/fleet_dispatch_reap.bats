@@ -751,6 +751,17 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
 }
 
+@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored, as the unit runs it, and logs nothing (ar-9637)" {
+  # systemd starts the runner with SIGPIPE ignored: a writer piped into grep -q got EPIPE once grep left on its
+  # match, logged "Broken pipe", and pipefail read the live gap as none.
+  local -A seen=([inboxes]='' [inbox]='' [asks]='')
+  seen["outbox "]=$'7\tfix(ui): lobby join button #p:game #of/gm-6\n'"$(seq -f 'filler line %06g' 1 20000)"
+  ( trap '' PIPE; set -o pipefail; epic_gaps_live '' gm-6 ) 2>"$BATS_TEST_TMPDIR/err" || fail "a live gap read as none: $(cat "$BATS_TEST_TMPDIR/err")"
+  [ ! -s "$BATS_TEST_TMPDIR/err" ] || fail "it logged: $(cat "$BATS_TEST_TMPDIR/err")"
+  # NEGATIVE CONTROL: an epic no line names has no live gap
+  ! ( trap '' PIPE; set -o pipefail; epic_gaps_live '' gm-60 ) || fail "gm-60 read as live"
+}
+
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/lab/game" && : > "$SANDBOX/lab/game/playtest.md"
