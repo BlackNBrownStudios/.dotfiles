@@ -215,7 +215,7 @@ load 'fleet_dispatch_reap_pr'
 
 
 @test "reap: a spent PR whose ask agent-ask refuses keeps its old stamp, so the next pass asks (ar-9811)" {
-  local h1=1111111111111111111111111111111111111111 real id
+  local h1=1111111111111111111111111111111111111111 real id old
   pr_item OPEN
   run cmd_reap
   real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
@@ -235,30 +235,35 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called 'ptask game --agent add'
 }
 
-
 # 2026-12-15: agent-ask post ran the judge inline, which answered retry seconds after each ask; the answer went to the
 # asker's stderr only and no delivery ran, so ar-8863 sat in review, asked every pass, and was never requeued (ar-9893).
 @test "reap: a spent PR whose ask the judge answers at post goes back queued with its answer, once (ar-9893)" {
-  local h1=1111111111111111111111111111111111111111 real id
+  local h1=1111111111111111111111111111111111111111 real id old
   pr_item OPEN
   run cmd_reap
   real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
-  stub agent-ask "if [ \"\$1\" = post ] && [ -e '$NOTES_FIXTURE/ask.judge' ]; then id=\$('$real' \"\$@\" | tail -n 1) || exit; '$real' answer --by judge \"\$id\" retry >/dev/null 2>&1 || exit; echo \"\$id\"; exit 0; fi; exec '$real' \"\$@\""
+  # the judge as answer_live runs it: a gate gets its recommend at post, an approval waits for the human
+  stub agent-ask "if [ \"\$1\" = post ] && [ -e '$NOTES_FIXTURE/ask.judge' ] && [[ \" \$* \" != *' --kind approval '* ]]; then id=\$('$real' \"\$@\" | tail -n 1) || exit; '$real' answer --by judge \"\$id\" retry >/dev/null 2>&1 || exit; echo \"\$id\"; exit 0; fi; exec '$real' \"\$@\""
   touch "$NOTES_FIXTURE/ask.judge"
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, requeued with ask $id's answer (retry))"
   refute_output --partial 'left in review'
   assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
-  # delivered once: a later pass neither asks again nor tags it twice
-  run cmd_reap
-  refute_output --partial 'asked about queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.tags | split(" ")[] | select(. == $t)] | length')" 1
-  # NEGATIVE CONTROL: an ask nobody answered parks the item in waiting/ on it, untagged
-  rm "$NOTES_FIXTURE/ask.judge"
-  agent-queue set fix-crash fix_human= fix_tries= ask= "tags=" >/dev/null
-  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  # its retry fails at the same head after the session rewrote its tags: the answer is not delivered again, and the
+  # ask goes to the human as an approval the judge leaves alone, parking the item on it
+  old=$id
+  agent-queue set fix-crash tags=cleanup >/dev/null
+  fix_ended "$h1" FAIL; run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
+  refute_output --partial "requeued with ask $old"
   assert_output --partial "ask $id, waiting on ask $id)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags // "" | test("ask:"))] | join("|")')" "waiting|false"
+  assert_equal "$(agent-ask show "$id" | sed -n 's/^\(kind\|status\): //p' | paste -sd'|')|$(agent-queue show fix-crash --json | jq -r .state)" "approval|pending|waiting"
+  # an answered ask the item was requeued after is delivered already: park_on_ask delivers it no second time
+  # (answered long before its delivery: the test runs both within one second)
+  sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
+  agent-queue set fix-crash "ask=$old" >/dev/null
+  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" waiting
+  assert_failure
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join("|")')" "waiting|cleanup"
 }

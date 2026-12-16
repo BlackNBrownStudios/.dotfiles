@@ -362,7 +362,7 @@ pr_snap_live() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc open pr project note where why='' clear=()
+  local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
@@ -390,10 +390,12 @@ own_parked_pr() {
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again.
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again,
+  # as an approval: the judge answers a gate with its recommend (retry) inside the post, so a head the retry did not fix
+  # would get a session and a judged retry every pass with nobody deciding (ar-9893).
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
-    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { [ -n "$(jq -r '.ask // ""' <<<"$it")" ] && open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}"); } || return 0
+    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { [ -n "$(jq -r '.ask // ""' <<<"$it")" ] && open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}") && kind=approval; } || return 0
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
@@ -417,7 +419,7 @@ own_parked_pr() {
   # twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local repo=${pr%%#*} park said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
-  if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said"); then
+  if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
     agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
   fi
   # Parked on it at once (park_on_ask: waiting/, its PR stays with it); one the move refused stays in review for settle_item.
