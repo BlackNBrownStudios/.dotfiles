@@ -421,6 +421,16 @@ jobs:
           path: ${{ runner.temp }}/fn-trace
           run-id: ${{ steps.find-trace.outputs.run }}
           github-token: ${{ github.token }}
+      # The pick reads what changed from the map's commit to the base (its age, and the files outside the
+      # scope that may now call into it), so the shallow checkout fetches that one commit. Without it the
+      # pick says the commit is not in the checkout and reads the change statically.
+      - name: Fetch the function trace map's commit
+        if: ${{ steps.trace.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          sha=$(sed -n '1s/^# fn-trace \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/fn-trace/fn-trace.tsv")
+          [ -n "$sha" ] || { echo "::warning::the function trace map has no commit line"; exit 1; }
+          git fetch -q --no-tags --depth=1 origin "$sha"
       - name: Shard weights
         id: table
         env:

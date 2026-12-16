@@ -1274,6 +1274,10 @@ _test_pick_undest() {
 # of a fast fleet tool runs its entry, so the read above took a one-line change to start.sh's
 # land_brief to 81 fleet_dispatch files, through the one verb `fleet-dispatch run` (P4).
 _TEST_PICK_TRACE_RE='^\.local/src/(fleet-dispatch|agent-queue)/'
+# The oldest map the pick trusts, in days of commit time between the map's commit and the base. The sweep
+# builds one a day, so three lets two failed sweeps pass before the read takes over again; past that the
+# files changed since the map (_test_pick_trace_since) grow toward the whole tree anyway (validation).
+_TEST_PICK_TRACE_DAYS=${PICK_FN_MAP_DAYS:-3} # mechanism: a safety bound tied to the daily sweep, not an operator choice
 
 # _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries.
 _test_pick_trace_files() {
@@ -1358,7 +1362,7 @@ _test_pick_trace_names() {
 # _test_pick_trace_read <map> <dir>: the map against HEAD, run in <dir> (its sums and tests files) with
 # PICK_S0 the changed functions, `<file>\t<func>` a line. Prints `S <test>` for each test the map cannot
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
-# run called a function the change reaches (test_pick_trace).
+# run called a function the change reaches and `R <name>` for each such function (test_pick_trace).
 _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
@@ -1405,7 +1409,36 @@ _test_pick_trace_read() {
         }
       }
       for (k in inS) { m = split(calls[k], tl, "\n"); for (j = 2; j <= m; j++) print "H\t" tl[j] }
+      for (t in sname) print "R\t" t
     }' "$map" sums tests)
+}
+
+# _test_pick_trace_since <map sha> <base> <names>: each file outside the scope that changed from the map's
+# commit to the base and whose added lines name one of <names> (one a line) or a traced tool (fleet-dispatch,
+# agent-queue), one a line. Such a file may call into the scope in a way the trace never saw (a script that
+# now runs `agent-queue add`), so the tests that run it are judged by the read (test_pick_trace). A test
+# file of the fast tiers and a .bash beside it are left out: their own change since the map already marks
+# them (_test_pick_trace_tests' blobs).
+_test_pick_trace_since() {
+  local tools=${_TEST_PICK_TRACE_RE#*\(}
+  tools=${tools%%\)*}
+  git -C "$_TEST_PICK_REPO" -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$1" "$2" |
+    PICK_NAMES=$3$'\n'${tools//|/$'\n'} PICK_RE=$_TEST_PICK_TRACE_RE awk '
+      BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
+      /^\+\+\+ / {
+        f = substr($0, 5)
+        if (f !~ /^b\//) { f = ""; next }
+        f = substr(f, 3)
+        if (f ~ ENVIRON["PICK_RE"] || f ~ /^tests\/(unit|integ)\/.*\.(bats|bash)$/) f = ""
+        next
+      }
+      /^\+/ && f != "" && !(f in out) {
+        s = substr($0, 2)
+        while (match(s, /[A-Za-z0-9_:.-]+/)) {
+          t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+          if (t in N) { out[f]; print f; break }
+        }
+      }'
 }
 
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
@@ -1419,10 +1452,16 @@ _test_pick_trace_read() {
 # _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never
 # traced, or marked by the map, which the read above judges against the whole change) and
 # _TEST_PICK_TRACE_NAMED (one ERE for the ways a test names a changed file, _test_pick_trace_names: a
-# test that names one reads or sources it, which no trace shows) and _TEST_PICK_TRACE_COVERED (those files, one a line). Limit: a script outside the scope that changed since the map is not read for a call.
+# test that names one reads or sources it, which no trace shows), _TEST_PICK_TRACE_COVERED (those files,
+# one a line), _TEST_PICK_TRACE_SHA (the map's commit) and _TEST_PICK_TRACE_SINCE (the files outside the
+# scope that changed from the map's commit to the base and name a function the change reaches or a traced
+# tool, _test_pick_trace_since: pick.sh judges the tests that run them as it does a stale one). A map
+# whose commit is not in the checkout, or more than _TEST_PICK_TRACE_DAYS older than the base, leaves the
+# whole change to the read.
 test_pick_trace() {
-  local changed=$1 map=$2 l names s0="" covered="" dir out
+  local changed=$1 map=$2 l names s0="" covered="" dir out sha base=${TEST_PICK_BASE:-HEAD} map_t base_t
   _TEST_PICK_TRACE_WHY="" _TEST_PICK_TRACE_REST=$changed _TEST_PICK_TRACE_HIT="" _TEST_PICK_TRACE_STALE="" _TEST_PICK_TRACE_NAMED="" _TEST_PICK_TRACE_COVERED=""
+  _TEST_PICK_TRACE_SHA="" _TEST_PICK_TRACE_SINCE=""
   while read -r l; do
     [ -n "$l" ] || continue
     case $l in
@@ -1435,6 +1474,19 @@ test_pick_trace() {
   done < <(grep -E "$_TEST_PICK_TRACE_RE" <<<"$changed" || true)
   [ -n "$covered" ] || { _TEST_PICK_TRACE_WHY="no traced file changed"; return 0; }
   [ -s "$map" ] || { _TEST_PICK_TRACE_WHY="the map $map is empty or missing"; return 0; }
+  # The map's commit: what changed since it is read below, and its age bounds how much that can be.
+  sha=$(sed -n '1s/^# fn-trace \([0-9a-f]\{7,\}\)$/\1/p' "$map")
+  if [ -z "$sha" ] || ! git -C "$_TEST_PICK_REPO" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    _TEST_PICK_TRACE_WHY="the map's commit ${sha:-(none)} is not in this checkout"; return 0
+  fi
+  map_t=$(git -C "$_TEST_PICK_REPO" log -1 --format=%ct "$sha" 2>/dev/null) || map_t=
+  base_t=$(git -C "$_TEST_PICK_REPO" log -1 --format=%ct "$base" 2>/dev/null) || base_t=
+  if ! [[ $map_t =~ ^[0-9]+$ && $base_t =~ ^[0-9]+$ ]]; then
+    _TEST_PICK_TRACE_WHY="the commit time of the map or the base cannot be read"; return 0
+  fi
+  if [ $((base_t - map_t)) -gt $((_TEST_PICK_TRACE_DAYS * 86400)) ]; then
+    _TEST_PICK_TRACE_WHY="the map is $(((base_t - map_t) / 86400)) days older than the base, over the $_TEST_PICK_TRACE_DAYS-day limit"; return 0
+  fi
   dir=$(mktemp -d "${TMPDIR:-/tmp}/test-pick-trace.XXXXXX")
   if ! _test_pick_trace_sums "$dir" >"$dir/sums" || ! _test_pick_trace_tests >"$dir/tests"; then
     rm -rf "$dir"; _TEST_PICK_TRACE_WHY="the scope could not be read at HEAD"; return 0
@@ -1446,6 +1498,9 @@ test_pick_trace() {
   _TEST_PICK_TRACE_HIT=$(sed -n 's/^H\t//p' <<<"$out" | sort -u)
   _TEST_PICK_TRACE_STALE=$(sed -n 's/^S\t//p' <<<"$out" | sort -u)
   _TEST_PICK_TRACE_COVERED=$covered
+  _TEST_PICK_TRACE_SHA=$sha
+  _TEST_PICK_TRACE_SINCE=$(_test_pick_trace_since "$sha" "$base" "$(sed -n 's/^R\t//p' <<<"$out")") ||
+    { _TEST_PICK_TRACE_WHY="the change from the map's commit to the base cannot be read"; return 0; }
   _TEST_PICK_TRACE_REST=$(grep -vxFf <(printf '%s' "$covered") <<<"$changed" || true)
   _TEST_PICK_TRACE_NAMED=$(_test_pick_trace_names <<<"$covered" | sort -u | _test_pick_word_re) || true
 }

@@ -6,13 +6,14 @@
 # tests/fn-trace.sh builds the function-to-test map pick.sh reads from those files
 # (.local/lib/test-pick.sh, test_pick_trace).
 #
-# A function is recorded when it returns, or when the process exits with it on the stack: `trap` is
-# wrapped so an EXIT action a script sets runs after the recorder, with the exit status it would have
-# seen (agent-queue's core.sh sets one). functrace (set -T) makes the RETURN trap fire in every
+# A function is recorded when it returns, or when the process or a subshell exits with it on the stack:
+# `trap` is wrapped so an EXIT action a script sets runs after the recorder, with the exit status it would
+# have seen (agent-queue's core.sh sets one), and `exit` so a subshell, which has no EXIT trap, records too. functrace (set -T) makes the RETURN trap fire in every
 # function, so no repo script may set a RETURN trap of its own (tests/lint.sh rule 8): it would
 # replace this one, and under functrace it fires on each nested return. Limits: a process started
 # with a cleared environment (env -i, which the map builder marks the test for), a copy of a repo
-# script outside the repo, or a script run by sh or zsh is not recorded. A path outside the repo is resolved here (a link in a sandbox); a link or `..`
+# script outside the repo, a script run by sh or zsh, or a subshell ended by set -e or a signal rather
+# than `exit` is not recorded. A path outside the repo is resolved here (a link in a sandbox); a link or `..`
 # inside it by the map builder. Each function is written once a process. It lives in a directory of
 # its own so run-bats.sh can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
 [ -n "${PICK_TRACE_DIR-}" ] && [ -n "${PICK_TRACE_ROOT-}" ] || return 0
@@ -53,6 +54,15 @@ set -T
 builtin trap '[[ -n ${_PICK_TRACE_SEEN["${BASH_SOURCE[0]-} ${FUNCNAME[0]-}"]+x} ]] || _pick_trace 1 2' RETURN
 builtin trap '_pick_trace 1' EXIT
 _pick_trace_rc() { return "$1"; }
+# exit: the builtin, except that a subshell ($(...), ( ), a pipeline stage) writes its stack first: a
+# subshell does not inherit the EXIT trap, so a function that exits inside one (`v=$(die)`) was never
+# recorded (code-review). The main process leaves it to the EXIT trap. The status is the one given, or
+# the last command's, as the builtin's.
+exit() {
+  local _pt_rc=$?
+  [ "$BASHPID" = "$$" ] || _pick_trace 2
+  builtin exit "${@:-$_pt_rc}"
+}
 # trap: the builtin, except that an action set on EXIT keeps the recorder ahead of it. The action runs
 # in both branches of an if on the saved status, so its first command reads the exit status in $?
 # and set -e cannot stop the trap before it runs. `trap - EXIT` or `trap '' EXIT` leaves the recorder.
