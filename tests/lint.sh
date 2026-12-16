@@ -280,6 +280,23 @@ else
 fi
 ran+=("return-traps")
 
+# RULE 9: a test sources a .local/bin script through source_untraced (tests/helpers/sandbox.bash), never bare.
+# An entry script loads its libs and settings at source time, and under bats' DEBUG trap that cost about 1 s in
+# every test's setup (fleet-dispatch: 1.2 s against 0.2 s untraced, ar-9947). The planted line is the negative control.
+su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/bin/'
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - a test sources a .local/bin script bare, so bats traces every command it runs:" >&2
+  printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (tests/helpers/sandbox.bash)." >&2
+  rc=1
+else
+  echo "house-rules: every test sources a .local/bin script through source_untraced"
+fi
+ran+=("untraced-source")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then

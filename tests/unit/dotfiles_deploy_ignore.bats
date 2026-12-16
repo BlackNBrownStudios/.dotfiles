@@ -19,8 +19,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/dotfiles-deploy"
+  source_untraced "$REPO_ROOT/.local/bin/dotfiles-deploy"
 }
 
 # ign <pattern-lines...> — load an ignore list from a here-doc-ish argument list.

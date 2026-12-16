@@ -10,8 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   HERE="$BATS_TEST_TMPDIR/bin"; mkdir -p "$HERE"
   printf '#!/bin/sh\nexit 0\n' >"$HERE/agentctl-inbox-plan"; chmod +x "$HERE/agentctl-inbox-plan"

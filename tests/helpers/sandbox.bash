@@ -15,6 +15,20 @@ export REPO_ROOT TESTS_DIR
 # scripts makes sourcing them about 12x cheaper, and a failure still reports at the calling test line.
 bats_add_debug_exclude_path "$REPO_ROOT/.local/"
 
+# source_untraced <file>: source a repo script with that trap off, then put it back. The exclude still
+# costs a call and a path loop per command, so a script that runs much at source time (fleet-dispatch
+# loads every setting) took about 1.2 s under bats against 0.2 s in plain bash, in every test's setup.
+# A failure while sourcing still fails the test, reported at the caller's line.
+source_untraced() {
+  local _su_file=$1 _su_trap
+  shift
+  _su_trap=$(trap -p DEBUG)
+  trap - DEBUG
+  # shellcheck source=/dev/null
+  source "$_su_file"
+  eval "$_su_trap"
+}
+
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
 STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
