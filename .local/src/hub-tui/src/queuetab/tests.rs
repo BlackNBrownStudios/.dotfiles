@@ -963,7 +963,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
-                label: k.to_string(),
+                label: hub_core::display::Shown::name(k),
                 count: None,
                 subs: vec![],
                 hot: false,
@@ -1036,7 +1036,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
     v.gates = Some(read());
     let n = hub_core::flow::Node {
         key: "running".into(),
-        label: "running".into(),
+        label: hub_core::display::Shown::name("running"),
         count: None,
         subs: vec![],
         hot: false,
