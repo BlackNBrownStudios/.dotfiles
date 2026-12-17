@@ -651,10 +651,10 @@ settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
-  # Not once the PR that item reviews has merged: it is held after: this item and starts only while that PR is
-  # open (hold.rs review_stack), so each waited on the other, and ar-8975 sat in review from 12-15 (ar-10198).
+  # Not one still queued whose PR merged (validate_stranded): each waited on the other, and ar-8975 sat in review
+  # from 12-15 (ar-10198).
   v=$(live_validate "$1" "$it")
-  [ -z "$v" ] || ! validate_pr_merged "$v" "$it" || v=''
+  [ -z "$v" ] || ! validate_stranded "$v" "$it" || v=''
   if [ -n "$v" ]; then
     [ "$st" != review ] || return 0
     reap_move "$1" review --if "$st" >/dev/null || return 0

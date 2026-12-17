@@ -540,11 +540,13 @@ live_validate() {
   agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
-# validate_pr_merged <validate slug> <author item json> -- 0 when the PR the validate item reviews (review_pr:) reads
-# MERGED, read as partial_rest_merged reads one. With no review_pr:, or one its forge cannot read, it fails, so the
-# item keeps waiting on the validate item as before.
-validate_pr_merged() {
+# validate_stranded <validate slug> <author item json> -- 0 when the validate item is still queued and the PR it reviews
+# (review_pr:) reads MERGED, read as partial_rest_merged reads one: held after: its author, it starts only while that PR
+# is open (hold.rs review_stack), so it never will. One running, waiting or in review is a session that may be landing
+# the PR itself (agent-land --verdict), so it is not stranded. With no review_pr:, or a state that cannot be read, it fails.
+validate_stranded() {
   local ref st
+  [ "$(item_state "$1")" = queued ] || return 1
   ref=$(reap_item "$1" | jq -r '.review_pr // ""' 2>/dev/null)
   [[ "$ref" == */*#* ]] || return 1
   st=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(jq -r '.project // ""' <<<"$2")")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1

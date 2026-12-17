@@ -182,8 +182,20 @@ open_pr_partial() {
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  # Without validate_pr_merged this stayed in review on every pass.
+  # Its validate session merged the PR and is still running: that session makes the final landing (review of ar-10198).
   set_pr 12 'MERGED 2026-06-01T00:00:00Z'
+  started_item validate-fix-crash-33333333 lab:game-agent-2 '' '' auto:validate running
+  agent-queue set validate-fix-crash-33333333 tags=validate after=fix-crash review_pr=o/game#12 >/dev/null
+  agent-queue set fix-crash validate=validate-fix-crash-33333333 >/dev/null
+  printf 'game-agent-2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-2:1\",\"status\":\"busy\"}"'
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Queued, it never starts on a merged PR: without validate_stranded this stayed in review on every pass.
+  agent-queue cancel validate-fix-crash-33333333 --why test >/dev/null
+  agent-queue set fix-crash validate=validate-fix-crash-22222222 >/dev/null
   run cmd_reap
   assert_success
   assert_output --partial 'ended: its final landing, after o/game#11 o/game#12 merged as a partial, now that o/game#12 merged)'
