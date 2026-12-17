@@ -219,7 +219,7 @@ start_units() {
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
 # The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
-# the started events, the queue's ladder rows and each route's own room.
+# the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
 start_round_pick() {
   local PICK_SHARE rc
   PICK_SHARE=$(mktemp -d -t fleet-dispatch-share.XXXXXX) || PICK_SHARE=''   # none made, each read runs live

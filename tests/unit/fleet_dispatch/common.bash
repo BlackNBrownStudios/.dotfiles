@@ -439,10 +439,10 @@ dispatch_started() {
     '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
-# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+# queue_moved <date -d time> <item> <from> <to> -- reap's move of that queue item at that time in the same record (by REAP_BY, reap_move).
 queue_moved() {
   jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
-    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch-reap", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The

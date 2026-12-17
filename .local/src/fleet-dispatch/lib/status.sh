@@ -1256,17 +1256,19 @@ kick_lag_read() {
   jq -c --argjson r "$rounds" --arg h "$(hostname -s 2>/dev/null)" '. + {round_steps: ($r + {host: $h})}' <<<"$lag"
 }
 
-# hour_events <now> -> the hour's reap moves (fleet-dispatch's item-moved events out of any state but queued) and
-# starts from the chain record, one "move|start <slug> <from> <to>" line each; a record it cannot read is none.
+# hour_events <now> -> the hour's reap moves (item-moved events reap wrote, by REAP_BY: reap_move, out of any state
+# but queued) and starts from the chain record, one "move|start <slug> <from> <to>" line each; rc 1 when the record
+# cannot be read (record_read), so stats says so rather than counting no moves.
 hour_events() {
-  notes log --days 2 --json 2>/dev/null |
-    # bounded: one epoch second
-    jq -r --argjson since "$(( $1 - 3600 ))" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
-      | if .stage == "queue" and .action == "item-moved" and ((.by // "") | startswith("fleet-dispatch"))
-          and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
-        then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
-        elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
-        else empty end' 2>/dev/null || :
+  local log
+  log=$(record_read) || return 1
+  # bounded: one epoch second; the reap writer's one-word name
+  jq -r --argjson since "$(( $1 - 3600 ))" --arg reap "$REAP_BY" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
+    | if .stage == "queue" and .action == "item-moved" and .by == $reap
+        and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
+      then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
+      elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
+      else empty end' <<<"$log" 2>/dev/null
 }
 
 # starve_fresh -- the starved.json record as one JSON object without its ts, nothing when it is missing, unreadable or
@@ -1280,12 +1282,14 @@ starve_fresh() {
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
 # take, as next_items does) with the high ones counted apart (runnable_high, oldest_high_s); the low water and whether runnable is under it;
 # the last pass and last run start; added_, started_ and done_ over 1h, 6h and 24h and failed_24h from the chain record
-# (`notes log --steps`, left out when it is unreadable); reap moves in the last hour, and the items moved
+# (`notes log --steps`, left out when it is unreadable); reap moves in the last hour (hour_events), and the items moved
 # DISPATCH_FLAP_MOVES or more times where reap made the same move twice in a row with no start
 # logged between: something else undid the first heal (11-04: running -> waiting twice). Moves that
 # alternate follow a session asking and being answered, which is reap working (11-10: two questions
 # in an hour), so a reap misreading the panel the same way is not caught here; a start (hand,
 # run, redispatch) sets running, and a session moving itself (to review, say) is not an undo;
+# reaped_1h, flapping_items and flapping are left out when the chain record cannot be read, and record_unreadable
+# reads 1 then (0 otherwise), so the feed shows the fault and never 0 moves;
 # the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
@@ -1302,7 +1306,7 @@ starve_fresh() {
 # the rest, which took 2.4s of its read (ar-1737). Off the holder it reads the copy the holder's pass pushed
 # (room_snapshot, headroom_push), so --room makes no hop. Any other argument is a usage error.
 dispatch_stats() {
-  local now q aq flow started pass=null hr=null board held_since ev
+  local now q aq flow started pass=null hr=null board held_since ev evok=true
   case "${1:-}" in
     "") ;;
     --room) headroom_last "$(room_snapshot)" | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
@@ -1329,10 +1333,10 @@ dispatch_stats() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     pass=$(stat -c %Y "$(proof_state_dir)/fleet-dispatch/last-outcome" 2>/dev/null || echo null)
-  ev=$(hour_events "$now")
+  ev=$(hour_events "$now") || evok=false
   printf '%s\n' "$ev" |
-    # bounded: a number, flag or timestamp; a number or flag with a null or zero default; a numeric setting; one headroom record; one starved-board verdict, a small record; an epoch second or a count
-    jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
+    # bounded: a number, flag or timestamp; a number or flag with a null or zero default; a numeric setting; one headroom record; one starved-board verdict, a small record; an epoch second or a count; evok true or false
+    jq -Rsc --argjson now "$now" --argjson evok "$evok" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
       --slurpfile starve <(starve_fresh) \
@@ -1347,11 +1351,11 @@ dispatch_stats() {
       | {state: ($q | length), runnable: ($q | length), runnable_urgent: ($u | length), runnable_high: ($hi | length),
          oldest_runnable_s: age($q), oldest_urgent_s: age($u), oldest_high_s: age($hi),
          last_pass_epoch: $pass, last_run_start_epoch: $start,
-         reaped_1h: ($ev | map(select(.[0] == "move")) | length),
-         flapping_items: ($flapping | length), flapping: $flapping,
+         record_unreadable: (if $evok then 0 else 1 end),
          could_start: ($hr.could_start // null),
          low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
          held_s: (if $held == null then 0 else $now - $held end), focus_projects: $focus_n}
+      + (if $evok then {reaped_1h: ($ev | map(select(.[0] == "move")) | length), flapping_items: ($flapping | length), flapping: $flapping} else {} end)
       + ($board // {}) + ($starve[0] // {})
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else

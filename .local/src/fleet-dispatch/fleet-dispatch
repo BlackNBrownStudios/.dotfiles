@@ -931,5 +931,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
   case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
+  record_open   # one read of the chain record a command (record_read)
   main "$@"
 fi
