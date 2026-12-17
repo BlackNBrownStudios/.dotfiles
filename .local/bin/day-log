@@ -346,7 +346,7 @@ stale_note() {
 record() {
   local day="$1" f age; f="$(record_of "$day")"
   if [ "$day" = "$(today)" ]; then
-    if [ ! -s "$f" ] || ! age="$(record_age "$f")" || [ "$age" -gt "$DAYLOG_FRESH_S" ] || [ "$age" -lt 0 ]; then
+    if [ ! -s "$f" ] || ! age="$(record_age "$f")" || [ "$age" -ge "$DAYLOG_FRESH_S" ] || [ "$age" -lt 0 ]; then
       snapshot "$day" >/dev/null || return 1
     fi
     [ -s "$f" ] || { say "no record for today yet: the fleet-lease holder writes it, and store-sync brings it here"; return 1; }
