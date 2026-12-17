@@ -555,6 +555,13 @@ fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
         "check(watch): x #owner/human #size/s",
         "a typed owner replaces the old one, never joins it"
     );
+    assert_eq!(
+        carry_sizing(old, &carry_tags(old, "fix(x): y")),
+        "fix(x): y #size/s #owner/agent",
+        "the --was rewrite carries the owner once, never twice"
+    );
+    // A value that names no lane is not carried: `--text` still clears a typo.
+    assert_eq!(carry_sizing("fix(x): a #owner/agnt", "fix(x): b"), "fix(x): b");
     // A tag inside the marker is record, not routing, and is not carried.
     assert_eq!(
         carry_sizing("fix(x): a <!-- was #owner/agent -->", "fix(x): b"),
