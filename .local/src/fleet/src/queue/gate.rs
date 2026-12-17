@@ -549,7 +549,8 @@ impl<'a> Engine<'a> {
     }
 }
 
-/// The row keys (the part after the last `:`) an item file's `takes:` names, its own `row:` included.
+/// The row keys (the part after the last `:`) of every row an item file's `takes:` names, its own
+/// row too (takes::item_takes leaves that one out).
 pub fn taken_keys(f: &str) -> Vec<String> {
     hold::head(f, "takes")
         .split_whitespace()
@@ -565,51 +566,48 @@ pub fn taken_keys(f: &str) -> Vec<String> {
 /// as it keeps promote from starting a row.
 pub struct Taken<'a> {
     g: Engine<'a>,
-    /// Each row read: its tags when open, none when it is closed or no board row has that id.
-    rows: HashMap<String, Vec<String>>,
-    /// The rows the queued items take, read with the first ask.
-    ahead: Vec<String>,
-    failed: bool,
+    /// Each row asked for: its tags when open, none when it is closed or no board row has that id,
+    /// None when the board could not be read.
+    tags: HashMap<String, Option<Vec<String>>>,
 }
 
 impl<'a> Taken<'a> {
-    pub fn new(w: &'a World) -> Self {
-        let ahead = store::items_in(&w.dir.join("queued"))
-            .iter()
-            .flat_map(|f| taken_keys(&f.display().to_string()))
-            .collect();
+    fn empty(w: &'a World) -> Self {
         Taken {
             g: Engine::new(w),
-            rows: HashMap::new(),
-            ahead,
-            failed: false,
+            tags: HashMap::new(),
         }
     }
 
-    /// Reads each row of `keys` and `ahead` not read yet, once; a failed read is not retried.
+    /// Reads the rows every queued item takes, in one board read.
+    pub fn new(w: &'a World) -> Self {
+        let mut t = Taken::empty(w);
+        let keys: Vec<String> = store::items_in(&w.dir.join("queued"))
+            .iter()
+            .flat_map(|f| taken_keys(&f.display().to_string()))
+            .collect();
+        t.read(&keys);
+        t
+    }
+
+    /// Reads each row of `keys` not asked for yet; a row whose read failed is not asked again.
     fn read(&mut self, keys: &[String]) {
-        let ahead = std::mem::take(&mut self.ahead);
         let miss: Vec<String> = keys
             .iter()
-            .chain(&ahead)
-            .filter(|k| !self.rows.contains_key(*k))
+            .filter(|k| !self.tags.contains_key(*k))
             .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
             .collect();
-        if miss.is_empty() || self.failed {
+        if miss.is_empty() {
             return;
         }
-        let Some(b) = board::read(NOTES, "", &miss) else {
-            self.failed = true;
-            return;
-        };
+        let b = board::read_ids(NOTES, "", &miss);
         for k in &miss {
-            self.rows.insert(k.clone(), Vec::new());
+            self.tags.insert(k.clone(), b.as_ref().map(|_| Vec::new()));
         }
+        let Some(b) = b else { return };
         let mut tags = Vec::new();
         for r in b.rows.iter().filter(|r| r.open()) {
-            if let Some(v) = r.id.as_deref().and_then(|id| self.rows.get_mut(id)) {
+            if let Some(Some(v)) = r.id.as_deref().and_then(|id| self.tags.get_mut(id)) {
                 v.clone_from(&r.tags);
                 tags.extend(r.tags.iter().cloned());
             }
@@ -622,47 +620,48 @@ impl<'a> Taken<'a> {
     /// the item takes is the item's own work, so it does not hold it.
     pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
         self.read(keys);
+        let Taken { g, tags } = self;
         let mut pending = None;
         for k in keys {
-            let Some(tags) = self.rows.get(k).cloned() else {
+            let Some(Some(row)) = tags.get(k) else {
                 pending.get_or_insert_with(|| {
                     format!("takes {k}, whose gates cannot be read (notes board --json failed)")
                 });
                 continue;
             };
-            for t in &tags {
+            for t in row {
                 if after_id(bare(t)).is_some_and(|id| keys.iter().any(|x| x == id)) {
                     continue;
                 }
-                let Some(l) = self.g.line(t) else { continue };
-                match l.state {
-                    State::Dead => {
-                        return Some((
-                            format!("takes {k}, whose gate #{} never clears: {}", l.tag, l.why),
-                            true,
-                        ))
-                    }
-                    State::Pending => {
-                        pending.get_or_insert_with(|| {
-                            format!("takes {k}, whose gate #{} waits: {}", l.tag, l.why)
-                        });
-                    }
-                    State::Clear | State::None => {}
+                let Some(l) = g.line(t) else { continue };
+                let dead = match l.state {
+                    State::Dead => true,
+                    State::Pending => false,
+                    State::Clear | State::None => continue,
+                };
+                let verb = if dead { "never clears" } else { "waits" };
+                let why = format!("takes {k}, whose gate #{} {verb}: {}", l.tag, l.why);
+                if dead {
+                    return Some((why, true));
                 }
+                pending.get_or_insert(why);
             }
         }
         pending.map(|why| (why, false))
     }
 
-    /// A Taken that has read these rows (key, open row's tags) and whose `after/` rows are in these
-    /// states, so a test reads no board.
+    /// A Taken that has read these rows (key, the open row's tags, None for a failed read) and whose
+    /// `after/` rows are in these states, so a test reads no board.
     #[cfg(test)]
-    pub fn with_rows(w: &'a World, rows: &[(&str, &[&str])], states: &[(&str, &str)]) -> Self {
-        let mut t = Taken::new(w);
-        t.ahead.clear();
+    pub fn with_rows(
+        w: &'a World,
+        rows: &[(&str, Option<&[&str]>)],
+        states: &[(&str, &str)],
+    ) -> Self {
+        let mut t = Taken::empty(w);
         for (k, tags) in rows {
-            t.rows
-                .insert((*k).into(), tags.iter().map(|s| s.to_string()).collect());
+            let v = tags.map(|v| v.iter().map(|s| s.to_string()).collect());
+            t.tags.insert((*k).into(), v);
         }
         for (k, v) in states {
             t.g.rows.insert((*k).into(), (*v).into());
@@ -791,11 +790,13 @@ mod tests {
         let mut t = Taken::with_rows(
             &w,
             &[
-                ("ar-1", &["of/ar-9", "size/s", "after/ar-2"]),
-                ("ar-3", &["of/ar-9", "why/runtime-fault"]),
-                ("ar-4", &["after/ar-5"]),
-                ("ar-6", &["after/ar-1"]),
-                ("ar-7", &[]),
+                ("ar-1", Some(&["of/ar-9", "size/s", "after/ar-2"])),
+                ("ar-2", Some(&[])),
+                ("ar-3", Some(&["of/ar-9", "why/runtime-fault"])),
+                ("ar-4", Some(&["after/ar-5"])),
+                ("ar-6", Some(&["after/ar-1"])),
+                ("ar-7", Some(&[])),
+                ("ar-8", None),
             ],
             &[("ar-2", "open"), ("ar-5", "dropped")],
         );
@@ -820,7 +821,6 @@ mod tests {
             "{why}"
         );
         // A row the board could not be read for waits.
-        t.failed = true;
         assert_eq!(
             t.wait(&keys(&["ar-8"])),
             Some((

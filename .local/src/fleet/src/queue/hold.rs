@@ -793,28 +793,35 @@ impl<'a> Eval<'a> {
         if !h.why.is_empty() {
             return h;
         }
-        if !tags.is_empty() {
-            let at = self.tag_clock(tags);
-            for tag in tags.split_whitespace() {
-                if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
-                    (h.why, h.dead) = (why, dead);
-                    return h;
-                }
-            }
-        }
-        if let Some((why, dead)) = self.taken_wait(file) {
+        if let Some((why, dead)) = self
+            .tags_hold(tags, file, dep, desk_scan)
+            .or_else(|| self.taken_wait(file))
+        {
             (h.why, h.dead) = (why, dead);
         }
         h
     }
 
-    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
-    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
-    /// None for no file, or one that takes no row.
-    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
-        if file.is_empty() {
+    /// The first tag of `tags` that holds the item, as tag_hold answers it.
+    fn tags_hold(
+        &mut self,
+        tags: &str,
+        file: &str,
+        dep: &str,
+        desk_scan: bool,
+    ) -> Option<(String, bool)> {
+        if tags.is_empty() {
             return None;
         }
+        let at = self.tag_clock(tags);
+        tags.split_whitespace()
+            .find_map(|tag| self.tag_hold(tag, tags, file, dep, &at, desk_scan))
+    }
+
+    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
+    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
+    /// None for no file (hold::head reads none), or one that takes no row.
+    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
             return None;
@@ -1135,7 +1142,10 @@ mod tests {
         let mut e = Eval::new(&w);
         e.taken = Some(Box::new(gate::Taken::with_rows(
             &w,
-            &[("ar-1", &["of/ar-9", "after/ar-2"]), ("ar-3", &["size/s"])],
+            &[
+                ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
+                ("ar-3", Some(&["size/s"])),
+            ],
             &[("ar-2", "open")],
         )));
         let h = e.hold("", "", &f, "", false);
