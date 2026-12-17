@@ -68,7 +68,7 @@ function dnowPass(d) {
   const head = p.stopped
     ? `<span class="${p.stops_in_row > 1 ? "bad" : "warn"}">stopped</span> <span class="muted">${esc(p.host)}, ${esc(when)}, at ${durSecs(p.secs)}${p.stops_in_row > 1 ? `, ${p.stops_in_row} in a row` : ""}</span>`
     : `<span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome || "no outcome")}</span> <span class="muted">${esc(p.host)}, ${esc(when)}, ran ${durSecs(p.secs)}${p.started ? `, started ${p.started}` : ""}</span>`;
-  const why = [shownFull(p.reason), slow].filter(Boolean).join("; ");
+  const why = [shownFull(p.gate), slow].filter(Boolean).join("; ");
   return `<div>${head}</div>` + (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
 }
 

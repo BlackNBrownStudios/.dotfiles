@@ -42,7 +42,8 @@ pub struct Pass {
     /// The outcome it settled last (WORKED, NOOP, BLOCKED, FAILED); None for a stopped pass and
     /// for a line written before the field was.
     pub outcome: Option<String>,
-    pub reason: Shown,
+    /// Its passes.jsonl gate: what held a pass that started nothing; empty for a start.
+    pub gate: Shown,
     pub started: u64,
     /// Its slowest step; for a stopped pass the step it was in counts, named after the one before.
     pub slowest: Option<Step>,
@@ -135,7 +136,7 @@ pub fn last(text: &str) -> Option<Pass> {
         secs: v["secs"].as_u64().unwrap_or(0),
         stopped,
         outcome: v["outcome"].as_str().map(str::to_string),
-        reason: Shown::note(v["reason"].as_str().unwrap_or_default()),
+        gate: Shown::note(v["gate"].as_str().unwrap_or_default()),
         started: v["started"].as_u64().unwrap_or(0),
         slowest: slowest(&v),
         stops_in_row,
@@ -224,14 +225,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_pass_has_no_stops_and_carries_its_outcome() {
-        let fin = r#"{"ts":"2026-12-17T14:00:00-08:00","host":"razer-laptop","secs":678,"stopped":false,"steps":"reap wait 0s, triage 11s","open":0,"outcome":"WORKED","reason":"started queue item a","started":3}"#;
+        let fin = r#"{"ts":"2026-12-17T14:00:00-08:00","host":"razer-laptop","secs":678,"stopped":false,"steps":"reap wait 0s, triage 11s","open":0,"outcome":"WORKED","gate":"","started":3}"#;
         let p = last(&format!("{STOPPED_ON_HEL1}{fin}\n")).unwrap();
         assert_eq!(
             (p.host.as_str(), p.stopped, p.stops_in_row),
             ("razer-laptop", false, 0)
         );
         assert_eq!(p.outcome.as_deref(), Some("WORKED"));
-        assert_eq!((p.reason.full(), p.started), ("started queue item a", 3));
+        assert_eq!((p.gate.full(), p.started), ("", 3));
         // NEGATIVE CONTROL: a line older than the outcome field reads as no outcome, not as a stop.
         let p = last(STOPPED_ON_HEL1.lines().next().unwrap()).unwrap();
         assert_eq!((p.outcome, p.stopped, p.stops_in_row), (None, false, 0));

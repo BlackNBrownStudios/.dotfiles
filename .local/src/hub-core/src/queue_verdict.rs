@@ -321,8 +321,12 @@ impl Verdict {
         );
         if !p.stopped {
             let outcome = p.outcome.as_deref().unwrap_or("no outcome");
+            let gate = match p.gate.full() {
+                "" => String::new(),
+                g => format!(" ({g})"),
+            };
             let text = format!(
-                "Last pass on {} {age} ago: ran {run}, {outcome}, {} started",
+                "Last pass on {} {age} ago: ran {run}, {outcome}{gate}, {} started",
                 p.host, p.started
             );
             self.pass = Some(Line {
@@ -1355,14 +1359,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_pass_is_an_ok_line_after_flowing() {
-        let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"WORKED","reason":"started queue item a","started":3}"#;
+        let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"NOOP","gate":"at the pace target","started":3}"#;
         let v = with_steps(&[], fin, 180);
         assert_eq!(v.level(), Level::Ok);
         assert_eq!(
             texts(&v, &Ready::default()),
             [
                 "Flowing",
-                "Last pass on razer-laptop 3m ago: ran 4m, WORKED, 3 started"
+                "Last pass on razer-laptop 3m ago: ran 4m, NOOP (at the pace target), 3 started"
             ]
         );
         assert_eq!(v.lines(Ready::default)[1].node, "dispatch");
