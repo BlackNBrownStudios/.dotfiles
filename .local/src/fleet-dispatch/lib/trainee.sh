@@ -651,7 +651,7 @@ trainee_reason_key() {
 # named and a queue item holds (queue_areas) is skipped, a tier-3 row's too (t3_picks).
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
-  local d prof w i k projects=() order
+  local d prof w projects=() walks=() order
   d=$(mktemp -d) || return 1
   # One board read: the projects' order, and each row's full brief (row_item), which a row's own
   # .details carries only up to DISPATCH_DETAIL_CHARS. Without it no row can be judged as promote
@@ -672,26 +672,11 @@ trainee_rows() {
     [ -n "$order" ] || order=$(printf '%s\n' "${projects[@]}")
   mapfile -t projects <<<"$order"
   w=$(nproc 2>/dev/null || echo 1); [ "$w" -le 8 ] || w=8
-  # In a subshell, so wait -n waits on these walks alone, never on a job of the caller's.
-  (
-    n=0
-    for i in "${!projects[@]}"; do
-      [ -n "${projects[$i]}" ] || continue
-      for k in t3 open; do
-        if [ "$n" -ge "$w" ]; then wait -n; n=$((n - 1)); fi
-        if [ "$k" = t3 ]; then
-          { ONLY_PROJECT=${projects[$i]} t3_rows '' | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' >"$d/t3.$i" || : >"$d/failed"; } &
-        else
-          { ONLY_PROJECT=${projects[$i]} all_open >"$d/open.$i" || : >"$d/failed"; } &
-        fi
-        n=$((n + 1))
-      done
-    done
-    wait
-  )
-  [ ! -e "$d/failed" ] || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
-  for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
-  for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
+  for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
+  : >"$d/t3"; : >"$d/open"
+  fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/walks" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
+  # Each line back to its walk's file, the projects in board order in each.
+  awk -v d="$d" '{ f = d "/" substr($0, 1, index($0, "\t") - 1); print substr($0, index($0, "\t") + 1) > f }' "$d/walks"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/t3" "$d/open")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
@@ -707,6 +692,18 @@ trainee_rows() {
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/t3" "$d/open"
   rm -rf "$d"
+}
+
+# trainee_walk "<t3|open>\t<project>" -> one trainee_rows walk of one project's rows (t3_rows or all_open),
+# each line led by "<t3|open>\t" so trainee_rows sorts the lines back to their walk. Fails when the walk does.
+trainee_walk() {
+  local rows
+  if [ "${1%%$'\t'*}" = t3 ]; then
+    rows=$(ONLY_PROJECT=${1#*$'\t'} t3_rows '' | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}') || return 1
+  else
+    rows=$(ONLY_PROJECT=${1#*$'\t'} all_open) || return 1
+  fi
+  [ -z "$rows" ] || printf '%s\n' "$rows" | sed "s/^/${1%%$'\t'*}\t/"
 }
 
 # trainee_pass_why <harness> -> rc 1 with why the floor passes over the harness (no lane sandbox, or

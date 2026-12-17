@@ -18,6 +18,8 @@
 }
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=fan-out.sh
+declare -F fan_out >/dev/null || . "$_fh_lib/fan-out.sh"   # fan_out, the panel walk's reads at once
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
 : "${FLEET_HOSTS_GROUP:=fleet_workers}"
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
@@ -391,21 +393,11 @@ fleet_panel_snapshot() {
 # workers (fleet_host_panel), in the order given, asking them all at once so the wait is the slowest
 # one's, not the sum. A worker that does not answer adds no row.
 _fh_panel_walk() {
-  local sid="$1" row name dir pids=()
+  local sid="$1"
   shift
   [ $# -gt 0 ] || return 0
   fleet_hosts >/dev/null
-  dir=$(mktemp -d) || return 0
-  for name in "$@"; do
-    fleet_host_panel "$name" >"$dir/$name" 2>/dev/null &
-    pids+=("$!")
-  done
-  wait "${pids[@]}"
-  for name in "$@"; do
-    row=$(jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' <"$dir/$name" 2>/dev/null)
-    [ -z "$row" ] || { printf '%s\n' "$row"; break; }
-  done
-  rm -rf "$dir"
+  fan_out 0 fleet_host_panel -- "$@" 2>/dev/null | jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' 2>/dev/null
 }
 
 # fleet_panel_row <claude session id> -> the first worker row of that session in roster order, nothing

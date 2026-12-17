@@ -77,18 +77,7 @@ harness_ready_why() {
 # else "<name>: <why>". probe_hosts runs it on each worker that lists fleet_harnesses; an older
 # fleet-dispatch there prints nothing on stdout, so none of them reads ready. The harnesses are checked at once
 # and said in the order given: in turn, six took 10.9 s of a kick's first probe (agy's ready probe about 4 s, ar-8066).
-cmd_harness_ready() {
-  local h i=0 d
-  local -a pids=()
-  # No temp dir: one at a time, as before, never an empty answer that reads as no harness ready.
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-harness-ready.XXXXXX") || { for h; do harness_ready_line "$h"; done; return 0; }
-  for h; do
-    harness_ready_line "$h" >"$d/$i" &
-    pids[i]=$! i=$((i + 1))
-  done
-  for i in "${!pids[@]}"; do wait "${pids[i]}"; cat "$d/$i" 2>/dev/null; done
-  rm -rf "$d"
-}
+cmd_harness_ready() { fan_out 0 harness_ready_line -- "$@"; }
 
 # harness_ready_line <harness> -- cmd_harness_ready's line for it.
 harness_ready_line() {
