@@ -3,7 +3,8 @@
 
 A shell script that puts `$(mktemp ...)` in a variable must name that variable in a `trap` (or in a
 function a `trap` calls), move the file into place with `mv` (the atomic-write pattern), or make it in a
-directory the script owns (a template or -p under a variable other than TMPDIR or XDG_RUNTIME_DIR). A
+directory the script owns (a template or -p under a variable other than TMPDIR or XDG_RUNTIME_DIR), or
+open it with `exec` and `rm` it, so it has no name for the rest of the run (anon_file in agent-queue). A
 trailing `rm` alone is not enough: a run that a timeout, a systemd stop or oomd ends skips it, and where
 /tmp is tmpfs every leaked file holds RAM for good. razer-laptop's user slice took 21 OOM kills from
 2026-12-11 to 12-17 while 5,518 leaked tmp.* files held 8 to 10.6 GiB of it (ar-10135). The house fix
@@ -77,6 +78,9 @@ def unowned_temps(path):
                 continue
             mv = re.compile(r'(?:^|[\s;&|({])mv\s+(?:-\S+\s+)*(?:--\s+)?"?\$\{?' + re.escape(var) + r'\}?"?\s')
             if any(mv.search(l) for l in code):
+                continue
+            opened = re.compile(r'(?:^|[\s;&|({"])exec\s.*[<>]\s*\\?"?\\?\$\{?' + re.escape(var) + r'(?![A-Za-z0-9_])')
+            if any(opened.search(l) for l in code) and any(re.search(r'(?:^|[\s;&|({])rm\s', l) and names(l, var) for l in code):
                 continue
             hits.append(f'{path}:{no}: {var}')
     return hits

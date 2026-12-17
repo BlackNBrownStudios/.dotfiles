@@ -305,7 +305,8 @@ else
 fi
 ran+=("untraced-source")
 
-# RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place,
+# RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place, an
+# exec that opens it before an rm unlinks it,
 # or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh). A trailing rm is
 # no owner: a timeout, a systemd stop or oomd's TERM skips it, and on a tmpfs /tmp each leaked file is RAM the user
 # slice never gets back (razer: 11 GiB of /tmp, 21 OOM kills, ar-10135). Rule 8's caller cleanup is that same
@@ -316,7 +317,7 @@ if command -v python3 >/dev/null 2>&1; then
   mk_plant=$(mktemp -d)
   printf '%s\n' 'f=$(mktemp)' 'rm -f "$f"' >"$mk_plant/planted"
   printf '%s\n' 'f=$(mktemp)' "trap 'rm -f \"\$f\"' EXIT" 'd=$(mktemp -d "$SCRATCH/x.XXXXXX")' 's=$(scratch_mktemp)' \
-    't=$(mktemp "$out.XXXXXX")' 'mv -f "$t" "$out"' >"$mk_plant/owned"
+    't=$(mktemp "$out.XXXXXX")' 'mv -f "$t" "$out"' 'a=$(mktemp)' 'exec {w}>"$a" {r}<"$a"' 'rm -f -- "$a"' >"$mk_plant/owned"
   declare -A mk_touched=()
   if [ -n "${pd_base:-}" ]; then
     while IFS= read -r f; do mk_touched[$f]=1; done < <(git -c core.quotePath=false diff --name-only "$pd_base")
