@@ -555,7 +555,7 @@ cmd_pin() {
   local to="${1:-}" exp old h rc rec hosts
   [ $# = 1 ] && [[ "$to" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "usage: fleet-lease pin <host> [--lease L]"
   if h=$(settings_agent_session); then
-    echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to" >&2
+    echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to (ask with capability: fleet-lease-pin)" >&2
     exit 1
   fi
   # A pinned lease never moves on its own, so a typo or a machine that never renews would leave every

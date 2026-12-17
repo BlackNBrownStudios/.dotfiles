@@ -71,7 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if who=$(settings_agent_session); then fail "an agent session ($who) never moves the lease: the human runs the drill"; fi
+if who=$(settings_agent_session); then fail "an agent session ($who) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)"; fi
 [ "$(holder)" = "$ME" ] || fail "this machine ($ME) does not hold the lease: run the drill on the holder ($(holder))"
 # Read to a variable first: a producer cut off by grep -q dies of SIGPIPE, which pipefail reads as a failure.
 ready=$(fleet-node peers --names) || true
