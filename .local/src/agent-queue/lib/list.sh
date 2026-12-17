@@ -69,11 +69,12 @@ cmd_list() {
   fi
   # The order's board read (row_prios) covers every row a live item works, so with no done item listed
   # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
-  local AQ_ROW_FEED="" AQ_ROW_READ="" fw crc=0
-  [[ " $states " == *" done "* ]] || { anon_file fw AQ_ROW_READ && AQ_ROW_FEED="/dev/fd/$fw"; } || die "could not make a temp file"
+  local AQ_ROW_FEED=""
+  [[ " $states " == *" done "* ]] || AQ_ROW_FEED="$(scratch_mktemp)" || die "could not make a temp file"
+  local crc=0
   items="$(collect "${sel[@]}")" || crc=$?
   [ "$crc" -ne 0 ] || items="$(sizing_join "$items")"
-  [ -z "$AQ_ROW_FEED" ] || exec {fw}>&- {AQ_ROW_READ}<&-
+  [ -z "$AQ_ROW_FEED" ] || rm -f -- "$AQ_ROW_FEED"
   [ "$crc" -eq 0 ] || die "could not read the queue"
   if [ -n "$json" ]; then
     jq -c '.[]' <<<"$items"
@@ -656,12 +657,12 @@ items_json() {
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
   local -A LIST_MEMO=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=() HB_WHY=() HB_DEAD=() HB_STACK=()
-  local LIST_MEMO_ON=1 rw rr recs listed="" act=() old=() held=() rc hfd hpid="" hout
+  local LIST_MEMO_ON=1 recs listed="" act=() old=() held=() rc hfd hpid="" hout
   local -a QI_DONE_WANT=()
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
   done
-  anon_file rw rr && recs="/dev/fd/$rw" || { unlock_read; return 1; }
+  recs="$(scratch_mktemp)" || { unlock_read; return 1; }
   [ -n "$rows" ] || index_load "$@"
   [ ${#act[@]} -eq 0 ] || AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${act[@]}" >/dev/null
   unlock_read
@@ -693,10 +694,10 @@ items_json() {
       done
     }
     printf '\x1d'
-    cat <&"$rr"
+    cat -- "$recs"
   } | jq -Rsc "$build | $filter"
   rc=$?
-  exec {rw}>&- {rr}<&-
+  rm -f -- "$recs"
   return "$rc"
 }
 
@@ -911,7 +912,7 @@ board_ids() {
 # row_feed <board>:<key>... -> the board read cmd_list's order made (AQ_ROW_FEED, every row a live item
 # works) when it made one, else board_ids of those keys.
 row_feed() {
-  if [ -n "${AQ_ROW_READ-}" ] && [ -s "/dev/fd/$AQ_ROW_READ" ]; then cat <&"$AQ_ROW_READ"; else board_ids "$@"; fi
+  if [ -s "${AQ_ROW_FEED-}" ]; then cat -- "$AQ_ROW_FEED"; else board_ids "$@"; fi
 }
 
 # sizing_join <items json array> -> the array with each item's `points` and `size` band read from the

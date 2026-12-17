@@ -1295,7 +1295,9 @@ starve_fresh() {
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
-# hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
+# hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s);
+# passes_cut, the newest passes in a row systemd stopped having started nothing (pass_steps_cut), so the hub says
+# no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
 # last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing and starve_stalled as 0/1
@@ -1340,7 +1342,7 @@ dispatch_stats() {
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
       --slurpfile starve <(starve_fresh) \
-      --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+      --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
       | ($q | map(select(.priority == "high" and (runs_now($now; $h) | not)))) as $hi
@@ -1350,7 +1352,7 @@ dispatch_stats() {
           | map(select((map(select(.kind == "move")) | length) >= $flap and undone) | .[0].slug)) as $flapping
       | {state: ($q | length), runnable: ($q | length), runnable_urgent: ($u | length), runnable_high: ($hi | length),
          oldest_runnable_s: age($q), oldest_urgent_s: age($u), oldest_high_s: age($hi),
-         last_pass_epoch: $pass, last_run_start_epoch: $start,
+         last_pass_epoch: $pass, last_run_start_epoch: $start, passes_cut: $cut,
          record_unreadable: (if $evok then 0 else 1 end),
          could_start: ($hr.could_start // null),
          low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
