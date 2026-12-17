@@ -163,7 +163,7 @@ pull_live() {
   # Taken by a rename before the size is read (an import that rewrites after it marks again for the next read)
   # into pull.rewound, which goes once the offset is written, so a read killed in between leaves it for the next.
   if mv -f "$mark" "$mark.$BASHPID" 2>/dev/null; then
-    { cat "$dir/pull.rewound" 2>/dev/null; cat "$mark.$BASHPID"; } | sort -n | head -n 1 > "$dir/pull.rewound.tmp" &&
+    { cat "$dir/pull.rewound" 2>/dev/null; cat "$mark.$BASHPID"; } | sort -n | awk 'NR == 1' > "$dir/pull.rewound.tmp" &&
       mv -f "$dir/pull.rewound.tmp" "$dir/pull.rewound"
     rm -f "$mark.$BASHPID"
   fi
