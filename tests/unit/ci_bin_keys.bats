@@ -11,14 +11,17 @@ setup() {
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
 }
 
-# embed_misses <wf> <job> <crate>: each file that <crate> or a path dependency of it, at any depth,
-# reads at build time and the job's binary key (its step with id bin) does not hash, one a line
-# (ar-8588): a change to such a file would restore a stale binary. Read at build time is the literal
-# path of an include_str! or include_bytes!, resolved from its source file as rustc does, or a
+# embed_misses <wf> <job> <crate> [fleet-bin.sh]: each file that <crate> or a path dependency of it,
+# at any depth, reads at build time and the job's binary key (its step with id bin) does not hash, one
+# a line (ar-8588): a change to such a file would restore a stale binary. Read at build time is the
+# literal path of an include_str! or include_bytes!, resolved from its source file as rustc does, or a
 # literal "../" path in a build.rs naming a file, resolved from the crate (fleet's board-keys.sh). A
 # path built by concat! or env! is not seen. A key pattern is a hashFiles glob; its last match wins.
+# A key from the key step (queue-bin's) hashes fleet-bin.sh inputs instead: each covers itself and,
+# as a folder, everything under it.
 embed_misses() {
-  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<'PY'
+  local fb=${4:-$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh}
+  python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<<"$("$fb" inputs)" 3<&0 <<'PY'
 import os, re, sys, yaml
 wf, job, crate, root = sys.argv[1:]
 steps = yaml.safe_load(open(wf))["jobs"][job]["steps"]
@@ -26,8 +29,11 @@ key = next(s["with"]["key"] for s in steps if s.get("id") == "bin")
 def rx(p):
     g = re.escape(p).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*").replace(r"\?", "[^/]")
     return re.compile(g + r"\Z")
-pats = [(p.startswith("!"), rx(p.lstrip("!"))) for call in re.findall(r"hashFiles\(([^)]*)\)", key)
-        for p in re.findall(r"'([^']*)'", call)]
+if key == "${{ steps.key.outputs.key }}":
+    pats = [(False, re.compile(re.escape(p) + r"(/.*)?\Z")) for p in os.fdopen(3).read().split()]
+else:
+    pats = [(p.startswith("!"), rx(p.lstrip("!"))) for call in re.findall(r"hashFiles\(([^)]*)\)", key)
+            for p in re.findall(r"'([^']*)'", call)]
 crates, todo = [], [crate]
 while todo:
     c = os.path.normpath(todo.pop())
@@ -67,8 +73,8 @@ PY
   assert_success
   assert_output ''
   # Negative controls: an embedded conf dropped from the notes key, the target of a multi-line
-  # include dropped from it, the agent-panel glob dropped from the front key, and the file fleet's
-  # build.rs reads dropped from it.
+  # include dropped from it, the agent-panel folder dropped from fleet-bin.sh inputs (the front
+  # key), and the file fleet's build.rs reads dropped from it.
   sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/priority/priorities.json'##" "$WF" >"$BATS_TEST_TMPDIR/conf.yml"
   run embed_misses "$BATS_TEST_TMPDIR/conf.yml" notes .local/src/notes-cli
   assert_success
@@ -76,10 +82,12 @@ PY
   sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/inbox-triage/rules/priority-reasons.tsv'##" "$WF" >"$BATS_TEST_TMPDIR/multi.yml"
   run embed_misses "$BATS_TEST_TMPDIR/multi.yml" notes .local/src/notes-cli
   assert_output '.config/inbox-triage/rules/priority-reasons.tsv'
-  sed "/^  queue-bin:\$/,/^  [a-z]/ s#, '.config/agent-panel/\*.conf'##" "$WF" >"$BATS_TEST_TMPDIR/glob.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/glob.yml" queue-bin .local/src/fleet
+  local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
+  sed 's# \.config/agent-panel # #' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
+  sed 's# \.local/lib/board-keys\.sh # #' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
+  chmod +x "$BATS_TEST_TMPDIR/panel.sh" "$BATS_TEST_TMPDIR/build.sh"
+  run embed_misses "$WF" queue-bin .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
-  sed "/^  queue-bin:\$/,/^  [a-z]/ s#, '.local/lib/board-keys.sh'##" "$WF" >"$BATS_TEST_TMPDIR/build.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/build.yml" queue-bin .local/src/fleet
+  run embed_misses "$WF" queue-bin .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
   assert_output '.local/lib/board-keys.sh'
 }
