@@ -560,7 +560,7 @@ fn a_queued_job_no_runner_can_take_is_a_machinery_red_beside_the_down_runners() 
         ok: true,
         ..Default::default()
     };
-    i.ci.red = vec!["Tests (web) needs [gpu]: no online runner holds gpu".into()];
+    i.ci.red = Shown::notes(["Tests (web) needs [gpu]: no online runner holds gpu"]);
     assert!(machinery(&i)
         .iter()
         .any(|l| l == "Tests (web) needs [gpu]: no online runner holds gpu"));

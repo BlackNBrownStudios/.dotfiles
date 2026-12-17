@@ -234,7 +234,8 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 # --- Intake admission (src/queue/admit.rs, its ops admitops.rs) ---------------------------------------
 
 # admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
-# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any
+# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD, AQ_EX_GATED and AQ_EX_OWNED (a held add whose words
+# notes matched to a row already started, overflow_said `taken`) end the add with that exit; any
 # other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did, from
 # inside a $(...) too (store_rc). A held or gated exit ends only a subshell, so an op that can answer one is
 # never called inside $(...). Each wrapper below returns in bash first when its op has nothing to decide, so a
@@ -245,7 +246,7 @@ admit_run() {
   "$run" "$@" || rc=$?
   case "$rc" in
     0 | 1) return "$rc" ;;
-    "$AQ_EX_HELD" | "$AQ_EX_GATED") exit "$rc" ;;
+    "$AQ_EX_HELD" | "$AQ_EX_GATED" | "$AQ_EX_OWNED") exit "$rc" ;;
   esac
   store_rc "$rc"
 }

@@ -41,7 +41,7 @@ fn one_node_per_chip_state_in_registry_order_and_waiting_is_not_on_it() {
         keys,
         ["inbox", "backlog", "queued", "running", "review", "done"]
     );
-    let chips: Vec<_> = c.nodes.iter().map(|n| n.chip.as_str()).collect();
+    let chips: Vec<_> = c.nodes.iter().map(|n| n.chip.full()).collect();
     assert_eq!(
         chips,
         [
@@ -67,7 +67,10 @@ fn each_count_is_the_rails_and_done_is_the_items_shipped_today() {
         assert_eq!(n.to, on_rail.to, "{}", n.key);
     }
     assert_eq!(node(&c, "done").count.as_deref(), Some("1"));
-    assert_eq!(node(&c, "done").sub.as_deref(), Some("1 check"));
+    assert_eq!(
+        node(&c, "done").sub.as_ref().map(Shown::full),
+        Some("1 check")
+    );
     assert_eq!(node(&c, "inbox").count.as_deref(), Some("4"));
 }
 
@@ -85,7 +88,7 @@ fn an_unread_source_reads_dash_and_red_never_zero() {
         assert_eq!(n.count, None, "{} must not read 0", n.key);
         assert_eq!(n.tone, Level::Bad, "{}", n.key);
         assert_eq!(
-            n.why.as_deref(),
+            n.why.as_ref().map(Shown::full),
             Some(crate::reading::NOT_READ),
             "{}",
             n.key
@@ -119,7 +122,7 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     // line and the waybar hover print the why and then the first row).
     let q = node(&c, "queued");
     assert_eq!(q.tone, Level::Bad);
-    let why = q.why.as_deref().unwrap();
+    let why = q.why.as_ref().map(Shown::full).unwrap();
     assert!(why.starts_with("held by human"), "{why}");
     assert!(q.rows.iter().all(|r| r != why), "said twice: {:?}", q.rows);
     // NEGATIVE CONTROL: an unread up next says so as its why, so the hold leads its rows.
@@ -129,8 +132,15 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     )));
     let u = chain_of(&unread, &read, &held);
     let u = node(&u, "queued");
-    assert_eq!(u.why.as_deref(), Some(crate::reading::NOT_READ));
-    assert!(u.rows[0].starts_with("held by human"), "{:?}", u.rows);
+    assert_eq!(
+        u.why.as_ref().map(Shown::full),
+        Some(crate::reading::NOT_READ)
+    );
+    assert!(
+        u.rows[0].full().starts_with("held by human"),
+        "{:?}",
+        u.rows
+    );
     // Promote is not held: the board node is not red for it.
     assert_ne!(node(&c, "backlog").tone, Level::Bad);
     // pipe(2.0) puts waiting past its bound, which is Needs', so no chain node turns amber for it.
@@ -232,19 +242,42 @@ fn chain_with_sessions() -> Chain {
 fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
     let c = chain_with_sessions();
     let run = node(&c, "running");
-    assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
+    assert_eq!(
+        run.rows
+            .iter()
+            .filter(|r| r.full().contains("parked"))
+            .count(),
+        0
+    );
     // Negative control: a working session on no running item is not this stage's work.
-    assert_eq!(run.rows.iter().filter(|r| r.contains("hand")).count(), 0);
-    assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
+    assert_eq!(
+        run.rows
+            .iter()
+            .filter(|r| r.full().contains("hand"))
+            .count(),
+        0
+    );
+    assert!(run
+        .rows
+        .iter()
+        .any(|r| r.full().starts_with("dotfiles a, ")));
     let ci = node(&c, "review");
-    assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
-    assert!(ci.rows[1].starts_with("PR #12 pass"), "{:?}", ci.rows);
+    assert!(
+        ci.rows[0].full().starts_with("PR #13 fail"),
+        "{:?}",
+        ci.rows
+    );
+    assert!(
+        ci.rows[1].full().starts_with("PR #12 pass"),
+        "{:?}",
+        ci.rows
+    );
     // The dropdown's table: one cell row per list row, lined up under the head.
     assert_eq!(run.table.len(), 3);
     for (i, cells) in run.table.iter().enumerate() {
         let row = &run.rows[run.table_at + i];
         assert!(
-            row.contains(cells.last().unwrap().as_str()),
+            row.full().contains(cells.last().unwrap().as_str()),
             "{row} vs {cells:?}"
         );
     }
@@ -268,7 +301,9 @@ fn a_running_row_names_its_sessions_pr_and_checks_stuck_first_then_red() {
     // Negative control: a session with no PR has an empty PR cell, not a dash.
     assert_eq!(run.table[2], ["dotfiles", "working", "", "", "opus", "a"]);
     assert!(
-        run.rows.iter().any(|r| r.ends_with("c, opus, PR #13 fail")),
+        run.rows
+            .iter()
+            .any(|r| r.full().ends_with("c, opus, PR #13 fail")),
         "{:?}",
         run.rows
     );
@@ -338,7 +373,10 @@ fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
     let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
-    assert_eq!(c.error.as_deref(), Some("flow.json: not found"));
+    assert_eq!(
+        c.error.as_ref().map(Shown::full),
+        Some("flow.json: not found")
+    );
 }
 
 #[test]
@@ -388,16 +426,10 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
     );
     // The hold is the why, outside the row cap, and the rows are the list's.
     let n = node(&c, "queued");
-    assert!(
-        n.why.as_deref().unwrap().starts_with("held by human"),
-        "{:?}",
-        n.why
-    );
-    assert!(
-        n.rows.iter().all(|r| !r.starts_with("held by human")),
-        "{:?}",
-        n.rows
-    );
+    let why = n.why.as_ref().map_or("", Shown::full);
+    assert!(why.starts_with("held by human"), "{:?}", n.why);
+    let held = |r: &Shown| r.full().starts_with("held by human");
+    assert!(!n.rows.iter().any(held), "{:?}", n.rows);
     assert_eq!(n.rows.len(), ROWS_MAX);
 }
 
@@ -408,7 +440,10 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     let st = Stages::of(Ok(reg), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
-    assert_eq!(c.error.as_deref(), Some("no state in flow.json has a chip"));
+    assert_eq!(
+        c.error.as_ref().map(Shown::full),
+        Some("no state in flow.json has a chip")
+    );
 }
 
 #[test]
@@ -432,9 +467,13 @@ fn the_strip_is_the_rails_six_counts_and_the_chain_the_bar_publishes_says_the_sa
 fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
     let c = chain_of(&shipped(queue(), NOW), &Ok(Some(pipe(0.5))), &stages());
     assert_eq!(c.line, c.joined(false));
-    assert!(c.line.starts_with("\u{f01ee} 4 Board "), "{}", c.line);
-    assert!(c.line.contains("\u{f06a9} "), "{}", c.line);
-    assert!(c.line.ends_with("\u{f05e0} 1"), "{}", c.line);
+    assert!(
+        c.line.full().starts_with("\u{f01ee} 4 Board "),
+        "{}",
+        c.line
+    );
+    assert!(c.line.full().contains("\u{f06a9} "), "{}", c.line);
+    assert!(c.line.full().ends_with("\u{f05e0} 1"), "{}", c.line);
     // No icon font: the running node is its label.
     let plain = c.joined(true);
     assert!(plain.is_ascii(), "{plain}");
@@ -446,8 +485,12 @@ fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
         "{LIST_FAILED}: exit 1"
     )));
     let unread = chain_of(&q, &Ok(None), &stages());
-    assert!(unread.line.contains("\u{f01ee} -"), "{}", unread.line);
-    assert!(!unread.line.contains(" 0"), "{}", unread.line);
+    assert!(
+        unread.line.full().contains("\u{f01ee} -"),
+        "{}",
+        unread.line
+    );
+    assert!(!unread.line.full().contains(" 0"), "{}", unread.line);
 }
 
 #[test]
@@ -468,7 +511,7 @@ fn the_notice_names_the_worst_node_and_why_and_a_calm_chain_has_none() {
     let c = chain_of(&q, &Ok(None), &stages());
     let said = c.notice().expect("an unread chain says why");
     assert!(said.contains("not read"), "{said}");
-    assert!(said.starts_with(&c.nodes[0].label), "{said}");
+    assert!(said.starts_with(c.nodes[0].label.full()), "{said}");
 }
 
 #[test]
@@ -480,5 +523,7 @@ fn a_neutral_node_needs_no_notice() {
     c.nodes[1].tone = Level::Neutral;
     assert_eq!(c.notice(), None);
     c.nodes[2].tone = Level::Warn;
-    assert!(c.notice().is_some_and(|s| s.starts_with(&c.nodes[2].label)));
+    assert!(c
+        .notice()
+        .is_some_and(|s| s.starts_with(c.nodes[2].label.full())));
 }

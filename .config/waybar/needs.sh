@@ -25,8 +25,11 @@ retained_newest overview '.needs != null' 'Needs you card' ||
 best="$RETAINED" host="$RETAINED_HOST" as_of="$RETAINED_AS_OF"
 
 # Joined on the unit separator: it is not IFS whitespace, so an empty split (count 0) keeps its place.
-IFS=$'\x1f' read -r count level split error < <(jq -r '.doc.needs
-  | [.big, .level, ([.parts[] | "\(.label) \(.value)"] | join(", ")), (.error // "")]
+IFS=$'\x1f' read -r count level split error < <(jq -r '
+  # A hub_core display::Shown as its uncut words; a plain string (an older host) as it is.
+  def words: if type == "object" then (.full // .text) else . end;
+  .doc.needs
+  | [(.big | words), .level, ([.parts[] | "\(.label | words) \(.value | words)"] | join(", ")), (.error | words // "")]
   | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<< "$best")
 case "$level" in ok) lv=0 ;; red) lv=2 ;; *) lv=1 ;; esac
 
