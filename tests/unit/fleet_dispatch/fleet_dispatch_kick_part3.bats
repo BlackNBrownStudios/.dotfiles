@@ -288,11 +288,16 @@ echo \"game-agent-\$k\""
 # The tier-3 and cleanup regexes are data in classes.json `tier3` (P7 of ar-6688); an empty one would match every row.
 @test "tier3 policy: read from classes.json; a registry missing one stops the run with 78; the environment wins" {
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  unset DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
-  echo '{"tier3": {"skip": "\\bsudo\\b", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
+  unset DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
+  echo '{"tier3": {"skip": "^#needs/human-merge$", "skip_words": "\\bsudo\\b", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|%s|%s" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS" "$DISPATCH_T3_OBSERVER" "$DISPATCH_CLEANUP_NOT"' _ "$REPO_ROOT"
   assert_success
-  assert_output '\bsudo\b|#kpi/|\bdeps\b'
+  assert_output '^#needs/human-merge$|\bsudo\b|#kpi/|\bdeps\b'
+  # skip_words is optional: with none, the word match is off and the rest still load
+  echo '{"tier3": {"skip": "^#needs/human-merge$", "observer": "#kpi/", "cleanup_not": "\\bdeps\\b"}}' > "$DISPATCH_CLASSES"
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy && printf "%s|%s|" "$DISPATCH_T3_SKIP" "$DISPATCH_T3_SKIP_WORDS"' _ "$REPO_ROOT"
+  assert_success
+  assert_output '^#needs/human-merge$||'
   echo '{"tier3": {"skip": "\\bsudo\\b", "observer": "#kpi/"}}' > "$DISPATCH_CLASSES"
   run bash -c 'source "$1/.local/lib/exit-codes.sh"; source "$1/.local/src/fleet-dispatch/lib/core.sh" 2>/dev/null; load_tier3_policy' _ "$REPO_ROOT"
   assert_failure 78

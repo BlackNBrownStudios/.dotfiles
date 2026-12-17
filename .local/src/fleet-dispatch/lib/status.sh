@@ -789,9 +789,9 @@ def row_state:
       elif ($open | length) > 0 then gated_state
       elif any($said[]; $sh[.[4:]]) then human(true; "\($why); the human answered start, so dispatch lists it once the project starts")
       else st("human"; "its project line on the decision sheet, by route"; false; $why) + {move: "project"} end;
-  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (a DISPATCH_T3_SKIP word, a kind off, no
+  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (the human-merge list, a kind off, no
   # worker takes it, ar-7864) goes to the human: its gates first, an answer the human gave on its sheet line is theirs (a
-  # start that cannot start does not sheet it again), else the decision sheet when route can move it.
+  # start that cannot start does not sheet it again), else the decision sheet when route can move it; $why names a tag without its # (sheet_text drops #words).
   def to_sheet($why; $rule):
     if ($open | length) > 0 then gated_state
     elif $asked then human(true; "\($why); the human answered its decision sheet line")
@@ -818,7 +818,7 @@ def row_state:
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
     elif ($r.nobody // "" | startswith("tier3 skip: ")) then
-      to_sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
+      to_sheet(($r.nobody | ltrimstr("tier3 skip: ")) as $m | "\(if ($m | startswith("#")) then "its row is tagged \($m[1:])" elif ($m | startswith("kind/")) then "its row is kind \($m[5:])" else "its text names \($m)" end), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
     elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)

@@ -84,7 +84,7 @@
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
 # Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
-# human-merge list (DISPATCH_T3_SKIP) never starts.
+# human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
 # Tuning is the DISPATCH_* block, set in the agentctl conf.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")

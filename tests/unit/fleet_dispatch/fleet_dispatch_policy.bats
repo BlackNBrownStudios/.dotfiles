@@ -404,6 +404,13 @@ J
   assert_equal "$NOBODY" 'tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   nobody_why_set '' agent '- [ ] feat(web): show the user name after auth #tier/3' agent-runtime 'auth unjudged'
   assert_equal "$NOBODY" 'tier3 skip: auth'
+  # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
+  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge' agent-runtime 'auth judged'
+  assert_equal "$NOBODY" 'tier3 skip: #needs/human-merge'
+  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge'
+  assert_success
+  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3'
+  assert_failure
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
@@ -416,10 +423,10 @@ J
   assert_output --partial 'auth-pr'
 }
 
-@test "auth-pr: every auth word is a human-merge word, and a key or secret word beside one keeps the row off auth-pr" {
+@test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
   local w
   for w in auth oauth oauth2 authn authz authentication authorization; do
-    re_icase "fix the $w check" "$DISPATCH_T3_SKIP" || fail "$w is no skip word"
+    re_icase "fix the $w check" "$DISPATCH_T3_SKIP_WORDS" || fail "$w is no skip word"
     auth_words_only "fix the $w check" || fail "$w is no auth-only row"
   done
   # NEGATIVE CONTROL: other words of the list are never auth-pr's

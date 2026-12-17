@@ -619,16 +619,16 @@ pr_rule_tags() {
   printf '%s' "$t"
 }
 
-# auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP word and every one it names is an auth word
+# auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP_WORDS word and every one it names is an auth word
 # (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it.
 auth_words_only() {
   local m n=0
-  [ -n "${DISPATCH_T3_AUTHPR:-}" ] || return 1
+  [ -n "${DISPATCH_T3_AUTHPR:-}" ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] || return 1
   while IFS= read -r m; do
     [ -n "$m" ] || continue
     re_icase "$m" "$DISPATCH_T3_AUTHPR" || return 1
     n=$((n + 1))
-  done < <(grep -oiE -- "$DISPATCH_T3_SKIP" <<<"$1")
+  done < <(grep -oiE -- "$DISPATCH_T3_SKIP_WORDS" <<<"$1")
   [ "$n" -gt 0 ]
 }
 

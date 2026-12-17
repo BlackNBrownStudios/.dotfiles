@@ -263,24 +263,29 @@ load_kinds() {
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
 }
 
-# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json
-# `tier3` (skip, authpr, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so
-# a registry that lacks one stops the run (78) instead of skipping or ranking every row.
-#  - skip: the human-merge list fill never promotes, whatever the judge says. Release cuts, secrets and auth,
-#    production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or the human's own
-#    machine, and wishes. Case-insensitive ERE.
-#  - authpr: the auth words of skip, matched (case-insensitive ERE) against each skip match. A row whose every match is
-#    one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges (authpr_row). Optional:
-#    empty, no row is an auth row.
+# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_SKIP_WORDS, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and
+# DISPATCH_CLEANUP_NOT from classes.json `tier3` (skip, skip_words, authpr, observer, cleanup_not); a value already in
+# the environment wins. An empty regex matches every row, so a registry that lacks skip, observer or cleanup_not stops
+# the run (78) instead of skipping or ranking every row; an empty skip_words or authpr is off.
+#  - skip: the human-merge list fill never promotes, whatever the judge says, matched against a row's kind
+#    (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by one, never its words (t3_skip_into). Release cuts,
+#    secrets and auth, production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or
+#    the human's own machine: the row carries #needs/human-merge. Case-insensitive ERE.
+#  - skip_words: the title words that list matched before it read tags (they held about 60 rows that were agent
+#    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
+#  - authpr: the auth words of skip_words, matched (case-insensitive ERE) against each skip_words match. A row whose
+#    every match is one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges
+#    (authpr_row); a skip tag or kind holds it all the same.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
 #    whatever its kind (review of #1222, 2026-11-06). Matched case-blind.
 load_tier3_policy() {
-  local s o c a
-  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ] || [ -z "${DISPATCH_T3_AUTHPR+x}" ]; then
-    IFS=$'\001' read -r s o c a < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // ""), "\u0001", (.authpr // "")' "$DISPATCH_CLASSES")
-    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}" "${DISPATCH_T3_AUTHPR=$a}"
+  local s w o c a
+  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_SKIP_WORDS+x}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] ||
+    [ -z "${DISPATCH_CLEANUP_NOT:-}" ] || [ -z "${DISPATCH_T3_AUTHPR+x}" ]; then
+    IFS=$'\001' read -r s w o c a < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.skip_words // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // ""), "\u0001", (.authpr // "")' "$DISPATCH_CLASSES")
+    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_SKIP_WORDS=$w}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}" "${DISPATCH_T3_AUTHPR=$a}"
   fi
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
