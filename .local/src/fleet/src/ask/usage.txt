@@ -1,5 +1,6 @@
 agent-ask - the human<->agent ask queue: the two-way bridge a headless agent uses
 to ASK the human a question and later READ the answer.
+The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>") names one of its sections.
 
   agent-ask post [opts] "question?"   create a pending ask; print its id
     --options a=..|b=..  the fixed answer vocabulary, each option with its meaning (required)
@@ -11,19 +12,19 @@ to ASK the human a question and later READ the answer.
     --session s       the asking session; default the caller's tmux session
     --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
                       outage, auth): a pending ask on the same blocker takes this session instead
-                      of a new ask, and post prints its id (see "A BLOCKER IS ONE ASK")
+                      of a new ask, and post prints its id (README "One ask per blocker")
     --audit-of <id>   the live judge answer this ask audits (audits posted before ar-4765); its
                       answer is that answer's review, not a decision of its own
     --preview <file>  an image the card shows above the answers, repeatable; agent-web serves
                       one only from under the outbound ledger dir, where `mkt draft` puts them
     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
                       the ask while it passes, and assume-due answers it with --recommend once
-                      it does (see "THE CHECK"). A check that reads `settings get KEY` of a
+                      it does (README "An ask with a check"). A check that reads `settings get KEY` of a
                       who: human key needs --set naming KEY
     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
                       answer applies the picked one's (`settings set k v --ask <id>`, by
                       agent-web from its page); the judge, an agent and a relay leave it to them
-    A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
+    A knowledge ask is routed at post, once the judge names its type (README "Knowledge asks"):
     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
     physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and
     no hold: the ask stands for the act while the row is open (exit 2, "ask <id> stands for it" on
@@ -112,7 +113,7 @@ to ASK the human a question and later READ the answer.
                                       the judge, through `answer`'s delivery, or arm its wait;
                                       one line per ask. Run it after the policy or DELAY_RULES
                                       changes. A verdict whose `settled_by` names an older ask
-                                      on the same question joins it (see "SETTLED ALREADY")
+                                      on the same question joins it (README "Asks that settle themselves")
   agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
                                       for is done, and answer it at once when it passes here
   agent-ask assume-due                answer every armed ask whose wait has passed, once it
