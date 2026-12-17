@@ -500,38 +500,28 @@ cmd_settle_after() {
 # return or the ask. Every active item is read in one awk pass (TAKER_AWK): this runs under the exclusive lock on
 # each reap tick, and forks per item held it past LOCK_WAIT with ~290 items under load (ar-10204).
 settle_taker() {
-  local slug=$1 proj prs t s st p tp part of via=""
-  local -a fl=()
+  local slug=$1 proj prs t s st p tp part of via="" fl=()
   proj="$(fm_get "$SF" project)"
   prs=" $(fm_get "$SF" pr) $(fm_get "$SF" open_pr) "
   [ -z "$(fm_get "$SF" partial)" ] || prs=" "
   for st in queued running waiting review; do mapfile -t -O "${#fl[@]}" fl < <(items_in "$AQ_DIR/$st"); done
-  [ "${#fl[@]}" -gt 0 ] || return 1
   while IFS=$'\x1f' read -r s p tp part of; do
     [ "$s" != "$slug" ] && [ "$p" = "$proj" ] || continue
     case " ${chain[*]} " in *" $s "*) continue ;; esac
     [[ "$tp" == *[![:space:]]* ]] && [ -z "$part" ] || continue
-    for t in $tp; do
-      [[ "${prs,,}" != *" ${t,,} "* ]] || { printf '%s' "$s"; return 0; }
-    done
+    for t in $tp; do [[ "${prs,,}" != *" ${t,,} "* ]] || { printf '%s' "$s"; return 0; }; done
     [ -n "$via" ] || [ "$of" != 1 ] || via=$s
-  done < <(LC_ALL=C awk -v of="#of/$slug" "$COMMENTS_AWK$TAKER_AWK" "${fl[@]}" 2>/dev/null)
+  done < <(LC_ALL=C awk -v of="#of/$slug" "$COMMENTS_AWK$TAKER_AWK" "${fl[@]}" /dev/null 2>/dev/null)
   [ -n "$via" ] && printf '%s' "$via"
 }
 
 # TAKER_AWK: for each item file operand, in order, one line of \037-joined fields: slug, project, "<pr> <open_pr>",
 # partial (each the header's first value, as fm_get reads it), and 1 when the body (fm_body: the comment block cut)
-# or tags hold the word `of` (words split on anything but A-Za-z0-9#/_.-), else 0.
-TAKER_AWK='
-function emit(  t, w) {
-  if (!started) return
-  cm_split(b); t = " " CM_TASK " " h["tags"] " "; gsub("[^A-Za-z0-9#/_.-]", " ", t)
-  w = index(t, " " of " ") ? 1 : 0
-  printf "%s\037%s\037%s %s\037%s\037%d\n", h["slug"], h["project"], h["pr"], h["open_pr"], h["partial"], w
-}
+# or tags hold the word `of` (words split on anything but A-Za-z0-9#/_.-), else 0. An empty file prints nothing.
+TAKER_AWK='function emit(  t) { if (!started) return; cm_split(b); t = " " CM_TASK " " h["tags"] " "; gsub("[^A-Za-z0-9#/_.-]", " ", t)
+  printf "%s\037%s\037%s %s\037%s\037%d\n", h["slug"], h["project"], h["pr"], h["open_pr"], h["partial"], index(t, " " of " ") ? 1 : 0 }
 FNR == 1 { emit(); started = 1; split("", h); b = ""; n = 0; body = 0 }
-body { b = b (n++ ? "\n" : "") $0; next }
-$0 == "---" { body = 1; next }
+body { b = b (n++ ? "\n" : "") $0; next } $0 == "---" { body = 1; next }
 { if (match($0, /^[^:]+:/)) { k = substr($0, 1, RLENGTH - 1); if (!(k in h)) { v = substr($0, RLENGTH + 1); sub(/^ +/, "", v); h[k] = v } } }
 END { emit() }'
 
