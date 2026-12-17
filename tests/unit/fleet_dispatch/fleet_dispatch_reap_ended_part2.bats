@@ -87,6 +87,30 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash'
 }
 
+# ar-10202: ar-8975 sat in review from 2026-12-15 on validate-ar-8975-94ecfb67, held by its after: on ar-8975,
+# after .dotfiles#5618 merged with no verdict: each waited on the other.
+@test "reap: a parked partial whose rest merged after it parked cancels its moot validate item and goes back for its final landing" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
+  started_item validate-fix-crash-11111111 '' '' '' auto:validate queued
+  agent-queue set validate-fix-crash-11111111 tags=validate after=fix-crash >/dev/null
+  agent-queue set fix-crash validate=validate-fix-crash-11111111 >/dev/null
+  # NEGATIVE CONTROL: its rest merged before it parked, so the verdict still gates nothing new: it waits as before.
+  echo 'MERGED 2025-12-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show validate-fix-crash-11111111 --json | jq -r .state)" queued
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#13 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
+  assert_equal "$(agent-queue show validate-fix-crash-11111111 --json | jq -r .state)" done
+  grep -q 'cancelled validate item validate-fix-crash-11111111: o/game#13 merged without its verdict' "$FLEET_DISPATCH_JOURNAL"
+}
+
 # ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
 # that run's end would have parked it in review with a stuck row.
 @test "reap: a partial whose final landing waits on a pending ask waits on it, and the answer requeues it with the partial kept" {

@@ -28,6 +28,24 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
 }
 
+# ar-10202: ucp-4319 landed every PR as a partial and parked in review on 2026-12-07; its stuck marker said asked
+# for the board row filed before ar-9811, the item recorded no ask, so no ask was posted and it sat there for good.
+@test "reap: a parked partial whose every PR landed, with an asked marker but no ask on record, is asked and parks on it" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' 'landed_by=s1=o/game#12 s1=o/game#13' >/dev/null
+  run cmd_reap
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  sed -i "1s/^.*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 )) 1/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  local id; id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail 'an asked marker with no ask on the item posted none'
+  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+}
+
 # ar-7078: ar-4985 parked in review on 2026-11-24 01:46 with .dotfiles#3343 open; it merged at 03:02 and the
 # item sat a week, its note still reading "requeued". A parked partial with no ask (agent-ask refuses its post
 # here) stays in review on the rest of its PRs.
