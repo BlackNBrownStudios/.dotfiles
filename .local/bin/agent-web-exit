@@ -13,8 +13,14 @@
 # REASON_SECS is a planned stop that never reached the unit, so it is dropped unread. A null reason is a
 # stop nobody planned: result "signal" for a kill, "oom-kill" for the kernel's. A stop whose result is
 # exec-condition is a start the unit's ExecCondition skipped (a machine without the lease) and is not
-# recorded. The record keeps its last 500 lines. AGENT_WEB_EXITS overrides its path, AGENT_WEB_UNIT the
-# unit name. It always exits 0 on a known verb: a record it cannot write must never fail or block the unit.
+# recorded; it removes the reason file, since the planned stop it names never reached a running unit and
+# would otherwise label the next crash within REASON_SECS.
+# A restart loop (Restart=on-failure never trips the start limit at RestartSec=5s) is folded: a failed
+# stop (a result other than success) whose record ends in the same stop and then a start, on this host,
+# replaces those two lines with that stop plus {count: N, last: <now>}; its at stays the first failure,
+# so the loop cannot push it out of the record. The record keeps its last 500 lines. AGENT_WEB_EXITS
+# overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known verb: a record it cannot
+# write must never fail or block the unit.
 
 set -uo pipefail
 
@@ -40,8 +46,8 @@ at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y
 case "$verb" in
   start) line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}') ;;
   stop)
-    [ "${SERVICE_RESULT:-}" != exec-condition ] || exit 0
     f=$(stop_reason_file "$UNIT") reason=""
+    [ "${SERVICE_RESULT:-}" != exec-condition ] || { rm -f "$f"; exit 0; }
     if [ -f "$f" ]; then
       mtime=$(stat_mtime "$f")
       [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -le "$REASON_SECS" ] && { IFS= read -r reason <"$f" || true; }
@@ -55,13 +61,36 @@ case "$verb" in
 esac
 [ -n "$line" ] || unrecorded "jq gave no line"
 
+# rewrite <command...>: replace the record with what the command prints. The copy is made outside the
+# synced store, so store-sync never commits it; one unit's start and stop hooks run one after the other,
+# so no append lands between the read and the rewrite.
+rewrite() {
+  local tmp rc
+  tmp=$(mktemp "${UNIT_STOP_REASON_DIR%/*}/agent-web-exit.XXXXXX" 2>/dev/null || mktemp) || return 1
+  "$@" >"$tmp" && cat "$tmp" >"$LOG"
+  rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+# folded <stop line>: the record with its last two lines (that stop, then a start) as one counted stop.
+folded() { sed '$d' "$LOG" | sed '$d' && printf '%s\n' "$1"; }
+
 mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
-printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
+fold=""
+if [ "$verb" = stop ] && [ -n "${SERVICE_RESULT:-}" ] && [ "$SERVICE_RESULT" != success ] && [ -s "$LOG" ]; then
+  # A last line that is not JSON gives no fold, so the stop is appended as any other.
+  # bounded: $line is one stop line whose only free text is the first line of a planner's reason
+  fold=$(tail -n 2 "$LOG" | jq -sc --argjson new "$line" '
+    def same: {host, event, result, code, status, reason};
+    if length == 2 and .[1].event == "start" and .[1].host == $new.host and (.[0] | same) == ($new | same)
+    then .[0] + {count: ((.[0].count // 1) + 1), last: $new.at} else empty end' 2>/dev/null)
+fi
+if [ -n "$fold" ]; then
+  rewrite folded "$fold" || unrecorded "cannot fold it into $LOG"
+else
+  printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
+fi
 if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
-  # The copy is made outside the synced store, so store-sync never commits it; one unit's start and stop
-  # hooks run one after the other, so no append lands between the tail and the rewrite.
-  tmp=$(mktemp "${UNIT_STOP_REASON_DIR%/*}/agent-web-exit.XXXXXX" 2>/dev/null || mktemp) &&
-    tail -n "$KEEP" "$LOG" >"$tmp" && cat "$tmp" >"$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
-  rm -f "${tmp:-}"
+  rewrite tail -n "$KEEP" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
 fi
 exit 0

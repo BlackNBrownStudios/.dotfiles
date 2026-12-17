@@ -74,13 +74,39 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
   assert [ ! -e "$REASON" ]
 }
 
-@test "a start the unit's ExecCondition skipped is not recorded, and leaves the reason file" {
+@test "a start the unit's ExecCondition skipped is not recorded, and drops the reason file so a later crash is not labelled with it" {
   mkdir -p "${REASON%/*}"
   echo 'autopull: new agent-web' >"$REASON"
   SERVICE_RESULT=exec-condition run "$BIN" stop
   assert_success
   assert [ ! -e "$LOG" ]
-  assert [ -e "$REASON" ]
+  assert [ ! -e "$REASON" ]
+  SERVICE_RESULT=signal EXIT_CODE=killed EXIT_STATUS=KILL run "$BIN" stop
+  assert_equal "$(last '[.result, .reason]')" '["signal",null]'
+}
+
+@test "a restart loop of 20 identical failures is one stop line with a count, dated from the first" {
+  for _ in $(seq 1 20); do
+    "$BIN" start
+    SERVICE_RESULT=exit-code EXIT_CODE=exited EXIT_STATUS=1 "$BIN" stop
+  done
+  "$BIN" start
+  assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "stop" "start" '
+  assert_equal "$(jq -c 'select(.event == "stop") | [.result, .code, .status, .reason, .count, (.last | type)]' "$LOG")" \
+    '["exit-code","exited","1",null,20,"string"]'
+}
+
+@test "a different failure, or a stop that succeeded, starts a new line instead of folding" {
+  "$BIN" start
+  SERVICE_RESULT=exit-code EXIT_CODE=exited EXIT_STATUS=1 "$BIN" stop
+  "$BIN" start
+  SERVICE_RESULT=exit-code EXIT_CODE=exited EXIT_STATUS=2 "$BIN" stop
+  "$BIN" start
+  SERVICE_RESULT=success EXIT_CODE=killed EXIT_STATUS=TERM "$BIN" stop
+  "$BIN" start
+  SERVICE_RESULT=success EXIT_CODE=killed EXIT_STATUS=TERM "$BIN" stop
+  assert_equal "$(wc -l <"$LOG")" 8
+  assert_equal "$(jq -c 'select(.count)' "$LOG")" ''
 }
 
 @test "a record it cannot write never fails the unit: exit 0, the cause on stderr" {
