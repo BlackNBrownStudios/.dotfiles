@@ -65,3 +65,14 @@ STUB
   assert_failure 1
   assert_line --partial 'reason: 1 web commands failed in 24h'
 }
+
+@test "seat-check counts no failed web command from before the fix watermark SENTINEL_SINCE" {
+  now=$(date +%s)
+  printf '{"at":%s,"actor":"k","action":"board.tagged","target":"r","outcome":"failed: 409 Conflict","via":"web"}\n' $((now - 3600)) >>"$S/log"
+  SENTINEL_SINCE=$((now - 1800)) run "$CHECK"
+  assert_success
+  assert_line 'commands: 0 web commands failed or refused in 24h'
+  SENTINEL_SINCE=$((now - 7200)) run "$CHECK"
+  assert_failure 1
+  assert_line --partial 'board.tagged r failed: 409 Conflict'
+}
