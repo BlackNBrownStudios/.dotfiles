@@ -93,7 +93,7 @@ pub fn close_refused(r: &Value) -> bool {
         && !matches!(r.at("bucket").as_str(), Some("WORKING"))
 }
 
-/// `gateway_run`: a headless `opencode run` eval, which no nudge reaches.
+/// `gateway_run`: a headless opencode eval, which no nudge reaches.
 pub fn gateway_run(r: &Value) -> bool {
     s(r.at("harness")) == "opencode" && s(r.at("session_id")).starts_with("ses_eval")
 }

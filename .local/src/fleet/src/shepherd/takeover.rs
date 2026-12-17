@@ -10,7 +10,7 @@
 //! fleet worker's row is read and closed on its machine over the one ssh path (pane_run), by its
 //! own stowed wind-down.sh as close_sample does; a worker that does not answer (ssh's 255) is
 //! neither closed nor paged, and the next check tries again.
-//! A headless run (`gateway_run`: `opencode run`, stdin /dev/null) is never nudged, since nothing
+//! A headless run (`gateway_run`: an opencode eval, stdin /dev/null) is never nudged, since nothing
 //! reaches it, so it needs no nudge mark: quiet `--takeover-min` is enough, and it is closed with
 //! no idle prompt, having none and no draft to lose. Its work is checked like any other's, so a
 //! dirty tree pages the human (ar-9347).
