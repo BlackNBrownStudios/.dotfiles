@@ -53,6 +53,9 @@ pub const CAUSE_MAIL: &str = "notes-cause-mail";
 /// The outbox: agent-queue's story row of an `agent-web-shot --walk` item, filed at once so the walk
 /// tags it and drops it before it ends.
 pub const ADMIT_WALK: &str = "notes-admit-walk";
+/// The outbox: the `epic: new` of a plan the human approved in the session they opened, filed at
+/// once so the plan's chain is not held behind inbox-triage.
+pub const PLAN_APPROVED_EPIC: &str = "notes-plan-approved-epic";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -110,6 +113,7 @@ mod tests {
             CAUSE_CREDIT,
             CAUSE_MAIL,
             ADMIT_WALK,
+            PLAN_APPROVED_EPIC,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }
