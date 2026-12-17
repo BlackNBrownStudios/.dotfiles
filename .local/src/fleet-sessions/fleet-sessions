@@ -81,7 +81,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
-# landing_of, queue_place, re_quote), the agent browsers' reap and the shepherd ledger and labels (lib/state.sh ledger_store). The front serves it natively and never checks
+# landing_of, queue_place, re_quote), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
 sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }

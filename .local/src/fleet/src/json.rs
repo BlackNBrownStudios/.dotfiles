@@ -283,6 +283,31 @@ pub fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
 }
 
+/// A value as jq's `join` writes it: null as nothing, a string raw, any other value as JSON.
+pub fn join_cell(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        v => v.text(),
+    }
+}
+
+/// One `@tsv` cell: null as nothing, a string with its backslash, tab, newline and return
+/// escaped, any other scalar as JSON; an array or object is an error, as jq's.
+pub fn tsv_cell(v: &Value) -> Result<String, String> {
+    Ok(match v {
+        Value::Null => String::new(),
+        Value::Str(s) => s
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
+        Value::Arr(_) | Value::Obj(_) => {
+            return Err(format!("{} is not valid in a tsv row", v.to_json()))
+        }
+        v => v.to_json(),
+    })
+}
+
 /// A number as jq prints it: whole numbers without a fraction, an infinity as the largest
 /// double, NaN as null.
 pub fn num(n: f64) -> String {

@@ -7,7 +7,6 @@
 //! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
-use super::review::tsv;
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::clock::c_space;
@@ -466,7 +465,11 @@ fn log_runs(ledger: &str, since: i64) -> Vec<(String, String, String)> {
     let mut rows = Vec::new();
     for r in kept {
         let err = r.at("err").items();
-        let (Ok(name), Ok(a), Ok(b)) = (tsv(r.at("name")), tsv(&err[0]), tsv(&err[1])) else {
+        let (Ok(name), Ok(a), Ok(b)) = (
+            json::tsv_cell(r.at("name")),
+            json::tsv_cell(&err[0]),
+            json::tsv_cell(&err[1]),
+        ) else {
             break;
         };
         rows.push((name, a, b));
