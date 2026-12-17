@@ -10,10 +10,10 @@ intake_paused() {
   notes projects --switches 2>/dev/null | awk -F'\t' '$2 == "intake" && $3 == "paused" { print $1 }' | sort -u
 }
 
-# dispatch_held: the projects whose dispatch switch reads core or off (Settings -> Projects), one
+# dispatch_core_off: the projects whose dispatch switch reads core or off (Settings -> Projects), one
 # `<project>\t<word>` line each: an unfiled `(was <id>)` line of one waits in its Inbox (rowref.sh).
 # A failed read stops the pass, never an empty list, which would file every such line again.
-dispatch_held() {
+dispatch_core_off() {
   local out
   out="$(notes projects --switches 2>&1)" || { say "notes projects --switches failed: $out"; proof_why "notes projects --switches failed: $out"; return 1; }
   awk -F'\t' '$2 == "dispatch" && ($3 == "core" || $3 == "off") { print $1 "\t" $3 }' <<<"$out" | sort -u

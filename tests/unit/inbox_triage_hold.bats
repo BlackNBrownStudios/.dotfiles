@@ -97,9 +97,9 @@ setup() {
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '[]'
 }
 
-@test "dispatch_held lists the projects whose dispatch switch reads core or off, with the word" {
+@test "dispatch_core_off lists the projects whose dispatch switch reads core or off, with the word" {
   notes() { [ "$1 $2" = "projects --switches" ] && printf 'scratch\tdispatch\tcore\nother\tdispatch\ton\nthird\tdispatch\toff\nfourth\tinbox\toff\n'; }
-  run dispatch_held
+  run dispatch_core_off
   assert_success
   assert_output $'scratch\tcore\nthird\toff'
 }

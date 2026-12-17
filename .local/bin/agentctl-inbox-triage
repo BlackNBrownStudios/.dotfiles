@@ -86,7 +86,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: seen.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/seen.sh
-. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_held, reason_priority, record_seen: what a later sweep skips
+. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_core_off, reason_priority, record_seen: what a later sweep skips
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
@@ -282,7 +282,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; HELD="$(dispatch_held)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_core_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
