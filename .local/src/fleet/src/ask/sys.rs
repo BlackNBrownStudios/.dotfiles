@@ -308,12 +308,8 @@ pub fn epoch_of(s: &str) -> Option<i64> {
     r.ok().then(|| r.out.trim().parse().ok()).flatten()
 }
 
-/// The judge's verdict fields one verdict writes beside `judge`, dropped before the next verdict
-/// (judge.rs judge, check_settle) so none outlives the verdict that wrote it.
-const VERDICT_FIELDS: &str = "judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer";
-
 /// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its
-/// default here (`defaults`), the constants the verbs share, and what the shared libs own (the
+/// default in `defaults.conf`, the constants the verbs share, and what the shared libs own (the
 /// judge's levels and hard stops, the call ledger, this host, the panel palette, ask-judge.conf's
 /// keys), read from those libs in one bash.
 pub struct Ctx {
@@ -329,118 +325,42 @@ for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOL
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
 
-    /// Each setting's default (the bash entry's, before the port). `bin` is `.local/bin`.
-    fn defaults(bin: &Path) -> Vec<(&'static str, String)> {
+    /// Each setting's default, from `defaults.conf` with its `{name}` paths filled in. `bin` is
+    /// `.local/bin`.
+    fn defaults(bin: &Path) -> Vec<(String, String)> {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let home = env("HOME").unwrap_or_default();
-        let state = format!("{home}/.local/state/agent-ask");
         let local = bin.parent().unwrap_or(bin).to_string_lossy().into_owned();
-        let agents =
-            env("AGENTCTL_CONF_DIR").unwrap_or_else(|| format!("{home}/.config/agentctl/agents"));
-        let dispatch = env("FLEET_DISPATCH_STATE")
-            .unwrap_or_else(|| format!("{home}/.local/state/agentctl/dispatch"));
-        let home_config =
-            env("HOME_CONFIG").unwrap_or_else(|| format!("{home}/dev/home/home-config"));
-        let lessons = agent_core::store::path("lessons");
-        vec![
-            ("ASK_BIN", bin.to_string_lossy().into_owned()),
-            // The guard's kill wait past the judge timeout (judge_guarded), which rejudge_missed
-            // also waits out.
-            ("JUDGE_KILL_WAIT", "5".into()),
-            ("VERDICT_FIELDS", VERDICT_FIELDS.into()),
-            // The keys verdict_save and verdict_restore carry to and from `<file>.first`.
+        let paths = vec![
             (
-                "VERDICT_KEYS",
-                format!("{VERDICT_FIELDS} judge judge_reason judged_at judge_human_said"),
+                "state".to_string(),
+                format!("{home}/.local/state/agent-ask"),
             ),
-            // The judge_reason of a call the guard ended, at post or (AGAIN) on the pass that
-            // judged it once more, matched up to the guard's seconds.
-            ("TIMED_OUT", "the judge call timed out after ".into()),
-            ("AGAIN", ", at post and again on the next pass".into()),
-            // The `resume` reopen-on-answer sets; ask-resume runs it as `agent-ask reopen <id>`.
-            ("REOPEN_RESUME", "run: agent-ask reopen".into()),
-            // A question saying gh is signed out gets this check with no flag (check.rs).
+            ("local".to_string(), local),
+            ("bin".to_string(), bin.to_string_lossy().into_owned()),
             (
-                "GH_CHECK",
-                "gh auth status --hostname github.com --active".into(),
-            ),
-            ("AGENT_ASK_QUEUE_CMD", "agent-queue".into()),
-            // The dispatch hosts snapshot: a worker with ghwf in its kit takes a gh workflow-scope
-            // ask's item (scope.rs).
-            ("AGENT_ASK_HOSTS_SNAP", format!("{dispatch}/hosts.json")),
-            // The board expire reads for a dropped task row and the rows gated on an ask (due.rs).
-            ("AGENT_ASK_NOTES_CMD", "notes".into()),
-            // What applies an ask's `set:` on the human's answer (answer.rs setting).
-            (
-                "AGENT_ASK_SETTINGS_CMD",
-                format!("{}/settings", bin.display()),
-            ),
-            ("AGENT_ASK_QUESTION_MAX", "150".into()),
-            // The words that make an approval a question about a duplicate or already-done item
-            // (post.rs drop_evidence_refusal).
-            (
-                "AGENT_ASK_DROP_EVIDENCE_WORDS",
-                "duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by"
-                    .into(),
+                "agents".to_string(),
+                env("AGENTCTL_CONF_DIR")
+                    .unwrap_or_else(|| format!("{home}/.config/agentctl/agents")),
             ),
             (
-                "AGENT_ASK_JUDGE_CMD",
-                "agentctl-run --agent ask-judge".into(),
+                "dispatch".to_string(),
+                env("FLEET_DISPATCH_STATE")
+                    .unwrap_or_else(|| format!("{home}/.local/state/agentctl/dispatch")),
             ),
-            // The guard on post's foreground judge call (seconds); past it the ask stays with the
-            // human.
-            ("AGENT_ASK_JUDGE_TIMEOUT", "30".into()),
-            // The scored rows a judge lane's 7-day score and runner KPI need before they show a
-            // percent (judge-eval), and the window of live answers a demote counts.
-            ("AGENT_ASK_LIVE_BAR", "30".into()),
-            // A live type goes back to shadow when precision over its last LIVE_BAR live answers
-            // falls under DEMOTE_PRECISION percent, counted once it has DEMOTE_MIN.
-            ("AGENT_ASK_DEMOTE_PRECISION", "85".into()),
-            ("AGENT_ASK_DEMOTE_MIN", "10".into()),
-            ("AGENT_ASK_DEMOTED", format!("{state}/demoted")),
-            ("AGENT_ASK_JUDGE_BOARD", "agent-runtime".into()),
-            // mechanism: wait-delivered's guard (seconds), so a delivery that never runs ends the
-            // wait in the state it is in.
-            ("AGENT_ASK_WAIT_TIMEOUT", "120".into()),
-            // How long `park` with no --until keeps an ask off the boards, by the item's priority.
             (
-                "AGENT_ASK_PARK_CONF",
-                format!("{home}/.config/agent-ask/park.conf"),
+                "home_config".to_string(),
+                env("HOME_CONFIG").unwrap_or_else(|| format!("{home}/dev/home/home-config")),
             ),
-            // The human-only actions whose posts share one ask (post, "One ask per blocker").
             (
-                "AGENT_ASK_ACTIONS_CONF",
-                format!("{home}/.config/agent-ask/human-actions.conf"),
+                "lessons".to_string(),
+                agent_core::store::path("lessons")
+                    .to_string_lossy()
+                    .into_owned(),
             ),
-            // A credential for a service we run is minted through this table, so an ask for one
-            // is refused (route.rs).
-            (
-                "AGENT_ASK_CREDENTIALS_DOC",
-                format!("{home_config}/docs/credentials.md"),
-            ),
-            // The human-only table an action ask names its `capability:` key from (route.rs).
-            (
-                "AGENT_ASK_CAPABILITIES_DOC",
-                format!("{local}/src/docs/capabilities.md"),
-            ),
-            ("AGENT_ASK_RBW_CMD", "rbw".into()),
-            ("AGENT_ASK_LESSONS_CMD", "lessons".into()),
-            (
-                "AGENT_ASK_LESSONS_DIR",
-                lessons.to_string_lossy().into_owned(),
-            ),
-            // The standing orders that settle later asks of a shape (learn.rs).
-            (
-                "AGENT_ASK_STANDING_FILE",
-                format!("{agents}/standing-orders.conf"),
-            ),
-            ("AGENT_ASK_PROPOSE_CMD", "agent-propose".into()),
-            ("AGENT_ASK_STANDING_STAMP", format!("{state}/standing-pass")),
-            // The asks the last daily batch listed (due.rs batch).
-            ("AGENT_ASK_BATCH", format!("{state}/batch")),
-            // mechanism: a guard on each check that reaches a host (seconds), no operator choice.
-            ("AGENT_ASK_CHECK_TIMEOUT", "10".into()),
-        ]
+            ("home".to_string(), home),
+        ];
+        parse_defaults(DEFAULTS, paths)
     }
 
     /// The settings, and ask-judge.conf's `conf` keys.
@@ -458,10 +378,7 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
                 r.code
             ));
         }
-        let mut vars: HashMap<String, String> = Self::defaults(&bin)
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect();
+        let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
         for (k, v) in std::env::vars() {
             if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
                 vars.insert(k, v);
@@ -489,6 +406,34 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
         let v = self.s(&format!("conf:{k}"));
         if v.is_empty() { default } else { v }.to_string()
     }
+}
+
+/// Every setting's default, the content of agent-ask's tuning: data, not code.
+const DEFAULTS: &str = include_str!("defaults.conf");
+
+/// `KEY=value` lines (`#` comments and blank lines skipped; a value in double quotes keeps its
+/// edge spaces), each `{name}` filled from `known`, which starts as the paths and gains each key
+/// as it is read. An unknown `{name}` stays as written.
+fn parse_defaults(text: &str, mut known: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(v);
+        let v = known
+            .iter()
+            .fold(v.to_string(), |v, (n, x)| v.replace(&format!("{{{n}}}"), x));
+        known.push((k.to_string(), v.clone()));
+        out.push((k.to_string(), v));
+    }
+    out
 }
 
 /// The `agent-queue ask-holds` read: the items held behind an ask, and whether the read worked.
@@ -608,6 +553,43 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {
+        let paths = vec![("home".to_string(), "/h".to_string())];
+        let got = parse_defaults(
+            "# a comment\n\nA=x y\nB={A} z\nC={home}/c\nD=\" t \"\nE={nope}\nno equals\n",
+            paths,
+        );
+        let want = [
+            ("A", "x y"),
+            ("B", "x y z"),
+            ("C", "/h/c"),
+            ("D", " t "),
+            ("E", "{nope}"),
+        ];
+        assert_eq!(got, want.map(|(k, v)| (k.to_string(), v.to_string())));
+        // The shipped file: every key once, each `{name}` filled.
+        let real = Ctx::defaults(Path::new("/l/bin"));
+        let mut keys: Vec<&str> = real.iter().map(|(k, _)| k.as_str()).collect();
+        let n = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), n, "a key twice in defaults.conf");
+        for (k, v) in &real {
+            assert!(!v.contains('{'), "{k} keeps an unfilled name: {v}");
+        }
+        let get = |k: &str| real.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("TIMED_OUT"), Some("the judge call timed out after "));
+        assert_eq!(
+            get("AGENT_ASK_CAPABILITIES_DOC"),
+            Some("/l/src/docs/capabilities.md")
+        );
+        assert!(
+            get("VERDICT_KEYS").unwrap().starts_with("judge_rule ")
+                && get("VERDICT_KEYS").unwrap().ends_with(" judge_human_said")
+        );
+    }
 
     #[test]
     fn the_queue_holds_by_whole_id_from_one_read_and_an_unread_queue_holds_nothing() {
