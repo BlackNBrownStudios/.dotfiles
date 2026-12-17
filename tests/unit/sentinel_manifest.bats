@@ -182,6 +182,10 @@ without() { sed -i "/^$1:/d" "$M"; }
   legible; echo "fault: '^([^:]+):'" >> "$M"
   run "$SM" validate --strict "$M"
   assert_success
+  # ar-9786: a space inside the quotes is part of the ERE to YAML and fleet-triage alike.
+  sed -i "s/^fault: .*/fault: '^RED ([^ ]+#[0-9]+) '/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
   sed -i 's/^fault: .*/fault: "^([^:]+):"/' "$M"
   run "$SM" validate "$M"
   assert_success
