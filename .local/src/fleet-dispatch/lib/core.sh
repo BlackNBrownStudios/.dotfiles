@@ -699,16 +699,16 @@ runnable_read() {
   # bounded: one line per active item that holds an area
   jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
     --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$(area_jq)"'
-    def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
-    def akey: "\(.project)/\(.area)" | ascii_downcase;
+    def area_bound: (area_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))
     | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: [], hold: []};
         ($i | live_run) as $s
         | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
-        elif ($i | area_bound) then ($i | akey) as $a
-          | if (.taken[$a] // $i.slug) != $i.slug then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
-            else .taken[$a] = $i.slug | .out += [$i] end
+        elif ($i | area_bound) then ($i | area_keys) as $ks
+          | ([$ks[] as $k | select((.taken[$k] // $i.slug) != $i.slug) | $k][0]) as $a
+          | if $a != null then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
+            else .taken += ($ks | map({key: ., value: $i.slug}) | from_entries) | .out += [$i] end
         else .out += [$i] end)
     | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
