@@ -10,7 +10,7 @@
 use super::addops::{map, sh};
 use super::addsteps::{self, Admit, Resolve};
 use super::admitops::v;
-use super::cli::{hold_world, only_world, EX_NO};
+use super::cli::{hold_world, EX_NO};
 use super::{additem, admission};
 use crate::call::Call;
 use agent_core::admission::Table;
@@ -186,13 +186,7 @@ fn op_project_resolve(c: &Call) -> Result<i32, String> {
 
 /// The op `c` names, none when it is not one of these.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, world, own) = OPS.iter().find(|(o, _, _)| *o == c.op)?;
-    let flags = if *world {
-        only_world(c, own)
-    } else {
-        c.only(own)
-    };
-    if let Err(e) = flags {
+    if let Err(e) = c.owned_world(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {

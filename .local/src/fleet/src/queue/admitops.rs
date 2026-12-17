@@ -6,7 +6,7 @@
 //! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
 
 use super::admit::{self, Said};
-use super::cli::{only_world, EX_NO};
+use super::cli::EX_NO;
 use super::writers;
 use crate::call::Call;
 use crate::clock;
@@ -188,13 +188,7 @@ fn refuse(msg: Option<String>, rc: i32) -> i32 {
 
 /// The op `c` names, none when it is not an admission op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, world, own) = OPS.iter().find(|(o, _, _)| *o == c.op)?;
-    let flags = if *world {
-        only_world(c, own)
-    } else {
-        c.only(own)
-    };
-    if let Err(e) = flags {
+    if let Err(e) = c.owned_world(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {

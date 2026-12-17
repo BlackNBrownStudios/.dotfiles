@@ -71,6 +71,16 @@ impl Call {
         Some(self.only(own))
     }
 
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+        let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
+        Some(if *world {
+            only_world(self, own)
+        } else {
+            self.only(own)
+        })
+    }
+
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
         self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
