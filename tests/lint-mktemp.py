@@ -53,7 +53,7 @@ def func_bodies(lines):
     return out
 
 
-def check(path):
+def unowned_temps(path):
     try:
         with open(path, encoding='utf-8', errors='replace') as fh:
             lines = fh.read().split('\n')
@@ -83,7 +83,7 @@ def check(path):
 
 
 def main(argv):
-    hits = [h for f in argv for h in check(f)]
+    hits = [h for f in argv for h in unowned_temps(f)]
     for h in hits:
         print(h)
     return 1 if hits else 0
