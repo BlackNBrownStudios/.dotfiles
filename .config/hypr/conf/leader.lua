@@ -134,10 +134,22 @@ k.submap("pinbar-keys", function()
     exits("pinbar")
 end)
 
+-- The inputs and their keys are the audio repo's inputs.conf, the list the input chip reads
+-- ("key|bar|label|source" per line; AUDIO_INPUTS moves it, as for audio_input.sh). No list (the
+-- laptop): no leaves. A changed list shows on the next config reload.
+local INPUTS = os.getenv("AUDIO_INPUTS")
+    or (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/audio/inputs.conf"
+
 k.submap("pinbar-input", function()
-    for _, l in ipairs({ { "m", "umc mic" }, { "c", "brio" }, { "g", "instruments" },
-                         { "b", "instruments and mic" }, { "w", "instruments and brio" } }) do
-        leaf(l[1], l[2], "~/.config/waybar/audio_input.sh set " .. l[1])
+    local f = io.open(INPUTS, "r")
+    if f then
+        for line in f:lines() do
+            local key, label = line:match("^%s*([^#|%s][^|]*)|[^|]*|([^|]*)|")
+            if key then
+                leaf(key, label, "~/.config/waybar/audio_input.sh set " .. key)
+            end
+        end
+        f:close()
     end
     exits("pinbar")
 end)
