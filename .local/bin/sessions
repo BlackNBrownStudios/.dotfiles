@@ -407,7 +407,7 @@ cmd_list() {
 #
 # Columns: id project updated mtime cwd branch title titles_all
 #          first_prompt last_prompt files prs kind
-# kind is hand, runner (claude -p) or dispatched (/one-shot); search shows hand only.
+# kind is hand, runner (claude -p) or dispatched (/one-shot or a fleet brief, claude-recall session_kind); search shows hand only.
 
 INDEX="$SESS_ROOT/index.tsv"
 RECALL="${CLAUDE_RECALL:-claude-recall}"

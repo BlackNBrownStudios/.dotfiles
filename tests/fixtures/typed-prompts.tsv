@@ -11,6 +11,9 @@ fleet	fleet-dispatch restore reopened this session after its tmux server was los
 fleet	This is agent-queue item p. Your last run on it stopped at the plan's usage limit.
 fleet	/one-shot Phase 2 of the plan\n\nThis is agent-queue item plan-p2, and that item is its record.
 human	why does it say This is agent-queue item foo?
+fleet	Canary eval fix-chip: a fixed task from o/r#12, run each week to score the fleet.
+human	why did the Canary eval fail?
+human	Canary evaluation notes
 human	/one-shot fix the chip
 fleet	Answer to ask bnLnIa: done at 16:30
 human	Answer to asks are slow
