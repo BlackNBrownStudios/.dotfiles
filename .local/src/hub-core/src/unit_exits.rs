@@ -93,9 +93,10 @@ impl Line {
     }
 }
 
-/// The counts over a record's lines at `now` (None: a line that is not UTF-8). A line that is not
-/// a record line is counted in `skipped_lines`, never dropped unseen.
-fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> Value {
+/// A record's lines in file order, each with its latest time, and how many were skipped (a line
+/// that is not UTF-8, which is None, or not a record line). Stop lines of one host with one `at` are two
+/// versions of one folded stop a union merge kept: the one with the larger count stands.
+fn read_lines(text: impl Iterator<Item = Option<String>>) -> (Vec<(DateTime<Utc>, Line)>, u64) {
     let mut skipped = 0u64;
     let mut lines: Vec<(DateTime<Utc>, Line)> = Vec::new();
     let mut stop_at: HashMap<(Option<String>, String), usize> = HashMap::new();
@@ -116,6 +117,13 @@ fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> 
         }
         lines.push((at, line));
     }
+    (lines, skipped)
+}
+
+/// The counts over a record's lines at `now`. A line that is not a record line is counted in
+/// `skipped_lines`, never dropped unseen.
+fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> Value {
+    let (lines, skipped) = read_lines(text);
     // store-sync merges each host's lines as a union, which keeps one host's lines in the order it
     // wrote them but may interleave hosts, so each host is read in file order, never re-sorted
     // by `at`: a restart's stop and start often share one second.
