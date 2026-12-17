@@ -540,6 +540,34 @@ fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
 }
 
 #[test]
+fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
+    // ar-10181: on a one-sheet board the #owner/ tag is the row's lane, and fleet-triage's
+    // `--agent edit --text` of a red's row dropped it, so the row read as the human lane:
+    // reds_unfixed lost its owner row and triage's next agent-lane edit failed.
+    let old = "check(watch): x tripped #size/s #owner/agent <!-- id:ar-1 -->";
+    assert_eq!(
+        carry_sizing(old, "check(watch): x tripped again"),
+        "check(watch): x tripped again #size/s #owner/agent",
+        "the owner rides over: it is routing, not words"
+    );
+    assert_eq!(
+        carry_sizing(old, "check(watch): x #owner/human"),
+        "check(watch): x #owner/human #size/s",
+        "a typed owner replaces the old one, never joins it"
+    );
+    // A tag inside the marker is record, not routing, and is not carried.
+    assert_eq!(
+        carry_sizing("fix(x): a <!-- was #owner/agent -->", "fix(x): b"),
+        "fix(x): b"
+    );
+    // NEGATIVE CONTROL: a row with no owner gets none.
+    assert_eq!(
+        carry_sizing("check(watch): x #size/s", "check(watch): y"),
+        "check(watch): y #size/s"
+    );
+}
+
+#[test]
 fn close_day_takes_a_past_day_and_refuses_a_future_or_malformed_one() {
     let today = chrono::Local::now().date_naive();
     assert_eq!(close_day(None).unwrap(), today);
