@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # store-sync - keep this machine's clone of a store and the shared remote one in step.
 #
-#   store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge the remote, push origin, then backup (not with --no-backup)
+#   store-sync [--store agent|notes] [--now] [--bg] [--no-backup]  commit, merge origin, push it, then push backup a snapshot (not with --no-backup)
 #   store-sync join                                  make this agent-store clone a peer (once per machine), carrying a replaced store's own writes
 #   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition and on a show that finds no item)
 #   store-sync [--store notes] fresh                 exit 0 once this clone holds origin as of now, merging with backup left out when it does not (fleet-dispatch fill and reap)
@@ -22,10 +22,12 @@
 # file the merge also changes, and pushes at once; store-sync.timer runs the bulk pass, and a bulk
 # pass that finds the lock busy leaves .sync/bulk-want for the next --now sync to carry. notes is
 # ~/.notes: `notes-sync` runs it for notes-watch (each saved note), notes-mqtt and notes-ntfy (a
-# push from elsewhere) and git-sync-notes.timer. origin is Forgejo and backup is GitHub; backup
-# takes the write when origin is unreachable or refuses it. Remote commits come in by merge, never
-# rebase, and a conflict stops with every local commit kept and pages once. COMPLETE in sync.log
-# means origin holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
+# push from elsewhere) and git-sync-notes.timer. origin is Forgejo, the one remote a sync merges
+# from. backup is GitHub, a write-only off-site copy: each sync pushes it a snapshot commit of HEAD's
+# tree, less any file over its size limit, on its own `snapshot` branch (backup_snapshot), also when
+# origin is unreachable or refuses the write. origin's commits come in by merge, never rebase, and a
+# conflict stops with every local commit kept and pages once. COMPLETE in sync.log means origin
+# holds HEAD, which store-sync-age reads. An unjoined agent clone never pushes.
 # Design, rollout and troubleshooting: ~/.config/agentctl/QUEUE.md, "The store: every machine a
 # peer"; the notes side: ~/.local/src/git/NOTES_SYNC_SETUP.md.
 set -uo pipefail
@@ -190,7 +192,7 @@ apply_merge_drivers() {
   # Queue items merge=item (ar-4091, ar-3439): two hosts writing one item's header, or closing it. The
   # attributes go in this clone's info/attributes, not the tracked .gitattributes: each peer sets them
   # itself, so no peer waits on another's commit, and a clone gets them with the driver. The `close`
-  # driver it replaced is dropped. Both conflict pairs are retried on a change.
+  # driver it replaced is dropped. The conflict pair is retried on a change.
   attrs=$(g rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p "$(dirname "$attrs")"
   a='queue/done/*/*.md merge=close'
   if grep -qxF "$a" "$attrs" 2>/dev/null; then
@@ -249,7 +251,7 @@ apply_merge_drivers() {
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
     'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
   for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
-    grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+    grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT"; }
   done
   # A requeue of the only running item empties running/ into queued/, which git reads as a directory
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
@@ -261,7 +263,7 @@ apply_merge_drivers() {
   for d in "${drivers[@]}"; do
     want="$me merge-$d %O %A %B %P"
     [ "$d" = board ] && want="$me --store notes merge-$d %O %A %B %P"
-    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT" "$CONFLICT"-*; }
+    [ "$(g config --get "merge.$d.driver")" = "$want" ] || { g config "merge.$d.driver" "$want" && rm -f "$CONFLICT"; }
   done
 }
 
@@ -1239,13 +1241,12 @@ merge_ref() {
   return 0
 }
 
-# 0 the remote holds HEAD, 1 unreachable or a backup that cannot take HEAD (FETCH_ERR says why), 2 a
-# merge conflict, 3 the push failed (rejected because another machine pushed first, or a transient error).
+# 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push failed
+# (rejected because another machine pushed first, or a transient error). Origin only: backup is never
+# merged, and sync_paced sends it to backup_snapshot.
 sync_one() {
   local r="$1" ref files=() err
   PUSH_ERR=""
-  # One conflict file per remote: a clean origin merge must not clear a backup conflict.
-  local cf="$CONFLICT"; [ "$r" = origin ] || cf="$CONFLICT-$r"
   # master alone: the lease branch (fleet-lease) is not the store, and its history stays off clones.
   if ! FETCH_ERR=$(net "$r" -C "$STORE" fetch -q "$r" "+refs/heads/$BRANCH:refs/remotes/$r/$BRANCH" 2>&1); then
     FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
@@ -1261,15 +1262,15 @@ sync_one() {
     fi
     if g merge-base --is-ancestor HEAD "$ref"; then
       g merge -q --ff-only "$ref" >/dev/null 2>&1 || return 3
-    elif [ "$(cat "$cf" 2>/dev/null)" = "$(g rev-parse HEAD) $ref" ]; then
+    elif [ "$(cat "$CONFLICT" 2>/dev/null)" = "$(g rev-parse HEAD) $ref" ]; then
       CONFLICT_FILES=""
       return 2
     else
       merge_ref "$ref" "$HOST_TAG store-sync: merge $r $(date '+%Y-%m-%d_%H:%M:%S')"
       case $? in
         2) # Page on entering the stuck state only: a notes conflict once sat unseen for two days.
-          [ -f "$cf" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
-          record_conflict "$cf" "$(g rev-parse HEAD) $ref"
+          [ -f "$CONFLICT" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
+          record_conflict "$CONFLICT" "$(g rev-parse HEAD) $ref"
           return 2 ;;
         3) PUSH_ERR="merging $r: $MERGE_ERR"; return 3 ;;
         4) log "ERROR: store-sync's own merge of $r could not be aborted (a write landed on a file it brought in); in $STORE: git merge --abort, or finish the merge, then store-sync"
@@ -1278,16 +1279,14 @@ sync_one() {
       [ "$STORE_NAME" != notes ] || cross_renumber "$ref" || log "merge-board: renumbering a clash across a project's files after merging $r failed (a sheet written since the merge, or git); the duplicate id stands"
     fi
   fi
-  rm -f "$cf"
+  rm -f "$CONFLICT"
   [ "$(ref_of "$r")" = "$(g rev-parse HEAD)" ] && return 0
   push_head "$r"
 }
 
-# push_head <remote>: sync_one's push of HEAD, with its return codes; a backup that cannot take HEAD
-# (backup_cannot_take) is not pushed.
+# push_head <remote>: sync_one's push of HEAD, with its return codes.
 push_head() {
   local r="$1"
-  if [ "$r" = backup ] && backup_cannot_take; then return 1; fi
   if PUSH_ERR=$(net "$r" -C "$STORE" push -q "$r" "HEAD:refs/heads/$BRANCH" 2>&1); then
     g update-ref "refs/remotes/$r/$BRANCH" HEAD
     return 0
@@ -1297,7 +1296,15 @@ push_head() {
 }
 
 has_remote() { g remote get-url "$1" >/dev/null 2>&1; }
-at_head() { [ "$(ref_of "$1")" = "$(g rev-parse HEAD)" ]; }
+# at_head <remote>: the remote holds HEAD; backup when its snapshot holds snapshot_tree.
+at_head() {
+  if [ "$1" = backup ]; then
+    local t
+    t=$(g rev-parse -q --verify 'refs/remotes/backup/snapshot^{tree}') && snapshot_tree && [ "$t" = "$SNAPSHOT_TREE" ]
+    return
+  fi
+  [ "$(ref_of "$1")" = "$(g rev-parse HEAD)" ]
+}
 
 cmd_sync() {
   local mode=all paths=(.) bg=0 a fwd=()
@@ -1373,7 +1380,7 @@ cmd_sync() {
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
   trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
 
-  local round=0 again r rc rs=() conflict=""
+  local round=0 again r rc rs=()
   declare -A down=() why=()
   mapfile -t rs < <(remotes)
   [ "${#rs[@]}" -gt 0 ] || { log "ERROR: $STORE has no origin or backup remote (${CONF:-notes-sync-bootstrap.sh sets them})"; exit 1; }
@@ -1389,14 +1396,13 @@ cmd_sync() {
       sync_paced "$r"; rc=$?
       case "$rc" in
         1) down[$r]=1 why[$r]="$FETCH_ERR" ;;
-        2) conflict="merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}"
-           [ "$r" = origin ] && { log "ERROR: $conflict; resolve by hand in $STORE (local commits kept, nothing pushed)"; exit 1; }
-           down[$r]=1 why[$r]="merge conflict" ;;
+        2) log "ERROR: merging $r conflicts in ${CONFLICT_FILES:-the same files as last time}; resolve by hand in $STORE (local commits kept, nothing pushed)"
+           exit 1 ;;
         3) again=1 why[$r]="${PUSH_ERR:-could not merge}" ;;
       esac
     done
-    # A merge from backup moves HEAD past what origin got this round.
-    for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
+    # A remote not yet at HEAD (a refused push, or backup held until origin had it) runs again.
+    [ "$again" = 1 ] || for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
   done
 
@@ -1406,14 +1412,13 @@ cmd_sync() {
   if has_remote origin && at_head origin; then
     log "COMPLETE: origin at $head, $bk"
   elif [ -n "${down[origin]:-}" ] && [ "$bk" = "backup at $head" ]; then
-    log "BACKUP: origin unreachable (${why[origin]}); the write is on backup at $head"
-  elif [ -n "${down[origin]:-}" ] && [ -z "$conflict" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
+    log "BACKUP: origin unreachable (${why[origin]}); the write is on backup's snapshot of $head"
+  elif [ -n "${down[origin]:-}" ] && { ! uses_backup || [ -n "${down[backup]:-}" ]; }; then
     log "SKIP: no remote reachable (${why[origin]}); $(g rev-list --count "refs/remotes/origin/$BRANCH..HEAD" 2>/dev/null || echo some) commit(s) kept for the next sync"
   else
     log "ERROR: origin did not take $head after $TRIES rounds: ${why[origin]:-unknown}; $bk"
     exit 1
   fi
-  [ -z "$conflict" ] || { log "ERROR: $conflict; resolve by hand in $STORE (local commits kept)"; exit 1; }
 }
 
 case "${1:-}" in
