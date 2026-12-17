@@ -540,6 +540,17 @@ live_validate() {
   agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
+# validate_pr_merged <validate slug> <author item json> -- 0 when the PR the validate item reviews (review_pr:) reads
+# MERGED, read as partial_rest_merged reads one. With no review_pr:, or one its forge cannot read, it fails, so the
+# item keeps waiting on the validate item as before.
+validate_pr_merged() {
+  local ref st
+  ref=$(reap_item "$1" | jq -r '.review_pr // ""' 2>/dev/null)
+  [[ "$ref" == */*#* ]] || return 1
+  st=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(jq -r '.project // ""' <<<"$2")")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+  [ "${st%% *}" = MERGED ]
+}
+
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
 # after "; was: ", so what the session itself wrote there is not lost. Only the oldest "was:" is kept,
 # so a run requeued again and again does not grow a chain.

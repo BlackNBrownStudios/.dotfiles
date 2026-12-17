@@ -707,17 +707,6 @@ settle_partial() {
     "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
 }
 
-# validate_pr_merged <validate slug> <author item json> -- 0 when the PR the validate item reviews (review_pr:) reads
-# MERGED, read as partial_rest_merged reads one. With no review_pr:, or one its forge cannot read, it fails, so the
-# item keeps waiting on the validate item as before.
-validate_pr_merged() {
-  local ref st
-  ref=$(reap_item "$1" | jq -r '.review_pr // ""' 2>/dev/null)
-  [[ "$ref" == */*#* ]] || return 1
-  st=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(jq -r '.project // ""' <<<"$2")")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
-  [ "${st%% *}" = MERGED ]
-}
-
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
 # (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
