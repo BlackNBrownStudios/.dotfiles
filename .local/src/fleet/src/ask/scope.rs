@@ -134,9 +134,9 @@ mod tests {
             tags(r#"{"state":"running","tags":"","after":"ar-1"}"#),
             None
         );
-        for state in ["queued", "waiting", "review"] {
-            let item = format!(r#"{{"state":"{state}","tags":"","after":null}}"#);
-            assert_eq!(tags(&item), None, "{state}");
+        for held in ["queued", "waiting", "review"] {
+            let item = format!(r#"{{"state":"{held}","tags":"","after":null}}"#);
+            assert_eq!(tags(&item), None, "{held}");
         }
     }
 }
