@@ -498,14 +498,28 @@ wait_project() {
   if [ -n "$gp" ] && [ "$gp" != _unscoped ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
 }
 
-# collect_emit: print the row's tab-separated record.
+# item_priority <slug|-> -> the queue priority of item <slug> (its newest line in the pass's one queue read, q_index), or
+# "-" when the read has no such item: the critical line offers the bump only to an item not already urgent (ar-10113).
+item_priority() {
+  local i last=""
+  [ "${1:--}" = - ] || for i in ${qidx[$1]-}; do last="$i"; done
+  if [ -n "$last" ]; then jq -r '.priority // "-"' <<<"${qline[last]}" 2>/dev/null || echo -; else echo -; fi
+}
+
+# collect_emit: print the row's tab-separated record. A row with a critical path (critical_of) also carries the priority
+# of the item its bump would raise: the PR body's Item: slug (pr_item), else the session's own.
 collect_emit() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
+  local crit pit cpri=-
+  crit="$(critical_of "$land_wait" "$irow" "$gd" "$pr")"; pit="$(pr_item "$gd" "$pr")"
+  if [ "${crit%%$'\t'*}" != - ]; then
+    if [ "$pit" != - ]; then cpri="$(item_priority "$pit")"; else cpri="$(item_priority "${islugs%%,*}")"; fi
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
     "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
     "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$(pr_item "$gd" "$pr")" "$(wait_project "$qdir" "$cwd")"
+    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd")" "$cpri"
 }
 
 # plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), for plan_holders_fill.
