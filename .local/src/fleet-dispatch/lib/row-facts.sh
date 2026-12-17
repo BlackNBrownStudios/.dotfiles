@@ -590,9 +590,11 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
 # validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
 # 316m against a 60m bound (ar-9852).
-# Nor does an After deploy: check (agent-land's after-deploy-<pr>-<sha>-<repo> slug, item.sh): it probes that a merge
-# is live and changes nothing. Why: every one is filed with area deploy, so they ran one at a time a project, and on
-# 2026-12-17 65 agent-runtime checks waited behind after-deploy-5810, parked in review on a red PR (ar-10179).
+# Nor does an After deploy: step (agent-land's after-deploy-<pr>-<sha>-<repo> slug, item.sh): it runs one merged PR's
+# own step on the live hosts (a probe, a restart, a migration), which no other PR's code edits collide with, and the
+# area rule guards code edits only; steps ran side by side before that rule (2026-12-14). Why: every one is filed
+# with area deploy, so they ran one at a time a project, and on 2026-12-17 65 agent-runtime steps waited behind
+# after-deploy-5810, parked in review on a red PR (ar-10179).
 AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null
