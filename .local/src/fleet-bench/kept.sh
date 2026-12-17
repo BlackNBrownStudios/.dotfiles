@@ -10,7 +10,7 @@
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store
 : "${BENCH_KEPT_KEEP_S:=21600}"   # kept_step refreshes a kept read this old, or never kept, one a sample pass # mechanism: six reads at one a 10-min pass all refresh within an hour, so missed passes still leave each under BENCH_KEPT_MAX_S
 : "${BENCH_HOP_VERBS:=kpi}"   # the kept verbs a machine off the lease holder reads from the holder, whose kept result is the answer (ledger and rules read this machine's own sources)
-: "${BENCH_HOP_CONNECT_S:=3}"   # seconds ssh to the holder may take to connect # mechanism: under the 5 s a read off the holder answers in (ar-10106); the ssh start and a refusal take under 1 s
+: "${BENCH_HOP_CONNECT_S:=3}"   # seconds ssh to the holder may take to connect # mechanism: measured: a refused key answered in 0.53 s, 2026-12-16 (ar-10106); 3 s leaves 2 s of the 5 s for the holder's kept answer
 : "${BENCH_KEPT_VERBS:=kpi ledger rules}"   # the verbs main answers through kept, which kept_step refreshes, plain and --json
 
 # kept_holder <verb> [option...] -> the lease holder's name, rc 0, when this read is the holder's to answer: a verb in
@@ -39,6 +39,8 @@ kept_hop() {
   { err=$(fleet_host_run "$h" env BENCH_HOLDER_HOP=1 fleet-bench "$verb" "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
   [ "$rc" = 255 ] || { [ -z "$err" ] || printf '%s\n' "$err" >&2; return "$rc"; }
   why=$(fleet_ssh_why "$h" "$err") || true
+  # a failure with no ssh line may be the holder's own command exiting 255: keep what it wrote
+  case "$why" in *"no ssh line says why") [ -z "$err" ] || printf '%s\n' "$err" >&2 ;; esac
   line="unreadable: $verb answers on the fleet lease holder, and $why (rc 255)"
   if [ "$json" = 1 ]; then say "$line"; else echo "$line"; fi
   return 2

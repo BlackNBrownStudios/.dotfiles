@@ -65,7 +65,8 @@
 #                                one parity_bad_gap_<harness>_<model> per non-claude pair (non-landing share less claude's, from models),
 #                                against KPI_THRESHOLDS; plain and --json off the lease holder are the holder's own kept
 #                                answer over ssh (kept.sh kept_hop), or "unreadable: <why>" and exit 2 within seconds when the holder
-#                                does not answer, never a local recompute of what the holder's record holds;
+#                                does not answer, never a local recompute of what the holder's record holds (--live runs on the holder;
+#                                BENCH_HOLDER_HOP=1 reads this machine's own sources);
 #                                --vitals the BENCH_VITALS rows, the front page every view reads,
 #                                --at as of a past time, --trend one row a day of the 7d values,
 #                                --check exits 1 past a threshold, on the KPIs whose name matches ERE; its chain KPIs read the chain count
