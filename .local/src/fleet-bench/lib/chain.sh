@@ -520,7 +520,8 @@ pipeline_src() {
 # pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
-# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max, or an active item no session owns, a waiting one gated on a pending ask excepted (ownerless, the
+# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
+# (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns, a waiting one gated on a pending ask excepted (ownerless, the
 # ownerless_running KPI, which reap flags). Exit 2 when
 # its source cannot be read. age, mix, owner and chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
@@ -539,7 +540,7 @@ pipeline_check() {
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
       # bounded: one threshold per KPI
-      out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" 2>/dev/null | jq -er --argjson lim "$lim" '
+      out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null | jq -er --argjson lim "$lim" '
         select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)
            | "\(.key) p90 \(.value.p90)m over \(.value.n) handoffs"]
