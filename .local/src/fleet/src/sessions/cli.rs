@@ -15,7 +15,14 @@
 //!   `queue-place --key K PR`: the reads over a pass's PR-store files (K is `prs_key`, may be
 //!   empty).
 //! - `re-quote -- TEXT`: TEXT with the regex metacharacters escaped.
+//! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
+//!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
+//!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
+//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left` (rows on
+//!   stdin), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
+//!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 
+use super::ledger::{Ledger, Live, Refused};
 use super::{browsers, git, prs};
 use crate::call::Call;
 use std::io::Write;
@@ -72,6 +79,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
         "train-of" | "queued-in" | "queue-depth" | "queue-place" | "re-quote" => prs_op(c),
+        "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
+        | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -186,6 +195,95 @@ fn prs_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// The flags every ledger op takes, whichever it reads: `ledger_store` passes them all.
+const LEDGER_FLAGS: &[&str] = &[
+    "--ledger",
+    "--closed",
+    "--nudges",
+    "--labels",
+    "--state",
+    "--bench",
+    "--panel",
+    "--grace-h",
+];
+
+fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
+    need(c, name).map(Path::new)
+}
+
+fn ledger_op(c: &Call) -> Result<i32, String> {
+    only(c, LEDGER_FLAGS)?;
+    let l = Ledger {
+        dir: path(c, "--ledger")?,
+        closed: path(c, "--closed")?,
+        nudges: path(c, "--nudges")?,
+        labels: path(c, "--labels")?,
+        state: path(c, "--state")?,
+    };
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let t = now();
+    let done = match c.op.as_str() {
+        "nudged" | "escalated" => {
+            exactly(c, 2)?;
+            let yes = match c.op.as_str() {
+                "nudged" => l.nudged(w(0), w(1)),
+                _ => l.escalated(w(0), w(1)),
+            };
+            return Ok(if yes { 0 } else { NO_ANSWER });
+        }
+        "mark" if c.words.len() < 2 => {
+            Err(Refused(2, "usage: fleet-sessions mark <sid> <fact>".into()))
+        }
+        "mark" => l.mark(w(0), w(1), t),
+        "mark-close" => exactly(c, 1).map(|()| l.mark_close(w(0), t))?,
+        "mark-release" => exactly(c, 1).map(|()| l.mark_release(w(0), t))?,
+        "escalate" if c.words.len() < 2 => Err(Refused(
+            2,
+            "usage: fleet-sessions escalate <sid> <fact>".into(),
+        )),
+        "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
+        "release-left" => {
+            exactly(c, 0)?;
+            let mut rows = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut rows)
+                .map_err(|e| format!("release-left: stdin: {e}"))?;
+            l.release_left(&rows);
+            Ok(())
+        }
+        "labels-of" => {
+            exactly(c, 1)?;
+            emit(&l.labels_of(w(0)));
+            Ok(())
+        }
+        "resolve-sid" => {
+            exactly(c, 1)?;
+            Live::read(need(c, "--panel")?)
+                .resolve(w(0))
+                .map(|s| emit(&s))
+        }
+        "label" => {
+            let live = Live::read(need(c, "--panel")?);
+            let ops = c.words.get(1..).unwrap_or_default();
+            l.label(w(0), ops, &live).map(|s| emit(&s))
+        }
+        "prune-labels" => {
+            exactly(c, 1)?;
+            l.prune_labels(Path::new(w(0)), whole(c, "--grace-h")?, t);
+            Ok(())
+        }
+        op => return Err(format!("no op {op}")),
+    };
+    Ok(match done {
+        Ok(()) => 0,
+        Err(Refused(code, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            code
+        }
+    })
+}
+
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
         Ok(code) => code,
@@ -250,5 +348,48 @@ mod tests {
             run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
             NO_ANSWER
         );
+    }
+
+    #[test]
+    fn a_ledger_op_exits_with_the_bash_functions_code() {
+        let s = crate::test_util::Scratch::new("cli-ledger");
+        let d = s.0.join("shepherd");
+        let d = d.to_str().unwrap();
+        let (closed, nudges, labels) = (
+            format!("{d}/.closed"),
+            format!("{d}/nudges.jsonl"),
+            format!("{d}/labels"),
+        );
+        let state = s.0.join("state.json");
+        let paths = [
+            "--ledger",
+            d,
+            "--closed",
+            &closed,
+            "--nudges",
+            &nudges,
+            "--labels",
+            &labels,
+            "--state",
+            state.to_str().unwrap(),
+        ];
+        let call = |a: &[&str]| run_args(&[&a[..1], &paths[..], &a[1..]].concat());
+        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), NO_ANSWER);
+        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 0);
+        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), 0);
+        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 1, "already nudged");
+        assert_eq!(call(&["mark", "--", "sid-1"]), 2, "usage");
+        assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
+        assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
+        assert_eq!(
+            call(&["prune-labels", "--grace-h", "x", "--", "c"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            call(&["labels-of", "--cache", "c", "--", "sid-1"]),
+            EX_USAGE,
+            "no such flag"
+        );
+        assert_eq!(run_args(&["labels-of", "sid-1"]), EX_USAGE, "no paths");
     }
 }
