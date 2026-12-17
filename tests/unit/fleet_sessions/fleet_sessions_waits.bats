@@ -609,6 +609,25 @@ load 'common'
   [ "$output" = - ]
 }
 
+@test "wait_project names the project of the repo a gate lands in, run from the session's own worktree (ar-10111)" {
+  # 2026-12-16 unity-core sessions ran agent-land on unity-core-playground PRs from their unity-core worktrees, and
+  # the landing: line read 'unity-core, 0 PRs in the landing queue'.
+  resolve_project_name() { case "$1" in */uc-wt*) echo unity-core ;; */ucp-wt*) echo unity-core-playground ;; esac; }
+  project_lookup() { case "$1" in */unity-core-playground) echo unity-core-playground ;; */unity-core) echo unity-core ;; *) return 1 ;; esac; }
+  run wait_project /w/uc-wt /w/uc-wt O/unity-core-playground
+  assert_output unity-core-playground
+  # the repo wins over the gate's directory, and a repo no project names falls back to that directory
+  run wait_project /w/ucp-wt /w/uc-wt O/unity-core
+  [ "$output" = - ]
+  run wait_project /w/ucp-wt /w/uc-wt O/unknown
+  assert_output unity-core-playground
+  # negative controls: no repo is the directory's answer, as before; a worker's gate (no directory) still names its repo's
+  run wait_project /w/uc-wt /w/uc-wt -
+  [ "$output" = - ]
+  run wait_project - /w/uc-wt O/unity-core-playground
+  assert_output unity-core-playground
+}
+
 @test "queue_match takes a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck argument, and not a reader of its log (ar-2346)" {
   queue_match 'bash scripts/test/gate-and-land.sh 2102 ' gate-and-land.sh
   queue_match 'bash ci-gate.sh ' ci-gate.sh

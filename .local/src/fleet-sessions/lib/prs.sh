@@ -2,7 +2,7 @@
 # fleet-sessions lib/prs.sh: PR and CI facts per session: the PR store and its refresh, merge trains and queues, gate CI and refused slots, PR waits and holds, and the sessions' PR cells.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, pr_queue_depth). It names the
+# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, landing_of). It names the
 # forge remote as well as origin: clones of one origin URL may not land on one forge.
 prs_key() {
   local slug
@@ -96,8 +96,16 @@ prs_fill() {
 
 # prs_for_fill <dir> <key>: prs_for's rows, under pass_fill, with its trains, queue, slot, merge queue, items and failed files beside <key>.
 prs_for_fill() {
-  local dir="$1" key="$2" repo out rows rc=0
-  repo="$(so_checkout_store_key "$dir" 2>/dev/null)" || return 0
+  local repo
+  repo="$(so_checkout_store_key "$1" 2>/dev/null)" || return 0
+  prs_store_fill "$repo" "$2" "$1"
+}
+
+# prs_store_fill <store key> <key> [<dir>]: prs_for_fill's rows and files for the repo the store lists as <store key>.
+# <dir> is a checkout of it, which may say a repo the store does not list is no fault; with none, such a GitHub repo
+# is unreadable.
+prs_store_fill() {
+  local repo="$1" key="$2" dir="${3:-}" out rows rc=0
   out="$(repo_prs "$repo")" || rc=$?
   if [ "$rc" = 0 ] && rows="$(jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
        <<<"$out" 2>/dev/null)"; then
@@ -120,7 +128,7 @@ prs_for_fill() {
     # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
     jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
         <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
-  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
+  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || { [ -n "$dir" ] && { forge_canonical "$dir" || ! origin_on_github "$dir"; }; }; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
 
@@ -177,13 +185,25 @@ merge_queued() {
   [ -f "$key.mq" ] && grep -qxF "$2" "$key.mq"
 }
 
-# pr_queue_depth <dir> -> how many open PRs of <dir>'s repo carry FLEET_QUEUE_LABEL in the PR store, or nothing
-# when the store could not say.
-pr_queue_depth() {
-  local key
-  key="$(prs_key "$1")" || return 0
-  prs_fill "$1" "$key"
-  sess_store queue-depth --key "$key"
+# landing_of <dir> <repo|-> -> "<depth>\t<slot>" of the landing line a gate waits in: how many open PRs carry
+# FLEET_QUEUE_LABEL in the PR store, and the PRs holding FLEET_SLOT_LABEL, comma-joined; each "-" when the store
+# cannot say. The repo is <repo> (queue_wait_of's: the gate lands in a repo other than the session's checkout), read by
+# its store key, else <dir>'s. Why: unity-core sessions landing unity-core-playground PRs from their own worktrees read
+# "0 PRs in the landing queue", unity-core's, while playground had #3978 in the slot and 2 queued (ar-10111).
+landing_of() {
+  local key d s
+  if [ "${2:--}" != - ]; then
+    # No blind_row on a failed read: the counts only describe the wait, and a repo the store does not list would
+    # freeze the row's cells every pass.
+    key="${2//\//_}"; key="$CACHE/gate_${key,,}"
+    pass_fill "$key" prs_store_fill "$2" "$key"
+  else
+    key="$(prs_key "$1")" || { printf -- '-\t-\n'; return 0; }
+    prs_fill "$1" "$key"
+  fi
+  d="$(sess_store queue-depth --key "$key")"
+  s="$(paste -sd, "$key.slot" 2>/dev/null)"
+  printf '%s\t%s\n' "${d:--}" "${s:--}"
 }
 
 # queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot: "holds the landing slot" (FLEET_SLOT_LABEL),

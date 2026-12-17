@@ -582,8 +582,27 @@ finding() {
   assert_line --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn'
   assert_line --partial 'landing: dotfiles longest wait t-s2 PR #89 150m, 1 waiting their landing turn'
   refute_output --partial 'landing: dotfiles longest wait t-s1'
-  # the window repo's queue depth is not the gate repo's: the ucp line carries none
-  refute_output --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn, 4'
+}
+
+@test "a landing line names the repo a unity-core session's gate lands in, with that repo's slot holder and queue (ar-10111)" {
+  # 2026-12-16 22:50 PST: unity-core sessions landing unity-core-playground PRs from their own worktrees read
+  # 'unity-core, 0 PRs in the landing queue' while playground had #3978 in the slot and 2 queued.
+  phase s1 shell 40 500
+  phase s2 shell 40 500
+  phase s3 shell 40 500
+  phases_doc
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"unity-core", pr:"1301", wait_min:131, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3979", wait_project:"unity-core-playground"}
+      elif .session_id == "s2" then . + {open_job:"queue", project:"unity-core", pr:"1302", wait_min:90, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3981", wait_project:"unity-core-playground"}
+      elif .session_id == "s3" then . + {open_job:"queue", project:"unity-core", pr:"1303", wait_min:150, landing_queue:0} else . end)' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  verdicts
+  run "$SH" due
+  assert_success
+  assert_line 'landing: unity-core-playground longest wait t-s1 PR O/unity-core-playground#3979 131m, 2 waiting their landing turn, #3978 in the landing slot, 2 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
+  # negative controls: a unity-core session gating its own repo stays a unity-core wait with unity-core's counts
+  assert_line --partial 'landing: unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, 0 PRs in the landing queue;'
+  refute_output --partial 'landing: unity-core longest wait t-s1'
+  refute_output --partial 'unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, #3978'
 }
 
 @test "a held PR that #high rows wait on is an urgent critical line past an hour, with the bump to run (ar-3761)" {
