@@ -598,8 +598,33 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, or the PRs it lands as a land
-/// step, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches refs in any case), the one furthest along: running, queued, waiting, then any other; the
+/// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running,
+/// queued or waiting, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
+/// any other state its `review_pr:` owns nothing, since nobody will run it.
+fn item_refs(i: &Value) -> Vec<String> {
+    let live = matches!(
+        i.at("state").as_str(),
+        Some("running" | "queued" | "waiting")
+    );
+    let fields: &[&str] = if live {
+        &["pr", "open_pr", "review_pr"]
+    } else {
+        &["pr", "open_pr"]
+    };
+    let mut refs: Vec<String> = fields
+        .iter()
+        .flat_map(|f| str_at(i, f).split([' ', ',']))
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let head = headline(i);
+    refs.extend(land_step_refs(&head, &head, ""));
+    refs
+}
+
+/// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
+/// refs in any case), the one furthest along: running, queued, waiting, then any other; the
 /// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
 /// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
 fn owners(
@@ -609,18 +634,7 @@ fn owners(
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
-        let mut refs: Vec<String> = ["pr", "open_pr"]
-            .iter()
-            .flat_map(|f| {
-                str_at(i, f)
-                    .split([' ', ','])
-                    .filter(|r| !r.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let head = headline(i);
-        refs.extend(land_step_refs(&head, &head, ""));
+        let refs = item_refs(i);
         if refs.is_empty() {
             continue;
         }
@@ -1245,6 +1259,42 @@ mod tests {
                 "o/a#9 null stranded",
             ]
         );
+    }
+
+    #[test]
+    fn a_queued_validate_item_owns_the_pr_it_reviews() {
+        // green, idle 48h, its author in review after agent-land exit 5 (ar-9842: Kblack0610/freelance#1)
+        let pr = r#"{"ref":"o/a#1","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let author = r#"{"slug":"a","state":"review","pr":"o/a#1"}"#;
+        let class = |items: String| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(&items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            let p = prs(1_796_688_000, &r).unwrap().at("prs").items()[0].clone();
+            format!("{} {}", p.at("owner").to_json(), p.at("class").text())
+        };
+        let got = |validate: &str| class(format!("{author}\n{validate}"));
+        let got_first = |validate: &str| class(format!("{validate}\n{author}"));
+        assert_eq!(
+            got(r#"{"slug":"v","state":"queued","review_pr":"O/a#1","after":"a"}"#),
+            r#"{"slug":"v","state":"queued"} none"#
+        );
+        // NEGATIVE CONTROLS: a validate item of another PR, or one parked in review or done, owns nothing,
+        // listed before its author too (first of equals) and stacked on it by after:
+        assert_eq!(
+            got(r#"{"slug":"v","state":"queued","review_pr":"o/a#2","after":"a"}"#),
+            r#"{"slug":"a","state":"review"} stranded"#
+        );
+        for st in ["review", "done"] {
+            let v = format!(r#"{{"slug":"v","state":"{st}","review_pr":"o/a#1","after":"a"}}"#);
+            assert_eq!(got(&v), r#"{"slug":"a","state":"review"} stranded"#);
+            assert_eq!(got_first(&v), r#"{"slug":"a","state":"review"} stranded"#);
+        }
     }
 
     #[test]
