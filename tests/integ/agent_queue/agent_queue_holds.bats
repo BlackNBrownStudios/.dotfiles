@@ -632,8 +632,8 @@ load 'common'
   while IFS=$'\t' read -r tag now want; do
     [[ -z "$tag" || "$tag" == \#* ]] && continue
     state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
-    # A refused row is no gate to the queue either: it holds nothing, which is why notes refuses it.
-    case "$want" in -) exp=clear ;; refused) exp=none ;; *) exp=pending ;; esac
+    # A refused row never opens: the gate calls it dead, so dispatch holds the row (ar-10069: it read none and started).
+    case "$want" in -) exp=clear ;; refused) exp=dead ;; *) exp=pending ;; esac
     [ "$state" = "$exp" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
     n=$((n + 1))
   done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"

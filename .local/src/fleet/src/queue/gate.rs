@@ -314,6 +314,10 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let Some(q) = tags::queue_tag(t, &options) else {
+                if let Some(why) = tags::unread_at(t) {
+                    self.qtags.insert(t.to_string(), String::new());
+                    self.bad.insert(t.to_string(), why);
+                }
                 continue;
             };
             checked.push((t.to_string(), q.clone()));

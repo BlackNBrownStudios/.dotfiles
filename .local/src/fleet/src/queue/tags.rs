@@ -268,6 +268,26 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     }
 }
 
+/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate in neither form [`queue_tag`] reads, so it
+/// never opens: the gate verb calls it dead, and dispatch does not start the row. None for any other
+/// tag. notes refuses the same tag where a row is written (notes-cli `at_gate::refusal`);
+/// `tests/fixtures/at-gates.tsv` holds both to it (ar-10069: a date-only `#at/2026-12-23` read as
+/// no gate, and the row started a week early).
+pub fn unread_at(t: &str) -> Option<String> {
+    let rest = t.strip_prefix("at/")?;
+    if queue_tag(t, &|_| Vec::new()).is_some() {
+        return None;
+    }
+    let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
+    Some(
+        if glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]", rest) {
+            format!("#{t} names no hour, so it never opens: write #{t}/HHMM ({form})")
+        } else {
+            format!("#{t} is in neither gate form, so it never opens: {form}")
+        },
+    )
+}
+
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
 const BOARD_FORMS: [&str; 7] = ["at/", "rbw/", "ask/", "pr/", "hold/", "nightly/", "after/"];
 
@@ -378,6 +398,19 @@ mod tests {
 
     fn q(t: &str) -> Option<String> {
         queue_tag(t, &opts_of)
+    }
+
+    #[test]
+    fn an_at_tag_in_neither_form_is_dead_and_names_its_hour() {
+        let why = unread_at("at/2026-12-31").expect("dead");
+        assert!(why.contains("write #at/2026-12-31/HHMM"), "{why}");
+        assert!(unread_at("at/9am")
+            .expect("dead")
+            .contains("neither gate form"));
+        // NEGATIVE CONTROL: both forms read, and a tag that is no at/ gate is not judged here.
+        for t in ["at/0900", "at/2026-12-31/0900", "size/s", "after/ar-1"] {
+            assert_eq!(unread_at(t), None, "{t}");
+        }
     }
 
     #[test]
