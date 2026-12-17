@@ -400,6 +400,32 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(item queued fb 2>/dev/null)" ]
 }
 
+# ar-10204: settle-after --all held the exclusive lock past LOCK_WAIT while the taker search forked awk per active
+# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue.
+@test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
+  settle_fd 2
+  local real; real="$(command -v awk)"
+  printf '#!/usr/bin/env bash\nflock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ] || echo awk >> "$NOTES_FIXTURE/awk-locked.log"\nexec %s "$@"\n' "$real" > "$SANDBOX/bin/awk"
+  chmod +x "$SANDBOX/bin/awk"
+  # settle <a> <b>: <b> waits on <a>, which closes failed; prints the awk calls made under the lock meanwhile.
+  settle() {
+    "$AQ" add --project game --from shepherd --slug "$1" "a" >/dev/null
+    legacy "$2" "after: $1" --project game --from shepherd "b" >/dev/null
+    "$AQ" set "$1" row=game:gm-1 >/dev/null; "$AQ" set "$2" row=game:gm-2 >/dev/null
+    "$AQ" move "$1" running >/dev/null
+    "$AQ" set "$1" pr=o/game#7 >/dev/null
+    : > "$NOTES_FIXTURE/awk-locked.log"
+    "$AQ" move "$1" done --status failed >/dev/null 2>&1
+    grep -c . "$NOTES_FIXTURE/awk-locked.log" || true
+  }
+  few="$(settle fa fb)"
+  for i in $(seq 1 20); do "$AQ" add --project game --running --slug "live$i" "live $i #of/x"; "$AQ" set "live$i" pr="o/game#$((100 + i))"; done
+  many="$(settle ga gb)"
+  [ "$(field "$(done_item gb)" end_reason)" = returned ]
+  [ "$few" -gt 0 ]
+  [ "$many" = "$few" ] || { echo "awk calls under the lock: $few with 0 more live items, $many with 20 more"; false; }
+}
+
 @test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
   settle_fd 2
   "$AQ" add --project game --from shepherd --slug fa "a"

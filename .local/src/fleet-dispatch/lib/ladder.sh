@@ -737,6 +737,6 @@ canary_top_up() {
 # canary_return sends a canary back to its lane.
 canary_idle() {
   local week at
-  read -r week at <"$DIR/canary-idle" 2>/dev/null || return 1
+  read -r week at 2>/dev/null <"$DIR/canary-idle" || return 1   # stderr first: redirects apply left to right, so a missing stamp stays out of the runner log (ar-10208)
   [ "$week" = "$(date +%Gw%V)" ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt $(( DISPATCH_CANARY_IDLE_MIN * 60 )) ]
 }
