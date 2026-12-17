@@ -407,6 +407,15 @@ def mark_merge_queue(rows, entry, t):
             r["merge_queue"] = True
 
 
+def stored_names(synced, want):
+    """The store names `want` (lowercase) reads: the exact owner/repo, else, for a bare repo name (a landing: line
+    names a project, not owner/repo), every stored repo ending in it."""
+    exact = [k for k in synced if k.lower() == want]
+    if exact or "/" in want:
+        return exact
+    return [k for k in synced if k.lower().rsplit("/", 1)[-1] == want]
+
+
 def prs(argv, t):
     """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
@@ -438,11 +447,9 @@ def prs(argv, t):
             listed = None
         names = sorted(k for k in synced if listed is None or k.lower() in listed)
     else:
-        names = [k for k in synced if k.lower() == want]
-        if not names and "/" not in want:  # a bare repo name (a landing: line names the project) reads its one store
-            names = [k for k in synced if k.lower().rsplit("/", 1)[-1] == want]
-            if len(names) > 1:
-                return 3, "", f"{argv[0]} is ambiguous in the PR store: {', '.join(sorted(names))}"
+        names = stored_names(synced, want)
+        if len(names) > 1 and "/" not in want:
+            return 3, "", f"{argv[0]} is ambiguous in the PR store: {', '.join(sorted(names))}"
     if not names:
         return 3, "", f"{argv[0]} is not in the PR store (schedules-sync repos)"
     out, stale, groups = [], [], []
