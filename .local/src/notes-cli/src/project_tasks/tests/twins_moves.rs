@@ -196,6 +196,29 @@ fn a_near_duplicate_is_the_same_type_and_most_title_words() {
         ["2026-11-21", "b1", "claude:sonnet"],
         "counts, readings, ratios, signs and times are not names; builds, lanes and dates are"
     );
+    assert_eq!(
+        names("chore(x): pass 9: phase 2, exit 1 for 3 days"),
+        ["pass 9", "phase 2"],
+        "the ordinal after a series word is a name; a count after any other word is not"
+    );
+    // ar-9798: the next pass of an analysis stream is queued while the current pass's row is open.
+    let pass = "## Tasks\n- [/] usage-cleanup pass 9: run the usage-cleanup skill; the baseline is <!-- id:ar-8266 -->\n";
+    assert!(
+        near_twin(
+            pass,
+            "usage-cleanup pass 10: run the usage-cleanup skill; the baseline is"
+        )
+        .is_none(),
+        "the next pass is its own row, though the short number drops out of its words"
+    );
+    assert!(
+        near_twin(
+            pass,
+            "usage-cleanup pass 9: run the usage-cleanup skill; the baseline was"
+        )
+        .is_some(),
+        "NEGATIVE CONTROL: the same pass reworded is still the row"
+    );
 }
 
 #[test]

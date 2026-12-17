@@ -1081,11 +1081,9 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
-# is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
-# and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
-@test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
+# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes bats job) on a sandbox vault with an empty
+# game board (code gm, profile personal); skips when there is no built notes.
+real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
   # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
@@ -1098,6 +1096,17 @@ OUT
   export PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {code: "gm", lab: "personal"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
+}
+
+# gm_row <words> -> the raw line of the one open row on the game board whose title holds <words>.
+gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$1" 'index($4, w) { print $4 }'; }
+
+# The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
+# is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
+# and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
+# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
+@test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
+  real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
   run "$AQ" add --project game --slug title -- $'feat(menu): the title screen\n'"$tail"
   assert_success
@@ -1250,4 +1259,30 @@ OUT
   assert_output --partial " --detail=item: orig-p1 --origin plan -- "
   # A filer that does name one keeps it.
   assert_output --partial "one (P1, P) #low"
+}
+
+# ar-9798: an analysis stream queues its next pass while the current pass's row is still open (analysis-streams.md),
+# held on a time. notes read "pass 10" and "pass 9" as one title (a number is no title word), so the held add
+# was linked to pass 9's running row and gated it with #at; no pass 10 row was filed.
+@test "end to end: the next pass held on a time files its own row, and pass 9's running row takes no gate" {
+  real_notes_game
+  words='run the usage-cleanup skill; the baseline is'
+  run "$AQ" add --project game --running --slug usage-cleanup-p9 "usage-cleanup pass 9: $words"
+  assert_success
+  p9="$(gm_row 'pass 9:')"
+  [[ "$p9" == '- [/] '* ]] || fail "pass 9's row is not started: $p9"
+  unset AGENT_CALLER_FAKE # a filer's add: the board takes it, held on its time
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "usage-cleanup pass 10: $words"
+  assert_failure 5
+  assert_output --regexp 'held usage-cleanup-p10 -> game:gm-[0-9]+'
+  refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/') "
+  p10="$(gm_row 'pass 10:')"
+  [[ "$p10" == '- [ ] '*'#at/2026-12-22/0900'* ]] || fail "pass 10 has no row of its own held on its time: $p10"
+  [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
+  # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
+  # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at:2026-12-22T09:00 "usage-cleanup pass 9: $words"
+  assert_failure 8
+  assert_output --partial 'is not held: its words name a row already started'
+  [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
 }

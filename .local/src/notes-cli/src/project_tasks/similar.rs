@@ -427,12 +427,20 @@ pub(super) fn sibling(lines: &[&str], i: usize, from: &str) -> bool {
 /// letter that also holds a digit, `_`, `@`, `/`, `:`, `-` or `.` (a unit, a watch, a lane, a
 /// build), or an ISO date, so a dated template files one row per date. A token led by a digit or
 /// a sign is a count or reading (`2 checks`, `7d 0.3`, `3/5`, `-3`), so a row whose numbers moved
-/// is still the row.
+/// is still the row. The one number that is a name is the ordinal after a [`SERIES`] word
+/// (`pass 9`, `phase 2`): the next pass of a stream is its own row, filed while the current
+/// pass's row is still open (ar-9798: `usage-cleanup pass 10` was held on pass 9's running row).
 pub(super) fn names(line: &str) -> Words {
-    projects::row_title(line)
-        .to_lowercase()
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c)))
+    let title = projects::row_title(line).to_lowercase();
+    let raw: Vec<&str> = title.split_whitespace().collect();
+    let trim = |w: &str| w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c)).to_string();
+    let ordinals = raw.windows(2).filter_map(|p| {
+        let n = trim(p[1]);
+        (SERIES.contains(&p[0]) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| format!("{} {n}", p[0]))
+    });
+    raw.iter()
+        .map(|w| trim(w))
         .filter(|w| {
             let date = w.len() == 10
                 && w.bytes().enumerate().all(|(i, b)| match i {
@@ -444,9 +452,14 @@ pub(super) fn names(line: &str) -> Words {
                     .any(|c| c.is_ascii_digit() || "_@/:-.".contains(c));
             date || named
         })
-        .map(str::to_string)
+        .chain(ordinals)
         .collect()
 }
+
+/// The words whose next number names one member of a series ([`names`]), not a reading: a
+/// word that only counts (`for 2 days`, `exit 1`) is not one, so a row whose count moved is
+/// still the row.
+pub(super) const SERIES: &[&str] = &["pass", "phase", "part", "round", "wave", "stage", "sprint"];
 
 /// The type half of a row's `type(area)`.
 pub(super) fn row_type(kind: &Option<(String, String)>) -> Option<&str> {

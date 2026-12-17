@@ -41,13 +41,14 @@ pub(super) const OVERLAP_WORDS: usize = 3; // mechanism: part of what alike mean
 /// The most candidate rows the queue is asked about, best first.
 pub(super) const OVERLAP_TOP: usize = 10; // mechanism: bounds one argv to agent-queue
 
-/// A row's [`names`], less phase markers (`p1`, `p12`): one plan's phases are told apart by them,
-/// and a rewrite of a phase names none.
+/// A row's [`names`], less phase markers (`p1`, `p12`, and the ordinals `pass 9`, `phase 2`): one
+/// plan's phases are told apart by them, and a rewrite of a phase names none.
 fn bare_names(line: &str) -> Words {
     names(line)
         .into_iter()
         .filter(|n| {
             !(n.len() > 1 && n.starts_with('p') && n[1..].bytes().all(|b| b.is_ascii_digit()))
+                && !n.split_once(' ').is_some_and(|(w, _)| SERIES.contains(&w))
         })
         .collect()
 }
@@ -187,6 +188,13 @@ mod tests {
         let hits = candidates(&board(&PHASES), text);
         assert_eq!(hits.first().map(|h| h.1.as_str()), Some("ar-7411"));
         assert!(hits.iter().all(|h| h.1 != "ar-7410"), "{hits:?}");
+        // An ordinal is a twin's name (ar-9798) but no phase marker here: the next pass still overlaps.
+        let rows = ["- [/] chore(usage): usage-cleanup pass 9: run the usage-cleanup skill on the baseline <!-- id:ar-8266 -->"];
+        let text = "chore(usage): usage-cleanup pass 10: run the usage-cleanup skill on the baseline";
+        assert_eq!(
+            candidates(&board(&rows), text).first().map(|h| h.1.as_str()),
+            Some("ar-8266")
+        );
     }
 
     #[test]
