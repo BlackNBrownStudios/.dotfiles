@@ -7,7 +7,8 @@
 #   day-log snapshot [--date D]   gather the day and write DAYLOG_DIR/<D>.json, print its path; today's record
 #                                 has one writer, the fleet-lease holder, which also publishes it as day_log.prom,
 #                                 and a machine another holds the lease on writes nothing and prints the synced copy's path
-#   day-log json [--date D]       the day's record: today is gathered (on the holder), a past day is read
+#   day-log json [--date D]       the day's record: a past day is read, and so is today's when the timer gathered it under
+#                                 DAYLOG_FRESH_S ago (a gather takes a minute); an older one is gathered first (on the holder)
 #   day-log show [--date D]       the day as markdown, every PR listed with its author, and who did what
 #   day-log finalize [--date D]   re-gather D (default yesterday), write its notes ref
 #                                 refs/<D>/shipped.md, print one summary line
@@ -51,6 +52,8 @@ DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
 # mechanism: three of the holder's 5-minute day-log.timer passes; a synced copy of today older than this says so
 : "${DAYLOG_STALE_S:=900}"
+# A record of today gathered within this is read by json and show, never gathered again (a gather takes 55 to 110 s)
+: "${DAYLOG_FRESH_S:=600}"   # mechanism: two timer passes, 5 minutes apart with a gather of about a minute (2026-12-16, ar-10066)
 : "${DAYLOG_OPEN_DAYS:=7}"    # an open PR untouched longer than this is counted, not listed
                               # (the hub Log tab keeps its own OPEN_DAYS = 7)
 : "${DAYLOG_QUEUE_CMD:=agent-queue}"
@@ -333,11 +336,21 @@ stale_note() {
   [ "$age" -le "$DAYLOG_STALE_S" ] || say "today's record was gathered $((age / 60)) min ago ($1): check day-log.timer on the fleet-lease holder and store-sync here"
 }
 
-# record <day> -> path of the day's record: today is gathered fresh (on the lease holder; elsewhere the synced copy), a past day is read.
+# record_age <record> -> seconds since the record was gathered, non-zero when it cannot be told.
+record_age() {
+  local at
+  at="$(jq -r '.gathered_at // empty' "$1" 2>/dev/null)" && at="$(date -d "$at" +%s 2>/dev/null)" || return 1
+  printf '%s' "$(( $(now) - at ))"
+}
+
+# record <day> -> path of the day's record: today's is the timer's when it is under DAYLOG_FRESH_S old, else gathered
+# (on the lease holder; elsewhere the synced copy), a past day is read.
 record() {
-  local day="$1" f; f="$(record_of "$day")"
+  local day="$1" f age; f="$(record_of "$day")"
   if [ "$day" = "$(today)" ]; then
-    snapshot "$day" >/dev/null || return 1
+    if [ ! -s "$f" ] || ! age="$(record_age "$f")" || [ "$age" -gt "$DAYLOG_FRESH_S" ] || [ "$age" -lt 0 ]; then
+      snapshot "$day" >/dev/null || return 1
+    fi
     [ -s "$f" ] || { say "no record for today yet: the fleet-lease holder writes it, and store-sync brings it here"; return 1; }
     stale_note "$f"
   elif [ ! -s "$f" ]; then say "no record for $day (day-log snapshot --date $day gathers it)"; return 1; fi
