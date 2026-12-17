@@ -69,9 +69,8 @@ cmd_list() {
   fi
   # The order's board read (row_prios) covers every row a live item works, so with no done item listed
   # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
-  local AQ_ROW_FEED="" AQ_ROW_READ="" fw
+  local AQ_ROW_FEED="" AQ_ROW_READ="" fw crc=0
   [[ " $states " == *" done "* ]] || { anon_file fw AQ_ROW_READ && AQ_ROW_FEED="/dev/fd/$fw"; } || die "could not make a temp file"
-  local crc=0
   items="$(collect "${sel[@]}")" || crc=$?
   [ "$crc" -ne 0 ] || items="$(sizing_join "$items")"
   [ -z "$AQ_ROW_FEED" ] || exec {fw}>&- {AQ_ROW_READ}<&-
@@ -662,8 +661,7 @@ items_json() {
   for f in "$@"; do
     case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
   done
-  anon_file rw rr || { unlock_read; return 1; }
-  recs="/dev/fd/$rw"
+  anon_file rw rr && recs="/dev/fd/$rw" || { unlock_read; return 1; }
   [ -n "$rows" ] || index_load "$@"
   [ ${#act[@]} -eq 0 ] || AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${act[@]}" >/dev/null
   unlock_read

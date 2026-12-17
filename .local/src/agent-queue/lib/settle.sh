@@ -478,13 +478,12 @@ cmd_settle_after() {
   fi
   [ -z "$why" ] || { settle_ask "$slug" "$why" "$row" "$rowless" "$end"; return; }
   [ -n "$left" ] || echo "agent-queue: the tries left on $slug's row ${row#*:} could not be read (fleet-dispatch row-tries), so the items after it go back to the board, where that row's own retry gate still holds it" >&2
-  local ew er err rc=0
-  # A return files no ask, and settle_chain re-reads the chain under the queue lock: the settle lock goes.
+  local err rc=0
+  # A return files no ask, and settle_chain re-reads the chain under the queue lock: the settle lock goes. Its stderr
+  # is caught in err with no file (stdout kept on fd 4), so a kill leaves nothing in tmpfs (ar-10138).
   exec 9>&-
-  anon_file ew er || return 1
-  ( lock; settle_chain "$slug" || { unlock; exit 0; }
-    return_chain "$slug" "$slug failed" "" "" "$slug" "$(settle_cause "$slug" "$end")" ) 2>&"$ew" || rc=$?
-  err="$(cat <&"$er")"; exec {ew}>&- {er}<&-
+  { err="$( ( lock; settle_chain "$slug" || { unlock; exit 0; }
+    return_chain "$slug" "$slug failed" "" "" "$slug" "$(settle_cause "$slug" "$end")" ) 2>&1 >&4 )" || rc=$?; } 4>&1
   why="$(grep -m1 . <<<"$err")"; [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" != 0 ] || return 0
   # A return that refused before closing anything (an after: with no board form) leaves the items queued: ask, or every tick refuses again.
@@ -631,16 +630,16 @@ settle_ask() {
 # about the chain of <slug>, in <file>'s project and profile, its resume running settle-after <slug> with that id;
 # fails printing why it did not post.
 settle_post() {
-  local prof ew er aid
+  local prof out aid
   prof="$(fm_get "$2" profile)"
-  anon_file ew er || return 1
-  aid="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
+  # stderr joins the id line in out, with no file: tail prints the id once post has exited, so it comes last.
+  out="$( { env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
     AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" post --kind gate --project "$(fm_get "$2" project)" \
     ${prof:+--profile "$prof"} \
     --options "$3" --recommend "$4" --why "nothing else decides it: $5" \
-    --context "$6" --resume "run: agent-queue settle-after $1" -- "$7" </dev/null 2>&"$ew" 8>&- 9>&- | tail -n 1)"
-  if ! [[ "$aid" =~ ^[A-Za-z0-9_-]+$ ]]; then grep -m1 . <&"$er"; exec {ew}>&- {er}<&-; return 1; fi
-  exec {ew}>&- {er}<&-
+    --context "$6" --resume "run: agent-queue settle-after $1" -- "$7" </dev/null 8>&- 9>&- | tail -n 1; } 2>&1)"
+  aid="${out##*$'\n'}"
+  [[ "$aid" =~ ^[A-Za-z0-9_-]+$ ]] || { grep -m1 . <<<"$out"; return 1; }
   printf '%s' "$aid"
 }
 
@@ -715,7 +714,7 @@ settle_after_all() {
 # settle_have reads for a failed after:); its resume runs this again with the id. A slug not queued, or with no
 # dead ask, is left alone.
 settle_dead_ask() {
-  local slug=$1 aid=${2-} have rowless="" stale="" i da ew er err rc=0 why
+  local slug=$1 aid=${2-} have rowless="" stale="" i da err rc=0 why
   local -a chain=() files=()
   mkdir -p "$AQ_DIR" && exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 ||
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
@@ -734,10 +733,8 @@ settle_dead_ask() {
   fi
   [ -z "$rowless" ] || { dead_ask_post "$slug" "${rowless# } has no board row to carry the gate"; return; }
   exec 9>&-
-  anon_file ew er || return 1
-  ( lock; dead_ask_chain "$slug" || { unlock; exit 0; }
-    return_chain "$slug" "its $da hold never releases" "" "" ) 2>&"$ew" || rc=$?
-  err="$(cat <&"$er")"; exec {ew}>&- {er}<&-
+  { err="$( ( lock; dead_ask_chain "$slug" || { unlock; exit 0; }
+    return_chain "$slug" "its $da hold never releases" "" "" ) 2>&1 >&4 )" || rc=$?; } 4>&1
   why="$(grep -m1 . <<<"$err")"; [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" != 0 ] || return 0
   # A return that refused before closing anything leaves the items queued: ask, or every tick refuses again.

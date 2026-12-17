@@ -391,10 +391,8 @@ store_hook() {
 # Why: a listing killed before its own rm left 5,518 record files of 10 MB in razer's tmpfs /tmp, and the user
 # slice was OOM-killed 21 times (2026-12-12 to 12-16, ar-10138).
 anon_file() {
-  local _af
-  _af="$(mktemp)" || return 1
-  eval "exec {$1}>\"\$_af\" {$2}<\"\$_af\"" || { rm -f -- "$_af"; return 1; }
-  rm -f -- "$_af"
+  local _af rc; _af="$(mktemp)" || return 1
+  eval "exec {$1}>\"\$_af\" {$2}<\"\$_af\""; rc=$?; rm -f -- "$_af"; return "$rc"
 }
 
 # fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
