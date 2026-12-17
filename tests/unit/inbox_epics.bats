@@ -164,3 +164,22 @@ setup() {
   run row_checked 'fix(ui): a #why/quick-fault' game "$EPICS" 'fix(ui): a' "$BOARD"
   assert_output 'fix(ui): a #why/quick-fault'
 }
+
+@test "row_checked puts the line's reason back with its priority, over the one the model typed (ar-10096)" {
+  local line='#agent #from/hc-2207 fix(ci): unity trees go unscheduled #size/m #why/red-main #of/hc-182 #high'
+  run row_checked 'fix(ci): unity trees go unscheduled #normal #size/m' home "$EPICS" "$line" "$BOARD"
+  assert_output 'fix(ci): unity trees go unscheduled #size/m #why/red-main #high'
+  run row_checked 'feat(ui): a menu #HIGH #size/s' game "$EPICS" 'feat(ui): a menu #why/feature #normal' "$BOARD"
+  assert_output 'feat(ui): a menu #size/s #why/feature #normal'
+  # a cut line slug is completed before its priority is read
+  run row_checked 'fix(ui): a #low' game "$EPICS" 'fix(ui): a #why/runtim' "$BOARD"
+  assert_output 'fix(ui): a #why/runtime-fault #high'
+  # negative controls: a row with no priority gets the reason alone, the model's own reason keeps the
+  # model's priority, and a line slug the list does not have changes nothing
+  run row_checked 'fix(ui): a #size/s' game "$EPICS" 'fix(ui): a #why/red-main #high' "$BOARD"
+  assert_output 'fix(ui): a #size/s #why/red-main'
+  run row_checked 'fix(ui): a #why/fault #normal' game "$EPICS" 'fix(ui): a #why/red-main #high' "$BOARD"
+  assert_output 'fix(ui): a #why/fault #normal'
+  run row_checked 'fix(ui): a #normal' game "$EPICS" 'fix(ui): a #why/no-such-reason' "$BOARD"
+  assert_output 'fix(ui): a #normal'
+}

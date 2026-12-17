@@ -65,22 +65,24 @@ setup() {
 }
 
 # A paused line waits while its board stays paused and is asked again once it reopens; one the board
-# refused in other words waits out its day; a line left for another reason is asked again once the
-# scripts change (ar-8223 counted the cap's held lines here).
-@test "record_seen keeps a paused line seen only while its board is paused, and a refused one only on its day" {
+# refused in other words waits out its day; a line left for another reason, or one notes refused, is
+# asked again once the scripts change (ar-8223 counted the cap's held lines here; ar-10096 the refused).
+@test "record_seen keeps a paused line seen only while its board is paused, a board-refused one only on its day, and a notes refusal until the scripts change" {
   RECORD="$LOG/ingest.jsonl"
   printf '%s\n' \
     '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"paused: scratch: scratch is paused for intake","text":"fix(x): one #agent"}' \
     '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate","text":"fix(x): two #agent"}' \
     '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' \
-    '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' >"$RECORD"
+    '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' \
+    '{"ts":"2026-11-29T01:00:02-08:00","action":"refused","from":"scratch","why":"Error: #why/red-main is a #high reason, but the row is #normal","text":"fix(x): five #agent"}' \
+    '{"ts":"2099-01-01T00:00:01-08:00","action":"refused","from":"scratch","why":"Error: not type(area): title","text":"fix(x): six #agent"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   PAUSED=$'other\nscratch' TODAY=2099-01-02
   rec="$(record_seen "$script")"
-  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): four #agent","scratch\tfix(x): one #agent","scratch\tfix(x): three #agent"]'
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): four #agent","scratch\tfix(x): one #agent","scratch\tfix(x): six #agent","scratch\tfix(x): three #agent"]'
   PAUSED="other" TODAY=2099-01-03
   rec="$(record_seen "$script")"
-  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): three #agent"]'
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): six #agent","scratch\tfix(x): three #agent"]'
 }
 
 # An unfiled (was <id>) line left while its project's dispatch is core or off waits while the switch

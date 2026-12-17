@@ -11,6 +11,10 @@
 # REASONS_TSV: the priority reasons notes reads (a runner that sets its own keeps it).
 : "${REASONS_TSV:=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/inbox-triage/rules/priority-reasons.tsv}"
 
+# reason_priority <slug>: the priority the reason gives in REASONS_TSV, or nothing for a slug the
+# list does not have.
+reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit }' "$REASONS_TSV"; }
+
 # epics_open <board json>: `id<TAB>project<TAB>title` for every open epic.
 epics_open() {
   jq -r '.rows[] | select(.type == "epic" and .state != "done" and .id != null)
@@ -168,19 +172,40 @@ why_checked() {
 
 # line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row
 # names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
-# own when the line files as <rows> 1 (the default): a model writing the row drops all three.
+# own when the line files as <rows> 1 (the default): a model writing the row drops all three. A reason
+# put back brings its priority (with_reason).
 line_words() {
-  local r="$1" t
+  local r="$1" t why=''
   local -a words
   read -r -d '' -a words <<<"$2" || true
   for t in "${words[@]}"; do
     case "$t" in
       '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
-      '#why/'?*) [[ " $r" == *" #why/"* ]] || r="$r $t" ;;
+      '#why/'?*) [ -n "$why" ] || [[ " $r" == *" #why/"* ]] || why="$(why_checked "$t")" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac
   done
+  [ -z "$why" ] || r="$(with_reason "$r" "$why")"
   printf '%s\n' "$r"
+}
+
+# with_reason <row> <#why/slug>: <row> plus the reason, and a priority the row types replaced by the
+# reason's own: notes refuses a row whose reason is another priority's, and the model types a session
+# line #normal whatever reason the line gave, so a #why/red-main line was refused at every sweep and
+# its fault never reached the board (ar-10096, about 30 lines from 2026-12-10). A slug the list does
+# not have, or a row with no priority, gets the reason alone (notes adds its priority).
+with_reason() {
+  local r="$1" prio='' t
+  local -a words out=()
+  [ ! -r "$REASONS_TSV" ] || prio="$(reason_priority "${2#'#why/'}")"
+  if [ -z "$prio" ] || ! [[ " ${r,,} " =~ [[:space:]]#(urgent|high|normal|low)[[:space:]] ]]; then
+    printf '%s %s\n' "$r" "$2"; return 0
+  fi
+  read -r -d '' -a words <<<"$r" || true
+  for t in "${words[@]}"; do
+    case "${t,,}" in '#urgent' | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
+  done
+  ( IFS=' '; printf '%s\n' "${out[*]} $2 #$prio" )   # joined by a space, whatever the caller's IFS
 }
 
 # unparented <row>...: does any row name no `#of/` parent? A model's new epic is filed only when a row
