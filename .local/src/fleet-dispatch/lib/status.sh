@@ -731,9 +731,10 @@ def waits_gate($own; $texts):
       else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
-# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when its capability is a
-# capabilities.md key ($keys); a non-key (a decision class) is a choice, an ask and never a sheet row: shaping with rec
-# ask, whose brief posts it (shape_brief; 30 lines asked the sheet for `external`, show-me-all-347 P4); none is shaping.
+# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet when its capability is a
+# capabilities.md key ($keys) or when the rule is compliance with an empty capability; a non-key (a decision class)
+# is a choice, an ask and never a sheet row: shaping with rec ask, whose brief posts it (shape_brief; 30 lines asked
+# the sheet for `external`, show-me-all-347 P4); any other empty capability is shaping.
 # Any other rule is skipped, which no route moves.
 def skip_move($s):
   (.raw // .text // "" | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "")) as $body
@@ -746,6 +747,7 @@ def skip_move($s):
     elif ($human_rules | index($s.rule)) != null then
       (if any($keys[]; . == $s.cap) then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap)
        elif $s.cap != "" then shape("\($s.why), and its human step is a \($s.cap) decision, which is an ask, not a sheet line") + {rec: "ask", cap: $s.cap}
+       elif $s.rule == "compliance" then sheet($s.why; $s.rule; "")
        else shape("\($s.why), and it names no person") end)
     else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end
   | . + {judge_rule: $s.rule, judge_call: $s.judge_call};
