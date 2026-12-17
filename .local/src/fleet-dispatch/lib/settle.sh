@@ -230,6 +230,12 @@ reap_stuck() {
 
 reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
 
+# reap_move <slug> <state> [move flags...] -- reap's `agent-queue move`, its item-moved event written by REAP_BY
+# (AGENT_QUEUE_BY), the one writer hour_events counts as a reap move: a move by any other step of a
+# fleet-dispatch runner, or by a reap a session ran by hand, read as reap's or as none (#4915 review, ar-10092).
+REAP_BY=fleet-dispatch-reap
+reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
+
 # watch_wait <slug>: 0 while reap_stuck holds the item for its watch (reap_close_ok's title), the one
 # wait a merged PR does not end.
 watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]; }
@@ -252,7 +258,7 @@ reap_close_ok() {
     && watch_close_held "$w" "$held"; then
     rc=6
   else
-    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} agent-queue move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
   [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
@@ -260,13 +266,13 @@ reap_close_ok() {
     REAP_WATCH_BUSY=0; return 1
   fi
   if [ "$rc" = 7 ] && [ "$4" != review ]; then
-    agent-queue move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
+    reap_move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
   # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
   still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
-    agent-queue move "$1" review --if "$4" >/dev/null || return 1
+    reap_move "$1" review --if "$4" >/dev/null || return 1
     note_add "$1" "$2" "session $3 ended; $5 and $still, so it stays in review until that clears"
   fi
   reap_stuck "$1" "$2" "$DISPATCH_ORPHAN_HOURS" "reaped $3: queue item $1 in review: $5, $still" \
@@ -648,7 +654,7 @@ settle_partial() {
   v=$(live_validate "$1" "$it")
   if [ -n "$v" ]; then
     [ "$st" != review ] || return 0
-    agent-queue move "$1" review --if "$st" >/dev/null || return 0
+    reap_move "$1" review --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended; $v lands its final landing"
     logline "reaped $2: queue item $1 in review: $v lands its final landing"
     return 0
@@ -666,7 +672,7 @@ settle_partial() {
   }
   if [ -n "$a" ]; then
     [ "$st" != waiting ] || return 0
-    agent-queue move "$1" waiting --if "$st" >/dev/null || return 0
+    reap_move "$1" waiting --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended; its final landing waits on ask ${a%%=*}, whose answer requeues it"
     logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
@@ -690,7 +696,7 @@ settle_partial() {
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
-  [ "$st" = review ] || agent-queue move "$1" review --if "$st" >/dev/null || return 0
+  [ "$st" = review ] || reap_move "$1" review --if "$st" >/dev/null || return 0
   ! partial_own_open_pr "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
@@ -775,7 +781,7 @@ ask_home() {
   fi
   # Already in waiting/, its row refused it: reap_stuck holds it, rather than a note and a log line every pass.
   [ "$4" != waiting ] || return 1
-  agent-queue move "$1" waiting --if "$4" >/dev/null 2>&1 || return 1
+  reap_move "$1" waiting --if "$4" >/dev/null 2>&1 || return 1
   note_add "$1" "$2" "$5; it waits in waiting/ until the human answers it"
   echo "waiting on ask ${3%%=*}"
 }
@@ -846,7 +852,7 @@ settle_item() {
   # requeue_blocked <slug> <session> <reason> -- back to queued/, where the next start waits on what blocked
   # it. Reads settle_item's st, it, end and why: call set_end first so the end reason goes with it.
   requeue_blocked() {
-    agent-queue move "$1" queued ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
+    reap_move "$1" queued ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended: $3; requeued${why:+ (end_reason: $why)}"
     logline "reaped $2: session gone, queue item $1 requeued: $3"
     echo "requeued queue item $1 ($2 ended: $3)"; restart_human_item "$1" "$it" "$why"
@@ -887,7 +893,7 @@ settle_item() {
     # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [[ $st == running || $st == waiting ]] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
-      agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
+      reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
@@ -942,7 +948,7 @@ settle_item() {
       set_end
       # Stopped at the usage limit with its PR open: the next start continues on that PR (pr_line).
       [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit, with PR $pr open"; return 0; }
-      agent-queue move "$1" "review" ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
+      reap_move "$1" "review" ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
       note_add "$1" "$it" "session $2 ended with PR $pr open${why:+ (end_reason: $why)}"
       logline "reaped $2: session gone, queue item $1 in review on its open PR $pr"
       echo "review queue item $1 (PR $pr open, $2 ended)" ;;
@@ -974,7 +980,7 @@ settle_item() {
         break ;; esac
     done
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
-    why=$(failed_end "$why"); agent-queue move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
+    why=$(failed_end "$why"); reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
     logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"
     echo "failed queue item $1 ($2 ended without closing it, end_reason $why)"
@@ -1003,7 +1009,7 @@ settle_closed() {
   fi
   reap_unstuck "$1"
   if [ "$rc" = 0 ]; then
-    agent-queue move "$1" "done" --status cancelled --as done --why "PR $4 closed unmerged by decision: $decision" \
+    reap_move "$1" "done" --status cancelled --as done --why "PR $4 closed unmerged by decision: $decision" \
       ${end[@]+"${end[@]}"} --if "$5" >/dev/null || return 0
     note_add "$1" "$3" "PR $4 closed unmerged by decision; session $2 ended${6:+ (end_reason: $6)}"
     logline "reaped $2: session gone, queue item $1 cancelled as done: PR $4 closed unmerged by decision"
@@ -1011,7 +1017,7 @@ settle_closed() {
     return 0
   fi
   local why; why=$(failed_end "${6:-}")
-  agent-queue move "$1" "done" --status failed --end "$why" --if "$5" >/dev/null || return 0
+  reap_move "$1" "done" --status failed --end "$why" --if "$5" >/dev/null || return 0
   note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: $why)"
   logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
   echo "failed queue item $1 (PR $4 closed unmerged)"
@@ -1125,7 +1131,7 @@ takeover_branch() {
   agent-queue set "$slug" "salvage=$br" "takeover_tries=$((tries + 1))" >/dev/null || return 1
   # Moved on by someone else meanwhile (its session closed it, a human requeued it): theirs, not a
   # failure, and the stamps go back as they were, so its next start is not told to resume this branch.
-  agent-queue move "$slug" queued "$@" --cause takeover --if "$st" >/dev/null || {
+  reap_move "$slug" queued "$@" --cause takeover --if "$st" >/dev/null || {
     agent-queue set "$slug" "salvage=$sv" "takeover_tries=$([ "$tries" = 0 ] || echo "$tries")" >/dev/null
     return 0
   }
@@ -1218,7 +1224,7 @@ settle_landed() {
       continue
     fi
     AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=${prs[*]}" "merged=$oids" >/dev/null || { logline "queue item $slug: landed by ${prs[*]}, but recording them failed"; continue; }
-    if ! agent-queue move "$slug" done --status ok --end landed_by_other --if "$st" >/dev/null 2>&1; then
+    if ! reap_move "$slug" done --status ok --end landed_by_other --if "$st" >/dev/null 2>&1; then
       # Moved on meanwhile: an active item still holding this pass's stamps gets them back; a closed one, or a PR another
       # writer recorded since, is its writer's.
       cur=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '[.state, (.pr // "")] | join("\u001f")')
@@ -1442,7 +1448,7 @@ reap_once() {
     [ "$want:$state" != running:review ] || continue
     [ "$want:$state" != running:waiting ] || [ -z "$(reap_item "$slug" | jq -r '.review // empty' 2>/dev/null)" ] || want=review
     [ "$state" = "$want" ] && continue
-    agent-queue move "$slug" "$want" --if "$state" >/dev/null && logline "reaped $sess: queue item $slug $state -> $want"
+    reap_move "$slug" "$want" --if "$state" >/dev/null && logline "reaped $sess: queue item $slug $state -> $want"
   done < <(reap_items)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.

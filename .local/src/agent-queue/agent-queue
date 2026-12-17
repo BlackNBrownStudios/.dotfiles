@@ -247,6 +247,11 @@ AQ_DESK_START_MIN=10
 # An `rbw:<folder>/<name>` item waits until rbw lists that Bitwarden entry, read on the tools lease holder (rbw_listing).
 AQ_RBW="${AGENT_QUEUE_RBW:-rbw}"
 AQ_RBW_TIMEOUT_S=5
+# The writer an item's chain events name (item_event's --by), when the caller is a runner step that names itself
+# (fleet-dispatch's reap: REAP_BY, which its stats key a reap move on). Read once and unset, so nothing this run
+# starts inherits it.
+AQ_BY="${AGENT_QUEUE_BY:-}"
+unset AGENT_QUEUE_BY
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
 # How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
 AQ_HUMAN_QUOTE_SECS=3600

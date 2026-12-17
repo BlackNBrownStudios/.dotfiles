@@ -37,7 +37,8 @@ headroom_now() {
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   [ "$load1" != - ] || load=''
-  read -r starts pend < <(pending_load "$cores")
+  # Starts it cannot count are null, never 0 (pending_load); the gate's load hold says why.
+  read -r starts pend < <(pending_load "$cores" 2>/dev/null) || starts=null pend=null
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
@@ -56,7 +57,7 @@ headroom_now() {
      runnable: $runnable, live_runs: $live, live_hand: $hand, max_live: $max_live, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
      target: $max_live, total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
-     load_room: (if $load == "" then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
+     load_room: (if $load == "" or $pend == null then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
      focus: ($focus | split(" ") | map(select(. != ""))), focus_runnable: $focus_runnable,
      project_share: ($share | .hours = $share_h | .total as $t
        | .projects |= map_values(.pct = (if $t > 0 then .n * 100 / $t | round else null end))),
@@ -75,7 +76,7 @@ headroom_now() {
         elif startswith("fleet-assess") then "assess" else "other" end)
     # The load the gate judged when it held on load (over_pace: the pace reading plus what the
     # recent starts will add), so the pause line never prints a lower live reading beside it.
-    | .load_at_hold = (if .held_kind == "load" and .load != null then (.load + .load_pending) * 100 | round / 100 else null end)'
+    | .load_at_hold = (if .held_kind == "load" and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)'
 }
 
 # headroom_text -> the headroom JSON on stdin as the lines a human reads
@@ -104,7 +105,7 @@ queue_depth() {
 # last_run_start -> the epoch of the last queue item a run pass started: the newest dispatch `started` event of the
 # last two days whose why opens `origin=run`, from the chain record.
 last_run_start() {
-  notes log --days 2 --json 2>/dev/null | jq -rs "$JQ_EPOCH"'
+  record_read | jq -rs "$JQ_EPOCH"'
     [.[] | select(.stage == "dispatch" and .action == "started" and ((.why // "") | startswith("origin=run "))) | .ts | epoch] | max // empty'
 }
 

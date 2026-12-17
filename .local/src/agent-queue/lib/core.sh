@@ -228,21 +228,24 @@ item_row() {
 }
 
 # item_event <action> <file> [record flags...] -> the item's write on the chain log (stage queue),
-# naming the item, its project, its row's key (item_row), its PR and merge commit.
+# naming the item, its project, its row's key (item_row), its PR and merge commit, and its writer as AQ_BY when
+# the caller set one and the flags name none.
 item_event() {
-  local action=$1 f=$2 row title to="" i
+  local action=$1 f=$2 row title to="" i by=${AQ_BY:-}
   shift 2
   # One wake for the fleet-dispatch kick (dispatch_wake) on the two transitions an event should act on:
   # an item queued (an add) and an item closed (its slot is free). An item started, set or claimed
   # is no event, so a kick's own starts never wake the next kick.
   local -a rec=("$@")
-  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
+  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do
+    case ${rec[i]} in --to) to=${rec[i + 1]} ;; --by) by='' ;; esac
+  done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
   local rc=0
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@" || rc=$?
+    --sha "$(fm_get "$f" merged)" ${by:+--by "$by"} "$@" || rc=$?
   # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
   # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
   # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.

@@ -931,5 +931,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
   case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
+  # One read of the chain record a command (record_read); none made, each read runs live. Its removal runs ahead of
+  # the EXIT trap already set (fleet_ssh_bound's wedged dir), which it keeps: a second trap replaces the first.
+  if RECORD_SHARE=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-record.XXXXXX"); then
+    exit_was=$(trap -p EXIT); exit_was=${exit_was#"trap -- "}; exit_was=${exit_was%" EXIT"}
+    # shellcheck disable=SC2064 # the path and the kept trap are fixed now
+    trap "rm -rf '$RECORD_SHARE'; ${exit_was:+eval $exit_was}" EXIT
+  else RECORD_SHARE=''; fi
   main "$@"
 fi
