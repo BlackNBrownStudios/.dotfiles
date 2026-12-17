@@ -1324,4 +1324,21 @@ fn a_child_in_another_project_holds_its_parent_open() {
     .unwrap();
     assert_eq!(cut("sc-1", None).unwrap(), 0);
     assert!(row_of(&v, "sc-1").contains("dropped: moot"));
+    // A move keeps sc-5 open under its id, so ot-2 under it does not refuse the move.
+    let writer = Writer::of(None, None, None, None, &[], false);
+    let moved = move_to_project(
+        &v.p,
+        &v.log,
+        "scratch",
+        "other",
+        &id("sc-5"),
+        None,
+        Lane::Human,
+        &writer,
+        None,
+    );
+    assert_eq!(moved.unwrap(), 0, "{}", v.read());
+    assert!(fs::read_to_string(other.join("README.md"))
+        .unwrap()
+        .contains("<!-- id:sc-5"));
 }

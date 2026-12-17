@@ -117,8 +117,11 @@ pub(super) type Closer<'a> = (
 /// weighs what its children weigh, so closing it over them would report open work as done.
 /// `how` says what happens to them: [`Children::Close`] closes every open row under it with
 /// `closer`, [`Children::Onto`] moves each open child under that row. With no `how`, open
-/// children are refused, naming both. An open child in another project ([`open_elsewhere`]) is
-/// refused whatever `how` says. Every refusal comes before any write.
+/// children are refused, naming both. An open child in another project ([`open_elsewhere`]) of a
+/// row that closes is refused whatever `how` says; `row_closes` is false for a move, whose row
+/// stays open under its id, so only the rows `--children drop` closes count. Every refusal comes
+/// before any write.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_children(
     p: &Profile,
     log: &Logger,
@@ -127,6 +130,7 @@ pub(super) fn settle_children(
     lane: Lane,
     how: Option<&Children>,
     closer: Closer,
+    row_closes: bool,
 ) -> Result<()> {
     let Some((_, content)) = sheet_and_content(p, name, lane)? else {
         return Ok(());
@@ -141,12 +145,19 @@ pub(super) fn settle_children(
     let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
     let open = ix.open_under(&id);
     // `--children drop` closes every row under it here, so a row elsewhere under any of them is
-    // stranded too; the other modes close only this row.
-    let mut closing = HashSet::from([id.clone()]);
+    // stranded too; the other modes close at most this row.
+    let mut closing = HashSet::new();
+    if row_closes {
+        closing.insert(id.clone());
+    }
     if how == Some(&Children::Close) {
         closing.extend(ix.descendants(&id));
     }
-    let elsewhere = open_elsewhere(p, name, &closing)?;
+    let elsewhere = if closing.is_empty() {
+        Vec::new()
+    } else {
+        open_elsewhere(p, name, &closing)?
+    };
     if open.is_empty() && elsewhere.is_empty() {
         return Ok(());
     }
@@ -157,7 +168,7 @@ pub(super) fn settle_children(
         bail!(
             "{id} has {} open child row(s) ({}), {} of them in another project, where --children does \
              not reach: move each under another row there (notes ptask <project> tag <child> \
-             --remove of/<parent> --add of/<row>) or close it, then close {id}",
+             --remove of/<parent> --add of/<row>) or close it, then run this again",
             all.len(),
             all.join(", "),
             elsewhere.len()
