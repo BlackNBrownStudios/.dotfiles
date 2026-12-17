@@ -783,7 +783,7 @@ drop_items() {
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
   # An agent's drop is refused on it; its keep drops nothing and goes through.
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$id" drop
-  assert_failure 1
+  assert_failure 4
   run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_held_answer: drop'
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$id" keep
   assert_success

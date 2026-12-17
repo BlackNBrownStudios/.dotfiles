@@ -200,21 +200,33 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 }
 
 # jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's picks step that decides
-# the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
+# the rust, notes and fail-before jobs, run with the real fleet-bin.sh against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
 # <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
 # (default: one file) and tests/pick.sh ui one file, and git diff exits STUB_DIFF_RC (default 0, the
-# fronts' inputs unchanged). Prints the outputs that decide the three jobs.
+# fronts' inputs unchanged) only for diff --quiet HEAD^1 HEAD -- and what fleet-bin.sh inputs prints;
+# any other args exit 2 (ar-10177). The args, one a line, are in $BATS_TEST_TMPDIR/git-args. JOBS_SED,
+# when set, is a sed script applied to the extracted step, which must change it. Prints the outputs
+# that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
-  mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests" "$w/.github/actions/fleet-bin"
+  cp "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" "$w/.github/actions/fleet-bin/"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["picks"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
+  if [ -n "${JOBS_SED-}" ]; then
+    sed "$JOBS_SED" "$w/jobs.sh" >"$w/jobs.sed"
+    ! cmp -s "$w/jobs.sh" "$w/jobs.sed" || { echo "jobs_step: JOBS_SED changed nothing: $JOBS_SED" >&2; return 3; }
+    mv "$w/jobs.sed" "$w/jobs.sh"
+  fi
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
-  printf '#!/bin/sh\n[ "$1" = diff ] || exit 2\nexit "${STUB_DIFF_RC:-0}"\n' >"$BATS_TEST_TMPDIR/bin/git"
+  { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" inputs; } >"$BATS_TEST_TMPDIR/git-want"
+  rm -f "$BATS_TEST_TMPDIR/git-args"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/git" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
@@ -287,6 +299,17 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   export JOBS_OUT='^fail-before-base='
   STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
   assert_output 'fail-before-base=true'
+  # The step diffs the toolchain and the image the fronts build in, among fleet-bin.sh's inputs.
+  run grep -cxE 'tests/(rust-toolchain|Dockerfile)' "$BATS_TEST_TMPDIR/git-args"
+  assert_output 2
+  # A step that diffs another range, or drops one of the inputs, fails: the stub answers only the
+  # fronts' diff (ar-10177).
+  JOBS_SED='s/HEAD^1 HEAD --/HEAD~2 HEAD --/' STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_failure
+  assert_output --partial 'git stub: not the fronts diff: diff --quiet HEAD~2 HEAD --'
+  JOBS_SED='s#fleet-bin.sh inputs)#fleet-bin.sh inputs | grep -vx tests/Dockerfile)#' STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_failure
+  assert_output --partial 'git stub: not the fronts diff'
   # Negative controls: inputs unchanged, a fix with no test file, a title that is not a fix.
   run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
   assert_output 'fail-before-base='
