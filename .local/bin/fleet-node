@@ -78,6 +78,8 @@ here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 . "$here/../lib/fleet-hosts.sh"   # FLEET_HOST: this machine's short name
 # shellcheck source=../lib/crate-links.sh
 . "$here/../lib/crate-links.sh"
+# shellcheck source=../lib/scratch.sh
+. "$here/../lib/scratch.sh"   # scratch_mktemp: its temps go with the run, however it ends
 dotfiles=$(cd "$here/../.." && pwd)
 # The sibling in this checkout, so a run over ssh finds it (tests point it at a stub).
 LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
@@ -217,7 +219,7 @@ kube_needs() {
   local kcfg need args who out err rc reason
   kcfg=$(fleet_kubeconfig)
   [ -r "${kcfg%%:*}" ] || { echo "no kubeconfig for home-k3s at $kcfg: the home-config fleet-worker play writes the scoped one"; return 0; }
-  err=$(mktemp)
+  err=$(scratch_mktemp)
   for need in "${KUBE_NEEDS[@]}"; do
     args=${need%%|*} who=${need#*|}
     # can-i answers yes or no on stdout; a warning (a cluster-scoped kind under a namespaced context,
@@ -235,7 +237,6 @@ kube_needs() {
         ;;
     esac
   done
-  rm -f "$err"
   return 0
 }
 
@@ -336,7 +337,7 @@ deadman_needs() {
 # exits 3 when the watches directory does not exist.
 watch_needs() {
   local out tool watches rc=0 err
-  err=$(mktemp)
+  err=$(scratch_mktemp)
   # Bounded like forgejo-token in file_needs: a wedged parse must not hold publish.
   out=$(timeout 30 "$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
   case "$rc" in
@@ -345,7 +346,6 @@ watch_needs() {
     124) echo "sentinel-manifest runs-here took over 30s here, so the watches it would run are unread" ;;
     *) echo "cannot read the Sentinel watches here: $(head -n 1 "$err" | cut -c1-200)" ;;
   esac
-  rm -f "$err"
   [ "$rc" -eq 0 ] || return 0
   while IFS=$'\t' read -r tool watches; do
     [ -z "$tool" ] || echo "$tool is not in ~/.local/bin, and the Sentinel watches ${watches//,/, } run it here: stow the dotfiles, or mark each watch lease: tools"
@@ -641,6 +641,8 @@ peers_homes() {
   return "$bad"
 }
 
+# A scratch dir it cannot make warns and goes on: scratch_mktemp then falls back to TMPDIR, as agent-queue does (#6111).
+scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;
   files)
@@ -660,7 +662,8 @@ case "${1:-}" in
     ;;
   install)
     shift
-    exec bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"
+    # Not exec: an exec skips the EXIT trap, which removes the scratch dir.
+    bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"; exit
     ;;
   signin)
     out=$(missing)
