@@ -1263,21 +1263,22 @@ gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$
 
 # ar-9798: an analysis stream queues its next pass while the current pass's row is still open (analysis-streams.md),
 # held on a time. notes read "pass 10" and "pass 9" as one title (a number is no title word), so the held add
-# was linked to pass 9's running row and gated it with #at; no pass 10 row was filed.
-@test "end to end: the next pass held on a time files its own row, and pass 9's running row takes no gate" {
+# was linked to pass 9's running row and gated it with #at; no pass 10 line was filed.
+@test "end to end: the next pass held on a time is filed for triage on its own, and pass 9's running row takes no gate" {
   real_notes_game
   words='run the usage-cleanup skill; the baseline is'
   run "$AQ" add --project game --running --slug usage-cleanup-p9 "chore(usage): usage-cleanup pass 9: $words"
   assert_success
   p9="$(gm_row 'pass 9:')"
   [[ "$p9" == '- [/] '* ]] || fail "pass 9's row is not started: $p9"
-  unset AGENT_CALLER_FAKE # a filer's add: the board takes it, held on its time
+  unset AGENT_CALLER_FAKE # the running pass's session queues the next: its follow-up goes to the outbox for triage
   run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 10: $words"
   assert_failure 5
-  assert_output --regexp 'held usage-cleanup-p10 -> game:gm-[0-9]+'
-  refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/') "
-  p10="$(gm_row 'pass 10:')"
-  [[ "$p10" == '- [ ] '*'#at/2026-12-22/0900'* ]] || fail "pass 10 has no row of its own held on its time: $p10"
+  assert_output --partial 'inboxed usage-cleanup-p10 -> inbox'
+  refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/')"
+  run grep -rlF 'usage-cleanup pass 10' "$HOME/.notes"
+  assert_success
+  refute_output --partial 'game/README.md'
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
   # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
   # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
