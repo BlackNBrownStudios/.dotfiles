@@ -464,6 +464,16 @@ mod tests {
             (got.slug.as_str(), got.slug_from_text, got.named.as_str()),
             ("my-slug", false, "")
         );
+        // An explicit --slug is a join key (validate-<item>-<head8>): it keeps its whole name, cut only
+        // at SLUG_MAX, while one cut from the text stops at slugify's 40.
+        let long = "a".repeat(60);
+        let mut a = ask(&long);
+        assert_eq!(
+            resolve(&m, Some(&r), &a, String::new).unwrap().slug.len(),
+            40
+        );
+        a.slug = &long;
+        assert_eq!(resolve(&m, Some(&r), &a, String::new).unwrap().slug, long);
     }
 
     #[test]
