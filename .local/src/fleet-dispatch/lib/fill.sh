@@ -280,7 +280,7 @@ floor_short_event() {
 # floor_shorts_keep <projects> -- drop the FLOOR_SHORTS stamps of every project not in <projects> (the ones still short
 # this fill), so a floor that filled and falls short again writes a new event. A dry run keeps them.
 floor_shorts_keep() {
-  [ "${DRY:-0}" != 1 ] && [ -s "$FLOOR_SHORTS" ] || return 0
+  [ "${DRY:-0}" != 1 ] && [ -s "$FLOOR_SHORTS" ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   awk -F'\t' -v keep=" $1 " 'index(keep, " " $1 " ")' "$FLOOR_SHORTS" > "$FLOOR_SHORTS.$BASHPID" && mv -f "$FLOOR_SHORTS.$BASHPID" "$FLOOR_SHORTS"
 }
 
