@@ -319,6 +319,10 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
         return 0;
     };
     close_items_sample(ctx, &doc);
+    // Read again: an item closed above refreshed the document, so its row may be due now.
+    let Some(doc) = Doc::read(&ctx.state) else {
+        return 0;
+    };
     let mut acted = false;
     for row in close_rows(&doc) {
         acted |= close_one(ctx, &row, start);
